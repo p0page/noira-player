@@ -25,7 +25,7 @@ describe('FavoritesPage', () => {
       .mockResolvedValue([item]);
     renderFavorites({ getFavoriteItems });
 
-    expect(screen.getByRole('status').textContent).toBe('Loading favorites...');
+    expect(screen.getByRole('status').textContent).toBe('Loading favorites…');
     const card = await screen.findByRole('button', {
       name: 'Open Anonymous favorite',
     });

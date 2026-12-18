@@ -91,6 +91,27 @@ namespace winrt::NoiraPlayer::Native::implementation
             return false;
         }
 
+        // The decode-ready and render-consumed timelines must be independent:
+        // decoding a future frame must not release a surface still being read.
+        if (FAILED(renderDevice5->CreateFence(0, D3D11_FENCE_FLAG_SHARED, IID_PPV_ARGS(&m_consumedOnRender))))
+        {
+            Close();
+            return false;
+        }
+        HANDLE consumedHandle = nullptr;
+        if (FAILED(m_consumedOnRender->CreateSharedHandle(nullptr, GENERIC_ALL, nullptr, &consumedHandle)) ||
+            consumedHandle == nullptr)
+        {
+            Close();
+            return false;
+        }
+        result = decoderDevice5->OpenSharedFence(consumedHandle, IID_PPV_ARGS(&m_consumedOnDecoder));
+        CloseHandle(consumedHandle);
+        if (FAILED(result))
+        {
+            Close();
+            return false;
+        }
         m_renderDevice = renderDevice;
         m_nextFenceValue = 0;
         return true;
@@ -99,6 +120,9 @@ namespace winrt::NoiraPlayer::Native::implementation
     void D3D11SharedDecodeBridge::Close() noexcept
     {
         m_cachedRenderTexture.Reset();
+        m_consumedOnDecoder.Reset();
+        m_consumedOnRender.Reset();
+        m_consumedValue = 0;
         m_cachedDecoderTexture.Reset();
         m_renderFence.Reset();
         m_decoderFence.Reset();
@@ -165,5 +189,15 @@ namespace winrt::NoiraPlayer::Native::implementation
             m_renderContext != nullptr &&
             m_renderFence != nullptr &&
             SUCCEEDED(m_renderContext->Wait(m_renderFence.Get(), fenceValue));
+    }
+
+    bool D3D11SharedDecodeBridge::FinishReadingFrame() noexcept
+    {
+        // Enqueue the GPU dependency before releasing FFmpeg's AVFrame. The
+        // decoder can reuse its texture array slice as soon as that ref drops.
+        if (!m_consumedOnRender || !m_consumedOnDecoder) return false;
+        auto const value = ++m_consumedValue;
+        return SUCCEEDED(m_renderContext->Signal(m_consumedOnRender.Get(), value)) &&
+            SUCCEEDED(m_decoderContext4->Wait(m_consumedOnDecoder.Get(), value));
     }
 }

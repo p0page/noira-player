@@ -22,6 +22,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             Microsoft::WRL::ComPtr<ID3D11Texture2D>& renderTexture,
             uint64_t& fenceValue) noexcept;
         bool WaitForFrame(uint64_t fenceValue) noexcept;
+        bool FinishReadingFrame() noexcept;
 
     private:
         Microsoft::WRL::ComPtr<ID3D11Device> m_renderDevice;
@@ -31,6 +32,9 @@ namespace winrt::NoiraPlayer::Native::implementation
         Microsoft::WRL::ComPtr<ID3D11DeviceContext4> m_decoderContext4;
         Microsoft::WRL::ComPtr<ID3D11Fence> m_decoderFence;
         Microsoft::WRL::ComPtr<ID3D11Fence> m_renderFence;
+        Microsoft::WRL::ComPtr<ID3D11Fence> m_consumedOnRender;
+        Microsoft::WRL::ComPtr<ID3D11Fence> m_consumedOnDecoder;
+        uint64_t m_consumedValue{0};
         Microsoft::WRL::ComPtr<ID3D11Texture2D> m_cachedDecoderTexture;
         Microsoft::WRL::ComPtr<ID3D11Texture2D> m_cachedRenderTexture;
         uint64_t m_nextFenceValue{0};

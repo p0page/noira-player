@@ -137,7 +137,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         bool StopVideoDecodeWorkerForMutation() noexcept;
         void RestartVideoDecodeWorkerAfterMutation(bool restart) noexcept;
         void RenderLoop() noexcept;
-        bool RenderNextFrame();
+        bool RenderNextFrame(bool synchronousPreroll = false);
         uint32_t DecodeNextAudioFrame();
         void UpdateSubtitleCue();
         void ResetRuntimeStats(bool preserveOpenTiming = false) noexcept;

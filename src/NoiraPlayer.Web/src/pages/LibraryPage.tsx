@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FocusEvent } from 'react';
-import { MediaCard } from '../components/MediaCard';
+import {
+  initialGridArtworkPriorityCount,
+  MediaCard,
+} from '../components/MediaCard';
 import {
   useBrowseShellContentRestoreRequest,
   useBrowseShellGuideInteractionVersion,
@@ -470,6 +473,11 @@ export function LibraryPage({
                   data-library-grid-index={index}
                 >
                   <MediaCard
+                    artworkPriority={
+                      index < initialGridArtworkPriorityCount
+                        ? 'initial-viewport'
+                        : 'deferred'
+                    }
                     focusKey={focusKey}
                     item={item}
                     onSelect={() =>
@@ -485,7 +493,7 @@ export function LibraryPage({
 
         {loadStatus === 'loading' && renderedIdentity === identity ? (
           <p className="library-page__status" role="status">
-            Loading library...
+            Loading library…
           </p>
         ) : null}
         {loadError && renderedIdentity === identity ? (
@@ -517,7 +525,7 @@ export function LibraryPage({
         ) : null}
         {loadingMore ? (
           <p className="library-page__loading-more" aria-live="polite">
-            Loading more...
+            Loading more…
           </p>
         ) : null}
     </main>

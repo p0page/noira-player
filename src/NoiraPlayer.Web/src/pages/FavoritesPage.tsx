@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { MediaCard } from '../components/MediaCard';
+import {
+  initialGridArtworkPriorityCount,
+  MediaCard,
+} from '../components/MediaCard';
 import { useBrowseShellContentRestoreRequest } from '../components/BrowseShell';
 import { Focusable } from '../focus/Focusable';
 import { FocusScope } from '../focus/FocusScope';
@@ -86,9 +89,14 @@ export function FavoritesPage({ client, onOpenMedia }: FavoritesPageProps) {
             }
             scopeKey={favoritesScopeKey}
           >
-            {entries.map(({ focusKey, item }) => (
+            {entries.map(({ focusKey, item }, index) => (
               <div key={focusKey} className="library-page__item">
                 <MediaCard
+                  artworkPriority={
+                    index < initialGridArtworkPriorityCount
+                      ? 'initial-viewport'
+                      : 'deferred'
+                  }
                   focusKey={focusKey}
                   item={item}
                   onSelect={() =>
@@ -104,7 +112,7 @@ export function FavoritesPage({ client, onOpenMedia }: FavoritesPageProps) {
 
       {status === 'loading' ? (
         <p className="library-page__status" role="status">
-          Loading favorites...
+          Loading favorites…
         </p>
       ) : null}
       {status === 'ready' && entries.length === 0 ? (

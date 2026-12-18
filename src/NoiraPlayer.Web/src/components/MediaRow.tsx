@@ -18,7 +18,10 @@ export interface MediaRowProps {
   restoreFocusKey?: string;
   restoreRequestId?: number | string;
   row: HomeRow;
+  rowIndex: number;
 }
+
+export const initialHomeArtworkPriorityCount = 6;
 
 interface CardEntry {
   focusKey: string;
@@ -34,6 +37,7 @@ export function MediaRow({
   restoreFocusKey,
   restoreRequestId,
   row,
+  rowIndex,
 }: MediaRowProps) {
   const entries = createCardEntries(row);
   if (entries.length === 0) {
@@ -58,9 +62,14 @@ export function MediaRow({
       <section aria-labelledby={headingId} data-row-key={row.key}>
         <h2 id={headingId}>{row.title}</h2>
         <div className="media-row__track">
-          {entries.map(({ focusKey, item }) => (
+          {entries.map(({ focusKey, item }, itemIndex) => (
             <MediaCard
               key={focusKey}
+              artworkPriority={
+                rowIndex === 0 && itemIndex < initialHomeArtworkPriorityCount
+                  ? 'initial-viewport'
+                  : 'deferred'
+              }
               disabled={disabled}
               focusKey={focusKey}
               item={item}

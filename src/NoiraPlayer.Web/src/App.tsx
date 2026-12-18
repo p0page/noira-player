@@ -15,6 +15,7 @@ import {
 } from './catalog/homeCatalog';
 import { EmbyRequestError, EmbyWebClient } from './emby';
 import { BrowseShell, type BrowseShellProps } from './components/BrowseShell';
+import { LoadingSessionView, LoginView } from './components/AuthViews';
 import { guideScopeKey } from './components/Guide';
 import { useFocusNavigationPolicy } from './focus/FocusProvider';
 import {
@@ -68,6 +69,7 @@ export function App() {
     useState<FocusRestoreRequest | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [loginErrorRequestId, setLoginErrorRequestId] = useState(0);
   const bootstrapStartedRef = useRef(false);
   const mountedRef = useRef(false);
   const operationGenerationRef = useRef(0);
@@ -165,6 +167,18 @@ export function App() {
   async function login(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
+    const serverUrl = String(data.get('serverUrl') || '').trim();
+    const username = String(data.get('username') || '').trim();
+    const password = String(data.get('password') || '');
+    if (!serverUrl || !username || !password) {
+      showLoginError('Enter your server address, username, and password.');
+      return;
+    }
+    if (!isHttpServerUrl(serverUrl)) {
+      showLoginError('Enter a full server address beginning with http:// or https://.');
+      return;
+    }
+
     const generation = beginOperation();
     setBusy(true);
     setError('');
@@ -173,9 +187,9 @@ export function App() {
       const result = await requestBridge<BootstrapResult>(
         'auth.login',
         {
-          serverUrl: String(data.get('serverUrl') || ''),
-          username: String(data.get('username') || ''),
-          password: String(data.get('password') || ''),
+          serverUrl,
+          username,
+          password,
         },
         { timeoutMs: 45000 },
       );
@@ -191,13 +205,18 @@ export function App() {
       await loadHome(nextClient, generation);
     } catch (cause) {
       if (isCurrentOperation(generation)) {
-        setError(describeError(cause));
+        showLoginError(describeLoginError(cause));
       }
     } finally {
       if (isCurrentOperation(generation)) {
         setBusy(false);
       }
     }
+  }
+
+  function showLoginError(message: string) {
+    setError(message);
+    setLoginErrorRequestId((current) => current + 1);
   }
 
   async function loadHome(nextClient: EmbyWebClient, generation: number) {
@@ -498,53 +517,28 @@ export function App() {
 
   return (
     <div className="app-root">
-      {error || busy ? (
+      {authState === 'browse' && (error || busy) ? (
         <div className="app-notices">
           {error ? <p role="alert">{error}</p> : null}
-          {busy ? <p aria-live="polite">Working...</p> : null}
+          {busy ? <p aria-live="polite">Working…</p> : null}
         </div>
       ) : null}
 
       {authState === 'loading' ? (
-        <main className="app-page app-page--centered">
-          <section className="status-view" aria-labelledby="loading-title">
-            <h1 id="loading-title">Noira</h1>
-            <p>Loading session...</p>
-            {error ? (
-              <button type="button" disabled={busy} onClick={() => void bootstrap()}>
-                Retry
-              </button>
-            ) : null}
-          </section>
-        </main>
+        <LoadingSessionView
+          busy={busy}
+          error={error}
+          onRetry={() => void bootstrap()}
+        />
       ) : null}
 
       {authState === 'login' ? (
-        <main className="app-page app-page--centered">
-          <form className="login-form" onSubmit={login}>
-            <h1>Noira</h1>
-            <label>
-              Server URL
-              <input name="serverUrl" type="url" required />
-            </label>
-            <label>
-              Username
-              <input name="username" autoComplete="username" required />
-            </label>
-            <label>
-              Password
-              <input
-                name="password"
-                type="password"
-                autoComplete="current-password"
-                required
-              />
-            </label>
-            <button type="submit" disabled={busy}>
-              Log in
-            </button>
-          </form>
-        </main>
+        <LoginView
+          busy={busy}
+          error={error}
+          errorRequestId={loginErrorRequestId}
+          onSubmit={login}
+        />
       ) : null}
 
       {authState === 'browse' ? (
@@ -770,15 +764,41 @@ function describeCatalogFailures(catalog: HomeCatalog): string {
 function describeError(cause: unknown): string {
   if (cause instanceof EmbyRequestError) {
     if (cause.status === 401 || cause.status === 403) {
-      return `${cause.message}. Log out and authenticate again.`;
+      return 'Your Emby session has expired. Sign in again.';
     }
-
-    return cause.message;
+    if (cause.status === 404) {
+      return 'That item is no longer available.';
+    }
+    if (cause.status >= 500) {
+      return 'Your Emby server is not responding right now. Try again in a moment.';
+    }
+    return 'Noira could not complete that request. Try again.';
   }
 
   if (cause instanceof TypeError) {
-    return `Unable to reach Emby from WebView. Check CORS, the server certificate, and network access. ${cause.message}`;
+    return 'Noira could not reach your Emby server. Check that the server is online and this device is connected.';
   }
 
-  return cause instanceof Error ? cause.message : 'The request failed.';
+  if (cause instanceof Error && /timed?\s*out/i.test(cause.message)) {
+    return 'The connection took too long. Try again.';
+  }
+
+  return 'Noira could not complete that request. Try again.';
+}
+
+function describeLoginError(cause: unknown): string {
+  if (cause instanceof Error && /timed?\s*out/i.test(cause.message)) {
+    return 'The connection took too long. Check the server address and try again.';
+  }
+
+  return 'Noira could not sign in. Check the server address and credentials, then try again.';
+}
+
+function isHttpServerUrl(candidate: string): boolean {
+  try {
+    const url = new URL(candidate);
+    return (url.protocol === 'http:' || url.protocol === 'https:') && Boolean(url.host);
+  } catch {
+    return false;
+  }
 }

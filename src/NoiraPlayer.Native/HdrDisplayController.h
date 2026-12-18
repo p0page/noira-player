@@ -30,6 +30,7 @@ namespace winrt::NoiraPlayer::Native::implementation
 
         winrt::Windows::Graphics::Display::Core::HdmiDisplayInformation m_hdmi{nullptr};
         HdrDisplaySnapshot m_lastSnapshot{};
+        bool m_desktopHdrActive{false};
         bool m_hasInitialState{false};
         bool m_initialHdrActive{false};
         double m_initialRefreshRate{0.0};

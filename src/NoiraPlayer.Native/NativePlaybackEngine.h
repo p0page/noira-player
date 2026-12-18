@@ -52,6 +52,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         HdrDisplayController m_hdr;
         int64_t m_positionTicks{0};
         NoiraPlayer::Native::NativePlaybackStatus m_displayStatus{nullptr};
+        mutable std::mutex m_displayMutex;
         mutable std::mutex m_interactionTimingMutex;
         PlaybackGraphSwitchTiming m_lastInteractionTiming;
         winrt::hstring m_lastInteractionScenario;

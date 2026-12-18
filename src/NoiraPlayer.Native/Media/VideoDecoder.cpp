@@ -675,7 +675,11 @@ namespace winrt::NoiraPlayer::Native::implementation
             auto hardwarePixelFormat = FindD3D11HardwarePixelFormat(decoder);
             if (hardwarePixelFormat != AV_PIX_FMT_NONE)
             {
+                // Keep AVC decode and video processing on one ordered D3D11
+                // context. Cross-device array slices showed future frames on
+                // the numbered AVC probe even with bidirectional GPU fences.
                 auto independentDecodeDeviceAvailable =
+                    videoStream->codecpar->codec_id != AV_CODEC_ID_H264 &&
                     m_sharedDecodeBridge.Initialize(d3dDevice, d3dContext);
                 auto hardwareDevice = independentDecodeDeviceAvailable
                     ? m_sharedDecodeBridge.DecoderDevice()
@@ -776,6 +780,11 @@ namespace winrt::NoiraPlayer::Native::implementation
     {
         return !frame.UsesIndependentDecodeDevice ||
             m_sharedDecodeBridge.WaitForFrame(frame.SharedDecodeFenceValue);
+    }
+
+    bool VideoDecoder::FinishReadingFrame(DecodedVideoFrame const& frame) noexcept
+    {
+        return !frame.UsesIndependentDecodeDevice || m_sharedDecodeBridge.FinishReadingFrame();
     }
 
     std::optional<DecodedVideoFrame> VideoDecoder::TryReadFrame()

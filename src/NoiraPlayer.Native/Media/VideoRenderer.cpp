@@ -34,7 +34,6 @@ namespace winrt::NoiraPlayer::Native::implementation
         }
 
         m_currentHdrKind = outputHdr10 ? VideoHdrKind::Hdr10 : VideoHdrKind::None;
-        m_deviceResources.ObserveVideoColorMapping(frame.ColorMetadata, outputHdr10);
 
         VideoRenderPhaseSample sample{};
         if (frame.Texture)
@@ -73,6 +72,10 @@ namespace winrt::NoiraPlayer::Native::implementation
             }
         }
 
+        // Publish the final path only. A provisional mapping during every blit
+        // races diagnostics and falsely reports an unvalidated conversion.
+        if (sample.Path != VideoRenderPath::VideoProcessor)
+            m_deviceResources.ObserveVideoColorMapping(frame.ColorMetadata, outputHdr10);
         return sample;
     }
 

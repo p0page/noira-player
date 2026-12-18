@@ -4,6 +4,7 @@ param(
     [string]$ImportSourceRevision = 'smoke-native-headless-import-revision',
     [string]$BuildConfiguration = 'Debug',
     [switch]$ParserContractOnly,
+    [switch]$IsolatedOutput,
     [switch]$DemuxReadRecoveryOnly,
     [switch]$ExpectDemuxReadRecoveryFailure
 )
@@ -36,6 +37,10 @@ $null = Register-EngineEvent -SourceIdentifier PowerShell.Exiting -MessageData $
     }
 }
 $smokeRoot = Join-Path $repoRoot 'artifacts\quality-run\native-headless-smoke'
+if ($IsolatedOutput) {
+    $smokeRoot += '-' + [guid]::NewGuid().ToString('N')
+    Write-Host "Isolated native evidence: $smokeRoot"
+}
 $capturedDir = Join-Path $smokeRoot 'captured'
 $materializedDir = Join-Path $smokeRoot 'materialized'
 $nativeCapturedDir = Join-Path $smokeRoot 'native-captured'

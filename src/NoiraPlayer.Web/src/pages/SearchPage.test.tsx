@@ -40,7 +40,7 @@ describe('SearchPage', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
 
     expect(searchItems).toHaveBeenCalledWith('anonymous title');
-    expect(screen.getByRole('status').textContent).toBe('Searching...');
+    expect(screen.getByRole('status').textContent).toBe('Searching…');
 
     resolveSearch([createItem()]);
     expect(

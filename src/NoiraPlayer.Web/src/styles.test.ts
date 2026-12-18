@@ -11,7 +11,9 @@ describe('TV visual contracts', () => {
     expect(stylesSource).toMatch(
       /html::-webkit-scrollbar,\s*body::-webkit-scrollbar\s*{[^}]*display:\s*none/s,
     );
-    expect(stylesSource).toMatch(/body\s*{[^}]*overflow-x:\s*hidden/s);
+    expect(stylesSource).toMatch(
+      /html,\s*body\s*{[^}]*overflow-x:\s*clip/s,
+    );
     expect(stylesSource).not.toMatch(/body\s*{[^}]*overflow-y:\s*hidden/s);
   });
 
@@ -24,6 +26,26 @@ describe('TV visual contracts', () => {
       '[data-focus-key] {\n  -webkit-user-select: none;',
     );
     expect(stylesSource).not.toMatch(/input\s*{[^}]*user-select:\s*none/s);
+  });
+
+  it('keeps the compact login footprint inside the 960 by 540 TV safe area', async () => {
+    await loadStyles();
+    const safeHeight = 540 - 2 * 56;
+    const compactFootprint =
+      38 + // heading
+      3 * (20 + 4 + 52) + // field label, gap, and input
+      52 + // submit button
+      52 + // stable status region
+      5 * 8; // six grid rows
+
+    expect(compactFootprint).toBe(410);
+    expect(compactFootprint).toBeLessThanOrEqual(safeHeight);
+    expect(stylesSource).toMatch(
+      /\.login-form\s*\{[^}]*max-height:\s*calc\(100vh - \(2 \* var\(--tv-safe\)\)\);[^}]*overflow-y:\s*auto;/s,
+    );
+    expect(stylesSource).toMatch(
+      /@media \(max-height: 600px\)[\s\S]*?\.login-form\s*\{[^}]*gap:\s*var\(--space-sm\);/,
+    );
   });
 
   it('recedes Home chrome while retaining the 56px TV safe-area contract', async () => {

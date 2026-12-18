@@ -77,6 +77,9 @@ namespace NoiraPlayer.App
 
                 if (rootFrame.Content == null)
                 {
+#if DEBUG
+                    HarnessSession.Initialize(e.Arguments);
+#endif
                     rootFrame.Navigate(typeof(MainPage), e.Arguments);
                 }
                 else if (rootFrame.Content is MainPage mainPage)

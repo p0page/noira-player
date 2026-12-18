@@ -375,6 +375,14 @@ namespace winrt::NoiraPlayer::Native::implementation
         ResetRuntimeStats(true);
         m_seekPresentationTracker.BeginSeek(m_renderedVideoFrameCount, lockStartedAt);
         ApplyFramePacingPolicyMetrics();
+        // The worker is stopped. Hold the audio clock until video catches up to
+        // the target keyframe, otherwise long GOPs discard real presentation frames.
+        auto const resumeAfterPreroll = !m_paused;
+        if (resumeAfterPreroll) m_audioRenderer.Pause();
+        ScopeExit resumeAudio([this, resumeAfterPreroll]()
+        {
+            if (resumeAfterPreroll) m_audioRenderer.Resume();
+        });
         m_audioRenderer.Flush();
         timing.StateResetDurationMs = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - stateResetStartedAt).count();
@@ -404,7 +412,7 @@ namespace winrt::NoiraPlayer::Native::implementation
 
         auto const prerollRenderStartedAt = std::chrono::steady_clock::now();
         SetVideoPrerollTarget(positionTicks);
-        RenderNextFrame();
+        RenderNextFrame(true);
         timing.PrerollRenderDurationMs = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - prerollRenderStartedAt).count();
         m_stateChanged.notify_all();
@@ -1090,7 +1098,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         }
     }
 
-    bool PlaybackGraph::RenderNextFrame()
+    bool PlaybackGraph::RenderNextFrame(bool synchronousPreroll)
     {
         ++m_renderPassCount;
         ++m_qualityMetrics.RenderPasses;
@@ -1107,7 +1115,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                 std::optional<DecodedVideoFrame> frame;
                 auto decodeDurationMs = 0.0;
                 auto workerWaitingForFrame = false;
-                if (m_videoDecodeWorker)
+                if (m_videoDecodeWorker && !synchronousPreroll)
                 {
                     auto queuedFrame = m_videoDecodeWorker->TryPop();
                     switch (queuedFrame.Status)
@@ -1274,6 +1282,8 @@ namespace winrt::NoiraPlayer::Native::implementation
             EnsureHdrOutputForFrame(frame);
             auto renderStartedAt = std::chrono::steady_clock::now();
             auto const renderSample = m_videoRenderer.Render(frame, m_hdrOutputActive);
+            if (!m_videoDecoder.FinishReadingFrame(frame))
+                throw winrt::hresult_error(E_FAIL, L"Could not synchronize D3D11VA frame reuse.");
             auto const rendered = renderSample.Path != VideoRenderPath::None;
             auto renderEndedAt = std::chrono::steady_clock::now();
             m_qualityMetrics.RecordVideoRenderDurationMs(

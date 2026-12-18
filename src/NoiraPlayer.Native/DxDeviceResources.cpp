@@ -296,6 +296,8 @@ float4 PSMain(VertexOutput input) : SV_TARGET
         winrt::check_hresult(hr);
         ResetVideoProcessorCache();
         m_swapChain = swapChain;
+        m_swapChainColorSpace = DXGI_COLOR_SPACE_CUSTOM;
+        m_appliedMetadata.reset();
         m_swapChainFormat = actualFormat;
         m_isTenBitSwapChain = actualFormat == DXGI_FORMAT_R10G10B10A2_UNORM;
         SetSdrColorSpace();
@@ -309,6 +311,7 @@ float4 PSMain(VertexOutput input) : SV_TARGET
         }
 
         auto colorSpace = DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+        if (m_swapChainColorSpace == colorSpace) return true;
         auto hr = m_swapChain->SetColorSpace1(colorSpace);
         if (SUCCEEDED(hr))
         {
@@ -326,6 +329,13 @@ float4 PSMain(VertexOutput input) : SV_TARGET
         }
 
         auto colorSpace = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+        if (m_appliedMetadata)
+        {
+            Microsoft::WRL::ComPtr<IDXGISwapChain4> chain;
+            if (SUCCEEDED(m_swapChain.As(&chain)))
+                chain->SetHDRMetaData(DXGI_HDR_METADATA_TYPE_NONE, 0, nullptr);
+            m_appliedMetadata.reset();
+        }
         auto hr = m_swapChain->SetColorSpace1(colorSpace);
         if (SUCCEEDED(hr))
         {
@@ -337,16 +347,20 @@ float4 PSMain(VertexOutput input) : SV_TARGET
 
     bool DxDeviceResources::SetHdr10Metadata(DXGI_HDR_METADATA_HDR10 const& metadata)
     {
+        if (m_appliedMetadata && std::memcmp(&*m_appliedMetadata, &metadata, sizeof(metadata)) == 0)
+            return true;
         Microsoft::WRL::ComPtr<IDXGISwapChain4> swapChain4;
         if (!m_swapChain || FAILED(m_swapChain.As(&swapChain4)))
         {
             return false;
         }
 
-        return SUCCEEDED(swapChain4->SetHDRMetaData(
+        auto const applied = SUCCEEDED(swapChain4->SetHDRMetaData(
             DXGI_HDR_METADATA_TYPE_HDR10,
             sizeof(metadata),
             const_cast<DXGI_HDR_METADATA_HDR10*>(&metadata)));
+        if (applied) m_appliedMetadata = metadata;
+        return applied;
     }
 
     bool DxDeviceResources::TryCopyToBackBuffer(ID3D11Texture2D* texture)
@@ -1415,22 +1429,31 @@ float4 PSMain(VertexOutput input) : SV_TARGET
 
     bool DxDeviceResources::LastVideoProcessorConversionWasValidated() const noexcept
     {
-        return m_lastVideoProcessorConversionValidated;
+        std::lock_guard lock(m_conversionMutex);
+        return m_conversion.Validated;
     }
 
     DXGI_COLOR_SPACE_TYPE DxDeviceResources::LastVideoProcessorInputColorSpace() const noexcept
     {
-        return m_lastVideoProcessorInputColorSpace;
+        std::lock_guard lock(m_conversionMutex);
+        return m_conversion.Input;
     }
 
     DXGI_COLOR_SPACE_TYPE DxDeviceResources::LastVideoProcessorOutputColorSpace() const noexcept
     {
-        return m_lastVideoProcessorOutputColorSpace;
+        std::lock_guard lock(m_conversionMutex);
+        return m_conversion.Output;
     }
 
     std::wstring DxDeviceResources::LastVideoProcessorConversionStatus() const
     {
-        return m_lastVideoProcessorConversionStatus;
+        return LastConversion().Status;
+    }
+
+    DxDeviceResources::ConversionSnapshot DxDeviceResources::LastConversion() const
+    {
+        std::lock_guard lock(m_conversionMutex);
+        return m_conversion;
     }
 
     bool DxDeviceResources::HasCachedVideoProcessor() const noexcept
@@ -1521,12 +1544,11 @@ float4 PSMain(VertexOutput input) : SV_TARGET
         DXGI_COLOR_SPACE_TYPE outputColorSpace,
         std::wstring status)
     {
-        m_lastVideoProcessorConversionValidated =
+        auto const validated =
             status.rfind(L"validated", 0) == 0 &&
             status.find(L"requires-") == std::wstring::npos &&
             status.find(L"failed") == std::wstring::npos;
-        m_lastVideoProcessorInputColorSpace = inputColorSpace;
-        m_lastVideoProcessorOutputColorSpace = outputColorSpace;
-        m_lastVideoProcessorConversionStatus = std::move(status);
+        std::lock_guard lock(m_conversionMutex);
+        m_conversion = {validated, inputColorSpace, outputColorSpace, std::move(status)};
     }
 }

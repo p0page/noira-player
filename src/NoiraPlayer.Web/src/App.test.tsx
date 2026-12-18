@@ -57,6 +57,109 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
+describe('App authentication surfaces', () => {
+  it('moves initial spatial focus into login after bootstrap finds no session', async () => {
+    vi.mocked(requestBridge).mockResolvedValue({ session: null });
+
+    render(
+      <FocusProvider>
+        <App />
+      </FocusProvider>,
+    );
+
+    const serverUrl = await screen.findByRole('textbox', { name: 'Server URL' });
+    await waitFor(() => expect(document.activeElement).toBe(serverUrl));
+    expect(serverUrl).toHaveProperty('readOnly', true);
+    expect(serverUrl.getAttribute('data-focus-key')).toBe('auth:server-url');
+  });
+
+  it('renders custom couch-safe validation instead of browser constraint UI', async () => {
+    vi.mocked(requestBridge).mockResolvedValue({ session: null });
+
+    render(
+      <FocusProvider>
+        <App />
+      </FocusProvider>,
+    );
+
+    const serverUrl = await screen.findByRole('textbox', { name: 'Server URL' });
+    const username = screen.getByRole('textbox', { name: 'Username' });
+    const password = screen.getByLabelText('Password');
+    const submit = screen.getByRole('button', { name: 'Log in' });
+    submit.focus();
+    expect(document.activeElement).toBe(submit);
+    fireEvent.click(submit);
+
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Enter your server address, username, and password.',
+    );
+    expect(requestBridge).toHaveBeenCalledTimes(1);
+    expect(requestBridge).toHaveBeenCalledWith('auth.bootstrap');
+    await waitFor(() => expect(document.activeElement).toBe(serverUrl));
+
+    fireEvent.change(serverUrl, { target: { value: 'https://emby.example' } });
+    fireEvent.change(password, { target: { value: 'secret' } });
+    submit.focus();
+    fireEvent.click(submit);
+    await waitFor(() => expect(document.activeElement).toBe(username));
+    expect(requestBridge).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows a couch-safe bootstrap error and gives Retry default focus', async () => {
+    vi.mocked(requestBridge).mockRejectedValue(
+      new TypeError('Failed to fetch because of CORS and a certificate error'),
+    );
+
+    render(
+      <FocusProvider>
+        <App />
+      </FocusProvider>,
+    );
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(
+      'Noira could not reach your Emby server. Check that the server is online and this device is connected.',
+    );
+    expect(document.body.textContent).not.toMatch(/CORS|certificate|WebView/i);
+    const retry = screen.getByRole('button', { name: 'Retry loading Noira' });
+    await waitFor(() => expect(document.activeElement).toBe(retry));
+  });
+
+  it('keeps login failures actionable without exposing native bridge details', async () => {
+    vi.mocked(requestBridge)
+      .mockResolvedValueOnce({ session: null })
+      .mockRejectedValueOnce(
+        new Error('Native login completed without a saved Emby session at bridge.cs:118'),
+      );
+
+    render(
+      <FocusProvider>
+        <App />
+      </FocusProvider>,
+    );
+
+    const serverUrl = await screen.findByRole('textbox', { name: 'Server URL' });
+    fireEvent.change(serverUrl, { target: { value: 'https://emby.example' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Username' }), {
+      target: { value: 'viewer' },
+    });
+    fireEvent.change(screen.getByLabelText('Password'), {
+      target: { value: 'secret' },
+    });
+    const submit = screen.getByRole('button', { name: 'Log in' });
+    submit.focus();
+    expect(document.activeElement).toBe(submit);
+    fireEvent.click(submit);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(
+      'Noira could not sign in. Check the server address and credentials, then try again.',
+    );
+    expect(document.body.textContent).not.toMatch(/bridge\.cs|saved Emby session/i);
+    await waitFor(() => expect(document.activeElement).toBe(serverUrl));
+  });
+});
+
 describe('App Home orchestration', () => {
   it('bootstraps once in StrictMode and defaults focus to media rendered after the Guide', async () => {
     vi.mocked(requestBridge).mockResolvedValue({
@@ -1060,11 +1163,11 @@ describe('App browse route integration', () => {
       name: 'Open Busy route library anonymous',
     });
     fireEvent.click(screen.getByRole('button', { name: 'Home' }));
-    expect(screen.getByText('Working...')).toBeTruthy();
+    expect(screen.getByText('Working…')).toBeTruthy();
     fireEvent.click(library);
 
     await screen.findByRole('heading', { name: 'Busy route library anonymous' });
-    await waitFor(() => expect(screen.queryByText('Working...')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('Working…')).toBeNull());
 
     await act(async () => {
       resolveStaleHome({ rows: [], failedKinds: [] });
@@ -1151,13 +1254,13 @@ describe('App browse route integration', () => {
       name: 'Open Pending details item anonymous',
     });
     fireEvent.click(item);
-    expect(screen.getByText('Working...')).toBeTruthy();
+    expect(screen.getByText('Working…')).toBeTruthy();
     fireEvent.keyDown(item, { key: 'Escape' });
 
     await screen.findByRole('button', {
       name: 'Open Pending details library anonymous',
     });
-    await waitFor(() => expect(screen.queryByText('Working...')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('Working…')).toBeNull());
 
     await act(async () => {
       resolveDetails(

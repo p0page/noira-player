@@ -87,8 +87,8 @@ namespace NoiraPlayer.Core.Playback
                     resumeEnabled ? PlaybackTransportFocusTarget.Resume : (PlaybackTransportFocusTarget?)null,
                     seekBackEnabled ? PlaybackTransportFocusTarget.SeekBack : (PlaybackTransportFocusTarget?)null,
                     seekForwardEnabled ? PlaybackTransportFocusTarget.SeekForward : (PlaybackTransportFocusTarget?)null,
-                    moreEnabled ? PlaybackTransportFocusTarget.More : (PlaybackTransportFocusTarget?)null,
-                    stopEnabled ? PlaybackTransportFocusTarget.Stop : (PlaybackTransportFocusTarget?)null
+                    stopEnabled ? PlaybackTransportFocusTarget.Stop : (PlaybackTransportFocusTarget?)null,
+                    moreEnabled ? PlaybackTransportFocusTarget.More : (PlaybackTransportFocusTarget?)null
                 }
                 .Where(target => target.HasValue)
                 .Select(target => target!.Value)

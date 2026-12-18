@@ -1,6 +1,9 @@
 ﻿#pragma once
 
 #include <cstdint>
+#include <atomic>
+#include <mutex>
+#include <optional>
 #include <d3d11_4.h>
 #include <dxgi1_6.h>
 #include <string>
@@ -17,6 +20,14 @@ namespace winrt::NoiraPlayer::Native::implementation
     class DxDeviceResources
     {
     public:
+        struct ConversionSnapshot
+        {
+            bool Validated{false};
+            DXGI_COLOR_SPACE_TYPE Input{DXGI_COLOR_SPACE_CUSTOM};
+            DXGI_COLOR_SPACE_TYPE Output{DXGI_COLOR_SPACE_CUSTOM};
+            std::wstring Status{L"not-run"};
+        };
+        ConversionSnapshot LastConversion() const;
         void AttachSurface(winrt::Windows::UI::Xaml::Controls::SwapChainPanel const& panel);
         void CreateDevice();
         void CreateSwapChain(uint32_t width, uint32_t height, bool useTenBit);
@@ -108,12 +119,11 @@ namespace winrt::NoiraPlayer::Native::implementation
         Microsoft::WRL::ComPtr<IDXGISwapChain3> m_swapChain;
         winrt::Windows::UI::Xaml::Controls::SwapChainPanel m_panel{nullptr};
         DXGI_FORMAT m_swapChainFormat{DXGI_FORMAT_UNKNOWN};
-        DXGI_COLOR_SPACE_TYPE m_swapChainColorSpace{DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709};
+        std::atomic<DXGI_COLOR_SPACE_TYPE> m_swapChainColorSpace{DXGI_COLOR_SPACE_CUSTOM};
+        std::optional<DXGI_HDR_METADATA_HDR10> m_appliedMetadata;
         bool m_isTenBitSwapChain{false};
-        bool m_lastVideoProcessorConversionValidated{false};
-        DXGI_COLOR_SPACE_TYPE m_lastVideoProcessorInputColorSpace{DXGI_COLOR_SPACE_CUSTOM};
-        DXGI_COLOR_SPACE_TYPE m_lastVideoProcessorOutputColorSpace{DXGI_COLOR_SPACE_CUSTOM};
-        std::wstring m_lastVideoProcessorConversionStatus{L"not-run"};
+        mutable std::mutex m_conversionMutex;
+        ConversionSnapshot m_conversion;
         bool m_hasVideoProcessorCacheKey{false};
         VideoProcessorCacheKey m_videoProcessorCacheKey{};
         Microsoft::WRL::ComPtr<ID3D11VideoProcessorEnumerator> m_cachedVideoProcessorEnumerator;

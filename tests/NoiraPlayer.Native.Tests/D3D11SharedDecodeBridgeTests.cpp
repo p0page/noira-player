@@ -59,6 +59,8 @@ int main()
         assert(renderTexture != nullptr);
         assert(fenceValue > previousFenceValue);
         assert(bridge.WaitForFrame(fenceValue));
+        assert(bridge.FinishReadingFrame());
+        renderContext->Flush();
         previousFenceValue = fenceValue;
 
         D3D11_TEXTURE2D_DESC renderTextureDescription{};
@@ -74,6 +76,7 @@ int main()
     }
 
     bridge.Close();
+    assert(!bridge.FinishReadingFrame());
     assert(bridge.DecoderDevice() == nullptr);
     return 0;
 }

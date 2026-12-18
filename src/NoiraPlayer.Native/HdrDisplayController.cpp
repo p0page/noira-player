@@ -267,6 +267,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         AppendNativePlaybackDiagnostic(L"HdrDisplayController.Probe begin");
         HdrDisplaySnapshot snapshot;
         auto advancedHdrActive = false;
+        m_desktopHdrActive = false;
         m_hdmi = nullptr;
 
         auto info = DisplayInformation::GetForCurrentView();
@@ -286,6 +287,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                 snapshot.IsHdrDisplayAvailable = true;
                 snapshot.IsHdrOutputActive = true;
                 advancedHdrActive = true;
+                m_desktopHdrActive = true;
                 AppendNativePlaybackDiagnostic(L"HdrDisplayController.Probe current view already HDR");
             }
         }
@@ -384,6 +386,20 @@ namespace winrt::NoiraPlayer::Native::implementation
             ? L"HdrDisplayController.Apply enable begin"
             : L"HdrDisplayController.Apply disable begin");
         HdrDisplaySnapshot snapshot;
+
+        // Desktop Advanced Color is controlled by Windows. An absent HDMI mode
+        // API prevents refresh-rate switching, not presentation to an HDR desktop.
+        // Keep SDR content in a P709 swap chain without changing the desktop mode.
+        if (m_hdmi == nullptr && m_desktopHdrActive)
+        {
+            snapshot.IsHdrDisplayAvailable = true;
+            snapshot.IsHdrOutputActive = enableHdr;
+            snapshot.Status = enableHdr
+                ? NoiraPlayer::Native::NativeHdrStatus::NativeHdrStatus_On
+                : NoiraPlayer::Native::NativeHdrStatus::NativeHdrStatus_Off;
+            snapshot.Message = L"Windows Advanced Color; desktop refresh rate unchanged.";
+            return Remember(snapshot);
+        }
 
         if (!ApiInformation::IsTypePresent(L"Windows.Graphics.Display.Core.HdmiDisplayInformation"))
         {

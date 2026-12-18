@@ -72,6 +72,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         uint64_t DoubleEagainRecoveryCount() const noexcept { return m_decoderEagainRecovery.DoubleEagainRecoveryCount(); }
         uint64_t DoubleEagainExhaustedCount() const noexcept { return m_decoderEagainRecovery.DoubleEagainExhaustedCount(); }
         bool WaitForFrame(DecodedVideoFrame const& frame) noexcept;
+        bool FinishReadingFrame(DecodedVideoFrame const& frame) noexcept;
         void Seek(int64_t positionTicks);
         void Flush(int64_t positionTicks);
         void Close() noexcept;

@@ -1,7 +1,10 @@
 import { Search } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, KeyboardEvent } from 'react';
-import { MediaCard } from '../components/MediaCard';
+import {
+  initialGridArtworkPriorityCount,
+  MediaCard,
+} from '../components/MediaCard';
 import {
   useBrowseShellContentRestoreRequest,
   useBrowseShellTextInputEngagement,
@@ -126,9 +129,14 @@ export function SearchPage({ client, onOpenMedia }: SearchPageProps) {
             }
             scopeKey={resultsScopeKey}
           >
-            {entries.map(({ focusKey, item }) => (
+            {entries.map(({ focusKey, item }, index) => (
               <div key={focusKey} className="library-page__item">
                 <MediaCard
+                  artworkPriority={
+                    index < initialGridArtworkPriorityCount
+                      ? 'initial-viewport'
+                      : 'deferred'
+                  }
                   focusKey={focusKey}
                   item={item}
                   onSelect={() =>
@@ -144,7 +152,7 @@ export function SearchPage({ client, onOpenMedia }: SearchPageProps) {
 
       {status === 'loading' ? (
         <p className="library-page__status" role="status">
-          Searching...
+          Searching…
         </p>
       ) : null}
       {status === 'ready' && entries.length === 0 ? (

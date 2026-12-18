@@ -29,6 +29,10 @@ namespace NoiraPlayer.App.Storage
 
         public Task<EmbySession?> LoadAsync()
         {
+#if DEBUG
+            if (Services.HarnessSession.Active && !Services.HarnessSession.Discover && !Services.HarnessSession.Remote)
+                return Task.FromResult(Services.HarnessSession.Session);
+#endif
             var serverUrl = ReadString(ServerUrlKey);
             var userId = ReadString(UserIdKey);
             var accessToken = ReadAccessToken(userId);
@@ -51,6 +55,10 @@ namespace NoiraPlayer.App.Storage
 
         public Task SaveAsync(EmbySession session)
         {
+#if DEBUG
+            if (Services.HarnessSession.Active)
+                throw new System.InvalidOperationException("Diagnostic session is read-only.");
+#endif
             _settings.Values[ServerUrlKey] = session.ServerUrl;
             _settings.Values[UserIdKey] = session.UserId;
             _settings.Values[UserNameKey] = session.UserName;
@@ -61,6 +69,10 @@ namespace NoiraPlayer.App.Storage
 
         public Task ClearAsync()
         {
+#if DEBUG
+            if (Services.HarnessSession.Active)
+                return Task.CompletedTask;
+#endif
             _settings.Values.Remove(ServerUrlKey);
             _settings.Values.Remove(UserIdKey);
             _settings.Values.Remove(UserNameKey);

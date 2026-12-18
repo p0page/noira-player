@@ -153,6 +153,7 @@ namespace winrt::NoiraPlayer::Native::implementation
 
     NoiraPlayer::Native::NativePlaybackStatus NativePlaybackEngine::DisplayStatus() const
     {
+        std::lock_guard lock(m_displayMutex);
         auto status = winrt::make<NativePlaybackStatus>();
         if (m_displayStatus == nullptr)
         {
@@ -173,10 +174,11 @@ namespace winrt::NoiraPlayer::Native::implementation
         status.SwapChainFormat(FormatDxgiFormat(m_dx.SwapChainFormat()));
         status.SwapChainColorSpace(FormatDxgiColorSpace(m_dx.SwapChainColorSpace()));
         status.IsTenBitSwapChain(m_dx.IsTenBitSwapChain());
-        status.IsVideoProcessorColorSpaceValidated(m_dx.LastVideoProcessorConversionWasValidated());
-        status.VideoProcessorInputColorSpace(FormatDxgiColorSpace(m_dx.LastVideoProcessorInputColorSpace()));
-        status.VideoProcessorOutputColorSpace(FormatDxgiColorSpace(m_dx.LastVideoProcessorOutputColorSpace()));
-        status.VideoProcessorConversionStatus(winrt::hstring(m_dx.LastVideoProcessorConversionStatus()));
+        auto const conversion = m_dx.LastConversion();
+        status.IsVideoProcessorColorSpaceValidated(conversion.Validated);
+        status.VideoProcessorInputColorSpace(FormatDxgiColorSpace(conversion.Input));
+        status.VideoProcessorOutputColorSpace(FormatDxgiColorSpace(conversion.Output));
+        status.VideoProcessorConversionStatus(winrt::hstring(conversion.Status));
         return status;
     }
 
@@ -730,13 +732,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         status.IsHdrOutputActive(snapshot.IsHdrOutputActive);
         status.RefreshRateHz(snapshot.RefreshRateHz);
         status.Message(snapshot.Message);
-        status.SwapChainFormat(FormatDxgiFormat(m_dx.SwapChainFormat()));
-        status.SwapChainColorSpace(FormatDxgiColorSpace(m_dx.SwapChainColorSpace()));
-        status.IsTenBitSwapChain(m_dx.IsTenBitSwapChain());
-        status.IsVideoProcessorColorSpaceValidated(m_dx.LastVideoProcessorConversionWasValidated());
-        status.VideoProcessorInputColorSpace(FormatDxgiColorSpace(m_dx.LastVideoProcessorInputColorSpace()));
-        status.VideoProcessorOutputColorSpace(FormatDxgiColorSpace(m_dx.LastVideoProcessorOutputColorSpace()));
-        status.VideoProcessorConversionStatus(winrt::hstring(m_dx.LastVideoProcessorConversionStatus()));
+        std::lock_guard lock(m_displayMutex);
         m_displayStatus = status;
     }
 }

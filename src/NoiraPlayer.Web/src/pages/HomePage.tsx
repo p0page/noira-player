@@ -82,6 +82,7 @@ export function HomePage({
                     : undefined
                 }
                 row={row}
+                rowIndex={index}
               />
             );
           })}

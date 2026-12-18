@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:layout": "node harness/auth-layout.mjs",
     "preview": "vite preview --host 0.0.0.0 --strictPort"
   },
   "dependencies": {
@@ -23,6 +24,7 @@
     "@types/react-dom": "19.2.3",
     "@vitejs/plugin-react": "6.0.3",
     "jsdom": "29.1.1",
+    "playwright-core": "1.66.0",
     "typescript": "7.0.2",
     "vite": "8.1.4",
     "vitest": "4.1.10"

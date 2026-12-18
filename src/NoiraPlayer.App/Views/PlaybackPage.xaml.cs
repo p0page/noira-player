@@ -79,9 +79,22 @@ namespace NoiraPlayer.App.Views
         private ManualDirectStreamInitialFocusTarget? _pendingManualDirectStreamFocusTarget;
         private int _pendingManualDirectStreamFocusAttempts;
         private bool _manualDirectStreamPageLoaded;
+        private readonly Thickness _transportMargin;
+        private readonly Thickness _drawerMargin;
+        private readonly double _drawerMaxHeight;
+        private const double SubtitleSafeTopRegionFraction = 0.54;
+
         public PlaybackPage()
         {
+#if DEBUG
+            HarnessSession.Mark("xaml");
+#endif
             InitializeComponent();
+            // XAML resolves the typed values. Unboxing a ResourceDictionary entry as
+            // Thickness can fail with E_NOINTERFACE on the NativeAOT projection.
+            _transportMargin = PlaybackTransportStrip.Margin;
+            _drawerMargin = MoreDrawer.Margin;
+            _drawerMaxHeight = MoreDrawer.MaxHeight;
 
             if (UseNativePlaybackBackend)
             {
@@ -122,6 +135,9 @@ namespace NoiraPlayer.App.Views
             Unloaded += PlaybackPage_OnUnloaded;
 
             NowPlayingBlock.Text = "Ready";
+#if DEBUG
+            HarnessSession.Mark("controls");
+#endif
             UpdateStatus(CorePlaybackState.Stopped);
             UpdateControlStates();
             UpdateStreamControlStates();
@@ -143,6 +159,7 @@ namespace NoiraPlayer.App.Views
         {
             TrySignalNativeSurfaceReady();
             AttachNativeSurface();
+            UpdateOverlayPlacement();
         }
 
         private void AttachPlaybackKeyHandler()
@@ -235,6 +252,9 @@ namespace NoiraPlayer.App.Views
         protected override void OnNavigatedTo(NavigationEventArgs e)
         {
             base.OnNavigatedTo(e);
+#if DEBUG
+            HarnessSession.Mark("navigated");
+#endif
             _launchRequest = e.Parameter as PlaybackLaunchRequest;
             var manualLaunchOptions = e.Parameter as ManualDirectStreamLaunchOptions;
             PlaybackDiagnosticsLog.WriteLine(
@@ -410,6 +430,32 @@ namespace NoiraPlayer.App.Views
             }
 
             ShowOverlay(true);
+        }
+
+        private void TransportButton_OnGotFocus(object sender, RoutedEventArgs e)
+        {
+            if (!TryGetTransportTarget(sender, out var target))
+            {
+                return;
+            }
+
+            _transportFocusTarget = target;
+            UpdateTransportFocusVisuals(target);
+        }
+
+        private void TransportButton_OnLostFocus(object sender, RoutedEventArgs e)
+        {
+            _ = Dispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
+            {
+                if (TryGetTransportTarget(FocusManager.GetFocusedElement(), out var target))
+                {
+                    _transportFocusTarget = target;
+                    UpdateTransportFocusVisuals(target);
+                    return;
+                }
+
+                UpdateTransportFocusVisuals(null);
+            });
         }
 
         private async void PlaybackPage_OnCoreWindowKeyDown(CoreWindow sender, Windows.UI.Core.KeyEventArgs args)
@@ -1287,6 +1333,10 @@ namespace NoiraPlayer.App.Views
                 playbackInfoCompletedAtUtc);
 #endif
             await PlaybackDiagnosticsLog.WriteLineAsync("PlaybackInfo source count=" + sources.Count);
+#if DEBUG
+            if (HarnessSession.Remote)
+                sources = sources.Where(s => s.Id == HarnessSession.Source).ToList();
+#endif
             if (sources.Count == 0)
             {
                 throw new InvalidOperationException("No playable media source was returned by Emby.");
@@ -1368,6 +1418,18 @@ namespace NoiraPlayer.App.Views
             await PlaybackDiagnosticsLog.WriteLineAsync(
                 "Orchestrator start completed state=" + _orchestrator.State +
                 " currentSource=" + (_orchestrator.CurrentMediaSource == null ? "" : _orchestrator.CurrentMediaSource.Id));
+            if (_orchestrator.CurrentDescriptor == null)
+            {
+                _progressTimer.Stop();
+                _hasPlaybackContext = false;
+                UpdateStatus(_orchestrator.State, _lastPlaybackFailureMessage);
+                ShowOverlay();
+#if DEBUG
+                ScheduleQualityRunCapture(request, qualityStartup);
+                if (HarnessSession.Active) MarkHarnessOpenFailure();
+#endif
+                return;
+            }
             _lastPositionTicks = request.StartPositionTicks;
             _hasPlaybackContext = _orchestrator.CurrentDescriptor != null;
             _playbackStoppedReported = false;
@@ -1376,6 +1438,7 @@ namespace NoiraPlayer.App.Views
             await ReportPlaybackStartedAsync();
 #if DEBUG
             ScheduleQualityRunCapture(request, qualityStartup);
+            if (HarnessSession.Active) _ = ObserveHarnessPlaybackAsync();
 #endif
             UpdateStatus(_orchestrator.State);
             UpdateProgressSlider();
@@ -1456,6 +1519,18 @@ namespace NoiraPlayer.App.Views
             await PlaybackDiagnosticsLog.WriteLineAsync(
                 "Direct stream quality-run start completed state=" + _orchestrator.State +
                 " currentSource=" + (_orchestrator.CurrentMediaSource == null ? "" : _orchestrator.CurrentMediaSource.Id));
+            if (_orchestrator.CurrentDescriptor == null)
+            {
+                _progressTimer.Stop();
+                _hasPlaybackContext = false;
+                UpdateStatus(_orchestrator.State, _lastPlaybackFailureMessage);
+                ShowOverlay();
+#if DEBUG
+                ScheduleQualityRunCapture(request, qualityStartup);
+                if (HarnessSession.Active) MarkHarnessOpenFailure();
+#endif
+                return;
+            }
 
             _lastPositionTicks = request.StartPositionTicks;
             _hasPlaybackContext = _orchestrator.CurrentDescriptor != null;
@@ -1876,6 +1951,63 @@ namespace NoiraPlayer.App.Views
             renderedVideoFrames = metrics.RenderedVideoFrames;
             submittedAudioFrames = metrics.SubmittedAudioFrames;
             return true;
+        }
+
+        private void MarkHarnessOpenFailure()
+        {
+            if (TryReadQualityRunMetrics(out var m))
+                HarnessSession.Mark($"stream {m.ObservedVideoCodec} {m.ObservedVideoWidth}x{m.ObservedVideoHeight} range={m.ObservedHdrKind} dv={m.ObservedIsDolbyVision} profile={m.ObservedDolbyVisionProfile} compatibility={m.ObservedDolbyVisionCompatibilityId} hdr10base={m.ObservedHasHdr10BaseLayer}");
+            HarnessSession.Mark("open-failed " + _orchestrator.State);
+        }
+
+        private async Task ObserveHarnessPlaybackAsync()
+        {
+            try
+            {
+                var remote = HarnessSession.Remote;
+                for (var i = 0; i < (remote ? 124 : 24) && ReferenceEquals(Frame?.Content, this); i++)
+                {
+                    await Task.Delay(500);
+                    if (_orchestrator.State == CorePlaybackState.Failed || _orchestrator.State == CorePlaybackState.Stopped)
+                    {
+                        HarnessSession.Mark("playback-failed " + _orchestrator.State);
+                        return;
+                    }
+                    if (TryReadQualityRunMetrics(out var metrics))
+                    {
+                        HarnessSession.Mark($"metrics {metrics.RenderedVideoFrames} {metrics.SubmittedAudioFrames} {metrics.AudioClockTicks}");
+                        if (remote) HarnessSession.Mark(FormattableString.Invariant($"quality {metrics.VideoPositionTicks} {metrics.DroppedVideoFrames} {metrics.SeekPrerollDroppedFrames} {metrics.HardwareDecodedVideoFrames} {metrics.SoftwareDecodedVideoFrames} {metrics.MaxFrameGapMs:F1} {metrics.RenderIntervalMsP99:F1} {metrics.AudioStarvedPasses} {metrics.VideoStarvedPasses} {_orchestrator.State}"));
+                        if (i % 10 == 3 && _backend is IPlaybackBackendDiagnostics diagnostics)
+                        {
+                            var d = diagnostics.DisplayStatus;
+                            HarnessSession.Mark(FormattableString.Invariant($"stream {metrics.ObservedVideoCodec} {metrics.ObservedVideoWidth}x{metrics.ObservedVideoHeight} {metrics.ObservedVideoFrameRate:F3} range={metrics.ObservedHdrKind} primaries={metrics.ObservedColorPrimaries} transfer={metrics.ObservedColorTransfer} dv={metrics.ObservedIsDolbyVision} profile={metrics.ObservedDolbyVisionProfile} compatibility={metrics.ObservedDolbyVisionCompatibilityId} hdr10base={metrics.ObservedHasHdr10BaseLayer}"));
+                            HarnessSession.Mark($"display status={d.HdrStatus} available={d.IsHdrDisplayAvailable} active={d.IsHdrOutputActive} tenBit={d.IsTenBitSwapChain} format={d.SwapChainFormat} swap={d.SwapChainColorSpace} input={d.VideoProcessorInputColorSpace} output={d.VideoProcessorOutputColorSpace} validated={d.IsVideoProcessorColorSpaceValidated}");
+                        }
+                        if (i == 69)
+                        {
+                            HarnessSession.Mark("pause");
+                            await PausePlaybackAsync();
+                            HarnessSession.Mark("paused " + GetCurrentPositionTicks());
+                            await Task.Delay(1200);
+                            HarnessSession.Mark("resume " + GetCurrentPositionTicks());
+                            await ResumePlaybackAsync();
+                        }
+                        if (i == 93)
+                        {
+                            HarnessSession.Mark("seek " + GetCurrentPositionTicks());
+                            await SeekRelativeAsync(TimeSpan.FromSeconds(10));
+                            HarnessSession.Mark("seek-complete");
+                        }
+                        if (i == 98)
+                        {
+                            HarnessSession.Mark(FormattableString.Invariant($"landing target={metrics.SeekDemuxTargetTicks} first={metrics.FirstPresentedPositionTicks} recovery={metrics.SeekRecoveryDurationMs:F1} driftP99={metrics.AudioVideoDriftMsP99:F1}"));
+                            HarnessSession.Mark(FormattableString.Invariant($"seek-timing hit={metrics.SeekPacketCacheHit} window={metrics.SeekPacketCacheWindowDurationTicks} lock={metrics.SeekLockWaitDurationMs:F1} quiesce={metrics.SeekQuiesceDurationMs:F1} reposition={metrics.SeekMediaRepositionDurationMs:F1} preroll={metrics.SeekPrerollRenderDurationMs:F1} execution={metrics.SeekExecutionDurationMs:F1}"));
+                        }
+                    }
+                }
+                if (Frame != null && ReferenceEquals(Frame.Content, this) && Frame.CanGoBack) Frame.GoBack();
+            }
+            catch (Exception ex) { HarnessSession.Mark("observe-failed " + ex.GetType().Name); }
         }
 
         private bool TryReadQualityRunMetrics(out PlaybackQualityMetricsSnapshot metrics)
@@ -2923,6 +3055,7 @@ namespace NoiraPlayer.App.Views
             {
                 await PlaybackDiagnosticsLog.WriteLineAsync("Playback command exception " + ex.GetType().FullName + " " + ex.Message);
 #if DEBUG
+                HarnessSession.Mark("command-failed " + ex.GetType().Name + " " + ex.HResult.ToString("X8"));
                 await WriteQualityRunErrorReportAsync(ex);
 #endif
                 _hasPlaybackContext = _orchestrator.CurrentDescriptor != null;
@@ -3174,6 +3307,46 @@ namespace NoiraPlayer.App.Views
             SourceBox.IsEnabled = hasActivePlayback && SourceBox.Items.Count > 1;
             AudioStreamBox.IsEnabled = hasActivePlayback && AudioStreamBox.Items.Count > 1;
             SubtitleStreamBox.IsEnabled = hasActivePlayback && SubtitleStreamBox.Items.Count > 1;
+            UpdateOverlayPlacement();
+        }
+
+        private void UpdateOverlayPlacement()
+        {
+            var placement = PlaybackOverlayPlacementPolicy.Resolve(
+                _hasPlaybackContext,
+                _orchestrator.CurrentDescriptor?.SubtitleStreamIndex.HasValue == true,
+                _moreVisible);
+            var protectSubtitles = placement != PlaybackOverlayPlacement.DefaultBottom;
+            var subtitleAwareDrawer = placement == PlaybackOverlayPlacement.SubtitleSafeDrawer;
+
+            PlaybackTransportStrip.VerticalAlignment = protectSubtitles
+                ? VerticalAlignment.Top
+                : VerticalAlignment.Bottom;
+            PlaybackTransportStrip.Margin = protectSubtitles
+                ? new Thickness(_transportMargin.Left, _transportMargin.Bottom, _transportMargin.Right, 0)
+                : _transportMargin;
+            PlaybackTransportStrip.Visibility = subtitleAwareDrawer
+                ? Visibility.Collapsed
+                : Visibility.Visible;
+
+            PlaybackStatusCapsule.Visibility = protectSubtitles
+                ? Visibility.Collapsed
+                : Visibility.Visible;
+
+            MoreDrawer.VerticalAlignment = subtitleAwareDrawer
+                ? VerticalAlignment.Top
+                : VerticalAlignment.Bottom;
+            MoreDrawer.Margin = subtitleAwareDrawer
+                ? new Thickness(_drawerMargin.Left, _transportMargin.Bottom, _drawerMargin.Right, 0)
+                : _drawerMargin;
+
+            var viewportHeight = ActualHeight > 0 ? ActualHeight : NativeSurface.ActualHeight;
+            MoreDrawer.MaxHeight = PlaybackOverlayPlacementPolicy.ResolveDrawerMaxHeight(
+                placement,
+                _drawerMaxHeight,
+                viewportHeight,
+                MoreDrawer.Margin.Top,
+                SubtitleSafeTopRegionFraction);
         }
 
         private async Task EnsureEmbyClientAsync()
@@ -3367,6 +3540,7 @@ namespace NoiraPlayer.App.Views
 
             _moreVisible = showMore;
             MoreDrawer.Visibility = _moreVisible ? Visibility.Visible : Visibility.Collapsed;
+            UpdateOverlayPlacement();
             if (_moreVisible)
             {
                 ClearTransportFocusForMoreDrawer();
@@ -3417,6 +3591,7 @@ namespace NoiraPlayer.App.Views
             MoreDrawer.Visibility = Visibility.Collapsed;
             InfoPanel.Visibility = Visibility.Collapsed;
             _infoVisible = false;
+            UpdateOverlayPlacement();
             FocusTransportTarget(PlaybackTransportFocusTarget.More);
 
             _overlayTimer.Stop();
@@ -3501,62 +3676,79 @@ namespace NoiraPlayer.App.Views
 
         private void UpdateTransportFocusVisuals(PlaybackTransportFocusTarget? target)
         {
-            SetTransportControlVisual(PauseButton, target == PlaybackTransportFocusTarget.Pause);
-            SetTransportControlVisual(ResumeButton, target == PlaybackTransportFocusTarget.Resume);
-            SetTransportControlVisual(SeekBackButton, target == PlaybackTransportFocusTarget.SeekBack);
-            SetTransportControlVisual(SeekForwardButton, target == PlaybackTransportFocusTarget.SeekForward);
-            SetTransportControlVisual(MoreButton, target == PlaybackTransportFocusTarget.More);
-            SetTransportControlVisual(StopButton, target == PlaybackTransportFocusTarget.Stop);
+            SetTransportControlVisual(PauseButton, target == PlaybackTransportFocusTarget.Pause, isPrimary: true);
+            SetTransportControlVisual(ResumeButton, target == PlaybackTransportFocusTarget.Resume, isPrimary: true);
+            SetTransportControlVisual(SeekBackButton, target == PlaybackTransportFocusTarget.SeekBack, isPrimary: false);
+            SetTransportControlVisual(SeekForwardButton, target == PlaybackTransportFocusTarget.SeekForward, isPrimary: false);
+            SetTransportControlVisual(StopButton, target == PlaybackTransportFocusTarget.Stop, isPrimary: false);
+            SetTransportControlVisual(MoreButton, target == PlaybackTransportFocusTarget.More, isPrimary: false);
         }
 
-        private static void SetTransportControlVisual(Control control, bool isFocused)
+        private static void SetTransportControlVisual(Control control, bool isFocused, bool isPrimary)
         {
             var resources = Application.Current.Resources;
-            control.BorderBrush = (Brush)resources[isFocused ? "AppFocusedCardFillBrush" : "AppTransparentBrush"];
+            control.BorderBrush = (Brush)resources["AppTransparentBrush"];
             control.BorderThickness = new Thickness(1);
-            control.Background = (Brush)resources[isFocused ? "AppFocusedCardFillBrush" : "AppChromeBrush"];
+            control.Background = (Brush)resources[
+                isFocused
+                    ? "AppFocusFillBrush"
+                    : isPrimary
+                        ? "AppActionBrush"
+                        : "AppChromeBrush"];
         }
 
         private PlaybackTransportFocusTarget? GetFocusedTransportTarget()
         {
             var focusedElement = FocusManager.GetFocusedElement();
-            if (ReferenceEquals(focusedElement, PauseButton))
+            if (TryGetTransportTarget(focusedElement, out var target))
             {
-                _transportFocusTarget = PlaybackTransportFocusTarget.Pause;
-                return _transportFocusTarget;
-            }
-
-            if (ReferenceEquals(focusedElement, ResumeButton))
-            {
-                _transportFocusTarget = PlaybackTransportFocusTarget.Resume;
-                return _transportFocusTarget;
-            }
-
-            if (ReferenceEquals(focusedElement, SeekBackButton))
-            {
-                _transportFocusTarget = PlaybackTransportFocusTarget.SeekBack;
-                return _transportFocusTarget;
-            }
-
-            if (ReferenceEquals(focusedElement, SeekForwardButton))
-            {
-                _transportFocusTarget = PlaybackTransportFocusTarget.SeekForward;
-                return _transportFocusTarget;
-            }
-
-            if (ReferenceEquals(focusedElement, MoreButton))
-            {
-                _transportFocusTarget = PlaybackTransportFocusTarget.More;
-                return _transportFocusTarget;
-            }
-
-            if (ReferenceEquals(focusedElement, StopButton))
-            {
-                _transportFocusTarget = PlaybackTransportFocusTarget.Stop;
+                _transportFocusTarget = target;
                 return _transportFocusTarget;
             }
 
             return _transportFocusTarget;
+        }
+
+        private bool TryGetTransportTarget(object? element, out PlaybackTransportFocusTarget target)
+        {
+            if (ReferenceEquals(element, PauseButton))
+            {
+                target = PlaybackTransportFocusTarget.Pause;
+                return true;
+            }
+
+            if (ReferenceEquals(element, ResumeButton))
+            {
+                target = PlaybackTransportFocusTarget.Resume;
+                return true;
+            }
+
+            if (ReferenceEquals(element, SeekBackButton))
+            {
+                target = PlaybackTransportFocusTarget.SeekBack;
+                return true;
+            }
+
+            if (ReferenceEquals(element, SeekForwardButton))
+            {
+                target = PlaybackTransportFocusTarget.SeekForward;
+                return true;
+            }
+
+            if (ReferenceEquals(element, StopButton))
+            {
+                target = PlaybackTransportFocusTarget.Stop;
+                return true;
+            }
+
+            if (ReferenceEquals(element, MoreButton))
+            {
+                target = PlaybackTransportFocusTarget.More;
+                return true;
+            }
+
+            target = default;
+            return false;
         }
 
         private bool IsTransportTargetEnabled(PlaybackTransportFocusTarget target)
@@ -3774,6 +3966,7 @@ namespace NoiraPlayer.App.Views
             MoreDrawer.Visibility = Visibility.Collapsed;
             SeekPreviewBlock.Visibility = Visibility.Collapsed;
             _infoVisible = false;
+            UpdateOverlayPlacement();
             _transportFocusTarget = null;
             UpdateTransportFocusVisuals(null);
             Focus(FocusState.Programmatic);
@@ -3985,8 +4178,11 @@ namespace NoiraPlayer.App.Views
             var hasActivePlayback = _hasPlaybackContext &&
                 state != CorePlaybackState.Failed &&
                 state != CorePlaybackState.Stopped;
+            var showResume = hasActivePlayback && state == CorePlaybackState.Paused;
 
             ManualStartButton.IsEnabled = _launchRequest == null && IsSupportedDirectStreamUrl(StreamUrlBox.Text);
+            PauseButton.Visibility = showResume ? Visibility.Collapsed : Visibility.Visible;
+            ResumeButton.Visibility = showResume ? Visibility.Visible : Visibility.Collapsed;
             PauseButton.IsEnabled = hasActivePlayback && state != CorePlaybackState.Paused;
             ResumeButton.IsEnabled = hasActivePlayback && state == CorePlaybackState.Paused;
             StopButton.IsEnabled = hasActivePlayback;
@@ -4044,9 +4240,9 @@ namespace NoiraPlayer.App.Views
             var source = descriptor?.MediaSource;
             if (descriptor == null || source == null)
             {
-                SourceChipBlock.Text = "Source";
-                AudioChipBlock.Text = "Audio";
-                SubtitleChipBlock.Text = "Subtitles";
+                SourceChipBlock.Text = "—";
+                AudioChipBlock.Text = "—";
+                SubtitleChipBlock.Text = "—";
                 return;
             }
 

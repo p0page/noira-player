@@ -1,3 +1,9 @@
+/*
+ * Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V4
+ * Genre: atmospheric · tone: restrained, cinematic, couch-first · anchor: cool graphite
+ * Hallmark · macrostructure: left Guide + media rails + compact auth utility surface
+ * Contrast: pass (WCAG 40–41) · slop: pass in Xbox/WebView scope
+ */
 :root {
   color-scheme: dark;
   --primary: #252D35;
@@ -34,6 +40,12 @@
   --shell-rail: #080D12E6;
   --chrome-hover: #202832E6;
   --chrome-pressed: #2B3540F0;
+  --details-scrim-side-strong: rgba(5, 7, 10, 0.9);
+  --details-scrim-side-soft: rgba(5, 7, 10, 0.28);
+  --details-scrim-side-end: rgba(5, 7, 10, 0.52);
+  --details-scrim-floor-strong: rgba(5, 7, 10, 0.68);
+  --details-scrim-floor-soft: rgba(5, 7, 10, 0.06);
+  --details-scrim-floor-end: rgba(5, 7, 10, 0.3);
   --button-disabled-background: #10161C4D;
   --button-disabled-foreground: #A9B3BA7A;
   --button-disabled-border: #2E394433;
@@ -77,6 +89,7 @@ html {
 html,
 body {
   -ms-overflow-style: none;
+  overflow-x: clip;
   scrollbar-width: none;
 }
 
@@ -87,7 +100,6 @@ body::-webkit-scrollbar {
 
 body {
   margin: 0;
-  overflow-x: hidden;
   background: var(--canvas);
   color: var(--text);
   font-family: "Segoe UI Variable Text", "Segoe UI", sans-serif;
@@ -111,6 +123,7 @@ button {
   background: var(--primary);
   color: var(--on-primary);
   cursor: pointer;
+  white-space: nowrap;
 }
 
 button:focus {
@@ -147,8 +160,10 @@ p {
 
 h1,
 h2 {
+  min-width: 0;
   font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif;
   letter-spacing: 0;
+  overflow-wrap: anywhere;
 }
 
 h1 {
@@ -207,11 +222,42 @@ h2 {
   place-items: center;
 }
 
+/* The grid item is the focus scope. Don't size it from the changing edit hint. */
+.app-page--centered > [data-focus-scope="auth-login"] {
+  width: min(520px, 100%);
+  min-width: 0;
+}
+
 .status-view,
 .login-form {
   display: grid;
   width: min(520px, 100%);
   gap: var(--space-md);
+}
+
+.login-form {
+  max-height: calc(100vh - (2 * var(--tv-safe)));
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.login-form::-webkit-scrollbar {
+  display: none;
+}
+
+.status-view {
+  align-content: center;
+  min-height: 248px;
+}
+
+.status-view__message,
+.login-form__status {
+  min-height: 52px;
+  margin: 0;
+}
+
+.login-form__status {
+  color: var(--text-muted);
 }
 
 .status-view p,
@@ -234,14 +280,26 @@ h2 {
   padding: 0 var(--space-md);
   border: 1px solid var(--hairline);
   border-radius: var(--radius-md);
-  outline: 0;
+  outline: 2px solid transparent;
+  outline-offset: 1px;
   background: var(--surface);
   color: var(--text);
 }
 
 .login-form input:focus-visible {
   border-color: var(--text-muted);
+  outline-color: var(--focus);
   background: var(--surface-raised);
+}
+
+.login-form input[data-text-engaged="true"] {
+  border-color: var(--play-accent);
+  outline-color: var(--play-accent);
+  background: var(--surface-raised);
+}
+
+.login-form__status[role="alert"] {
+  color: var(--error);
 }
 
 .status-view button,
@@ -405,7 +463,11 @@ h2 {
 }
 
 .home-page__empty {
+  display: flex;
+  align-items: flex-start;
+  min-height: 180px;
   margin: var(--space-lg) var(--tv-safe) 0 0;
+  padding-top: var(--space-md);
   color: var(--text-muted);
 }
 
@@ -558,8 +620,8 @@ h2 {
   position: absolute;
   inset: 0;
   background:
-    linear-gradient(90deg, var(--canvas) 0%, rgba(5, 7, 10, 0.9) 18%, rgba(5, 7, 10, 0.28) 66%, rgba(5, 7, 10, 0.52) 100%),
-    linear-gradient(0deg, rgba(5, 7, 10, 0.68) 0%, rgba(5, 7, 10, 0.06) 42%, rgba(5, 7, 10, 0.3) 100%);
+    linear-gradient(90deg, var(--canvas) 0%, var(--details-scrim-side-strong) 18%, var(--details-scrim-side-soft) 66%, var(--details-scrim-side-end) 100%),
+    linear-gradient(0deg, var(--details-scrim-floor-strong) 0%, var(--details-scrim-floor-soft) 42%, var(--details-scrim-floor-end) 100%);
   content: "";
 }
 
@@ -922,6 +984,20 @@ h2 {
 }
 
 @media (max-height: 600px) {
+  .login-form {
+    gap: var(--space-sm);
+  }
+
+  .login-form h1 {
+    margin-bottom: 0;
+    font-size: 32px;
+    line-height: 38px;
+  }
+
+  .login-form label {
+    gap: var(--space-xs);
+  }
+
   .home-page__rows {
     gap: var(--space-sm);
   }

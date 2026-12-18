@@ -1,0 +1,99 @@
+// Diagnostic thresholds for the 30 fps numbered fixture only, not a calibrated L2 policy.
+const maxGap = rows => rows.slice(1).reduce((m, r, i) => Math.max(m, r[0] - rows[i][0]), 0);
+const ms = ticks => ticks / 10000;
+// scRGB green channel of the marker's white/black reference pair. Require
+// sustained headroom over SDR, not an isolated highlight or an HDR desktop flag.
+export function assessHighlights(observation) {
+  const samples=(observation?.data??[]).filter(l=>l.startsWith('p ')).map(l=>l.split(' ').slice(1).map(Number));
+  const valid=samples.filter(([t,white,black])=>Number.isFinite(t+white+black) &&
+    white>9 && white<16 && black>=-0.05 && black<0.1);
+  const white=valid.map(r=>r[1]).sort((a,b)=>a-b);
+  return {frames:valid.length,medianScRgb:white[Math.floor(white.length/2)]??null,
+    verified:!observation?.error && valid.length>=250 && ms(valid.at(-1)[0]-valid[0][0])>=9500 &&
+      ms(maxGap(valid))<250};
+}
+export function assessOutput(observation) {
+  const missing = reason => ({ status:'unverified', reason });
+  if (!observation || observation.error) return missing('observer-unavailable');
+  const video = [], audio = [];
+  for (const line of observation.data) {
+    const [type, ...fields] = line.split(' ');
+    const row = fields.map(Number);
+    if (!row.every(Number.isFinite) || row[0] <= 0) return missing('invalid-data');
+    if (type === 'p' && fields.length===3) continue;
+    if (type === 'v' && fields.length === 2) video.push([ms(row[0]),row[1]]);
+    else if (type === 'a' && fields.length === 4) audio.push([ms(row[0]),...row.slice(1)]);
+    else return missing('invalid-data');
+  }
+  const valid = video.filter(([,v])=>v>=2048 && v<4096 && !(v&1)).map(([t,v])=>{
+    let n=0;
+    for (let gray=(v-2048)>>1;gray;gray>>=1) n^=gray;
+    return [t,n];
+  }).filter(([,n])=>n<900);
+  // Anchor at the first complete second: initial window composition can contain blended frames.
+  const anchor = valid.find(([,n])=>n>=30 && n<=36);
+  if (!anchor) return missing('marker-not-acquired');
+  const start = anchor[0] - anchor[1]*1000/30;
+  const window = ([t])=> t >= start+950 && t < start+11050;
+  const frames = valid.filter(window), packets = audio.filter(window);
+  if (!packets.length || !frames.length) return missing('incomplete-capture');
+  if (packets.some((p,i)=>p[2] <= 0 || (p[3]&4) || (i>0 && p[0]<=packets[i-1][0])) ||
+      frames.some((f,i)=>i>0 && f[0]<=frames[i-1][0])) return missing('bad-clock');
+  if (maxGap(packets)>45 || packets.at(-1)[0]-packets[0][0]<10000 ||
+      maxGap(video.filter(window))>160 || maxGap(frames)>160 || frames.at(-1)[0]-frames[0][0]<9850)
+    return missing('capture-gap');
+  const issues = new Set();
+  const unique = new Set(frames.map(f=>f[1])).size;
+  let lastChange = frames[0][0], longest = 0;
+  for (let i=1;i<frames.length;i++) {
+    const [t,n] = frames[i];
+    if (n !== frames[i-1][1]) {
+      longest = Math.max(longest,t-lastChange);
+      lastChange = t;
+    }
+    if (n < frames[i-1][1]) issues.add('marker-order');
+  }
+  longest = Math.max(longest,frames.at(-1)[0]-lastChange);
+  if (longest>160) issues.add('frozen-marker');
+  if (unique < 290) issues.add('missing-frames');
+  const tone = packets.filter(p=>p[1]>150);
+  if (tone.length<800 || maxGap(tone)>180) issues.add('audio-interruption');
+  const offsets = [];
+  for (let s=1;s<=10;s++) {
+    const candidates = frames.filter(f=>f[1]===s*30);
+    const boundary = candidates[0];
+    if (candidates.length>1 && candidates.at(-1)[0]-boundary[0]>100) {
+      issues.add('ambiguous-marker');
+      continue;
+    }
+    if (!boundary) continue;
+    const onset = packets.find((p,i)=>i>0 && p[1]>150 && packets[i-1][1]<=150 &&
+      Math.abs(p[0]-boundary[0]-100)<450);
+    if (onset) offsets.push(Math.round(onset[0]-boundary[0]-100));
+  }
+  if (offsets.some(v=>Math.abs(v)>120)) issues.add('sync-offset');
+  return { status:issues.size?'fail':offsets.length<8?'unverified':'pass',
+    issues:[...issues], distinctFrames:unique, longestFrameMs:Math.round(longest),
+    tonePackets:tone.length, offsetsMs:offsets };
+}
+
+export function assessDiagnostic({mode, lines, events, observation}) {
+  const stages = lines.map(l=>l.split(' ')[1]);
+  const metrics = lines.filter(l=>l.includes(' metrics ')).map(l=>l.split(' ').slice(2).map(Number));
+  const route = ['cold-start','web-ready','card-click','play-click','bridge'].every(s=>stages.includes(s))
+    && ['catalog','details'].every(s=>events.includes(s));
+  const injected = mode==='navigation';
+  const external = injected ? null : assessOutput(observation);
+  const failure = stages.find(s=>s?.endsWith('-failed') || s==='missing-control');
+  const injectionDetected = lines.some(l=>l.endsWith('navigation-failed InvalidOperationException 80131509'))
+    && !stages.includes('navigated') && !events.includes('stream') && !metrics.length;
+  const progress = metrics.length>=20 && metrics.at(-1)[0]-metrics[0][0]>250 &&
+    metrics.at(-1)[1]>metrics[0][1] && metrics.at(-1)[2]-metrics[0][2]>90000000;
+  const ok = route && (injected ? injectionDetected :
+    mode==='normal' && !failure && stages.includes('navigated') && stages.includes('returned') &&
+    events.includes('info') && events.includes('stream') && events.includes('session') &&
+    progress && external.status==='pass');
+  return { diagnostic:ok?'pass':'fail', external, failure:failure ?? null,
+    acceptance:'unverified', reason:'Loopback fixture is not Emby Server', stages:[...new Set(stages)],
+    first:metrics[0], last:metrics.at(-1) };
+}

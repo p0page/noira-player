@@ -380,7 +380,7 @@ public sealed class NativePlaybackGraphDecouplingContractTests
             root,
             "tools",
             "NoiraPlayer.PlaybackQuality.Headless",
-            "Program.cs"));
+            "Program.cs")).ReplaceLineEndings("\n");
         var helperAttemptGuard = "if (helper.PauseResume.Attempted)";
         var guardIndex = harnessSource.IndexOf(helperAttemptGuard, StringComparison.Ordinal);
         var pauseEventIndex = harnessSource.IndexOf(
@@ -437,6 +437,7 @@ public sealed class NativePlaybackGraphDecouplingContractTests
         Assert.Contains("m_sharedDecodeBridge.DecoderTextureMiscFlags()", decoderSource, StringComparison.Ordinal);
         Assert.Contains("m_sharedDecodeBridge.ExportFrame(", decoderSource, StringComparison.Ordinal);
         Assert.Contains("m_sharedDecodeBridge.WaitForFrame(", decoderSource, StringComparison.Ordinal);
+        Assert.Contains("m_sharedDecodeBridge.FinishReadingFrame()", decoderSource, StringComparison.Ordinal);
         Assert.Contains("av_frame_clone(frame)", decoderSource, StringComparison.Ordinal);
         Assert.Contains("DecoderFrameLifetime", decoderHeader, StringComparison.Ordinal);
 
@@ -826,6 +827,20 @@ public sealed class NativePlaybackGraphDecouplingContractTests
     }
 
     [Fact]
+    public void Seek_Does_Not_Advance_Audio_While_The_Video_Worker_Is_Stopped()
+    {
+        var graph = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src", "NoiraPlayer.Native", "Media", "PlaybackGraph.cpp"));
+        var seek = ReadMethodBody(graph, "PlaybackGraph::Seek");
+        var pause = seek.IndexOf("m_audioRenderer.Pause()", StringComparison.Ordinal);
+        var flush = seek.IndexOf("m_audioRenderer.Flush()", StringComparison.Ordinal);
+        var preroll = seek.IndexOf("RenderNextFrame(true)", StringComparison.Ordinal);
+        Assert.True(pause >= 0 && flush > pause && preroll > flush);
+        Assert.Contains("resumeAfterPreroll = !m_paused", seek, StringComparison.Ordinal);
+        Assert.Contains("if (resumeAfterPreroll) m_audioRenderer.Resume()", seek, StringComparison.Ordinal);
+        Assert.Contains("m_videoDecodeWorker && !synchronousPreroll", ReadMethodBody(graph, "bool PlaybackGraph::RenderNextFrame"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Seek_Replay_Hit_Does_Not_Claim_A_Demux_Seek()
     {
         var root = FindRepositoryRoot();
@@ -871,6 +886,10 @@ public sealed class NativePlaybackGraphDecouplingContractTests
         Assert.Contains("m_hdmi = hdmi;", probeBody, StringComparison.Ordinal);
         Assert.Contains("auto hdmi = m_hdmi;", applyBody, StringComparison.Ordinal);
         Assert.DoesNotContain("GetForCurrentView", applyBody, StringComparison.Ordinal);
+        Assert.Contains("m_desktopHdrActive = true;", probeBody, StringComparison.Ordinal);
+        var desktop = applyBody.IndexOf("m_hdmi == nullptr && m_desktopHdrActive", StringComparison.Ordinal);
+        Assert.True(desktop >= 0 && desktop < applyBody.IndexOf("ApiInformation::IsTypePresent", StringComparison.Ordinal));
+        Assert.Contains("snapshot.IsHdrOutputActive = enableHdr;", applyBody[desktop..applyBody.IndexOf("ApiInformation::IsTypePresent", StringComparison.Ordinal)], StringComparison.Ordinal);
         Assert.DoesNotContain("Probe()", enterBody, StringComparison.Ordinal);
         Assert.DoesNotContain("Probe()", restoreBody, StringComparison.Ordinal);
 

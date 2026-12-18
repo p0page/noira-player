@@ -112,13 +112,28 @@ namespace NoiraPlayer.App
             core.NavigationStarting += ShellWebView_OnNavigationStarting;
 
 #if DEBUG
-            if (await TryRunDevelopmentPlaybackCommandAsync())
+            if (HarnessSession.Discover)
+            {
+                await HarnessSession.DiscoverAsync();
+                return;
+            }
+            if (!HarnessSession.Active && await TryRunDevelopmentPlaybackCommandAsync())
             {
                 return;
             }
+            if (HarnessSession.Active)
+            {
+                core.NavigationCompleted += async (_, args) =>
+                {
+                    if (args.IsSuccess && core.Source == PackagedWebAppUrl)
+                        await HarnessSession.DriveAsync(core);
+                };
+            }
+            else
 #endif
-
-            _webAppSource = await WebViewSourceResolver.ResolveAsync(new Uri(PackagedWebAppUrl));
+            {
+                _webAppSource = await WebViewSourceResolver.ResolveAsync(new Uri(PackagedWebAppUrl));
+            }
             ShellWebView.Source = _webAppSource;
             ShellWebView.Focus(FocusState.Programmatic);
         }
@@ -214,7 +229,35 @@ namespace NoiraPlayer.App
                 return;
             }
 
+            var launch = result.PlaybackRequest;
+#if DEBUG
+            if (HarnessSession.Remote)
+            {
+                if (launch.ItemId != HarnessSession.Item ||
+                    (!string.IsNullOrEmpty(launch.MediaSourceId) && launch.MediaSourceId != HarnessSession.Source))
+                {
+                    HarnessSession.Mark("selection-failed");
+                    sender.PostWebMessageAsJson(result.PlaybackNavigationFailedResponseJson);
+                    return;
+                }
+                if (launch.StartPositionTicks > 0)
+                {
+                    if (HarnessSession.LastTestTicks <= 0 ||
+                        Math.Abs(launch.StartPositionTicks - HarnessSession.LastTestTicks) > TimeSpan.FromSeconds(2).Ticks)
+                    {
+                        HarnessSession.Mark("progress-failed " + launch.StartPositionTicks);
+                        sender.PostWebMessageAsJson(result.PlaybackNavigationFailedResponseJson);
+                        return;
+                    }
+                    // Replay the same time window only for the harness's own prior stop.
+                    launch = new PlaybackLaunchRequest(launch.ItemId, launch.ItemName, 0, launch.MediaSourceId, launch.RuntimeTicks);
+                }
+            }
+#endif
             _playbackLaunchInFlight = true;
+#if DEBUG
+            HarnessSession.Mark("bridge");
+#endif
             _playbackReturnObserved = false;
             _playbackTeardownCompleted = false;
             PlaybackPage.TeardownCompleted += PlaybackPage_OnTeardownCompleted;
@@ -224,13 +267,19 @@ namespace NoiraPlayer.App
                     CoreDispatcherPriority.Normal,
                     () =>
                     {
+#if DEBUG
+                        if (HarnessSession.FailNavigation) throw new InvalidOperationException("Injected navigation failure");
+#endif
                         _playbackNavigationPending = Frame.Navigate(
                             typeof(PlaybackPage),
-                            result.PlaybackRequest);
+                            launch);
                     });
             }
             catch (Exception ex)
             {
+#if DEBUG
+                HarnessSession.Mark("navigation-failed " + ex.GetType().Name + " " + ex.HResult.ToString("X8"));
+#endif
                 PlaybackDiagnosticsLog.WriteLine(
                     "Native playback navigation failed stage=frame.navigate type=" +
                     ex.GetType().FullName +
@@ -336,6 +385,9 @@ namespace NoiraPlayer.App
                         _playbackReturnObserved = false;
                         _playbackTeardownCompleted = false;
                         ShellWebView.Focus(FocusState.Programmatic);
+#if DEBUG
+                        _ = HarnessSession.CheckReturnAsync(core);
+#endif
                         return;
                     }
                     catch (Exception ex)

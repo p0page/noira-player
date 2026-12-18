@@ -1,0 +1,257 @@
+#if DEBUG
+using System;
+using System.IO;
+using System.Net.Http;
+using System.Text.Json;
+using System.Threading.Tasks;
+using NoiraPlayer.App.Storage;
+using Microsoft.Web.WebView2.Core;
+using NoiraPlayer.Core.Emby;
+using Windows.Storage;
+
+namespace NoiraPlayer.App.Services
+{
+    // Process lifetime only. Remote targets contain catalog keys, never scripts, URLs or credentials.
+    internal static class HarnessSession
+    {
+        private static string? _trace;
+        private static bool _started;
+        public static bool Active => _trace != null;
+        public static EmbySession? Session { get; private set; }
+        public static bool FailNavigation { get; private set; }
+        public static bool Discover { get; private set; }
+        public static bool Remote { get; private set; }
+        public static string Item { get; private set; } = "";
+        public static string Source { get; private set; } = "";
+        public static long LastTestTicks { get; private set; }
+        private static string _title = "";
+        private static int _offset = -1;
+
+        public static void Initialize(string arguments)
+        {
+            var parts = (arguments ?? "").Split(':');
+            if (parts.Length != 4 || parts[0] != "noira-fixture" ||
+                !Guid.TryParseExact(parts[1], "N", out var run) ||
+                !ushort.TryParse(parts[2], out var port) || port < 1024 ||
+                (parts[3] != "normal" && parts[3] != "navigation" && parts[3] != "discover" &&
+                 parts[3] != "hdr" && parts[3] != "remote")) return;
+            _trace = Path.Combine(ApplicationData.Current.LocalFolder.Path, $"fixture-{run:N}.log");
+            FailNavigation = parts[3] == "navigation";
+            Discover = parts[3] == "discover" || parts[3] == "hdr";
+            if (parts[3] == "hdr") _offset = port - 1024;
+            if (Discover) { Mark("cold-start"); return; }
+            if (parts[3] == "remote")
+            {
+                Mark("cold-start");
+                try
+                {
+                    using var doc = JsonDocument.Parse(File.ReadAllBytes(Path.ChangeExtension(_trace, "target.json")));
+                    var target = doc.RootElement;
+                    Item = Field(target, "itemId");
+                    Source = Field(target, "sourceId");
+                    if (target.TryGetProperty("lastTestTicks", out var ticks) && ticks.TryGetInt64(out var last) &&
+                        last > 0 && last < TimeSpan.FromSeconds(90).Ticks) LastTestTicks = last;
+                    _title = Field(target, "name");
+                    Remote = System.Text.RegularExpressions.Regex.IsMatch(Item, @"\A[a-zA-Z0-9_-]{1,128}\z")
+                        && Source.Length > 0 && _title.Length > 0 && _title.Length <= 250;
+                }
+                catch (Exception) { Remote = false; }
+                if (!Remote) Mark("target-failed");
+                return;
+            }
+            Session = new EmbySession {
+                ServerUrl = $"http://127.0.0.1:{port}", UserId = "fixture",
+                UserName = "Fixture", AccessToken = "local-fixture"
+            };
+            Mark("cold-start");
+        }
+
+        // Read only catalog metadata, never PlaybackInfo, streams, or watch-state endpoints.
+        public static async Task DiscoverAsync()
+        {
+            try
+            {
+                var session = await new ApplicationDataSessionStore().LoadAsync();
+                if (session == null) { Mark("session-missing"); return; }
+                using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+                    { Timeout = TimeSpan.FromSeconds(15) };
+                var url = session.ServerUrl.TrimEnd('/') + "/Users/" + Uri.EscapeDataString(session.UserId) +
+                    "/Items?Recursive=true&IncludeItemTypes=Movie&Fields=MediaSources,MediaStreams,UserData&EnableImages=false&Limit=40&Filters=IsUnplayed&EnableUserData=true";
+                if (_offset >= 0) url += "&SortBy=CommunityRating&SortOrder=Descending&StartIndex=" + _offset;
+                using var request = new HttpRequestMessage(HttpMethod.Get, url);
+                EmbyAuthorization.Apply(request, EmbyClientFactory.CreateOptions(session), session);
+                using var response = await http.SendAsync(request);
+                if (!response.IsSuccessStatusCode) { Mark("catalog-http-" + (int)response.StatusCode); return; }
+                using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                using var output = new MemoryStream();
+                using var writer = new Utf8JsonWriter(output);
+                writer.WriteStartArray();
+                var eligible = 0; var withStreams = 0; var lookups = 0;
+                using var budget = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(24));
+                foreach (var item in doc.RootElement.GetProperty("Items").EnumerateArray())
+                {
+                    if (!item.TryGetProperty("UserData", out var user) || user.ValueKind != JsonValueKind.Object ||
+                        !user.TryGetProperty("PlaybackPositionTicks", out var pos) || pos.GetInt64() != 0 ||
+                        !user.TryGetProperty("Played", out var played) || played.ValueKind != JsonValueKind.False) continue;
+                    eligible++;
+                    if (_offset >= 0 && eligible > 32) break;
+                    var detail = item;
+                    if (lookups < (_offset >= 0 ? 32 : 10) && !budget.IsCancellationRequested &&
+                        (!item.TryGetProperty("MediaSources", out var available) || available.ValueKind!=JsonValueKind.Array ||
+                         available.GetArrayLength()==0 || !available[0].TryGetProperty("MediaStreams", out var tracks) ||
+                         tracks.ValueKind!=JsonValueKind.Array || tracks.GetArrayLength()==0))
+                    {
+                        lookups++;
+                        try
+                        {
+                            var path = session.ServerUrl.TrimEnd('/') + "/Users/" + Uri.EscapeDataString(session.UserId) +
+                                "/Items/" + Uri.EscapeDataString(Field(item,"Id")) + "?Fields=MediaSources,MediaStreams,UserData";
+                            using var query = new HttpRequestMessage(HttpMethod.Get, path);
+                            EmbyAuthorization.Apply(query, EmbyClientFactory.CreateOptions(session), session);
+                            using var result = await http.SendAsync(query, budget.Token);
+                            if (!result.IsSuccessStatusCode) continue;
+                            using var metadata = JsonDocument.Parse(await result.Content.ReadAsStringAsync());
+                            detail = metadata.RootElement.Clone();
+                            if (Field(detail,"Id") != Field(item,"Id")) continue;
+                        }
+                        catch (OperationCanceledException) { break; }
+                        catch (HttpRequestException) { continue; }
+                    }
+                    if (!detail.TryGetProperty("MediaSources", out var sources) || sources.ValueKind != JsonValueKind.Array ||
+                        sources.GetArrayLength()==0) continue;
+                    var source = sources[0];
+                    if (!source.TryGetProperty("MediaStreams", out var streams) || streams.ValueKind != JsonValueKind.Array || streams.GetArrayLength()==0)
+                    {
+                        if (sources.GetArrayLength()!=1 || !detail.TryGetProperty("MediaStreams", out streams) ||
+                            streams.ValueKind!=JsonValueKind.Array || streams.GetArrayLength()==0) continue;
+                    }
+                    withStreams++;
+                    var audio = 0; var subs = 0; var width = 0; var codec = ""; var range = "";
+                    var transfer = ""; var primaries = ""; var dvHint = false; var hdrHint = false;
+                    foreach (var stream in streams.EnumerateArray())
+                    {
+                        switch (Field(stream, "Type"))
+                        {
+                            case "Audio": audio++; break;
+                            case "Subtitle": subs++; break;
+                            case "Video" when width == 0:
+                                codec = Field(stream, "Codec");
+                                range = Field(stream, "VideoRangeType");
+                                if (range == "") range = Field(stream, "VideoRange");
+                                transfer = Field(stream, "ColorTransfer");
+                                primaries = Field(stream, "ColorPrimaries");
+                                hdrHint = System.Text.RegularExpressions.Regex.IsMatch(
+                                    Field(source,"Name")+" "+Field(stream,"DisplayTitle")+" "+Field(source,"Path"),
+                                    @"(?i)\b(HDR(10)?|HLG)\b");
+                                dvHint = System.Text.RegularExpressions.Regex.IsMatch(
+                                    Field(source,"Name")+" "+Field(stream,"DisplayTitle")+" "+range+" "+Field(stream,"ExtendedVideoSubTypeDescription"),
+                                    @"(?i)\b(DV|DoVi|Dolby[ ._-]?Vision)\b");
+                                if (stream.TryGetProperty("Width", out var w) && w.ValueKind == JsonValueKind.Number)
+                                    width = w.GetInt32();
+                                break;
+                        }
+                    }
+                    if (width<=0 || audio==0 || Field(source,"Id")=="" || Field(item,"Id")=="") continue;
+                    writer.WriteStartObject();
+                    writer.WriteString("name", Field(item,"Name"));
+                    writer.WriteString("itemId", Field(item,"Id"));
+                    writer.WriteString("sourceId", Field(source,"Id"));
+                    writer.WriteString("codec",codec);
+                    writer.WriteString("range",range);
+                    writer.WriteString("transfer",transfer);
+                    writer.WriteString("primaries",primaries);
+                    writer.WriteBoolean("dvHint",dvHint);
+                    writer.WriteBoolean("hdrHint",hdrHint);
+                    writer.WriteNumber("width",width);
+                    writer.WriteNumber("audio",audio);
+                    writer.WriteNumber("subtitles",subs);
+                    writer.WriteEndObject();
+                }
+                writer.WriteEndArray();
+                writer.Flush();
+                Mark($"selection-counts {doc.RootElement.GetProperty("Items").GetArrayLength()} {eligible} {withStreams}");
+                File.WriteAllBytes(Path.ChangeExtension(_trace!, "candidates.json"), output.ToArray());
+                Mark("catalog-ready");
+            }
+            catch (Exception ex) { Mark("catalog-failed " + ex.GetType().Name); }
+        }
+
+        private static string Field(JsonElement value, string name) =>
+            value.TryGetProperty(name, out var field) && field.ValueKind == JsonValueKind.String
+                ? field.GetString() ?? "" : "";
+
+        public static void Mark(string stage)
+        {
+            if (_trace == null) return;
+            try { File.AppendAllText(_trace, $"{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()} {stage}\n"); }
+            catch (IOException) { /* The runner treats a missing trace as incomplete. */ }
+        }
+
+        public static async Task DriveAsync(CoreWebView2 core)
+        {
+            if (_started) return;
+            _started = true;
+            try
+            {
+                Mark("web-ready");
+                if (Remote)
+                {
+                    if (!await WaitForScriptAsync(core, "const b=document.querySelector('.guide__button[aria-label=Search]:enabled');if(!b)return false;b.click();return true;") ||
+                        !await WaitForScriptAsync(core, "const b=document.querySelector('.search-page__input');if(!b)return false;b.focus();if(b.readOnly){b.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));return false;}Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(b,\"" +
+                            JsonEncodedText.Encode(_title) + "\");b.dispatchEvent(new Event('input',{bubbles:true}));return true;"))
+                    { Mark("search-failed"); return; }
+                    await Task.Delay(150);
+                    await core.ExecuteScriptAsync("document.querySelector('.search-page__input').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))");
+                    Mark("search");
+                }
+                var card = Remote ? ".media-card[data-item-id=\"" + Item + "\"]" : ".media-card[data-item-id=fixture]";
+                foreach (var selector in new[] { card, ".details-page__play" })
+                {
+                    var clicked = false;
+                    for (var i = 0; i < 100 && !clicked; i++)
+                    {
+                        var result = await core.ExecuteScriptAsync(
+                            "(() => {const b=document.querySelector('" + selector + "');" +
+                            "if (!b || b.disabled || !b.getClientRects().length) return false;" +
+                            "b.focus();b.click();return true;})()");
+                        clicked = result == "true";
+                        if (!clicked) await Task.Delay(100);
+                    }
+                    if (!clicked) { Mark("missing-control"); return; }
+                    Mark(selector.StartsWith(".media", StringComparison.Ordinal) ? "card-click" : "play-click");
+                }
+            }
+            catch (Exception ex) { Mark("driver-failed " + ex.GetType().Name); }
+        }
+
+        private static async Task<bool> WaitForScriptAsync(CoreWebView2 core, string body)
+        {
+            for (var i = 0; i < 150; i++)
+            {
+                if (await core.ExecuteScriptAsync("(() => {" + body + "})()") == "true") return true;
+                await Task.Delay(100);
+            }
+            return false;
+        }
+
+        public static async Task CheckReturnAsync(CoreWebView2 core)
+        {
+            if (!Active) return;
+            try
+            {
+                for (var i = 0; i < 20; i++)
+                {
+                    await Task.Delay(100);
+                    if (await core.ExecuteScriptAsync("document.activeElement?.matches('.details-page__play:enabled')") == "true")
+                    {
+                        Mark("returned");
+                        return;
+                    }
+                }
+                Mark("return-focus-failed");
+            }
+            catch (Exception ex) { Mark("return-failed " + ex.GetType().Name); }
+        }
+    }
+}
+#endif

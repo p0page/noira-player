@@ -533,6 +533,10 @@ namespace winrt::NoiraPlayer::Native::implementation
             m_isHttpSource = IsHttpSource(source);
             if (m_isHttpSource)
             {
+                // Nearby forward jumps can reuse the already open HTTP response.
+                // Bound discarded data; large jumps and all backwards seeks still
+                // use FFmpeg's normal range/seek handling.
+                SetFfmpegOption(&openOptions, "short_seek_size", "4194304");
                 SetFfmpegOption(&openOptions, "reconnect", "1");
                 SetFfmpegOption(&openOptions, "reconnect_on_network_error", "1");
                 SetFfmpegOption(&openOptions, "reconnect_max_retries", "3");
@@ -808,6 +812,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         }
 
         AVDictionary* options = nullptr;
+        SetFfmpegOption(&options, "short_seek_size", "4194304");
         SetFfmpegOption(&options, "reconnect", "1");
         SetFfmpegOption(&options, "reconnect_on_network_error", "1");
         SetFfmpegOption(&options, "reconnect_max_retries", "3");

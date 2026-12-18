@@ -5,8 +5,11 @@ import { Focusable } from '../focus/Focusable';
 
 export type MediaCardItem = MediaItem | LibraryView;
 export type MediaCardVariant = 'poster' | 'wide';
+export type ArtworkPriority = 'deferred' | 'initial-viewport';
+export const initialGridArtworkPriorityCount = 10;
 
 export interface MediaCardProps {
+  artworkPriority: ArtworkPriority;
   disabled?: boolean;
   focusKey: string;
   item: MediaCardItem;
@@ -15,6 +18,7 @@ export interface MediaCardProps {
 }
 
 export function MediaCard({
+  artworkPriority,
   disabled,
   focusKey,
   item,
@@ -38,7 +42,11 @@ export function MediaCard({
       <span className="media-card__visual">
         <span className="media-card__artwork" data-media-artwork>
           {imageUrl ? (
-            <ArtworkImage key={imageUrl} imageUrl={imageUrl} />
+            <ArtworkImage
+              key={imageUrl}
+              imageUrl={imageUrl}
+              priority={artworkPriority}
+            />
           ) : (
             <ArtworkFallback />
           )}
@@ -64,12 +72,24 @@ export function MediaCard({
   );
 }
 
-function ArtworkImage({ imageUrl }: { imageUrl: string }) {
+function ArtworkImage({
+  imageUrl,
+  priority,
+}: {
+  imageUrl: string;
+  priority: ArtworkPriority;
+}) {
   const [failed, setFailed] = useState(false);
   return failed ? (
     <ArtworkFallback />
   ) : (
-    <img src={imageUrl} alt="" loading="lazy" onError={() => setFailed(true)} />
+    <img
+      src={imageUrl}
+      alt=""
+      fetchPriority={priority === 'initial-viewport' ? 'high' : 'auto'}
+      loading={priority === 'initial-viewport' ? 'eager' : 'lazy'}
+      onError={() => setFailed(true)}
+    />
   );
 }
 
