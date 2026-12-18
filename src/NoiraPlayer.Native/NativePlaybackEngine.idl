@@ -324,5 +324,6 @@
         Windows.Foundation.IAsyncAction SwitchAudioStreamAsync(Int32 audioStreamIndex);
         Windows.Foundation.IAsyncAction SwitchSubtitleStreamAsync(Int32 subtitleStreamIndex);
         Windows.Foundation.IAsyncAction DisableSubtitlesAsync();
+        void SetSubtitleBottomInset(Single fraction);
     }
 }

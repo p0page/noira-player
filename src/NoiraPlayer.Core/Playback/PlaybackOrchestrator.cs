@@ -41,7 +41,9 @@ namespace NoiraPlayer.Core.Playback
             string itemId,
             IReadOnlyList<EmbyMediaSource> sources,
             long resumeTicks,
-            string preferredMediaSourceId = "")
+            string preferredMediaSourceId = "",
+            int? audioStreamIndex = null,
+            int? subtitleStreamIndex = null)
         {
             if (itemId == null)
             {
@@ -63,13 +65,21 @@ namespace NoiraPlayer.Core.Playback
                 throw new InvalidOperationException("Playback requires at least one media source.");
             }
 
+            var selected = SelectInitialMediaSource(sources, preferredMediaSourceId);
+            // Stream indices are local to a version. PlaybackInfo may return a different version.
+            var sameVersion = !string.IsNullOrWhiteSpace(preferredMediaSourceId) &&
+                string.Equals(selected.Id, preferredMediaSourceId, StringComparison.Ordinal);
+            int? Available(int? index, EmbyStreamKind kind) =>
+                sameVersion && index >= 0 && selected.Streams.Any(s => s.Kind == kind && s.Index == index)
+                    ? index : null;
+
             await StartBackendAsync(
-                SelectInitialMediaSource(sources, preferredMediaSourceId),
+                selected,
                 resumeTicks,
                 itemId,
                 sources,
-                null,
-                null,
+                Available(audioStreamIndex, EmbyStreamKind.Audio),
+                Available(subtitleStreamIndex, EmbyStreamKind.Subtitle),
                 restoreOnFailure: false).ConfigureAwait(false);
         }
 

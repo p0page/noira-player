@@ -5,6 +5,7 @@ export interface FocusTarget {
 
 export type BrowseRoute =
   | { readonly kind: 'home' }
+  | { readonly kind: 'libraries'; readonly origin: FocusTarget }
   | { readonly kind: 'search'; readonly origin: FocusTarget }
   | { readonly kind: 'favorites'; readonly origin: FocusTarget }
   | {
@@ -139,6 +140,7 @@ function normalizeBrowseRoute(candidate: unknown): BrowseRoute | null {
     switch (kind) {
       case 'home':
         return { kind };
+      case 'libraries':
       case 'search':
       case 'favorites': {
         const origin = normalizeFocusTarget(candidate.origin);
@@ -202,10 +204,16 @@ function hasSupportedRouteOrder(routeStack: readonly BrowseRoute[]): boolean {
   if (routeStack.length === 2) {
     return (
       secondRoute.kind === 'library' ||
+      secondRoute.kind === 'libraries' ||
       secondRoute.kind === 'search' ||
       secondRoute.kind === 'favorites' ||
       secondRoute.kind === 'details'
     );
+  }
+
+  if (secondRoute.kind === 'libraries') {
+    return routeStack[2].kind === 'library' &&
+      (routeStack.length === 3 || (routeStack.length === 4 && routeStack[3].kind === 'details'));
   }
 
   return (
@@ -225,6 +233,7 @@ function routesEqual(left: BrowseRoute, right: BrowseRoute): boolean {
   switch (left.kind) {
     case 'home':
       return true;
+    case 'libraries':
     case 'search':
     case 'favorites':
       return right.kind === left.kind && targetsEqual(left.origin, right.origin);

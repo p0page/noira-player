@@ -26,6 +26,9 @@ export function MediaCard({
   variant,
 }: MediaCardProps) {
   const imageUrl = resolveImageUrl(item, variant);
+  const fallback = !isLibraryView(item) ? item.artwork.primary : undefined;
+  const remaining = !isLibraryView(item) && item.runtimeTicks && item.startPositionTicks
+    ? Math.ceil((item.runtimeTicks - item.startPositionTicks) / 600_000_000) : 0;
   const metadata = formatMetadata(item);
   const progress = isLibraryView(item) ? null : resolveProgress(item);
 
@@ -45,6 +48,7 @@ export function MediaCard({
             <ArtworkImage
               key={imageUrl}
               imageUrl={imageUrl}
+              fallback={fallback}
               priority={artworkPriority}
             />
           ) : (
@@ -66,6 +70,7 @@ export function MediaCard({
         <span className="media-card__copy">
           <span className="media-card__title">{item.name}</span>
           <span className="media-card__metadata">{metadata}</span>
+          {remaining > 0 && <span className="media-card__remaining">剩余 {remaining} 分钟</span>}
         </span>
       </span>
     </Focusable>
@@ -74,12 +79,17 @@ export function MediaCard({
 
 function ArtworkImage({
   imageUrl,
+  fallback,
   priority,
 }: {
   imageUrl: string;
+  fallback?: string;
   priority: ArtworkPriority;
 }) {
   const [failed, setFailed] = useState(false);
+  if (failed && fallback && fallback !== imageUrl) {
+    return <ArtworkImage key={fallback} imageUrl={fallback} priority={priority} />;
+  }
   return failed ? (
     <ArtworkFallback />
   ) : (
@@ -134,7 +144,7 @@ function resolveImageUrl(
 
 function formatMetadata(item: MediaCardItem): string {
   if (isLibraryView(item)) {
-    return 'Library';
+    return '媒体库';
   }
 
   const metadata: string[] = [];
@@ -151,11 +161,12 @@ function formatMetadata(item: MediaCardItem): string {
     metadata.push(String(item.productionYear));
   }
 
-  if (!item.seriesName?.trim() || metadata.length === 0) {
-    metadata.push(item.type);
+  if (metadata.length === 0) {
+    const types: Record<string, string> = { Movie: '电影', Episode: '单集', Series: '剧集', Video: '视频' };
+    metadata.push(types[item.type] ?? item.type);
   }
 
-  return metadata.join(' | ');
+  return metadata.join(' · ');
 }
 
 function formatEpisode(

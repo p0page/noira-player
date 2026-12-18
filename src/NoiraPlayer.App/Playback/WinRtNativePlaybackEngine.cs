@@ -354,6 +354,8 @@ namespace NoiraPlayer.App.Playback
             }
         }
 
+        public void SetSubtitleBottomInset(float fraction) => _engine.SetSubtitleBottomInset(fraction);
+
         public void AttachSurface(Windows.UI.Xaml.Controls.SwapChainPanel panel)
         {
             PlaybackDiagnosticsLog.WriteLine("Native attach surface begin");

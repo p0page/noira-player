@@ -72,6 +72,9 @@ namespace NoiraPlayer.App.Web
                     case "emby.get":
                         return await GetEmbyAsync(id, root);
 
+                    case "emby.setUserData":
+                        return await SetUserDataAsync(id, root);
+
                     case "playback.nativePlayItem":
                         return CreatePlaybackResult(id, root);
 
@@ -156,6 +159,39 @@ namespace NoiraPlayer.App.Web
             return Result(Ok(id, resultJson));
         }
 
+        private async Task<NoiraWebBridgeResult> SetUserDataAsync(string id, JsonElement root)
+        {
+            var session = await _sessionStore.LoadAsync();
+            if (session == null)
+            {
+                return Result(Error(id, "not-authenticated", "Sign in before updating Emby data."));
+            }
+
+            var itemId = ReadPayloadString(root, "itemId", "");
+            var field = ReadPayloadString(root, "field", "");
+            if (string.IsNullOrWhiteSpace(itemId) || itemId == "." || itemId == ".." ||
+                (field != "favorite" && field != "played") ||
+                !root.GetProperty("payload").TryGetProperty("value", out var value) ||
+                (value.ValueKind != JsonValueKind.True && value.ValueKind != JsonValueKind.False))
+            {
+                return Result(Error(id, "invalid-user-data", "Invalid item or flag."));
+            }
+
+            var data = await _metadataTransport.SetUserDataAsync(
+                EmbyClientFactory.CreateOptions(session), session, itemId, field, value.GetBoolean());
+            var result = field == "favorite"
+                ? "{\"favorite\":" + (data.IsFavorite ? "true" : "false") + "}"
+                : "{\"played\":" + (data.Played ? "true" : "false") +
+                    ",\"startPositionTicks\":" + data.PlaybackPositionTicks.ToString(CultureInfo.InvariantCulture) + "}";
+            return Result(Ok(id, result));
+        }
+
+        private static int? ReadStreamIndex(JsonElement root, string name)
+        {
+            var index = ReadPayloadLong(root, name, -1);
+            return index >= 0 && index <= int.MaxValue ? (int?)index : null;
+        }
+
         private static NoiraWebBridgeResult CreatePlaybackResult(string id, JsonElement root)
         {
             var itemId = ReadPayloadString(root, "itemId", "");
@@ -169,7 +205,9 @@ namespace NoiraPlayer.App.Web
                 ReadPayloadString(root, "itemName", ""),
                 ReadPayloadLong(root, "startPositionTicks", 0),
                 ReadPayloadString(root, "mediaSourceId", ""),
-                ReadPayloadLong(root, "runtimeTicks", 0));
+                ReadPayloadLong(root, "runtimeTicks", 0),
+                audioStreamIndex: ReadStreamIndex(root, "audioStreamIndex"),
+                subtitleStreamIndex: ReadStreamIndex(root, "subtitleStreamIndex"));
             return new NoiraWebBridgeResult(
                 Ok(id, "{\"started\":true,\"surface\":\"native\"}"),
                 request,
@@ -181,14 +219,16 @@ namespace NoiraPlayer.App.Web
 
         private static string CreateBootstrapJson(EmbySession? session)
         {
+            var xbox = Windows.System.Profile.AnalyticsInfo.VersionInfo.DeviceFamily == "Windows.Xbox";
+            var prefix = "{\"isXbox\":" + (xbox ? "true" : "false") + ",\"session\":";
             if (session == null)
             {
-                return "{\"session\":null}";
+                return prefix + "null}";
             }
 
             var options = EmbyClientFactory.CreateOptions(session);
             return
-                "{\"session\":{" +
+                prefix + "{" +
                 "\"serverUrl\":" + Quote(session.ServerUrl) + "," +
                 "\"userId\":" + Quote(session.UserId) + "," +
                 "\"userName\":" + Quote(session.UserName) + "," +

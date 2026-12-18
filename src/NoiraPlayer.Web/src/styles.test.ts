@@ -57,44 +57,32 @@ describe('TV visual contracts', () => {
     expect(stylesSource).toMatch(
       /\.home-page__rows\s*{[^}]*gap:\s*var\(--space-sm\)/s,
     );
-    expect(stylesSource).toMatch(
-      /\.home-page\s*{[^}]*margin-left:\s*var\(--guide-collapsed\)[^}]*padding:\s*var\(--tv-safe\) 0/s,
-    );
+    expect(readRule('.home-page')).toContain('padding: var(--bar-height) 0 var(--tv-safe);');
   });
 
-  it('keeps the collapsed Guide no wider than its icon rail', async () => {
+  it('reserves room for the top navigation without reflow on focus', async () => {
     await loadStyles();
-    expect(stylesSource).toContain('--guide-collapsed: 56px;');
-    expect(stylesSource).toMatch(
-      /\.guide\s*{[^}]*left:\s*0[^}]*width:\s*var\(--guide-collapsed\)[^}]*background:\s*var\(--shell-rail\)/s,
-    );
-    expect(stylesSource).not.toMatch(/\.guide::before\s*{/s);
-    expect(stylesSource).toMatch(
-      /\.guide--expanded\s*{[^}]*width:\s*var\(--guide-expanded\)[^}]*background:\s*var\(--surface\)/s,
-    );
-    expect(stylesSource).toMatch(
-      /\.library-page\s*{[^}]*margin-left:\s*var\(--guide-collapsed\)/s,
-    );
+    expect(readRule('.guide')).toContain('position: fixed');
+    expect(readRule('.guide__scope')).toContain('height: var(--bar-height)');
+    expect(readRule('.library-page')).toContain('padding: var(--bar-height) var(--page-inset)');
+    expect(readRule('.guide__lens')).toContain('transition: transform var(--motion-settle)');
   });
 
-  it('uses matte fill and luminance transforms for focus without frames or reflow', async () => {
+  it('uses soft lift for artwork and stable bounds for focused controls', async () => {
     await loadStyles();
-    const cardFocus = readRule('.media-card:focus-visible .media-card__visual');
-    expect(cardFocus).toContain('background: var(--card-focus-fill);');
-    expect(cardFocus).toContain('transform: scale(1.03);');
+    const cardFocus = readRule('.media-card:focus .media-card__visual');
+    expect(cardFocus).toContain('transform: translateY(var(--card-lift)) scale(var(--card-scale));');
     expect(cardFocus).not.toMatch(/(?:border|outline|box-shadow)\s*:/);
 
     const artworkFocus = readRule(
-      '.media-card:focus-visible .media-card__artwork img',
+      '.media-card:focus .media-card__artwork img',
     );
-    expect(artworkFocus).toContain('filter: brightness(1.1);');
+    expect(artworkFocus).toContain('filter: brightness(1.07);');
 
-    const detailsFocus = readRule('.details-page__play:focus-visible');
-    expect(detailsFocus).toContain(
-      'background: var(--details-decision-tile-focused);',
-    );
-    expect(detailsFocus).toContain('transform: scale(1.03);');
-    expect(detailsFocus).not.toMatch(/(?:border|outline|box-shadow)\s*:/);
+    const detailsFocus = readRule('.details-page button:focus');
+    expect(detailsFocus).toContain('background: var(--detail-focus);');
+    expect(detailsFocus).not.toMatch(/(?:transform|padding|margin|outline)\s*:/);
+    expect(readRule('.details-page .details-info')).toContain('margin-top: var(--detail-info-gap);');
   });
 });
 

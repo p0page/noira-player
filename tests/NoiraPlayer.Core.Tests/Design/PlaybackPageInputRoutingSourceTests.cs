@@ -1,11 +1,26 @@
 using System;
 using System.IO;
+using System.Linq;
+using System.Xml.Linq;
 using Xunit;
 
 namespace NoiraPlayer.Core.Tests.Design;
 
 public sealed class PlaybackPageInputRoutingSourceTests
 {
+    [Theory]
+    [InlineData("PlaybackTransportStrip")]
+    [InlineData("MoreDrawer")]
+    public void Playback_Controls_Stay_At_The_Bottom_Regardless_Of_Subtitle_Selection(string name)
+    {
+        var page = Path.Combine(FindRepositoryRoot(), "src", "NoiraPlayer.App", "Views", "PlaybackPage.xaml");
+        var xaml = XDocument.Load(page);
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var panel = xaml.Descendants().Single(node => (string?)node.Attribute(x + "Name") == name);
+        Assert.Equal("Bottom", (string?)panel.Attribute("VerticalAlignment"));
+        Assert.DoesNotContain(name + ".VerticalAlignment =", File.ReadAllText(page + ".cs"), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Playback_Page_Separates_Desktop_Keyboard_From_App_Level_Gamepad_Input()
     {

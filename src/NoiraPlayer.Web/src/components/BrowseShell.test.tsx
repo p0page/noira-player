@@ -69,7 +69,7 @@ describe('BrowseShell', () => {
     await waitFor(() => {
       expect(guide.getAttribute('aria-expanded')).toBe('true');
       expect(document.activeElement).toBe(
-        screen.getByRole('button', { name: 'Home' }),
+        screen.getByRole('button', { name: '首页' }),
       );
     });
 

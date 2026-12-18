@@ -3,6 +3,7 @@ export type BridgeCommandType =
   | 'auth.login'
   | 'auth.logout'
   | 'emby.get'
+  | 'emby.setUserData'
   | 'playback.nativePlayItem';
 
 export interface BridgeRequest<TPayload = unknown> {

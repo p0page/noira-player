@@ -53,6 +53,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             uint32_t displayWidth,
             uint32_t displayHeight,
             uint32_t stride);
+        void SetSubtitleBottomInset(float fraction) noexcept;
         bool DrawTextOverlay(std::wstring const& text);
         bool DrawSubtitleBitmapOverlay(SubtitleBitmapRegion const& region);
         bool ClearToBlack();
@@ -73,6 +74,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         uint64_t VideoProcessorCacheMissCount() const noexcept;
 
     private:
+        std::atomic<float> m_subtitleBottomInset{0.0f};
         struct VideoProcessorCacheKey
         {
             uint32_t InputWidth{0};
@@ -100,6 +102,8 @@ namespace winrt::NoiraPlayer::Native::implementation
         bool ClearBackBufferToBlack(bool present);
         bool ClearTextureToBlack(ID3D11Texture2D* texture);
         bool EnsureSubtitleOverlayResources();
+        bool CreateTextOverlay(std::wstring const& text, uint32_t width, uint32_t height, uint32_t bandHeight);
+        bool CompositeSubtitle(ID3D11ShaderResourceView* source, SubtitleDestinationRect const& destination);
         bool DrawSubtitleBitmapOverlayD3d11(SubtitleBitmapRegion const& region);
         bool TryGetOrCreateVideoProcessor(
             ID3D11VideoDevice* videoDevice,
@@ -136,6 +140,10 @@ namespace winrt::NoiraPlayer::Native::implementation
         Microsoft::WRL::ComPtr<ID3D11SamplerState> m_subtitleSampler;
         Microsoft::WRL::ComPtr<ID3D11BlendState> m_subtitleBlendState;
         Microsoft::WRL::ComPtr<ID3D11Buffer> m_subtitleConstants;
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> m_textOverlay;
+        std::wstring m_cachedText;
+        uint32_t m_textWidth{0};
+        uint32_t m_textHeight{0};
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> m_cachedSubtitleView;
         uint64_t m_cachedSubtitleHash{0};
         uint32_t m_cachedSubtitleWidth{0};

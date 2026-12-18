@@ -67,7 +67,7 @@ export function FavoritesPage({ client, onOpenMedia }: FavoritesPageProps) {
       aria-busy={status === 'loading' || undefined}
     >
       <header className="library-page__header">
-        <h1>Favorites</h1>
+        <h1>收藏</h1>
       </header>
 
       {entries.length > 0 ? (
@@ -112,18 +112,18 @@ export function FavoritesPage({ client, onOpenMedia }: FavoritesPageProps) {
 
       {status === 'loading' ? (
         <p className="library-page__status" role="status">
-          Loading favorites…
+          正在加载收藏…
         </p>
       ) : null}
       {status === 'ready' && entries.length === 0 ? (
         <p className="library-page__status" role="status">
-          No favorites yet.
+          还没有收藏。
         </p>
       ) : null}
       {status === 'error' ? (
         <div className="library-page__recovery">
           <p className="library-page__status" role="alert">
-            Favorites could not be loaded.
+            暂时无法加载收藏。
           </p>
           <FocusScope
             className="library-page__recovery-scope"

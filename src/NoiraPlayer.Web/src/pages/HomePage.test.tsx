@@ -266,7 +266,7 @@ describe('HomePage', () => {
 
     expect(screen.queryByRole('heading', { name: 'Omitted anonymous row' })).toBeNull();
     await waitFor(() => {
-      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Home' }));
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: '首页' }));
     });
   });
 
@@ -342,7 +342,7 @@ describe('HomePage', () => {
     });
     const guide = screen.getByRole('navigation', { name: 'Guide' });
     expect(within(guide).getAllByRole('button').map((button) => button.getAttribute('aria-label')))
-      .toEqual(['Search', 'Home', 'Favorites', 'Log out']);
+      .toEqual(['首页', '收藏', '搜索', '退出登录']);
     expect(within(guide).queryByRole('button', {
       name: 'Original library anonymous',
     })).toBeNull();
@@ -524,7 +524,7 @@ describe('HomePage', () => {
     await waitFor(() => expect(document.activeElement).toBe(firstRow[1]));
   });
 
-  it('enters the Guide from the first card and restores that exact target by Right or Escape', async () => {
+  it('enters the Guide from the first card and restores that exact target by Down or Escape', async () => {
     render(
       <FocusProvider>
         <HomePage
@@ -552,63 +552,57 @@ describe('HomePage', () => {
     );
 
     const card = screen.getByRole('button', { name: 'Open Geometry item anonymous' });
-    const search = screen.getByRole('button', { name: 'Search' });
-    const logout = screen.getByRole('button', { name: 'Log out' });
+    const home = screen.getByRole('button', { name: '首页' });
+    const logout = screen.getByRole('button', { name: '退出登录' });
     const guide = screen.getByRole('navigation', { name: 'Guide' });
     const guideScope = getScopeElement('home-guide');
     const rowScope = getScopeElement('home-row:geometry-row-anonymous');
 
-    mockRectResolver(guideScope, () =>
-      createRect(0, 0, guide.getAttribute('aria-expanded') === 'true' ? 248 : 56, 420),
-    );
-    mockRectResolver(search, () =>
-      createRect(guide.getAttribute('aria-expanded') === 'true' ? 8 : 4, 0, guide.getAttribute('aria-expanded') === 'true' ? 232 : 48, 52),
-    );
-    mockRectResolver(logout, () =>
-      createRect(guide.getAttribute('aria-expanded') === 'true' ? 8 : 4, 320, guide.getAttribute('aria-expanded') === 'true' ? 232 : 48, 52),
-    );
-    mockRect(rowScope, 56, 0, 600, 240);
-    mockRect(card, 64, 0, 240, 135);
+    mockRect(guideScope, 0, 0, 800, 64);
+    mockRect(home, 120, 4, 96, 52);
+    mockRect(logout, 700, 4, 80, 52);
+    mockRect(rowScope, 56, 80, 600, 240);
+    mockRect(card, 64, 90, 240, 135);
 
     await updateLayoutsAndFocus(card.getAttribute('data-focus-key') as string);
     expect(document.activeElement).toBe(card);
 
     await waitForThrottleWindow();
-    dispatchKey(window, 'ArrowLeft', 37);
+    dispatchKey(window, 'ArrowUp', 38);
     await waitFor(() => {
-      expect(document.activeElement).toBe(search);
+      expect(document.activeElement).toBe(home);
       expect(guide.getAttribute('aria-expanded')).toBe('true');
     });
-    expect(guideScope.getBoundingClientRect()).toMatchObject({ left: 0, width: 248 });
-    expect(search.getBoundingClientRect().left).toBeGreaterThanOrEqual(8);
+    expect(guideScope.getBoundingClientRect()).toMatchObject({ left: 0, width: 800 });
+    expect(home.getBoundingClientRect().left).toBeGreaterThanOrEqual(8);
     expect(rowScope.getBoundingClientRect().left).toBe(56);
 
     await waitForThrottleWindow();
-    dispatchKey(search, 'ArrowRight', 39);
+    dispatchKey(home, 'ArrowDown', 40);
     await waitFor(() => {
       expect(document.activeElement).toBe(card);
       expect(guide.getAttribute('aria-expanded')).toBe('false');
     });
 
     await waitForThrottleWindow();
-    dispatchKey(window, 'ArrowLeft', 37);
+    dispatchKey(window, 'ArrowUp', 38);
     await waitFor(() => {
-      expect(document.activeElement).toBe(search);
+      expect(document.activeElement).toBe(home);
     });
 
-    dispatchKey(search, 'Escape', 27);
+    dispatchKey(home, 'Escape', 27);
     await waitFor(() => {
       expect(document.activeElement).toBe(card);
       expect(guide.getAttribute('aria-expanded')).toBe('false');
     });
 
     await waitForThrottleWindow();
-    dispatchKey(window, 'ArrowLeft', 37);
+    dispatchKey(window, 'ArrowUp', 38);
     await waitFor(() => {
-      expect(document.activeElement).toBe(search);
+      expect(document.activeElement).toBe(home);
     });
 
-    dispatchKey(search, 'Escape', 27);
+    dispatchKey(home, 'Escape', 27);
     await waitFor(() => {
       expect(document.activeElement).toBe(card);
       expect(guide.getAttribute('aria-expanded')).toBe('false');
@@ -644,44 +638,22 @@ describe('HomePage', () => {
     );
 
     const firstCard = screen.getByRole('button', { name: 'Open Remount item anonymous' });
-    const firstSearch = screen.getByRole('button', { name: 'Search' });
-    const firstLogout = screen.getByRole('button', { name: 'Log out' });
-    const firstGuide = screen.getByRole('navigation', { name: 'Guide' });
-    mockRectResolver(getScopeElement('home-guide'), () =>
-      createRect(
-        0,
-        0,
-        firstGuide.getAttribute('aria-expanded') === 'true' ? 248 : 56,
-        420,
-      ),
-    );
-    mockRectResolver(firstSearch, () =>
-      createRect(
-        firstGuide.getAttribute('aria-expanded') === 'true' ? 8 : 4,
-        0,
-        firstGuide.getAttribute('aria-expanded') === 'true' ? 232 : 48,
-        52,
-      ),
-    );
-    mockRectResolver(firstLogout, () =>
-      createRect(
-        firstGuide.getAttribute('aria-expanded') === 'true' ? 8 : 4,
-        320,
-        firstGuide.getAttribute('aria-expanded') === 'true' ? 232 : 48,
-        52,
-      ),
-    );
-    mockRect(getScopeElement('home-row:remount-row-anonymous'), 56, 0, 600, 240);
-    mockRect(firstCard, 64, 0, 240, 135);
+    const firstHome = screen.getByRole('button', { name: '首页' });
+    const firstLogout = screen.getByRole('button', { name: '退出登录' });
+    mockRect(getScopeElement('home-guide'), 0, 0, 800, 64);
+    mockRect(firstHome, 120, 4, 96, 52);
+    mockRect(firstLogout, 700, 4, 80, 52);
+    mockRect(getScopeElement('home-row:remount-row-anonymous'), 56, 80, 600, 240);
+    mockRect(firstCard, 64, 90, 240, 135);
 
     await updateLayoutsAndFocus(firstCard.getAttribute('data-focus-key') as string);
     await waitForThrottleWindow();
-    dispatchKey(window, 'ArrowLeft', 37);
+    dispatchKey(window, 'ArrowUp', 38);
     await waitFor(() => {
-      expect(document.activeElement).toBe(firstSearch);
+      expect(document.activeElement).toBe(firstHome);
     });
 
-    dispatchKey(firstSearch, 'Escape', 27);
+    dispatchKey(firstHome, 'Escape', 27);
     await waitFor(() => {
       expect(document.activeElement).toBe(firstCard);
     });
@@ -716,45 +688,23 @@ describe('HomePage', () => {
     const remountedCard = screen.getByRole('button', {
       name: 'Open Remount item anonymous',
     });
-    const remountedSearch = screen.getByRole('button', { name: 'Search' });
-    const remountedLogout = screen.getByRole('button', { name: 'Log out' });
-    const remountedGuide = screen.getByRole('navigation', { name: 'Guide' });
+    const remountedHome = screen.getByRole('button', { name: '首页' });
+    const remountedLogout = screen.getByRole('button', { name: '退出登录' });
     expect(remountedCard).not.toBe(firstCard);
-    mockRectResolver(getScopeElement('home-guide'), () =>
-      createRect(
-        0,
-        0,
-        remountedGuide.getAttribute('aria-expanded') === 'true' ? 248 : 56,
-        420,
-      ),
-    );
-    mockRectResolver(remountedSearch, () =>
-      createRect(
-        remountedGuide.getAttribute('aria-expanded') === 'true' ? 8 : 4,
-        0,
-        remountedGuide.getAttribute('aria-expanded') === 'true' ? 232 : 48,
-        52,
-      ),
-    );
-    mockRectResolver(remountedLogout, () =>
-      createRect(
-        remountedGuide.getAttribute('aria-expanded') === 'true' ? 8 : 4,
-        320,
-        remountedGuide.getAttribute('aria-expanded') === 'true' ? 232 : 48,
-        52,
-      ),
-    );
-    mockRect(getScopeElement('home-row:remount-row-anonymous'), 56, 0, 600, 240);
-    mockRect(remountedCard, 64, 0, 240, 135);
+    mockRect(getScopeElement('home-guide'), 0, 0, 800, 64);
+    mockRect(remountedHome, 120, 4, 96, 52);
+    mockRect(remountedLogout, 700, 4, 80, 52);
+    mockRect(getScopeElement('home-row:remount-row-anonymous'), 56, 80, 600, 240);
+    mockRect(remountedCard, 64, 90, 240, 135);
 
     await updateLayoutsAndFocus(remountedCard.getAttribute('data-focus-key') as string);
     await waitForThrottleWindow();
-    dispatchKey(window, 'ArrowLeft', 37);
+    dispatchKey(window, 'ArrowUp', 38);
     await waitFor(() => {
-      expect(document.activeElement).toBe(remountedSearch);
+      expect(document.activeElement).toBe(remountedHome);
     });
 
-    dispatchKey(remountedSearch, 'Escape', 27);
+    dispatchKey(remountedHome, 'Escape', 27);
     await waitFor(() => {
       expect(document.activeElement).toBe(remountedCard);
     });
@@ -865,7 +815,7 @@ describe('HomePage', () => {
       </FocusProvider>,
     );
 
-    const favorites = screen.getByRole('button', { name: 'Favorites' });
+    const favorites = screen.getByRole('button', { name: '收藏' });
     await waitFor(() => expect(document.activeElement).toBe(favorites));
   });
 
@@ -917,7 +867,7 @@ describe('HomePage', () => {
       </FocusProvider>,
     );
 
-    const home = screen.getByRole('button', { name: 'Home' });
+    const home = screen.getByRole('button', { name: '首页' });
     const guide = screen.getByRole('navigation', { name: 'Guide' });
 
     expect(home.getAttribute('aria-current')).toBe('page');
@@ -925,11 +875,11 @@ describe('HomePage', () => {
     expect(within(guide).getAllByRole('button')).toHaveLength(4);
 
     fireEvent.click(home);
-    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Favorites' }));
+    fireEvent.click(screen.getByRole('button', { name: '搜索' }));
+    fireEvent.click(screen.getByRole('button', { name: '收藏' }));
     fireEvent.click(screen.getByRole('button', { name: 'Open Library item anonymous' }));
     fireEvent.click(screen.getByRole('button', { name: 'Open Media item anonymous' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Log out' }));
+    fireEvent.click(screen.getByRole('button', { name: '退出登录' }));
 
     expect(onHome).toHaveBeenCalledTimes(1);
     expect(onSearch).toHaveBeenCalledTimes(1);
@@ -1032,13 +982,8 @@ describe('HomePage', () => {
     expect(stylesSource).toMatch(
       /\.media-card\s*{[^}]*scroll-margin-block:\s*var\(--tv-safe\)/s,
     );
-    expect(stylesSource).toMatch(
-      /\.guide\s*{[^}]*left:\s*0[^}]*width:\s*var\(--guide-collapsed\)/s,
-    );
-    expect(stylesSource).not.toMatch(/\.guide::before\s*{/s);
-    expect(stylesSource).toMatch(
-      /\.home-page\s*{[^}]*margin-left:\s*var\(--guide-collapsed\)/s,
-    );
+    expect(stylesSource).toContain('height: var(--bar-height);');
+    expect(stylesSource).toContain('padding: var(--bar-height) 0 var(--tv-safe);');
   });
 });
 

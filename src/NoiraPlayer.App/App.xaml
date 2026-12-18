@@ -219,19 +219,28 @@
             <x:Double x:Key="TvLibraryOptionSheetMaxHeight">600</x:Double>
             <Thickness x:Key="TvLibraryOptionSheetMargin">0,96,0,0</Thickness>
             <Thickness x:Key="TvLibraryOptionSheetPadding">26</Thickness>
-            <Thickness x:Key="TvPlaybackStatusCapsuleMargin">56,44,0,0</Thickness>
-            <Thickness x:Key="TvPlaybackStatusCapsulePadding">20,14</Thickness>
-            <x:Double x:Key="TvPlaybackStatusCapsuleMaxWidth">680</x:Double>
-            <Thickness x:Key="TvPlaybackTransportStripMargin">56,0,56,44</Thickness>
-            <Thickness x:Key="TvPlaybackTransportStripPadding">26,14</Thickness>
-            <CornerRadius x:Key="TvPlaybackTransportStripCornerRadius">8</CornerRadius>
-            <Thickness x:Key="TvPlaybackSubtitleSafeSampleMargin">56,0,56,196</Thickness>
-            <x:Double x:Key="TvPlaybackTransportStatusWidth">92</x:Double>
-            <x:Double x:Key="TvPlaybackTransportButtonWidth">84</x:Double>
-            <x:Double x:Key="TvPlaybackPrimaryTransportButtonWidth">108</x:Double>
+            <LinearGradientBrush x:Key="PlaybackSurfaceBrush" StartPoint="0,0" EndPoint="0.8,1">
+                <GradientStop Color="#EF302C46" Offset="0" />
+                <GradientStop Color="#EB1A172B" Offset="0.65" />
+                <GradientStop Color="#F01F1C33" Offset="1" />
+            </LinearGradientBrush>
+            <SolidColorBrush x:Key="PlaybackDrawerFocusBrush" Color="#52FFFFFF" />
+            <SolidColorBrush x:Key="PlaybackFocusBrush" Color="#FAF9FF" />
+            <SolidColorBrush x:Key="PlaybackInkBrush" Color="#17152A" />
+            <SolidColorBrush x:Key="PlaybackActionBrush" Color="#1CEFEDFF" />
+            <SolidColorBrush x:Key="PlaybackHoverLayer" Color="#16EFEDFF" />
+            <SolidColorBrush x:Key="PlaybackSecondaryBrush" Color="#C8F5F4FF" />
+            <Thickness x:Key="TvPlaybackTransportStripMargin">28,0,28,36</Thickness>
+            <Thickness x:Key="TvPlaybackTransportStripPadding">30,20,30,22</Thickness>
+            <CornerRadius x:Key="TvPlaybackTransportStripCornerRadius">30</CornerRadius>
+            <x:Double x:Key="TvPlaybackTransportMaxWidth">1060</x:Double>
+            <x:Double x:Key="TvPlaybackActionsMaxWidth">760</x:Double>
+            <x:Double x:Key="TvPlaybackButtonSize">56</x:Double>
+            <x:Double x:Key="TvPlaybackButtonCompactSize">44</x:Double>
+            <x:Double x:Key="TvPlaybackButtonNarrowSize">36</x:Double>
             <x:Double x:Key="TvPlaybackMoreMenuWidth">430</x:Double>
             <x:Double x:Key="TvPlaybackMoreMenuMaxHeight">620</x:Double>
-            <Thickness x:Key="TvPlaybackMoreMenuMargin">0,0,56,184</Thickness>
+            <Thickness x:Key="TvPlaybackMoreMenuMargin">16,36,16,36</Thickness>
             <Thickness x:Key="TvPlaybackMoreMenuPadding">22</Thickness>
             <x:Double x:Key="TvTransientMessagePanelMaxWidth">760</x:Double>
             <Thickness x:Key="TvTransientMessagePanelMargin">0,0,0,96</Thickness>
@@ -498,62 +507,81 @@
             </Style>
 
             <Style x:Key="TvPlaybackTransportButtonStyle" TargetType="Button">
-                <Setter Property="MinHeight" Value="54" />
-                <Setter Property="MinWidth" Value="{StaticResource TvPlaybackTransportButtonWidth}" />
-                <Setter Property="Width" Value="{StaticResource TvPlaybackTransportButtonWidth}" />
-                <Setter Property="Padding" Value="12,8" />
-                <Setter Property="FontSize" Value="16" />
+                <Setter Property="Height" Value="{StaticResource TvPlaybackButtonSize}" />
+                <Setter Property="MaxWidth" Value="{StaticResource TvPlaybackButtonSize}" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="FontSize" Value="18" />
                 <Setter Property="FontWeight" Value="SemiBold" />
-                <Setter Property="Foreground" Value="{StaticResource AppTextBrush}" />
-                <Setter Property="Background" Value="{StaticResource AppChromeBrush}" />
-                <Setter Property="BorderBrush" Value="{StaticResource AppTransparentBrush}" />
-                <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="Foreground" Value="{StaticResource PlaybackFocusBrush}" />
+                <Setter Property="Background" Value="{StaticResource PlaybackActionBrush}" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="CornerRadius" Value="32" />
                 <Setter Property="UseSystemFocusVisuals" Value="False" />
-            </Style>
-
-            <Style x:Key="TvPlaybackPrimaryTransportButtonStyle" TargetType="Button" BasedOn="{StaticResource TvPlaybackTransportButtonStyle}">
-                <Setter Property="MinWidth" Value="{StaticResource TvPlaybackPrimaryTransportButtonWidth}" />
-                <Setter Property="Width" Value="{StaticResource TvPlaybackPrimaryTransportButtonWidth}" />
-                <Setter Property="Background" Value="{StaticResource AppActionBrush}" />
-                <Setter Property="Foreground" Value="{StaticResource AppOnActionBrush}" />
-            </Style>
-
-            <Style x:Key="TvPlaybackTransportStatusLabelTextStyle" TargetType="TextBlock">
-                <Setter Property="FontSize" Value="14" />
-                <Setter Property="Foreground" Value="{StaticResource AppTextSubtleBrush}" />
-                <Setter Property="TextWrapping" Value="NoWrap" />
-            </Style>
-
-            <Style x:Key="TvPlaybackTransportStatusValueTextStyle" TargetType="TextBlock">
-                <Setter Property="FontSize" Value="14" />
-                <Setter Property="FontWeight" Value="SemiBold" />
-                <Setter Property="Foreground" Value="{StaticResource AppMutedTextBrush}" />
-                <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-                <Setter Property="TextWrapping" Value="NoWrap" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Grid x:Name="Face" Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualStateGroup.Transitions>
+                                            <VisualTransition GeneratedDuration="0:0:0.17">
+                                                <VisualTransition.GeneratedEasingFunction>
+                                                    <CubicEase EasingMode="EaseOut" />
+                                                </VisualTransition.GeneratedEasingFunction>
+                                            </VisualTransition>
+                                        </VisualStateGroup.Transitions>
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="Hover.Opacity" Value="1" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="Face.Opacity" Value="0.75" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="Face.Opacity" Value="0.5" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <Border x:Name="Hover" Background="{StaticResource PlaybackHoverLayer}" Opacity="0"
+                                    CornerRadius="{TemplateBinding CornerRadius}" />
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                                    Content="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}" />
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
             </Style>
 
             <Style x:Key="TvPlaybackMoreMenuButtonStyle" TargetType="Button">
                 <Setter Property="MinHeight" Value="54" />
-                <Setter Property="MinWidth" Value="240" />
+                <Setter Property="MinWidth" Value="0" />
                 <Setter Property="Padding" Value="18,8" />
                 <Setter Property="HorizontalAlignment" Value="Stretch" />
                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                 <Setter Property="VerticalContentAlignment" Value="Center" />
                 <Setter Property="FontSize" Value="17" />
                 <Setter Property="FontWeight" Value="SemiBold" />
-                <Setter Property="Foreground" Value="{StaticResource AppTextBrush}" />
-                <Setter Property="Background" Value="{StaticResource AppChromeBrush}" />
+                <Setter Property="Foreground" Value="{StaticResource PlaybackFocusBrush}" />
+                <Setter Property="Background" Value="{StaticResource PlaybackActionBrush}" />
                 <Setter Property="BorderBrush" Value="{StaticResource AppTransparentBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="CornerRadius" Value="14" />
                 <Setter Property="UseSystemFocusVisuals" Value="False" />
             </Style>
 
             <Style x:Key="TvPlaybackOptionComboBoxStyle" TargetType="ComboBox">
+                <Setter Property="CornerRadius" Value="14" />
                 <Setter Property="MinHeight" Value="54" />
-                <Setter Property="Foreground" Value="{StaticResource AppTextBrush}" />
-                <Setter Property="Background" Value="{StaticResource AppChromeBrush}" />
+                <Setter Property="Foreground" Value="{StaticResource PlaybackFocusBrush}" />
+                <Setter Property="Background" Value="{StaticResource PlaybackActionBrush}" />
                 <Setter Property="BorderBrush" Value="{StaticResource AppTransparentBrush}" />
                 <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="FocusVisualPrimaryBrush" Value="{StaticResource AppFocusedCardFillBrush}" />

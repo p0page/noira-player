@@ -5,6 +5,8 @@ import type {
   LibraryView,
   MediaArtwork,
   MediaItem,
+  MediaTrack,
+  MediaVersion,
   SessionBootstrap,
 } from './types';
 
@@ -45,7 +47,63 @@ interface EmbyItemsResponse {
   TotalRecordCount?: number | null;
 }
 
+interface SourceDto {
+  Id?: string;
+  Name?: string;
+  Container?: string;
+  Size?: number;
+  Bitrate?: number;
+  RunTimeTicks?: number;
+  DefaultAudioStreamIndex?: number;
+  DefaultSubtitleStreamIndex?: number;
+  MediaStreams?: {
+    Index?: number;
+    Type?: string;
+    DisplayTitle?: string;
+    Title?: string;
+    Language?: string;
+    Codec?: string;
+    Channels?: number;
+    Width?: number;
+    Height?: number;
+    IsExternal?: boolean;
+    IsDefault?: boolean;
+  }[];
+}
+
+function mapVersions(sources: SourceDto[]): MediaVersion[] {
+  const versions = new Map<string, MediaVersion>();
+  for (const source of sources) {
+    if (!source.Id?.trim() || versions.has(source.Id)) continue;
+    const tracks: MediaTrack[] = [];
+    for (const stream of source.MediaStreams ?? []) {
+      const { Index: index, Type: kind } = stream;
+      if (index == null || !Number.isInteger(index) || index < 0 ||
+          (kind !== 'Audio' && kind !== 'Subtitle' && kind !== 'Video')) continue;
+      tracks.push({
+        index, kind, title: stream.DisplayTitle || stream.Title,
+        language: stream.Language, codec: stream.Codec, channels: stream.Channels,
+        width: stream.Width, height: stream.Height, external: stream.IsExternal,
+        isDefault: stream.IsDefault,
+      });
+    }
+    versions.set(source.Id, {
+      id: source.Id, name: source.Name, container: source.Container,
+      size: source.Size, bitrate: source.Bitrate, runtimeTicks: source.RunTimeTicks,
+      defaultAudio: source.DefaultAudioStreamIndex,
+      defaultSubtitle: source.DefaultSubtitleStreamIndex, tracks,
+    });
+  }
+  return [...versions.values()];
+}
+
 interface EmbyItemDto {
+  OriginalTitle?: string;
+  Genres?: string[];
+  OfficialRating?: string;
+  CommunityRating?: number;
+  People?: { Type?: string; Name?: string }[];
+  Chapters?: { Name?: string; StartPositionTicks?: number }[];
   Id?: string;
   Name?: string;
   Type?: string;
@@ -58,10 +116,10 @@ interface EmbyItemDto {
   ParentIndexNumber?: number;
   UserData?: {
     PlaybackPositionTicks?: number;
+    IsFavorite?: boolean;
+    Played?: boolean;
   };
-  MediaSources?: Array<{
-    Id?: string;
-  }>;
+  MediaSources?: SourceDto[];
   ImageTags?: {
     Primary?: string;
     Thumb?: string;
@@ -253,12 +311,38 @@ export class EmbyWebClient {
   }
 
   async getItem(itemId: string): Promise<MediaItem> {
-    const query = new URLSearchParams({ Fields: itemFields });
+    const query = new URLSearchParams({
+      Fields: [itemFields, 'OriginalTitle', 'Genres', 'People', 'Chapters', 'MediaStreams'].join(','),
+    });
     this.addImageQueryParameters(query);
     const response = await this.getJson<EmbyItemDto>(
       `Users/${encodeURIComponent(this.session.userId)}/Items/${encodeURIComponent(itemId)}?${query}`,
     );
-    return this.mapItem(response);
+    const people = (type: string) => (response.People ?? [])
+      .filter(person => person.Type === type)
+      .flatMap(person => person.Name?.trim() ? [person.Name.trim()] : []);
+    return {
+      ...this.mapItem(response),
+      originalTitle: response.OriginalTitle,
+      genres: response.Genres,
+      officialRating: response.OfficialRating,
+      communityRating: response.CommunityRating,
+      directors: people('Director'),
+      cast: people('Actor'),
+      favorite: response.UserData?.IsFavorite,
+      played: response.UserData?.Played,
+      chapters: response.Chapters?.flatMap(({ Name, StartPositionTicks: ticks }) =>
+        ticks != null && ticks >= 0 ? [{ name: Name, ticks }] : []),
+      versions: mapVersions(response.MediaSources ?? []),
+    };
+  }
+
+  async getPlaybackVersions(itemId: string): Promise<MediaVersion[] | undefined> {
+    const query = new URLSearchParams({ UserId: this.session.userId });
+    const info = await this.getJson<{ MediaSources?: SourceDto[] }>(
+      `Items/${encodeURIComponent(itemId)}/PlaybackInfo?${query}`,
+    );
+    return info.MediaSources ? mapVersions(info.MediaSources) : undefined;
   }
 
   getImageUrl(itemId: string, imageType = 'Primary', maxWidth = 480): string {

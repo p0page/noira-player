@@ -6,6 +6,10 @@ namespace NoiraPlayer.Core.Tests.Emby;
 public sealed class EmbyWebPathPolicyTests
 {
     [Theory]
+    [InlineData("Items/movie/PlaybackInfo?UserId=user-1", true)]
+    [InlineData("Items/movie/PlaybackInfo?UserId=other", false)]
+    [InlineData("Items/movie/PlaybackInfo", false)]
+    [InlineData("Items/movie/PlaybackInfo?UserId=user-1&UserId=other", false)]
     [InlineData("Users/user-1/Views?Fields=ImageTags", true)]
     [InlineData("Users/user-1/Items/Resume?IncludeItemTypes=Movie%2CEpisode&Limit=24", true)]
     [InlineData("Users/user-1/Items/Latest?ParentId=library-1&Limit=24", true)]

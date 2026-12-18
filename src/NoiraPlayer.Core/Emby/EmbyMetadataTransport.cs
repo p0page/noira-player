@@ -75,6 +75,14 @@ namespace NoiraPlayer.Core.Emby
                 bodyLengthBytes);
         }
 
+        public Task<EmbyUserData> SetUserDataAsync(
+            EmbyClientOptions options, EmbySession session, string itemId, string field, bool value)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            ValidateRequestUri(new Uri(options.ServerUrl.TrimEnd('/') + "/"), session);
+            return EmbyApiClient.SendUserDataMutationAsync(_httpClient, options, session, itemId, field, value);
+        }
+
         public void Dispose()
         {
             if (_disposed)

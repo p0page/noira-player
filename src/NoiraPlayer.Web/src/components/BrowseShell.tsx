@@ -7,6 +7,7 @@ import {
   useState,
 } from 'react';
 import type { FocusEvent, KeyboardEvent, ReactNode } from 'react';
+import { doesFocusableExist, getCurrentFocusKey, setFocus } from '@noriginmedia/norigin-spatial-navigation';
 import type { HostInputEvent } from '../bridge';
 import { useGlobalInputHandler } from '../focus/FocusProvider';
 import { createGlobalInputPolicy } from '../focus/globalInputPolicy';
@@ -51,6 +52,7 @@ export interface BrowseShellProps {
   guideHidden?: boolean;
   guideOverlayOnly?: boolean;
   modalLayer?: BrowseShellLayer;
+  onLibraries?: () => void;
   onFavorites: () => void;
   onHome: () => void;
   onLogout: () => void;
@@ -69,6 +71,7 @@ export function BrowseShell({
   guideHidden,
   guideOverlayOnly,
   modalLayer,
+  onLibraries,
   onFavorites,
   onHome,
   onLogout,
@@ -150,16 +153,24 @@ export function BrowseShell({
         readFocusTarget(document.activeElement) ?? contentTargetRef.current;
     }
     setGuideExpanded(true);
-    setGuideRestoreRequest(createFocusRestoreRequest(getGuideFocusTarget(activeRoute)));
-  }, [activeRoute, textInputEngagement]);
+    const guideRoute = !onLibraries && activeRoute.kind === 'library' ? { kind: 'home' as const } : activeRoute;
+    setGuideRestoreRequest(createFocusRestoreRequest(getGuideFocusTarget(guideRoute)));
+  }, [activeRoute, onLibraries, textInputEngagement]);
+
+  useEffect(() => {
+    guideReturnTargetRef.current = null;
+    setContentRestoreRequest(null);
+  }, [routeStack]);
 
   const closeGuide = useCallback(() => {
     const returnTarget = guideReturnTargetRef.current ?? contentTargetRef.current;
     setGuideExpanded(false);
     setGuideRestoreRequest(null);
-    if (returnTarget) {
+    if (returnTarget && doesFocusableExist(returnTarget.focusKey)) {
       restoreFocus(returnTarget);
+      return true;
     }
+    return false;
   }, [restoreFocus]);
 
   const closeActiveLayer = useCallback(
@@ -257,6 +268,11 @@ export function BrowseShell({
   useGlobalInputHandler(handleInput);
 
   function handleFocus(event: FocusEvent<HTMLElement>) {
+    // Keep Tab, clicks and gamepad Accept on the same control.
+    if (event.target instanceof HTMLButtonElement) {
+      const key = event.target.dataset.focusKey;
+      if (key && key !== getCurrentFocusKey()) void setFocus(key);
+    }
     if (!(event.target instanceof HTMLElement) || event.target.closest('.guide')) {
       return;
     }
@@ -302,6 +318,10 @@ export function BrowseShell({
   return (
     <div
       className="tv-shell"
+      onPointerMove={event => {
+        if (event.movementX || event.movementY) event.currentTarget.dataset.pointer = 'true';
+      }}
+      onKeyDown={event => { delete event.currentTarget.dataset.pointer; }}
       onFocusCapture={handleFocus}
       onKeyDownCapture={handleKeyDown}
     >
@@ -318,6 +338,7 @@ export function BrowseShell({
           setGuideExpanded(expanded);
         }}
         onExitToContent={closeGuide}
+        onLibraries={onLibraries}
         onFavorites={() => {
           markGuideInteraction();
           onFavorites();

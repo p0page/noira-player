@@ -16,6 +16,7 @@ import {
 import { EmbyRequestError, EmbyWebClient } from './emby';
 import { BrowseShell, type BrowseShellProps } from './components/BrowseShell';
 import { LoadingSessionView, LoginView } from './components/AuthViews';
+import { firstHomeTarget } from './components/MediaRow';
 import { guideScopeKey } from './components/Guide';
 import { useFocusNavigationPolicy } from './focus/FocusProvider';
 import {
@@ -50,13 +51,14 @@ type AuthState = 'loading' | 'login' | 'browse';
 
 const coreRowOrder: readonly { key: string; kind: HomeRowKind }[] = [
   { key: 'resume', kind: 'resume' },
+  { key: 'latest', kind: 'latest' },
   { key: 'nextUp', kind: 'nextUp' },
   { key: 'libraries', kind: 'libraries' },
-  { key: 'latest', kind: 'latest' },
 ];
 
 export function App() {
   const focusPolicy = useFocusNavigationPolicy();
+  const [isXbox, setIsXbox] = useState(false);
   const [authState, setAuthState] = useState<AuthState>('loading');
   const [client, setClient] = useState<EmbyWebClient | null>(null);
   const [homeRows, setHomeRows] = useState<HomeRow[]>([]);
@@ -67,6 +69,7 @@ export function App() {
   const [selectedItem, setSelectedItem] = useState<MediaItem | null>(null);
   const [restoreRequest, setRestoreRequest] =
     useState<FocusRestoreRequest | null>(null);
+  const [detailsLayer, setDetailsLayer] = useState<BrowseShellProps['modalLayer']>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [loginErrorRequestId, setLoginErrorRequestId] = useState(0);
@@ -144,6 +147,7 @@ export function App() {
         return;
       }
 
+      setIsXbox(result.isXbox === true);
       if (!result.session) {
         resetAuthenticatedState();
         setAuthState('login');
@@ -304,7 +308,7 @@ export function App() {
       origin: libraryOrigin,
     };
     const nextStack =
-      currentRoute.kind === 'home'
+      currentRoute.kind === 'home' || currentRoute.kind === 'libraries'
         ? pushRoute(routeStack, nextRoute)
         : currentRoute.kind === 'library'
           ? replaceRoute(routeStack, nextRoute)
@@ -322,14 +326,14 @@ export function App() {
     setRouteStack(nextStack);
   }
 
-  function openShellDestination(kind: 'search' | 'favorites') {
+  function openShellDestination(kind: 'search' | 'favorites' | 'libraries') {
     if (logoutPendingRef.current || !client) {
       return;
     }
 
     const origin: FocusTarget = {
       scopeKey: guideScopeKey,
-      focusKey: kind === 'search' ? 'guide:search' : 'guide:favorites',
+      focusKey: `guide:${kind}`,
     };
     const nextStack = pushRoute([{ kind: 'home' }], { kind, origin });
     beginOperation();
@@ -337,7 +341,8 @@ export function App() {
     setError('');
     setActiveLibrary(null);
     setSelectedItem(null);
-    setRestoreRequest(null);
+    const first = kind === 'libraries' ? firstHomeTarget(homeRows.find(row => row.kind === 'libraries')) : null;
+    setRestoreRequest(first ? createFocusRestoreRequest(first) : null);
     setRouteStack(nextStack);
   }
 
@@ -370,6 +375,22 @@ export function App() {
       }
 
       setSelectedItem(item);
+      // Let details open immediately, even on servers that omit streams from the item.
+      if (!item.versions?.length || item.versions.some(version => !version.tracks.length)) {
+        void client.getPlaybackVersions(item.id).then(versions => {
+          if (!isCurrentOperation(generation) || !versions) return;
+          setSelectedItem(current => {
+            if (current?.id !== item.id) return current;
+            const merged = new Map(versions.map(version => [version.id, version]));
+            for (const version of current.versions ?? []) {
+              if (!merged.has(version.id) || version.tracks.length) merged.set(version.id, version);
+            }
+            return { ...current, versions: [...merged.values()], unavailable: !merged.size };
+          });
+        }).catch(() => {
+          // Native playback can still resolve a default source at launch.
+        });
+      }
       setRestoreRequest(null);
       setRouteStack(nextStack);
     } catch (cause) {
@@ -402,8 +423,22 @@ export function App() {
     );
     setRouteStack(nextStack);
     setSelectedItem(null);
-    if (decision.route.kind === 'home') {
+    if (decision.route.kind === 'home' || decision.route.kind === 'libraries') {
       setActiveLibrary(null);
+    }
+  }
+
+  async function updateUserData(field: 'favorite' | 'played', value: boolean) {
+    if (!selectedItem) return;
+    const itemId = selectedItem.id;
+    const updated = await requestBridge<Pick<MediaItem, 'favorite' | 'played' | 'startPositionTicks'>>(
+      'emby.setUserData', { itemId, field, value },
+    );
+    if (!mountedRef.current) return;
+    setSelectedItem(current => current?.id === itemId ? { ...current, ...updated } : current);
+    if (field === 'played') {
+      replaceHomeRows(homeRowsRef.current.map(row => row.kind === 'resume'
+        ? { ...row, items: row.items.filter(item => item.id !== itemId) } : row));
     }
   }
 
@@ -424,6 +459,8 @@ export function App() {
         itemName: item.name,
         startPositionTicks: item.startPositionTicks ?? 0,
         mediaSourceId: item.mediaSourceId ?? '',
+        ...(item.audioStreamIndex != null && { audioStreamIndex: item.audioStreamIndex }),
+        ...(item.subtitleStreamIndex != null && { subtitleStreamIndex: item.subtitleStreamIndex }),
         runtimeTicks: item.runtimeTicks ?? 0,
       });
     } catch (cause) {
@@ -516,7 +553,7 @@ export function App() {
   }
 
   return (
-    <div className="app-root">
+    <div className="app-root" data-device={isXbox ? 'xbox' : 'desktop'}>
       {authState === 'browse' && (error || busy) ? (
         <div className="app-notices">
           {error ? <p role="alert">{error}</p> : null}
@@ -548,6 +585,8 @@ export function App() {
             currentRoute.kind === 'home' && !hasFocusableHomeContent(homeRows)
           }
           guideOverlayOnly={currentRoute.kind === 'details'}
+          modalLayer={detailsLayer}
+          onLibraries={() => openShellDestination('libraries')}
           onFavorites={() => {
             if (currentRoute.kind !== 'favorites') {
               openShellDestination('favorites');
@@ -565,11 +604,14 @@ export function App() {
           restoreRequest={restoreRequest}
           routeStack={routeStack}
         >
-          {currentRoute.kind === 'home' ? (
+          {currentRoute.kind === 'home' || currentRoute.kind === 'libraries' ? (
             <HomePage
+              key={currentRoute.kind}
               busy={busy}
               restoreRequest={restoreRequest}
-              rows={homeRows}
+              rows={currentRoute.kind === 'libraries'
+                ? homeRows.filter(row => row.kind === 'libraries')
+                : homeRows}
               onOpenLibrary={openLibrary}
               onOpenMedia={(item, origin) => void loadDetails(item.id, origin)}
             />
@@ -602,6 +644,10 @@ export function App() {
 
           {currentRoute.kind === 'details' && selectedItem ? (
             <DetailsPage
+              key={selectedItem.id}
+              onLayerChange={setDetailsLayer}
+              onBack={() => browseBack()}
+              onUpdate={updateUserData}
               busy={busy}
               item={selectedItem}
               restoreRequest={restoreRequest}
@@ -623,7 +669,7 @@ function resolveGuideActiveRoute(
 ): BrowseShellProps['activeRoute'] {
   for (let index = routeStack.length - 1; index >= 0; index -= 1) {
     const route = routeStack[index];
-    if (route.kind === 'search' || route.kind === 'favorites') {
+    if (route.kind === 'libraries' || route.kind === 'search' || route.kind === 'favorites') {
       return { kind: route.kind };
     }
     if (route.kind === 'library') {

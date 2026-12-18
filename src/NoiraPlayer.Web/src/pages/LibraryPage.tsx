@@ -493,7 +493,7 @@ export function LibraryPage({
 
         {loadStatus === 'loading' && renderedIdentity === identity ? (
           <p className="library-page__status" role="status">
-            Loading library…
+            正在加载媒体库…
           </p>
         ) : null}
         {loadError && renderedIdentity === identity ? (
@@ -520,12 +520,12 @@ export function LibraryPage({
         ) : null}
         {currentLoadSettled && entries.length === 0 && !loadError ? (
           <p className="library-page__status" role="status">
-            No media available in {library.name}.
+            {library.name} 中暂无内容。
           </p>
         ) : null}
         {loadingMore ? (
           <p className="library-page__loading-more" aria-live="polite">
-            Loading more…
+            正在加载更多…
           </p>
         ) : null}
     </main>

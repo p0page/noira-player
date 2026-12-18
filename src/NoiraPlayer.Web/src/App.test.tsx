@@ -208,7 +208,7 @@ describe('App Home orchestration', () => {
     await waitFor(() => {
       expect(document.activeElement).toBe(card);
     });
-    expect(document.activeElement).not.toBe(screen.getByRole('button', { name: 'Home' }));
+    expect(document.activeElement).not.toBe(screen.getByRole('button', { name: '首页' }));
     expect(vi.mocked(requestBridge)).toHaveBeenCalledTimes(1);
     expect(vi.mocked(requestBridge)).toHaveBeenCalledWith('auth.bootstrap');
     expect(vi.mocked(loadHomeCatalog)).toHaveBeenCalledTimes(1);
@@ -272,7 +272,7 @@ describe('App Home orchestration', () => {
     );
 
     await screen.findByRole('button', { name: 'Open Library anonymous' });
-    fireEvent.click(screen.getByRole('button', { name: 'Home' }));
+    fireEvent.click(screen.getByRole('button', { name: '首页' }));
     await screen.findByRole('button', { name: 'Open Fresh item anonymous' });
 
     await act(async () => {
@@ -419,7 +419,7 @@ describe('App Home orchestration', () => {
     );
 
     await screen.findByText('Old C anonymous');
-    fireEvent.click(screen.getByRole('button', { name: 'Home' }));
+    fireEvent.click(screen.getByRole('button', { name: '首页' }));
     await screen.findByText('New B anonymous');
 
     expect(screen.getByText('Old A anonymous')).toBeTruthy();
@@ -490,7 +490,7 @@ describe('App Home orchestration', () => {
     const initialCard = await screen.findByRole('button', {
       name: 'Open Initial item anonymous',
     });
-    const home = screen.getByRole('button', { name: 'Home' });
+    const home = screen.getByRole('button', { name: '首页' });
     fireEvent.click(home);
     expect(screen.getByRole('main').getAttribute('aria-busy')).toBe('true');
     expect((home as HTMLButtonElement).disabled).toBe(false);
@@ -603,7 +603,7 @@ describe('App Home orchestration', () => {
     const focusKey = card.getAttribute('data-focus-key') as string;
     policy.remember('home-row:latest', focusKey, [focusKey]);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Log out' }));
+    fireEvent.click(screen.getByRole('button', { name: '退出登录' }));
     await screen.findByRole('alert');
 
     expect(screen.getByText('Logout item anonymous')).toBeTruthy();
@@ -692,8 +692,8 @@ describe('App browse route integration', () => {
       name: 'Open Persistent shell item anonymous',
     });
     const guide = screen.getByRole('navigation', { name: 'Guide' });
-    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
-    await screen.findByRole('heading', { name: 'Search' });
+    fireEvent.click(screen.getByRole('button', { name: '搜索' }));
+    await screen.findByRole('heading', { name: '搜索' });
 
     expect(screen.getAllByRole('navigation', { name: 'Guide' })).toHaveLength(1);
     expect(screen.getByRole('navigation', { name: 'Guide' })).toBe(guide);
@@ -937,17 +937,13 @@ describe('App browse route integration', () => {
       name: 'Open Route library item anonymous',
     });
     expect(screen.getByRole('heading', { name: 'Route library anonymous' })).toBeTruthy();
-    expect(
-      within(screen.getByRole('navigation', { name: 'Guide' }))
-        .getAllByRole('button')
-        .some((button) => button.hasAttribute('aria-current')),
-    ).toBe(false);
+    expect(screen.getByRole('button', { name: '媒体库' }).getAttribute('aria-current')).toBe('page');
     fireEvent.click(gridItem);
 
     await screen.findByRole('heading', {
       name: 'Route library details anonymous',
     });
-    fireEvent.keyDown(screen.getByRole('button', { name: 'Play' }), {
+    fireEvent.keyDown(screen.getByRole('button', { name: '播放' }), {
       key: 'Escape',
     });
 
@@ -1096,7 +1092,7 @@ describe('App browse route integration', () => {
       expect(guide).toHaveProperty('hidden', true);
       expect(guide?.getAttribute('aria-expanded')).toBe('false');
     });
-    fireEvent.keyDown(screen.getByRole('button', { name: 'Play' }), {
+    fireEvent.keyDown(screen.getByRole('button', { name: '播放' }), {
       key: 'Escape',
     });
 
@@ -1162,7 +1158,7 @@ describe('App browse route integration', () => {
     const library = await screen.findByRole('button', {
       name: 'Open Busy route library anonymous',
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Home' }));
+    fireEvent.click(screen.getByRole('button', { name: '首页' }));
     expect(screen.getByText('Working…')).toBeTruthy();
     fireEvent.click(library);
 

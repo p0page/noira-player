@@ -18,6 +18,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         winrt::event_token StateChanged(NoiraPlayer::Native::NativePlaybackStateChangedHandler const& handler);
         void StateChanged(winrt::event_token const& token) noexcept;
 
+        void SetSubtitleBottomInset(float fraction) noexcept;
         void AttachSurface(winrt::Windows::UI::Xaml::Controls::SwapChainPanel const& panel);
         int64_t CurrentPositionTicks() const;
         int64_t DurationTicks() const;

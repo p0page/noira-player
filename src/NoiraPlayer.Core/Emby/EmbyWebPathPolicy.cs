@@ -34,6 +34,12 @@ namespace NoiraPlayer.Core.Emby
                 return false;
             }
 
+            if (segments.Length == 3 && segments[0] == "Items" && segments[2] == "PlaybackInfo")
+            {
+                return queryUserIdCount == 1 &&
+                    string.Equals(queryUserId, session.UserId, StringComparison.Ordinal);
+            }
+
             if (segments.Length == 2 &&
                 string.Equals(segments[0], "Shows", StringComparison.Ordinal) &&
                 string.Equals(segments[1], "NextUp", StringComparison.Ordinal))

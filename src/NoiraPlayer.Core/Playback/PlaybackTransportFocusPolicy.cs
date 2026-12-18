@@ -11,7 +11,10 @@ namespace NoiraPlayer.Core.Playback
         SeekBack,
         SeekForward,
         More,
-        Stop
+        Stop,
+        Source,
+        Audio,
+        Subtitles
     }
 
     public enum PlaybackTransportFocusDirection
@@ -29,7 +32,10 @@ namespace NoiraPlayer.Core.Playback
             bool seekBackEnabled,
             bool seekForwardEnabled,
             bool moreEnabled,
-            bool stopEnabled)
+            bool stopEnabled,
+            bool sourceEnabled = false,
+            bool audioEnabled = false,
+            bool subtitlesEnabled = false)
         {
             var targets = GetEnabledTargets(
                 pauseEnabled,
@@ -37,7 +43,10 @@ namespace NoiraPlayer.Core.Playback
                 seekBackEnabled,
                 seekForwardEnabled,
                 moreEnabled,
-                stopEnabled);
+                stopEnabled,
+                sourceEnabled,
+                audioEnabled,
+                subtitlesEnabled);
 
             var preferred = state == PlaybackState.Paused
                 ? PlaybackTransportFocusTarget.Resume
@@ -53,7 +62,10 @@ namespace NoiraPlayer.Core.Playback
             bool seekBackEnabled,
             bool seekForwardEnabled,
             bool moreEnabled,
-            bool stopEnabled)
+            bool stopEnabled,
+            bool sourceEnabled = false,
+            bool audioEnabled = false,
+            bool subtitlesEnabled = false)
         {
             var targets = GetEnabledTargets(
                 pauseEnabled,
@@ -61,7 +73,10 @@ namespace NoiraPlayer.Core.Playback
                 seekBackEnabled,
                 seekForwardEnabled,
                 moreEnabled,
-                stopEnabled);
+                stopEnabled,
+                sourceEnabled,
+                audioEnabled,
+                subtitlesEnabled);
             var currentIndex = targets.IndexOf(current);
             if (currentIndex < 0)
             {
@@ -79,15 +94,21 @@ namespace NoiraPlayer.Core.Playback
             bool seekBackEnabled,
             bool seekForwardEnabled,
             bool moreEnabled,
-            bool stopEnabled)
+            bool stopEnabled,
+            bool sourceEnabled = false,
+            bool audioEnabled = false,
+            bool subtitlesEnabled = false)
         {
             return new[]
                 {
+                    stopEnabled ? PlaybackTransportFocusTarget.Stop : (PlaybackTransportFocusTarget?)null,
+                    sourceEnabled ? PlaybackTransportFocusTarget.Source : (PlaybackTransportFocusTarget?)null,
+                    audioEnabled ? PlaybackTransportFocusTarget.Audio : (PlaybackTransportFocusTarget?)null,
+                    seekBackEnabled ? PlaybackTransportFocusTarget.SeekBack : (PlaybackTransportFocusTarget?)null,
                     pauseEnabled ? PlaybackTransportFocusTarget.Pause : (PlaybackTransportFocusTarget?)null,
                     resumeEnabled ? PlaybackTransportFocusTarget.Resume : (PlaybackTransportFocusTarget?)null,
-                    seekBackEnabled ? PlaybackTransportFocusTarget.SeekBack : (PlaybackTransportFocusTarget?)null,
                     seekForwardEnabled ? PlaybackTransportFocusTarget.SeekForward : (PlaybackTransportFocusTarget?)null,
-                    stopEnabled ? PlaybackTransportFocusTarget.Stop : (PlaybackTransportFocusTarget?)null,
+                    subtitlesEnabled ? PlaybackTransportFocusTarget.Subtitles : (PlaybackTransportFocusTarget?)null,
                     moreEnabled ? PlaybackTransportFocusTarget.More : (PlaybackTransportFocusTarget?)null
                 }
                 .Where(target => target.HasValue)

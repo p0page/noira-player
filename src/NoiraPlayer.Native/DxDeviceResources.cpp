@@ -775,6 +775,12 @@ float4 PSMain(VertexOutput input) : SV_TARGET
         return SUCCEEDED(renderTarget->EndDraw());
     }
 
+    void DxDeviceResources::SetSubtitleBottomInset(float fraction) noexcept
+    {
+        // Leave at least the top third for multi-line text on very short windows.
+        m_subtitleBottomInset.store(std::clamp(fraction, 0.0f, 0.65f), std::memory_order_relaxed);
+    }
+
     bool DxDeviceResources::DrawTextOverlay(std::wstring const& text)
     {
         if (text.empty() || !m_swapChain || !m_device)
@@ -788,8 +794,38 @@ float4 PSMain(VertexOutput input) : SV_TARGET
             return false;
         }
 
+        auto width = swapChainDescription.Width;
+        auto height = swapChainDescription.Height;
+        auto bandHeight = (std::max)(1u, height * 3 / 10);
+        if ((!m_textOverlay || text != m_cachedText || width != m_textWidth || height != m_textHeight) &&
+            !CreateTextOverlay(text, width, height, bandHeight))
+        {
+            return false;
+        }
+
+        auto inset = m_subtitleBottomInset.load(std::memory_order_relaxed);
+        auto bottom = std::round(height * (1.0f - (std::max)(0.08f, inset)));
+        return CompositeSubtitle(m_textOverlay.Get(),
+            {0.0f, bottom - bandHeight, static_cast<float>(width), bottom});
+    }
+
+    // Direct2D cannot target every swap chain format. Rasterize once per cue
+    // to premultiplied BGRA and reuse the bitmap subtitle pass (including PQ).
+    bool DxDeviceResources::CreateTextOverlay(
+        std::wstring const& text, uint32_t width, uint32_t height, uint32_t bandHeight)
+    {
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = width;
+        desc.Height = bandHeight;
+        desc.MipLevels = 1;
+        desc.ArraySize = 1;
+        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        desc.SampleDesc.Count = 1;
+        desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
         Microsoft::WRL::ComPtr<IDXGISurface> surface;
-        if (FAILED(m_swapChain->GetBuffer(0, IID_PPV_ARGS(&surface))))
+        if (FAILED(m_device->CreateTexture2D(&desc, nullptr, texture.GetAddressOf())) ||
+            FAILED(texture.As(&surface)))
         {
             return false;
         }
@@ -826,8 +862,8 @@ float4 PSMain(VertexOutput input) : SV_TARGET
 
         D2D1_BITMAP_PROPERTIES1 bitmapProperties{};
         bitmapProperties.pixelFormat = D2D1::PixelFormat(
-            swapChainDescription.Format,
-            D2D1_ALPHA_MODE_IGNORE);
+            desc.Format,
+            D2D1_ALPHA_MODE_PREMULTIPLIED);
         bitmapProperties.dpiX = 96.0f;
         bitmapProperties.dpiY = 96.0f;
         bitmapProperties.bitmapOptions =
@@ -852,8 +888,6 @@ float4 PSMain(VertexOutput input) : SV_TARGET
             return false;
         }
 
-        auto width = static_cast<float>(swapChainDescription.Width);
-        auto height = static_cast<float>(swapChainDescription.Height);
         auto fontSize = std::clamp(height / 18.0f, 28.0f, 56.0f);
 
         Microsoft::WRL::ComPtr<IDWriteTextFormat> textFormat;
@@ -886,12 +920,8 @@ float4 PSMain(VertexOutput input) : SV_TARGET
         }
 
         auto horizontalPadding = width * 0.08f;
-        auto bottomPadding = height * 0.08f;
-        auto layout = D2D1::RectF(
-            horizontalPadding,
-            height * 0.62f,
-            width - horizontalPadding,
-            height - bottomPadding);
+        auto layout = D2D1::RectF(horizontalPadding, 0.0f, width - horizontalPadding,
+            static_cast<float>(bandHeight) - 2.0f);
         auto shadowLayout = layout;
         shadowLayout.left += 2.0f;
         shadowLayout.right += 2.0f;
@@ -899,7 +929,9 @@ float4 PSMain(VertexOutput input) : SV_TARGET
         shadowLayout.bottom += 2.0f;
 
         d2dContext->SetTarget(targetBitmap.Get());
+        d2dContext->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         d2dContext->BeginDraw();
+        d2dContext->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
         d2dContext->DrawText(
             text.c_str(),
             static_cast<UINT32>(text.size()),
@@ -913,7 +945,15 @@ float4 PSMain(VertexOutput input) : SV_TARGET
             layout,
             textBrush.Get());
 
-        return SUCCEEDED(d2dContext->EndDraw());
+        if (FAILED(d2dContext->EndDraw()) ||
+            FAILED(m_device->CreateShaderResourceView(texture.Get(), nullptr, m_textOverlay.ReleaseAndGetAddressOf())))
+        {
+            return false;
+        }
+        m_cachedText = text;
+        m_textWidth = width;
+        m_textHeight = height;
+        return true;
     }
 
     bool DxDeviceResources::EnsureSubtitleOverlayResources()
@@ -1030,17 +1070,6 @@ float4 PSMain(VertexOutput input) : SV_TARGET
     bool DxDeviceResources::DrawSubtitleBitmapOverlayD3d11(
         SubtitleBitmapRegion const& region)
     {
-        if (!EnsureSubtitleOverlayResources() || !m_context || !m_swapChain)
-        {
-            return false;
-        }
-
-        Microsoft::WRL::ComPtr<ID3D11Texture2D> backBuffer;
-        if (FAILED(m_swapChain->GetBuffer(0, IID_PPV_ARGS(&backBuffer))))
-        {
-            return false;
-        }
-
         auto subtitleHash = HashSubtitleBitmap(region);
         if (!m_cachedSubtitleView ||
             subtitleHash != m_cachedSubtitleHash ||
@@ -1084,6 +1113,30 @@ float4 PSMain(VertexOutput input) : SV_TARGET
             m_cachedSubtitleStride = region.Stride;
         }
 
+        DXGI_SWAP_CHAIN_DESC1 swapChainDescription{};
+        if (FAILED(m_swapChain->GetDesc1(&swapChainDescription)))
+        {
+            return false;
+        }
+
+        return CompositeSubtitle(m_cachedSubtitleView.Get(), MapSubtitleRegionToContainedVideo(
+            region, swapChainDescription.Width, swapChainDescription.Height));
+    }
+
+    bool DxDeviceResources::CompositeSubtitle(
+        ID3D11ShaderResourceView* source, SubtitleDestinationRect const& destination)
+    {
+        if (!EnsureSubtitleOverlayResources() || !m_context || !m_swapChain)
+        {
+            return false;
+        }
+
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> backBuffer;
+        if (FAILED(m_swapChain->GetBuffer(0, IID_PPV_ARGS(&backBuffer))))
+        {
+            return false;
+        }
+
         Microsoft::WRL::ComPtr<ID3D11RenderTargetView> targetView;
         if (FAILED(m_device->CreateRenderTargetView(
                 backBuffer.Get(),
@@ -1093,16 +1146,6 @@ float4 PSMain(VertexOutput input) : SV_TARGET
             return false;
         }
 
-        DXGI_SWAP_CHAIN_DESC1 swapChainDescription{};
-        if (FAILED(m_swapChain->GetDesc1(&swapChainDescription)))
-        {
-            return false;
-        }
-
-        auto destination = MapSubtitleRegionToContainedVideo(
-            region,
-            swapChainDescription.Width,
-            swapChainDescription.Height);
         D3D11_VIEWPORT viewport{};
         viewport.TopLeftX = destination.Left;
         viewport.TopLeftY = destination.Top;
@@ -1156,7 +1199,6 @@ float4 PSMain(VertexOutput input) : SV_TARGET
         m_context->IAGetPrimitiveTopology(&previousTopology);
 
         ID3D11RenderTargetView* target = targetView.Get();
-        ID3D11ShaderResourceView* source = m_cachedSubtitleView.Get();
         ID3D11SamplerState* sampler = m_subtitleSampler.Get();
         ID3D11Buffer* constantBuffer = m_subtitleConstants.Get();
         float blendFactor[4]{};

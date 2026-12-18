@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { FocusScope } from '../focus/FocusScope';
 import type { HomeRow } from '../catalog/homeCatalog';
 import type { FocusTarget } from '../navigation/routes';
@@ -39,6 +40,7 @@ export function MediaRow({
   row,
   rowIndex,
 }: MediaRowProps) {
+  const [expanded, setExpanded] = useState<string>();
   const entries = createCardEntries(row);
   if (entries.length === 0) {
     return null;
@@ -47,7 +49,10 @@ export function MediaRow({
   const orderedKeys = entries.map(({ focusKey }) => focusKey);
   const scopeKey = getHomeRowScopeKey(row.key);
   const headingId = `home-row-title:${encodeFocusSegment(row.key)}`;
-  const variant = resolveVariant(row);
+  const expandedKey = expanded && orderedKeys.includes(expanded) ? expanded : orderedKeys[0];
+  const title = ({
+    'Continue Watching': '继续观看', 'Next Up': '接着看', 'My Media': '媒体库', Latest: '最近添加',
+  } as Record<string, string>)[row.title] ?? row.title.replace(/^Latest in /, '最近添加 · ');
 
   return (
     <FocusScope
@@ -59,8 +64,23 @@ export function MediaRow({
       restoreRequestId={restoreRequestId}
       scopeKey={scopeKey}
     >
-      <section aria-labelledby={headingId} data-row-key={row.key}>
-        <h2 id={headingId}>{row.title}</h2>
+      <section aria-labelledby={headingId} data-row-key={row.key} data-kind={row.kind}
+        onTransitionEnd={event => {
+          if (event.propertyName === 'flex-basis' && event.target instanceof HTMLElement &&
+              event.target === document.activeElement) {
+            event.target.scrollIntoView?.({ inline: 'nearest', block: 'nearest' });
+          }
+        }}
+        onFocusCapture={event => {
+          if (row.kind !== 'resume') return;
+          const card = event.target;
+          setExpanded(card.dataset.focusKey);
+          // The expanded tile can be wider than the poster that received focus.
+          requestAnimationFrame(() => {
+            if (document.activeElement === card) card.scrollIntoView?.({ inline: 'nearest', block: 'nearest' });
+          });
+        }}>
+        <h2 id={headingId}>{title}</h2>
         <div className="media-row__track">
           {entries.map(({ focusKey, item }, itemIndex) => (
             <MediaCard
@@ -81,7 +101,9 @@ export function MediaRow({
                   onOpenMedia(item, origin);
                 }
               }}
-              variant={variant}
+              variant={row.kind === 'resume'
+                ? focusKey === expandedKey ? 'wide' : 'poster'
+                : resolveVariant(row)}
             />
           ))}
         </div>
@@ -92,6 +114,11 @@ export function MediaRow({
 
 export function getHomeRowScopeKey(rowKey: string): string {
   return `home-row:${encodeFocusSegment(rowKey)}`;
+}
+
+export function firstHomeTarget(row?: HomeRow): FocusTarget | null {
+  const first = row && createCardEntries(row)[0];
+  return row && first ? { scopeKey: getHomeRowScopeKey(row.key), focusKey: first.focusKey } : null;
 }
 
 function createCardEntries(row: HomeRow): CardEntry[] {

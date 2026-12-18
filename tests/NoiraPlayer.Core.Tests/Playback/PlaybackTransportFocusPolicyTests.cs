@@ -39,18 +39,21 @@ public sealed class PlaybackTransportFocusPolicyTests
     public void Right_Follows_Visual_Order_And_Stops_At_More()
     {
         var targets = Walk(
-            PlaybackTransportFocusTarget.Pause,
+            PlaybackTransportFocusTarget.Stop,
             PlaybackTransportFocusDirection.Right,
-            steps: 5,
+            steps: 8,
             pauseEnabled: true,
             resumeEnabled: false);
 
         Assert.Equal(
             new[]
             {
+                PlaybackTransportFocusTarget.Source,
+                PlaybackTransportFocusTarget.Audio,
                 PlaybackTransportFocusTarget.SeekBack,
+                PlaybackTransportFocusTarget.Pause,
                 PlaybackTransportFocusTarget.SeekForward,
-                PlaybackTransportFocusTarget.Stop,
+                PlaybackTransportFocusTarget.Subtitles,
                 PlaybackTransportFocusTarget.More,
                 PlaybackTransportFocusTarget.More
             },
@@ -58,23 +61,26 @@ public sealed class PlaybackTransportFocusPolicyTests
     }
 
     [Fact]
-    public void Left_Follows_Visual_Order_And_Stops_At_Resume()
+    public void Left_Follows_Visual_Order_And_Stops_At_Stop()
     {
         var targets = Walk(
             PlaybackTransportFocusTarget.More,
             PlaybackTransportFocusDirection.Left,
-            steps: 5,
+            steps: 8,
             pauseEnabled: false,
             resumeEnabled: true);
 
         Assert.Equal(
             new[]
             {
-                PlaybackTransportFocusTarget.Stop,
+                PlaybackTransportFocusTarget.Subtitles,
                 PlaybackTransportFocusTarget.SeekForward,
-                PlaybackTransportFocusTarget.SeekBack,
                 PlaybackTransportFocusTarget.Resume,
-                PlaybackTransportFocusTarget.Resume
+                PlaybackTransportFocusTarget.SeekBack,
+                PlaybackTransportFocusTarget.Audio,
+                PlaybackTransportFocusTarget.Source,
+                PlaybackTransportFocusTarget.Stop,
+                PlaybackTransportFocusTarget.Stop
             },
             targets);
     }
@@ -124,7 +130,10 @@ public sealed class PlaybackTransportFocusPolicyTests
                 seekBackEnabled: true,
                 seekForwardEnabled: true,
                 moreEnabled: true,
-                stopEnabled: true);
+                stopEnabled: true,
+                sourceEnabled: true,
+                audioEnabled: true,
+                subtitlesEnabled: true);
             targets[index] = current;
         }
 

@@ -65,7 +65,10 @@ namespace
     std::string StripAssFields(std::string text)
     {
         auto dialoguePrefix = std::string("Dialogue:");
-        if (text.rfind(dialoguePrefix, 0) == 0)
+        // A full ASS Dialogue line includes timestamps. FFmpeg's event packets
+        // use ReadOrder and Layer instead, with eight commas before the text.
+        auto const fullDialogue = text.rfind(dialoguePrefix, 0) == 0;
+        if (fullDialogue)
         {
             text.erase(0, dialoguePrefix.size());
             if (!text.empty() && text.front() == ' ')
@@ -80,7 +83,7 @@ namespace
             if (text[index] == ',')
             {
                 ++commaCount;
-                if (commaCount == 9)
+                if (commaCount == (fullDialogue ? 9 : 8))
                 {
                     return text.substr(index + 1);
                 }

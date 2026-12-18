@@ -570,7 +570,9 @@ describe('EmbyWebClient', () => {
 
     const url = new URL(String(fetcher.mock.calls[0][0]));
     expect(url.pathname).toBe('/emby/Users/user%201%2Fslash/Items/item%202');
-    expect(url.searchParams.get('Fields')).toBe(mappedItemFields.join(','));
+    expect(url.searchParams.get('Fields')).toBe(
+      [...mappedItemFields, 'OriginalTitle', 'Genres', 'People', 'Chapters', 'MediaStreams'].join(','),
+    );
     expectImageQuery(url);
   });
 

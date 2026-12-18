@@ -612,7 +612,7 @@ describe('LibraryPage paging', () => {
     expect(retry.closest('[data-focus-scope]')).toBeTruthy();
     const guideHome = within(
       screen.getByRole('navigation', { name: 'Guide' }),
-    ).getByRole('button', { name: 'Home' });
+    ).getByRole('button', { name: '首页' });
     await waitFor(() =>
       expect([guideHome, retry]).toContain(document.activeElement),
     );
@@ -794,9 +794,9 @@ describe('LibraryPage focus and Back behavior', () => {
 
     const cards = await screen.findAllByRole('button', { name: /Open Grid/ });
     const guide = screen.getByRole('navigation', { name: 'Guide' });
-    const home = screen.getByRole('button', { name: 'Home' });
-    const favorites = screen.getByRole('button', { name: 'Favorites' });
-    const logout = screen.getByRole('button', { name: 'Log out' });
+    const home = screen.getByRole('button', { name: '首页' });
+    const favorites = screen.getByRole('button', { name: '收藏' });
+    const logout = screen.getByRole('button', { name: '退出登录' });
     const guideScope = getScopeElement('home-guide');
     const gridScope = document.querySelector<HTMLElement>(
       '[data-focus-scope^="library-grid:"]',
@@ -837,7 +837,7 @@ describe('LibraryPage focus and Back behavior', () => {
     });
 
     await waitForThrottleWindow();
-    dispatchKey(home, 'ArrowRight', 39);
+    dispatchKey(home, 'ArrowDown', 40);
     await waitFor(() => expect(document.activeElement).toBe(cards[3]));
 
     await waitForThrottleWindow();
@@ -1182,18 +1182,18 @@ describe('LibraryPage focus and Back behavior', () => {
     await waitFor(() => expect(getItemsPage).toHaveBeenCalledTimes(2));
 
     const guide = screen.getByRole('navigation', { name: 'Guide' });
-    const home = within(guide).getByRole('button', { name: 'Home' });
+    const home = within(guide).getByRole('button', { name: '首页' });
     const libraryDestination = within(guide).getByRole('button', {
-      name: 'Favorites',
+      name: '收藏',
     });
-    const logout = within(guide).getByRole('button', { name: 'Log out' });
-    mockRect(getScopeElement('home-guide'), 0, 0, 128, 320);
+    const logout = within(guide).getByRole('button', { name: '退出登录' });
+    mockRect(getScopeElement('home-guide'), 0, 0, 580, 80);
     mockRect(home, 0, 0, 120, 64);
-    mockRect(libraryDestination, 0, 80, 120, 64);
-    mockRect(logout, 0, 240, 120, 64);
+    mockRect(libraryDestination, 130, 0, 120, 64);
+    mockRect(logout, 440, 0, 120, 64);
     await updateLayoutsAndFocus('guide:home');
     await waitForThrottleWindow();
-    dispatchKey(home, 'ArrowDown', 40);
+    dispatchKey(home, 'ArrowRight', 39);
     await waitFor(() =>
       expect(document.activeElement).toBe(libraryDestination),
     );
@@ -1282,7 +1282,7 @@ describe('LibraryPage focus and Back behavior', () => {
     await waitFor(() => expect(getItemsPage).toHaveBeenCalledTimes(2));
     const home = within(
       screen.getByRole('navigation', { name: 'Guide' }),
-    ).getByRole('button', { name: 'Home' });
+    ).getByRole('button', { name: '首页' });
     await updateLayoutsAndFocus('guide:home');
     fireEvent.keyDown(home, { key: 'Shift' });
 
@@ -1338,22 +1338,22 @@ describe('LibraryPage focus and Back behavior', () => {
     );
 
     const guide = screen.getByRole('navigation', { name: 'Guide' });
-    const home = within(guide).getByRole('button', { name: 'Home' });
+    const home = within(guide).getByRole('button', { name: '首页' });
     const libraryDestination = within(guide).getByRole('button', {
-      name: 'Favorites',
+      name: '收藏',
     });
-    const logout = within(guide).getByRole('button', { name: 'Log out' });
+    const logout = within(guide).getByRole('button', { name: '退出登录' });
     await waitFor(() => expect(document.activeElement).toBe(home));
-    mockRect(getScopeElement('home-guide'), 0, 0, 128, 320);
+    mockRect(getScopeElement('home-guide'), 0, 0, 580, 80);
     mockRect(home, 0, 0, 120, 64);
-    mockRect(libraryDestination, 0, 80, 120, 64);
-    mockRect(logout, 0, 240, 120, 64);
+    mockRect(libraryDestination, 130, 0, 120, 64);
+    mockRect(logout, 440, 0, 120, 64);
 
     await act(async () => {
       await updateAllLayouts();
     });
     await waitForThrottleWindow();
-    dispatchKey(home, 'ArrowDown', 40);
+    dispatchKey(home, 'ArrowRight', 39);
     await waitFor(() =>
       expect(document.activeElement).toBe(libraryDestination),
     );
@@ -1544,11 +1544,11 @@ describe('LibraryPage focus and Back behavior', () => {
     );
 
     const empty = await screen.findByText(
-      'No media available in Empty library anonymous.',
+      'Empty library anonymous 中暂无内容。',
     );
     expect(empty.getAttribute('role')).toBe('status');
     await waitFor(() => {
-      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Home' }));
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: '首页' }));
     });
     expect(screen.queryByText('Blank only item anonymous')).toBeNull();
   });
@@ -1570,12 +1570,7 @@ describe('LibraryPage focus and Back behavior', () => {
     const { cwd } = await vi.importActual<{ cwd(): string }>('node:process');
     const stylesSource = readFileSync(resolve(cwd(), 'src/styles.css'), 'utf8');
 
-    expect(stylesSource).toMatch(
-      /--library-grid-card-width:\s*\d+px/,
-    );
-    expect(stylesSource).toMatch(
-      /\.library-page__grid\s*{[^}]*display:\s*grid[^}]*grid-template-columns:\s*repeat\(auto-fill,\s*minmax\(var\(--library-grid-card-width\),\s*1fr\)\)/s,
-    );
+    expect(stylesSource).toContain('grid-template-columns: repeat(var(--poster-columns), minmax(0, 1fr));');
     expect(stylesSource).toMatch(
       /\.library-page__grid\s*{[^}]*scroll-padding-block:\s*var\(--tv-safe\)/s,
     );

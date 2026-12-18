@@ -40,7 +40,7 @@ describe('SearchPage', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
 
     expect(searchItems).toHaveBeenCalledWith('anonymous title');
-    expect(screen.getByRole('status').textContent).toBe('Searching…');
+    expect(screen.getByRole('status').textContent).toBe('正在搜索…');
 
     resolveSearch([createItem()]);
     expect(
@@ -78,7 +78,7 @@ describe('SearchPage', () => {
     fireEvent.change(input, { target: { value: 'missing anonymous' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
-    expect(await screen.findByText('No results found.')).toBeTruthy();
+    expect(await screen.findByText('没有匹配的影片。')).toBeTruthy();
   });
 
   it('shows a focusable retry action after an error', async () => {
@@ -94,7 +94,7 @@ describe('SearchPage', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
 
     expect((await screen.findByRole('alert')).textContent).toBe(
-      'Search could not be completed.',
+      '搜索失败，请重试。',
     );
     expect(screen.queryByText('private server detail')).toBeNull();
 

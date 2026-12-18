@@ -25,7 +25,7 @@ describe('FavoritesPage', () => {
       .mockResolvedValue([item]);
     renderFavorites({ getFavoriteItems });
 
-    expect(screen.getByRole('status').textContent).toBe('Loading favorites…');
+    expect(screen.getByRole('status').textContent).toBe('正在加载收藏…');
     const card = await screen.findByRole('button', {
       name: 'Open Anonymous favorite',
     });
@@ -54,7 +54,7 @@ describe('FavoritesPage', () => {
   it('shows an empty state when the account has no favorite media', async () => {
     renderFavorites({ getFavoriteItems: async () => [] });
 
-    expect(await screen.findByText('No favorites yet.')).toBeTruthy();
+    expect(await screen.findByText('还没有收藏。')).toBeTruthy();
   });
 
   it('shows a focusable retry action after an error', async () => {
@@ -65,7 +65,7 @@ describe('FavoritesPage', () => {
     renderFavorites({ getFavoriteItems });
 
     expect((await screen.findByRole('alert')).textContent).toBe(
-      'Favorites could not be loaded.',
+      '暂时无法加载收藏。',
     );
     expect(screen.queryByText('private server detail')).toBeNull();
 

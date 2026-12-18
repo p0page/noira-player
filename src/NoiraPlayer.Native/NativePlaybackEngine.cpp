@@ -136,6 +136,11 @@ namespace winrt::NoiraPlayer::Native::implementation
         m_stateChanged.remove(token);
     }
 
+    void NativePlaybackEngine::SetSubtitleBottomInset(float fraction) noexcept
+    {
+        m_dx.SetSubtitleBottomInset(fraction);
+    }
+
     void NativePlaybackEngine::AttachSurface(winrt::Windows::UI::Xaml::Controls::SwapChainPanel const& panel)
     {
         m_dx.AttachSurface(panel);

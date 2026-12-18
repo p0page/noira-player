@@ -8,6 +8,22 @@ namespace NoiraPlayer.Core.Tests.Playback;
 
 public sealed class PlaybackOrchestratorTests
 {
+    [Theory]
+    [InlineData("version", 5, 12, 5, 12)]
+    [InlineData("version", 12, 5, null, null)]
+    [InlineData("version", 5, -1, 5, null)]
+    [InlineData("missing", 5, 12, null, null)]
+    public async Task Launch_Only_Uses_Tracks_From_The_Requested_Version(
+        string requested, int audio, int subtitle, int? expectedAudio, int? expectedSubtitle)
+    {
+        var backend = new RecordingPlaybackBackend();
+        var orchestrator = new PlaybackOrchestrator(backend);
+        var source = Source("version", Stream(5, EmbyStreamKind.Audio), Stream(12, EmbyStreamKind.Subtitle));
+        await orchestrator.StartAsync("movie", new[] { source }, 123, requested, audio, subtitle);
+        Assert.Equal(expectedAudio, backend.LastDescriptor!.AudioStreamIndex);
+        Assert.Equal(expectedSubtitle, backend.LastDescriptor.SubtitleStreamIndex);
+    }
+
     [Fact]
     public async Task CurrentDurationTicks_Prefers_Native_Observed_Duration()
     {

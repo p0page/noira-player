@@ -21,7 +21,7 @@ describe('DetailsPage focus and actions', () => {
   it('gives default DOM focus to the Play action in a stable scope', async () => {
     renderDetails(createItem());
 
-    const play = await screen.findByRole('button', { name: 'Play' });
+    const play = await screen.findByRole('button', { name: '播放' });
     await waitFor(() => expect(document.activeElement).toBe(play));
 
     expect(play.getAttribute('data-focus-key')).toBe(getDetailsPlayFocusKey());
@@ -33,14 +33,14 @@ describe('DetailsPage focus and actions', () => {
   it('shows Resume when playback has started', async () => {
     renderDetails(createItem({ startPositionTicks: 120_000_000 }));
 
-    expect(await screen.findByRole('button', { name: 'Resume' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Play' })).toBeNull();
+    expect(await screen.findByRole('button', { name: '继续播放' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '播放' })).toBeNull();
   });
 
   it('keeps Resume in the stable Play focus target', async () => {
     renderDetails(createItem({ startPositionTicks: 120_000_000 }));
 
-    const resume = await screen.findByRole('button', { name: 'Resume' });
+    const resume = await screen.findByRole('button', { name: '继续播放' });
     expect(resume.classList.contains('details-page__play')).toBe(true);
     expect(resume.getAttribute('data-focus-key')).toBe(getDetailsPlayFocusKey());
     expect(resume.closest('[data-focus-scope]')?.getAttribute('data-focus-scope')).toBe(
@@ -51,7 +51,7 @@ describe('DetailsPage focus and actions', () => {
   it('explicitly restores Play focus for each matching restore request', async () => {
     const item = createItem();
     const view = renderDetails(item);
-    const play = await screen.findByRole('button', { name: 'Play' });
+    const play = await screen.findByRole('button', { name: '播放' });
     await waitFor(() => expect(document.activeElement).toBe(play));
 
     const outside = document.createElement('button');
@@ -71,7 +71,7 @@ describe('DetailsPage focus and actions', () => {
   it('delegates Escape to BrowseShell and has no page-level Back handler', async () => {
     const onBack = vi.fn();
     renderDetails(createItem(), { onBack });
-    const play = await screen.findByRole('button', { name: 'Play' });
+    const play = await screen.findByRole('button', { name: '播放' });
 
     fireEvent.keyDown(play, { key: 'Escape' });
 
@@ -85,7 +85,7 @@ describe('DetailsPage focus and actions', () => {
     const onPlay = vi.fn();
     renderDetails(item, { onPlay });
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Play' }));
+    fireEvent.click(await screen.findByRole('button', { name: '播放' }));
 
     expect(onPlay).toHaveBeenCalledTimes(1);
     expect(onPlay.mock.calls[0]?.[0]).toBe(item);
@@ -104,16 +104,16 @@ describe('DetailsPage content and atmosphere', () => {
 
     expect(await screen.findByRole('heading', { name: 'Anonymous detail title' })).toBeTruthy();
     expect(screen.getByText('2031')).toBeTruthy();
-    expect(screen.getByText('Movie')).toBeTruthy();
-    expect(screen.getByText('2h 5m')).toBeTruthy();
+    expect(screen.getByText('电影')).toBeTruthy();
+    expect(screen.getByText('2 小时 5 分钟')).toBeTruthy();
     expect(screen.getByText('Anonymous overview used only by this unit test.')).toBeTruthy();
   });
 
   it('does not invent missing year, runtime, or overview content', async () => {
     renderDetails(createItem());
 
-    const metadata = await screen.findByLabelText('Media details');
-    expect(metadata.textContent).toBe('Movie');
+    const metadata = await screen.findByLabelText('媒体概况');
+    expect(metadata.textContent).toBe('电影');
     expect(document.querySelector('.details-page__overview')).toBeNull();
   });
 

@@ -84,7 +84,7 @@ export function SearchPage({ client, onOpenMedia }: SearchPageProps) {
   return (
     <main className="library-page search-page" aria-busy={status === 'loading' || undefined}>
       <header className="library-page__header search-page__header">
-        <h1>Search</h1>
+        <h1>搜索</h1>
         <FocusScope
           className="search-page__input-scope"
           defaultFocusKey={inputFocusKey}
@@ -152,18 +152,18 @@ export function SearchPage({ client, onOpenMedia }: SearchPageProps) {
 
       {status === 'loading' ? (
         <p className="library-page__status" role="status">
-          Searching…
+          正在搜索…
         </p>
       ) : null}
       {status === 'ready' && entries.length === 0 ? (
         <p className="library-page__status" role="status">
-          No results found.
+          没有匹配的影片。
         </p>
       ) : null}
       {status === 'error' ? (
         <div className="library-page__recovery">
           <p className="library-page__status" role="alert">
-            Search could not be completed.
+            搜索失败，请重试。
           </p>
           <FocusScope
             className="library-page__recovery-scope"
@@ -289,7 +289,7 @@ function FocusableSearchInput({
         enterKeyHint="search"
         onChange={onChange}
         onKeyDown={handleKeyDown}
-        placeholder="Search"
+        placeholder="搜索影片或剧集"
         readOnly={!engaged}
         type="search"
         value={value}

@@ -110,7 +110,7 @@ describe('App native playback handoff', () => {
       name: 'Open Playback details item anonymous',
     });
     fireEvent.click(card);
-    await screen.findByRole('button', { name: 'Resume' });
+    await screen.findByRole('button', { name: '继续播放' });
 
     act(() => {
       for (const listener of [...lifecycleListeners]) {
@@ -118,7 +118,7 @@ describe('App native playback handoff', () => {
       }
     });
 
-    expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '继续播放' })).toBeNull();
     const restoredCard = screen.getByRole('button', {
       name: 'Open Playback details item anonymous',
     });
@@ -145,7 +145,7 @@ describe('App native playback handoff', () => {
         name: 'Open Playback details item anonymous',
       }),
     );
-    const resume = await screen.findByRole('button', { name: 'Resume' });
+    const resume = await screen.findByRole('button', { name: '继续播放' });
     fireEvent.click(resume);
     fireEvent.click(resume);
 
@@ -201,7 +201,7 @@ describe('App native playback handoff', () => {
         name: 'Open Playback details item anonymous',
       }),
     );
-    const resume = await screen.findByRole('button', { name: 'Resume' });
+    const resume = await screen.findByRole('button', { name: '继续播放' });
     fireEvent.click(resume);
 
     await screen.findByRole('alert');

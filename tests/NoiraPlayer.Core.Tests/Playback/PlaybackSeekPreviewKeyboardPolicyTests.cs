@@ -11,7 +11,7 @@ public sealed class PlaybackSeekPreviewKeyboardPolicyTests
     {
         var prompt = PlaybackSeekPreviewPrompt.Format(TimeSpan.FromSeconds(65));
 
-        Assert.Equal("Seek preview 00:01:05 - A/Enter Confirm / B/Escape Cancel", prompt);
+        Assert.Equal("跳转至 00:01:05    A / Enter 确认    B / Esc 取消", prompt);
     }
 
     [Fact]

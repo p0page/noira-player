@@ -7,6 +7,7 @@ export interface SessionBootstrap {
 }
 
 export interface BootstrapResult {
+  isXbox?: boolean;
   session: SessionBootstrap | null;
 }
 
@@ -24,7 +25,45 @@ export interface MediaArtwork {
   backdrop?: string;
 }
 
+export interface MediaTrack {
+  index: number;
+  kind: 'Audio' | 'Subtitle' | 'Video';
+  title?: string;
+  language?: string;
+  codec?: string;
+  channels?: number;
+  width?: number;
+  height?: number;
+  external?: boolean;
+  isDefault?: boolean;
+}
+
+export interface MediaVersion {
+  id: string;
+  name?: string;
+  container?: string;
+  size?: number;
+  bitrate?: number;
+  runtimeTicks?: number;
+  tracks: MediaTrack[];
+  defaultAudio?: number;
+  defaultSubtitle?: number;
+}
+
 export interface MediaItem {
+  originalTitle?: string;
+  genres?: string[];
+  communityRating?: number;
+  officialRating?: string;
+  directors?: string[];
+  cast?: string[];
+  favorite?: boolean;
+  played?: boolean;
+  chapters?: { name?: string; ticks: number }[];
+  versions?: MediaVersion[];
+  unavailable?: boolean;
+  audioStreamIndex?: number;
+  subtitleStreamIndex?: number;
   id: string;
   name: string;
   type: string;

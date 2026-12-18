@@ -472,21 +472,11 @@ namespace NoiraPlayer.Core.Emby
             return MapItem(dto);
         }
 
-        public Task<EmbyUserData> SetFavoriteAsync(EmbySession session, string itemId, bool isFavorite)
-        {
-            var path =
-                $"Users/{EscapeUriComponent(session.UserId)}/FavoriteItems/{EscapeUriComponent(itemId)}" +
-                (isFavorite ? "" : "/Delete");
-            return SendUserDataMutationAsync(session, path);
-        }
+        public Task<EmbyUserData> SetFavoriteAsync(EmbySession session, string itemId, bool isFavorite) =>
+            SendUserDataMutationAsync(_http, _options, session, itemId, "favorite", isFavorite);
 
-        public Task<EmbyUserData> SetPlayedAsync(EmbySession session, string itemId, bool isPlayed)
-        {
-            var path =
-                $"Users/{EscapeUriComponent(session.UserId)}/PlayedItems/{EscapeUriComponent(itemId)}" +
-                (isPlayed ? "" : "/Delete");
-            return SendUserDataMutationAsync(session, path);
-        }
+        public Task<EmbyUserData> SetPlayedAsync(EmbySession session, string itemId, bool isPlayed) =>
+            SendUserDataMutationAsync(_http, _options, session, itemId, "played", isPlayed);
 
         public async Task<IReadOnlyList<EmbyMediaSource>> GetPlaybackInfoAsync(
             EmbySession session,
@@ -559,17 +549,27 @@ namespace NoiraPlayer.Core.Emby
             await PostJsonAsync(session, path, playback).ConfigureAwait(false);
         }
 
-        private async Task<EmbyUserData> SendUserDataMutationAsync(EmbySession session, string path)
+        internal static async Task<EmbyUserData> SendUserDataMutationAsync(
+            HttpClient http, EmbyClientOptions options, EmbySession session, string itemId, string field, bool value)
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, path);
-            EmbyAuthorization.Apply(request, _options, session);
+            var resource = field switch
+            {
+                "favorite" => "FavoriteItems",
+                "played" => "PlayedItems",
+                _ => throw new ArgumentOutOfRangeException(nameof(field))
+            };
+            var path = $"Users/{EscapeUriComponent(session.UserId)}/{resource}/{EscapeUriComponent(itemId)}" +
+                (value ? "" : "/Delete");
+            var uri = new Uri(options.ServerUrl.TrimEnd('/') + "/" + path);
+            using var request = new HttpRequestMessage(HttpMethod.Post, uri);
+            EmbyAuthorization.Apply(request, options, session);
 
-            using var response = await _http.SendAsync(request).ConfigureAwait(false);
+            using var response = await http.SendAsync(request).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
             var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(body))
             {
-                return new EmbyUserData();
+                return new EmbyUserData { IsFavorite = field == "favorite" && value, Played = field == "played" && value };
             }
 
             var dto = JsonSerializer.Deserialize(body, EmbyApiJsonContext.Default.UserDataDto) ?? new UserDataDto();
