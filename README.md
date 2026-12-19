@@ -1,122 +1,79 @@
-﻿# Noira
+<p align="center">
+  <img src="src/NoiraPlayer.App/Assets/Square150x150Logo.png" width="88" height="88" alt="">
+</p>
+<h1 align="center">Noira</h1>
+<p align="center">A controller-first Emby client for Xbox and Windows.</p>
+<p align="center">
+  <a href="README.zh-CN.md">简体中文</a> ·
+  <a href="docs/README.md">Documentation</a> ·
+  <a href="https://github.com/p0page/noira-player/issues">Issues</a>
+</p>
 
-Noira is an open-source TV media player for Emby-compatible personal media
-servers, built for Xbox and Windows.
+Browse your personal media library on the TV, see which episode is next, and resume a film you started on another device. Noira reads your watch history from Emby and reports playback progress back to the server.
 
-The project focuses on a controller-first TV interface, direct playback, and a
-native Windows media pipeline for personal libraries. It is not an official
-Emby, Microsoft, or Xbox product.
+> **Early development** · No prebuilt release is available yet. The interface is primarily in Simplified Chinese. Xbox hardware testing is ongoing, particularly for HDR10 output and audio compatibility.
 
-## Status
+## Using Noira
 
-Noira is in early development. The current codebase contains a UWP app shell,
-Emby-compatible authentication and library browsing, media details, search,
-music, photo, Live TV surfaces, playback orchestration, and a native DirectX /
-FFmpeg playback path under active validation.
+You need an account on a reachable Emby-compatible server. Enter the server URL, including the protocol and port if needed, then sign in with your server credentials. Your server supplies the media, artwork, and available playback options.
 
-Expect APIs, package identity, UI details, and playback behavior to change
-before a stable release.
+| In the library | Xbox controller | Keyboard |
+| --- | --- | --- |
+| Move focus | D-pad or left stick | Arrow keys |
+| Select | A | Enter |
+| Go back | B | Esc |
 
-## Features
+On **Continue Watching**, select the play button to resume immediately. Move right to the **ⓘ** button to choose a video version, switch audio tracks, select subtitles, or jump to a chapter when available. You can also search the library, save favorites, and mark titles as watched.
 
-- TV-first navigation for keyboard, controller, and remote-style input.
-- Emby-compatible server sign-in, session storage, library browsing, search,
-  and playback progress reporting.
-- Native playback path using DirectX, DXGI, XAudio2, and FFmpeg libraries.
-- Early HDR, audio, subtitle, and media-source selection plumbing.
-- Unit tests for the core Emby client and playback policy logic.
+## Build and run on Windows
 
-## Repository Layout
+The following commands target a local x64 Windows PC. Xbox deployment is a separate step.
 
-```text
-src/NoiraPlayer.App      UWP app, XAML views, app services, storage
-src/NoiraPlayer.Core     Emby API models, policies, testable core logic
-src/NoiraPlayer.Native   C++/WinRT native playback engine
-tests/                   Automated tests
-docs/                    Documentation index, design, QA, playback-quality notes
-tools/                   Local helper scripts
-```
+### Prerequisites
 
-## Build
+- Windows 10 (build 19041 or later) or Windows 11, with Developer Mode enabled for local registration
+- Visual Studio 2026 with UWP development tools, MSVC v145, and Windows SDK 10.0.26100.0
+- .NET 10 SDK, Node.js 22.12 or later, and npm
 
-Recommended environment:
-
-- Windows 10/11
-- Visual Studio 2026 with UWP and C++ workloads for the modern .NET path
-- Windows SDK 10.0.26100.0 or compatible
-- .NET SDK 10 for the modern .NET path and test project
-- NuGet package restore enabled
-
-Run the default modern check. This builds/tests the modern path, publishes the
-Native AOT UWP app, registers it locally, launches it, and captures a page
-screenshot. The primary solution is `NoiraPlayer.sln`, and it is the VS2026
-modern solution entry:
+From the repository root, run this command in PowerShell to publish a Debug build, register it for the current user, and launch Noira. Registration can close a running copy of the app.
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\Build-Noira.ps1 -Target Check -Configuration Debug -Platform x64
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Register-NoiraModernUwp.ps1 -Configuration Debug -Platform x64 -Launch
 ```
 
-Modern publish treats Native AOT/trimming warnings as blockers: any `IL2xxx`
-or `IL3xxx` warning fails the publish gate while AOT is enabled.
-
-Run the modern Release gate before treating a change as production-shape:
+To compile without installing or launching the app, use the build target instead.
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\Build-Noira.ps1 -Target Check -Configuration Release -Platform x64
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Noira.ps1 -Target Build -Configuration Debug -Platform x64
 ```
 
-Run the modern playback-quality smoke after changes that touch playback,
-Native AOT app-hosted capture, or native media diagnostics. The default smoke
-requires source matching and captured runtime playback samples; use
-`tools\Test-NoiraModernPlaybackQuality.ps1 -RequireQualityPass` for strict
-threshold enforcement on a stable corpus:
+The build restores NuGet dependencies and bundles the web interface. You can also open [NoiraPlayer.sln](NoiraPlayer.sln) in Visual Studio.
+
+## Architecture
+
+The React and TypeScript interface runs in WebView2. When you press play, the UWP host passes the selected source, tracks, and resume position to the native player. Video decoding and presentation run outside the web view.
+
+| Component | Responsibility |
+| --- | --- |
+| [Web](src/NoiraPlayer.Web/) | Sign-in, browsing, search, media details, and directional focus |
+| [App](src/NoiraPlayer.App/) | C# and XAML shell, controller input, web bridge, and playback controls |
+| [Core](src/NoiraPlayer.Core/) | Emby API models, playback policy, and session management |
+| [Native](src/NoiraPlayer.Native/) | C++/WinRT playback engine using FFmpeg, Direct3D 11, and XAudio2 |
+
+## Development
+
+Run the core and web tests from the repository root.
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\Build-Noira.ps1 -Target PlaybackCheck -Configuration Debug -Platform x64
+dotnet test .\tests\NoiraPlayer.Core.Tests
+npm --prefix .\src\NoiraPlayer.Web ci
+npm --prefix .\src\NoiraPlayer.Web test
 ```
 
-The primary local readiness gate for merging or cutting over the modern path is
-the modern-only cutover gate. It runs modern Debug and Release checks plus
-strict playback-quality, and intentionally does not run the legacy build:
+The [development workflow](docs/development-workflow.md) covers Native AOT publishing, app registration, and the Debug and Release checks. For changes to decoding, rendering, or synchronization, see [playback quality validation](docs/qa/playback-core-quality-validation.md).
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\Build-Noira.ps1 -Target CutoverCheck -Platform x64
-```
-
-Build only, without registering or launching:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\Build-Noira.ps1 -Target Build -Configuration Debug -Platform x64
-```
-
-Register the Debug x64 loose layout for faster local app iteration:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\Register-NoiraModernUwp.ps1 `
-  -Configuration Debug `
-  -Platform x64 `
-  -Launch
-```
-
-Start with `docs/README.md` for the current documentation map, source-of-truth
-rules, and validation notes.
-
-## Third-Party Software
-
-Noira uses third-party open-source components. In particular, native playback
-uses FFmpeg libraries through `FFmpegInteropX.UWP.FFmpeg` version `8.1.2`.
-
-Project source code is licensed under the MIT License. Third-party components
-remain under their own licenses. See `NOTICE.md` for attribution, FFmpeg
-distribution notes, and release compliance reminders.
-
-## Trademark Notice
-
-Noira is an independent open-source project. Emby, Microsoft, Xbox, Windows,
-and other product names are trademarks of their respective owners. Their use in
-this repository is only to describe compatibility, build targets, or required
-platforms.
+When [reporting a playback issue](https://github.com/p0page/noira-player/issues), include your device, build revision, media format, and steps to reproduce. Remove server addresses, access tokens, and personal library details from logs and screenshots.
 
 ## License
 
-Noira source code is available under the MIT License. See `LICENSE`.
+Noira is an independent project released under the [MIT License](LICENSE). See [NOTICE.md](NOTICE.md) for FFmpeg and other third-party licenses. Noira is unaffiliated with Emby or Microsoft. All trademarks belong to their respective owners.
