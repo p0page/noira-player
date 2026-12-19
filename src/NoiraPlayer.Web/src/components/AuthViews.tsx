@@ -7,7 +7,6 @@ import {
 } from 'react';
 import type {
   FormEvent,
-  FormEventHandler,
   InputHTMLAttributes,
   KeyboardEvent,
 } from 'react';
@@ -15,6 +14,7 @@ import { setFocus } from '@noriginmedia/norigin-spatial-navigation';
 import { ArrowRight, LockKeyhole, Server, UserRound, type LucideIcon } from 'lucide-react';
 import type { HostInputEvent } from '../bridge';
 import { requestBridge } from '../bridge';
+import { resolveServerAddress, type ServerAddress, type ServerProtocol } from '../serverAddress';
 import { Focusable, useNoiraFocusable } from '../focus/Focusable';
 import {
   useFocusNavigationPolicy,
@@ -106,7 +106,7 @@ export interface LoginViewProps {
   error: string;
   errorRequestId: number;
   nativeTextEntry?: boolean;
-  onSubmit: FormEventHandler<HTMLFormElement>;
+  onSubmit: (event: FormEvent<HTMLFormElement>, address: ServerAddress | null) => void;
 }
 
 export function LoginView({
@@ -121,6 +121,19 @@ export function LoginView({
   const recoveryRequestIdRef = useRef(0);
   const [engagedFocusKey, setEngagedFocusKey] = useState<string | null>(null);
   const nativeEditorPending = useRef(false);
+  const [server, setServer] = useState('');
+  const [protocol, setProtocol] = useState<ServerProtocol>();
+  const address = resolveServerAddress(server, protocol);
+  const updateServer = useCallback((value: string) => {
+    setServer(value);
+    setProtocol(undefined);
+  }, []);
+
+  function switchProtocol() {
+    if (address && !address.explicit && !busy) {
+      setProtocol(address.protocol === 'https' ? 'http' : 'https');
+    }
+  }
   const [editorError, setEditorError] = useState('');
   const [recoveryRequest, setRecoveryRequest] = useState<{
     focusKey: string;
@@ -169,6 +182,7 @@ export function LoginView({
         'auth.editField', { field, value: input.value }, { timeoutMs: 600_000 },
       );
       if (input.isConnected && typeof result.value === 'string') {
+        if (field === 'serverUrl' && input.value !== result.value) updateServer(result.value);
         input.value = result.value;
         if (input.value) {
           restoreKey = loginFocusOrder[loginFocusOrder.indexOf(focusKey) + 1];
@@ -182,7 +196,7 @@ export function LoginView({
         await setFocus(restoreKey);
       }
     }
-  }, [busy]);
+  }, [busy, updateServer]);
 
   const handleHostInput = useCallback(
     (input: HostInputEvent): boolean => {
@@ -216,7 +230,12 @@ export function LoginView({
     const key = event.target.dataset.focusKey;
     const index = loginFocusOrder.findIndex((item) => item === key);
     if (index < 0) return;
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    if (key === serverUrlFocusKey && address && !address.explicit &&
+        (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) switchProtocol();
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       event.stopPropagation();
       const next = loginFocusOrder[index + (event.key === 'ArrowDown' ? 1 : -1)];
@@ -242,7 +261,7 @@ export function LoginView({
         : !String(data.get('password') || '')
           ? passwordFocusKey
           : serverUrlFocusKey;
-    onSubmit(event);
+    onSubmit(event, resolveServerAddress(String(data.get('serverUrl') || ''), protocol));
   }
 
   return (
@@ -265,21 +284,39 @@ export function LoginView({
           onSubmit={handleSubmit}
         >
           <h1>连接服务器</h1>
-          <AuthTextInput
-            autoComplete="url"
-            icon={Server}
-            engaged={engagedFocusKey === serverUrlFocusKey}
-            focusKey={serverUrlFocusKey}
-            label="服务器地址"
-            placeholder="例如 http://主机:8096"
-            name="serverUrl"
-            onOpenNativeEditor={nativeTextEntry ? () => void editNativeField(serverUrlFocusKey) : undefined}
-            onEngagedChange={(engaged) =>
-              setEngagedFocusKey(engaged ? serverUrlFocusKey : null)
-            }
-            required
-            type="url"
-          />
+          <div className="login-server">
+            <AuthTextInput
+              autoComplete="url"
+              icon={Server}
+              engaged={engagedFocusKey === serverUrlFocusKey}
+              focusKey={serverUrlFocusKey}
+              label="服务器地址"
+              placeholder="输入 IP 或域名"
+              onChange={event => updateServer(event.currentTarget.value)}
+              spellCheck={false}
+              autoCapitalize="none"
+              name="serverUrl"
+              onOpenNativeEditor={nativeTextEntry ? () => void editNativeField(serverUrlFocusKey) : undefined}
+              onEngagedChange={(engaged) =>
+                setEngagedFocusKey(engaged ? serverUrlFocusKey : null)
+              }
+              required
+              type="text"
+              inputMode="url"
+            />
+            {address && (
+              <button className="login-protocol" type="button"
+                disabled={busy || address.explicit} tabIndex={-1}
+                aria-label={`${address.protocol.toUpperCase()} 端口 ${address.port}${address.explicit ? '' : '，切换协议'}`}
+                onClick={() => {
+                  switchProtocol();
+                  void setFocus(serverUrlFocusKey);
+                }}>
+                {!address.explicit && <span aria-hidden="true">↔ </span>}
+                {address.protocol.toUpperCase()} · {address.port}
+              </button>
+            )}
+          </div>
           <AuthTextInput
             autoComplete="username"
             icon={UserRound}

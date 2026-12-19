@@ -1,3 +1,4 @@
+import type { ServerAddress } from './serverAddress';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
@@ -176,7 +177,7 @@ export function App() {
     }
   }
 
-  async function login(event: FormEvent<HTMLFormElement>) {
+  async function login(event: FormEvent<HTMLFormElement>, address: ServerAddress | null) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const serverUrl = String(data.get('serverUrl') || '').trim();
@@ -186,8 +187,8 @@ export function App() {
       showLoginError('请填写服务器地址、用户名和密码。');
       return;
     }
-    if (!isHttpServerUrl(serverUrl)) {
-      showLoginError('服务器地址需要以 http:// 或 https:// 开头。');
+    if (!address) {
+      showLoginError('请输入有效的 IP 或域名，端口范围为 1–65535。');
       return;
     }
 
@@ -199,7 +200,7 @@ export function App() {
       const result = await requestBridge<BootstrapResult>(
         'auth.login',
         {
-          serverUrl,
+          serverUrl: address.url,
           username,
           password,
         },
@@ -239,11 +240,14 @@ export function App() {
 
     const coreRows = resolveCoreRows(catalog, homeRowsRef.current);
     const retainedSupplementalRows = homeRowsRef.current.filter(isSupplementalRow);
-    replaceHomeRows(mergeRows(coreRows, retainedSupplementalRows));
+    const initialRows = mergeRows(coreRows, retainedSupplementalRows);
+    replaceHomeRows(initialRows);
     setRouteStack([{ kind: 'home' }]);
     setActiveLibrary(null);
     setSelectedItem(null);
-    setRestoreRequest(null);
+    // The login form already consumed the initial focus request.
+    const first = authState === 'login' ? firstHomeTarget(initialRows[0]) : null;
+    setRestoreRequest(first ? createFocusRestoreRequest(first) : null);
     setAuthState('browse');
     setError(describeCatalogFailures(catalog));
     setBusy(false);
@@ -856,13 +860,4 @@ function describeLoginError(cause: unknown): string {
   }
 
   return '登录失败，请检查服务器地址、用户名和密码。';
-}
-
-function isHttpServerUrl(candidate: string): boolean {
-  try {
-    const url = new URL(candidate);
-    return (url.protocol === 'http:' || url.protocol === 'https:') && Boolean(url.host);
-  } catch {
-    return false;
-  }
 }

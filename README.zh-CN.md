@@ -15,7 +15,13 @@
 
 ## 开始使用
 
-准备一个可访问的 Emby 兼容服务器和对应的账号。首次启动时，填写包含协议和必要端口的服务器地址，再输入用户名和密码。影片、海报和可选的播放版本均由服务器提供。
+准备一个可访问的 Emby 兼容服务器和对应的账号。首次启动时，只需输入服务器 IP 或域名，再填写用户名和密码。
+
+- 局域网 IP、短主机名和以 `.local` 或 `.lan` 结尾的主机名默认使用 HTTP 8096。其他域名默认使用 HTTPS 443。
+- 选中地址栏后，在非编辑状态下按左右键或点击协议名称即可切换 HTTP 和 HTTPS。局域网切换到 HTTPS 时默认使用 8920。HTTP 不加密传输，请仅在可信网络使用。
+- 也可输入带端口的地址或完整网址，例如 `nas:8097` 或 `https://media.example.org/emby`。完整网址遵循原协议、端口和路径。
+
+影片、海报和可选的播放版本均由服务器提供。
 
 | 浏览操作 | Xbox 手柄 | 键盘 |
 | --- | --- | --- |
@@ -33,7 +39,7 @@
 
 - Windows 10 内部版本 19041 及以上，或 Windows 11。本机注册应用时请开启开发人员模式
 - Visual Studio 2026，包含 UWP 开发工具、MSVC v145 和 Windows SDK 10.0.26100.0
-- .NET 10 SDK、Node.js 22.12 及以上版本和 npm
+- .NET SDK 10、Node.js 22.12 及以上版本和 npm
 
 在仓库根目录打开 PowerShell，执行以下命令即可发布 Debug 版本、为当前用户注册应用并启动 Noira。注册时可能会关闭正在运行的 Noira。
 
@@ -71,6 +77,20 @@ npm --prefix .\src\NoiraPlayer.Web test
 ```
 
 [开发流程](docs/development-workflow.md)介绍了 Native AOT 发布、本机注册以及 Debug 和 Release 检查。修改解码、渲染或音画同步逻辑时，请参阅[播放质量验证指南](docs/qa/playback-core-quality-validation.md)。
+
+<details>
+<summary>本机发布前检查</summary>
+
+合并前的完整检查（CutoverCheck）会依次运行 Debug、Release 和严格播放质量验证。可按需单独运行前三项。这些检查可能会注册并启动应用，需要准备可用的服务器会话和播放样本。启用 Native AOT 时，IL2xxx 和 IL3xxx 警告会阻止发布。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Noira.ps1 -Target Check -Configuration Debug -Platform x64
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Noira.ps1 -Target Check -Configuration Release -Platform x64
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Noira.ps1 -Target PlaybackCheck -Configuration Debug -Platform x64
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Noira.ps1 -Target CutoverCheck -Platform x64
+```
+
+</details>
 
 [反馈播放问题](https://github.com/p0page/noira-player/issues)时，请附上设备型号、提交版本、媒体格式和复现步骤。分享日志或截图前，请移除服务器地址、访问令牌及个人媒体库信息。
 

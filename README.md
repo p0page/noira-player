@@ -15,7 +15,13 @@ Browse your personal media library on the TV, see which episode is next, and res
 
 ## Using Noira
 
-You need an account on a reachable Emby-compatible server. Enter the server URL, including the protocol and port if needed, then sign in with your server credentials. Your server supplies the media, artwork, and available playback options.
+You need an account on a reachable Emby-compatible server. Enter the server IP address or hostname, then sign in with your server credentials.
+
+- Private LAN addresses, single-label hosts, and names ending in `.local` or `.lan` default to HTTP on port 8096. Other domains default to HTTPS on port 443.
+- With the address field focused and the keyboard closed, press left or right to switch protocols, or click the protocol label. Switching a local address to HTTPS defaults to port 8920. Use unencrypted HTTP only on trusted networks.
+- You can specify a port (`nas:8097`) or paste a full URL (`https://media.example.org/emby`). Full URLs keep their scheme, port, and base path.
+
+Your server supplies the media, artwork, and available playback options.
 
 | In the library | Xbox controller | Keyboard |
 | --- | --- | --- |
@@ -33,7 +39,7 @@ The following commands target a local x64 Windows PC. Xbox deployment is a separ
 
 - Windows 10 (build 19041 or later) or Windows 11, with Developer Mode enabled for local registration
 - Visual Studio 2026 with UWP development tools, MSVC v145, and Windows SDK 10.0.26100.0
-- .NET 10 SDK, Node.js 22.12 or later, and npm
+- .NET SDK 10, Node.js 22.12 or later, and npm
 
 From the repository root, run this command in PowerShell to publish a Debug build, register it for the current user, and launch Noira. Registration can close a running copy of the app.
 
@@ -71,6 +77,20 @@ npm --prefix .\src\NoiraPlayer.Web test
 ```
 
 The [development workflow](docs/development-workflow.md) covers Native AOT publishing, app registration, and the Debug and Release checks. For changes to decoding, rendering, or synchronization, see [playback quality validation](docs/qa/playback-core-quality-validation.md).
+
+<details>
+<summary>Local release checks</summary>
+
+The modern-only cutover gate (CutoverCheck) is the primary local readiness gate. It runs the first two checks and a strict playback check. Run individual checks as needed. These checks can register and launch the app and require a configured session and media samples. Publishing treats Native AOT/trimming warnings as blockers (IL2xxx and IL3xxx).
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Noira.ps1 -Target Check -Configuration Debug -Platform x64
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Noira.ps1 -Target Check -Configuration Release -Platform x64
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Noira.ps1 -Target PlaybackCheck -Configuration Debug -Platform x64
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Noira.ps1 -Target CutoverCheck -Platform x64
+```
+
+</details>
 
 When [reporting a playback issue](https://github.com/p0page/noira-player/issues), include your device, build revision, media format, and steps to reproduce. Remove server addresses, access tokens, and personal library details from logs and screenshots.
 

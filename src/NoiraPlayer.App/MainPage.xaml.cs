@@ -218,6 +218,10 @@ namespace NoiraPlayer.App
             var text = password == null
                 ? new TextBox { Text = value, IsSpellCheckEnabled = false, IsTextPredictionEnabled = false }
                 : null;
+            if (field == "serverUrl" && text != null)
+            {
+                text.PlaceholderText = "输入 IP 或域名，例如 192.168.1.10";
+            }
             Control editor = (Control?)password ?? text!;
             Windows.UI.Xaml.Automation.AutomationProperties.SetName(editor, title);
             var dialog = new ContentDialog

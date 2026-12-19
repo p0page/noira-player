@@ -20,14 +20,19 @@ try {
         if (!id) return;
         const reply = result => queueMicrotask(() =>
           host.dispatchEvent(new MessageEvent('message', { data: { id, ok: true, result } })));
-        if (type === 'search.editQuery') {
-          window.editRequests.push(payload.value);
-          window.finishSearch = value => reply({ value });
-        } else if (type === 'auth.bootstrap') {
-          reply({ isXbox: true, session: sessionStorage.getItem('signedIn') && {
+        if (type === 'auth.editField') {
+          reply({ value: { serverUrl: '192.168.1.10', username: 'me', password: 'fixture' }[payload.field] });
+        } else if (type === 'auth.login') {
+          window.loginUrl = payload.serverUrl;
+          reply({ isXbox: true, session: {
             serverUrl: 'https://media.test', userId: 'me', userName: 'me',
             accessToken: 'fixture', authorization: 'fixture',
           } });
+        } else if (type === 'search.editQuery') {
+          window.editRequests.push(payload.value);
+          window.finishSearch = value => reply({ value });
+        } else if (type === 'auth.bootstrap') {
+          reply({ isXbox: true, session: null });
         } else reply({});
       };
       window.chrome.webview = host;
@@ -83,8 +88,34 @@ try {
     await page.keyboard.down('ArrowDown');
     await page.keyboard.up('ArrowDown');
     await focused(fields.nth(2));
-    await page.evaluate(() => sessionStorage.setItem('signedIn', 'yes'));
-    await page.reload();
+    const press = async command => {
+      await send(command, 'pressed');
+      await send(command, 'released');
+    };
+    await press('moveUp');
+    await focused(fields.nth(1));
+    await press('moveUp');
+    await focused(fields.first());
+    await press('accept');
+    await focused(fields.nth(1));
+    const protocol = page.locator('.login-protocol');
+    assert.match(await protocol.innerText(), /HTTP .*8096/);
+    await press('moveUp');
+    await focused(fields.first());
+    await press('moveRight');
+    await focused(fields.first());
+    assert.match(await protocol.innerText(), /HTTPS .*8920/);
+    await press('moveLeft');
+    assert.match(await protocol.innerText(), /HTTP .*8096/);
+    await press('moveDown');
+    await focused(fields.nth(1));
+    await press('accept');
+    await focused(fields.nth(2));
+    await press('accept');
+    await focused(page.locator('.login-form__submit'));
+    await press('accept');
+    await page.waitForFunction(() => !!window.loginUrl);
+    assert.equal(await page.evaluate(() => window.loginUrl), 'http://192.168.1.10:8096');
     const cards = page.locator('[data-kind="latest"] .media-card');
     await focused(cards.first());
     const poster = await cards.first().boundingBox();

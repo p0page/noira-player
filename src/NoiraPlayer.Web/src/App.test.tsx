@@ -59,9 +59,10 @@ afterEach(() => {
 
 describe('App authentication surfaces', () => {
   it.each(['gamepad', 'keyboard'])('handles Xbox login from boot to home using %s and native text edits', async (device) => {
-    const values = { serverUrl: 'https://emby.example', username: 'viewer', password: 'secret' };
+    const values = { serverUrl: device === 'gamepad' ? '192.168.1.10' : 'emby.example', username: 'viewer', password: 'secret' };
+    const resolved = device === 'gamepad' ? 'http://192.168.1.10:8096' : 'https://emby.example';
     const session = {
-      serverUrl: values.serverUrl, userId: 'viewer-id', userName: values.username,
+      serverUrl: resolved, userId: 'viewer-id', userName: values.username,
       accessToken: 'fixture-session', authorization: 'fixture-authorization',
     };
     let receive: ((event: { data: unknown }) => void) | undefined;
@@ -148,7 +149,7 @@ describe('App authentication surfaces', () => {
     await waitFor(() => expect(document.activeElement).toBe(submit));
     expect(requestBridge).not.toHaveBeenCalledWith('auth.login', expect.anything(), expect.anything());
     press('accept');
-    expect(requestBridge).toHaveBeenCalledWith('auth.login', values, { timeoutMs: 45000 });
+    expect(requestBridge).toHaveBeenCalledWith('auth.login', { ...values, serverUrl: resolved }, { timeoutMs: 45000 });
     await screen.findByRole('button', { name: 'Open Movies' });
     expect(loadHomeCatalog).toHaveBeenCalledTimes(1);
   });
@@ -198,6 +199,29 @@ describe('App authentication surfaces', () => {
     fireEvent.click(submit);
     await waitFor(() => expect(document.activeElement).toBe(username));
     expect(requestBridge).toHaveBeenCalledTimes(1);
+  });
+
+  it('blocks malformed server addresses before sending credentials, then accepts a corrected host', async () => {
+    vi.mocked(requestBridge).mockResolvedValueOnce({ session: null }).mockRejectedValueOnce(new Error('offline'));
+    render(<FocusProvider><App /></FocusProvider>);
+    const server = await screen.findByRole('textbox', { name: '服务器地址' });
+    fireEvent.change(server, { target: { value: 'nas:65536' } });
+    fireEvent.change(screen.getByRole('textbox', { name: '用户名' }), { target: { value: 'test' } });
+    fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'fixture' } });
+    const submit = screen.getByRole('button', { name: '登录 Emby' });
+    fireEvent.click(submit);
+    await screen.findByRole('alert');
+    expect(requestBridge).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(document.activeElement).toBe(server));
+
+    fireEvent.change(server, { target: { value: 'nas' } });
+    fireEvent.click(screen.getByRole('button', { name: /HTTP 端口 8096/ }));
+    fireEvent.click(submit);
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('登录失败'));
+    expect(requestBridge).toHaveBeenCalledWith('auth.login', expect.objectContaining({
+      serverUrl: 'https://nas:8920',
+    }), { timeoutMs: 45000 });
+    expect(requestBridge).toHaveBeenCalledTimes(2);
   });
 
   it('shows a couch-safe bootstrap error and gives Retry default focus', async () => {

@@ -1,0 +1,42 @@
+import { describe, expect, it } from 'vitest';
+import { resolveServerAddress } from './serverAddress';
+
+describe('server address entry', () => {
+  it.each([
+    [' 192.168.1.10 ', 'http://192.168.1.10:8096'],
+    ['10.0.0.3:9070', 'http://10.0.0.3:9070'],
+    ['172.31.0.2', 'http://172.31.0.2:8096'],
+    ['172.32.0.2', 'https://172.32.0.2'],
+    ['NAS', 'http://nas:8096'],
+    ['media.local/library/', 'http://media.local:8096/library'],
+    ['nas:443', 'https://nas'],
+    ['media.lan:8920/emby', 'https://media.lan:8920/emby'],
+    ['fd00::5', 'http://[fd00::5]:8096'],
+    ['[::1]:8097', 'http://[::1]:8097'],
+    ['[2001:db8::2]', 'https://[2001:db8::2]'],
+    ['emby.example.org', 'https://emby.example.org'],
+    ['media.example.org:8443/MyEmby/', 'https://media.example.org:8443/MyEmby'],
+    ['192.168.1.2.example', 'https://192.168.1.2.example'],
+    ['https://nas/', 'https://nas'],
+    ['http://nas/emby/', 'http://nas/emby'],
+    ['HTTPS://media.local:9443/MyPath', 'https://media.local:9443/MyPath'],
+  ])('resolves %s to %s', (input, expected) => {
+    expect(resolveServerAddress(input)?.url).toBe(expected);
+  });
+
+  it('changes only implicit defaults when switching protocols', () => {
+    expect(resolveServerAddress('nas', 'https')?.url).toBe('https://nas:8920');
+    expect(resolveServerAddress('nas:9443', 'https')?.url).toBe('https://nas:9443');
+    expect(resolveServerAddress('media.example', 'http')?.url).toBe('http://media.example:8096');
+    expect(resolveServerAddress('https://nas', 'http')).toEqual({
+      url: 'https://nas', protocol: 'https', port: 443, explicit: true,
+    });
+  });
+
+  it.each(['', ' ', 'http://', 'https//nas', '://nas', 'ftp://server', 'host:0',
+    'host:65536', 'nas:', 'nas:bad', '192.168.1', '192.168.1.999', 'bad host',
+    'user:password@host', 'https://user@host', 'host?token=1', 'server#hash',
+    'https:///bad', 'host\\other', '[::1', '//nas'])('rejects %s', input => {
+    expect(resolveServerAddress(input)).toBeNull();
+  });
+});

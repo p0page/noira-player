@@ -19,6 +19,10 @@ try {
     await page.addInitScript(isXbox => {
       const host = new EventTarget();
       host.postMessage = ({ id, type }) => {
+        if (type === 'auth.editField') {
+          queueMicrotask(() => host.dispatchEvent(new MessageEvent('message',
+            { data: { id, ok: true, result: { value: '192.168.1.10' } } })));
+        }
         if (type === 'auth.bootstrap') {
           window.showLogin = () => host.dispatchEvent(
             new MessageEvent('message', { data: { id, ok: true, result: { session: null, isXbox } } }));
@@ -78,6 +82,26 @@ try {
       await field.press('Escape');
       if (await field.isEditable()) throw Error('Field did not exit edit mode');
       await sample('blur-' + i);
+    }
+    const serverInput = fields.first();
+    await serverInput.focus();
+    await serverInput.press('Enter');
+    if (!isXbox) {
+      await serverInput.fill('192.168.1.10');
+      await serverInput.press('Enter');
+    }
+    const protocol = page.locator('.login-protocol');
+    await protocol.waitFor();
+    await sample('address');
+    if (!isXbox) {
+      await protocol.click();
+      if (!(await protocol.innerText()).includes('8920')) throw Error('Protocol switch failed');
+      await serverInput.press('Enter');
+      await serverInput.fill('https://media.example.org:9443/emby');
+      await serverInput.press('Enter');
+      if (await protocol.isEnabled() || !(await protocol.innerText()).includes('9443')) {
+        throw Error('Explicit URL was overridden');
+      }
     }
     const reference = samples[0].bounds[0];
     const ok = samples.every(({ bounds }) => bounds.length === 3 &&

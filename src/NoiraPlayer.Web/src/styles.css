@@ -405,6 +405,26 @@ html:has([data-device="xbox"] .guide:not([hidden])) {
 
 .login-form::-webkit-scrollbar { display: none; }
 
+.login-server { position: relative; min-width: 0; }
+.login-form .login-protocol {
+  position: absolute;
+  top: -.3em;
+  right: 0;
+  width: auto;
+  min-height: 2em;
+  margin: 0;
+  padding: 0 .15em;
+  gap: .45em;
+  font-size: .86em;
+  font-weight: 500;
+  letter-spacing: .025em;
+  font-variant-numeric: tabular-nums;
+  color: var(--violet-soft);
+  background: transparent;
+  box-shadow: none;
+}
+.login-form .login-protocol:disabled { opacity: 1; cursor: default; }
+
 .login-field {
   position: relative;
   display: grid;
