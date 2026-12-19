@@ -61,7 +61,7 @@ function createRow(key: string, count: number): HomeRow {
       id: `${key}-${index}`,
       name: `${key} item ${index}`,
       type: 'Movie',
-      artwork: { thumb: `https://example.invalid/${key}-${index}.jpg` },
+      artwork: { primary: `https://example.invalid/${key}-${index}.jpg` },
     })),
   };
 }

@@ -246,7 +246,8 @@ export function LoginView({
   }
 
   return (
-    <main className="auth-page">
+    <main className="auth-page auth-page--login">
+      <div className="login-brand" aria-hidden="true"><span className="launch-mark" />NOIRA</div>
       <FocusScope
         boundaryDirections={['left', 'right']}
         defaultFocusKey={serverUrlFocusKey}
@@ -263,9 +264,7 @@ export function LoginView({
           onKeyDownCapture={handleNavigationKey}
           onSubmit={handleSubmit}
         >
-          <h1 className="login-brand" aria-label="Noira">
-            <span className="launch-mark" aria-hidden="true" />NOIRA
-          </h1>
+          <h1>连接服务器</h1>
           <AuthTextInput
             autoComplete="url"
             icon={Server}

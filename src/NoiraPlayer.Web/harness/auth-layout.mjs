@@ -14,24 +14,28 @@ try {
     ? { executablePath: process.env.NOIRA_CHROMIUM }
     : { channel: 'msedge' });
   const results = [];
-  for (const [width, height] of [[960, 540], [1280, 720], [1920, 1080]]) {
+  for (const isXbox of [true, false]) for (const [width, height] of [[960, 540], [1280, 720], [1920, 1080], [3840, 2160]]) {
     const page = await browser.newPage({ viewport: { width, height } });
-    await page.addInitScript(() => {
+    await page.addInitScript(isXbox => {
       const host = new EventTarget();
       host.postMessage = ({ id, type }) => {
         if (type === 'auth.bootstrap') {
           window.showLogin = () => host.dispatchEvent(
-            new MessageEvent('message', { data: { id, ok: true, result: { session: null } } }));
+            new MessageEvent('message', { data: { id, ok: true, result: { session: null, isXbox } } }));
         }
       };
       window.chrome.webview = host;
-    });
+    }, isXbox);
     await page.goto(server.resolvedUrls.local[0]);
     await page.waitForFunction(() => Boolean(window.showLogin));
     const mark = await page.locator('.launch-mark').boundingBox();
     if (!mark || Math.abs(mark.x + mark.width / 2 - width / 2) > 1 ||
         Math.abs(mark.y + mark.height / 2 - height / 2) > 1) {
       throw Error('Launch mark moved away from the center');
+    }
+    const expectedMark = Math.min(120, Math.max(48, width * 110 / 1920));
+    if (Math.abs(mark.width - expectedMark) > 1 || Math.abs(mark.height - expectedMark) > 1) {
+      throw Error('Launch mark does not match the native cover at ' + width);
     }
     await page.evaluate(() => window.showLogin());
     const fields = page.locator('.login-form input');
@@ -56,11 +60,18 @@ try {
         return [x, width];
       }));
       samples.push({ state, bounds });
-      await page.screenshot({ path: resolve(evidence, width + '-' + state + '.png') });
+      await page.screenshot({ path: resolve(evidence, (isXbox ? 'tv-' : 'pc-') + width + '-' + state + '.png') });
     }
+    const input = await fields.first().boundingBox();
+    if (isXbox && Math.abs(input.height / height - 74 / 1080) > .003) throw Error('Incorrect login height');
     await sample('idle');
     for (let i = 0; i < 3; i++) {
       const field = fields.nth(i);
+      if (isXbox) {
+        await field.focus();
+        await sample('focus-' + i);
+        continue;
+      }
       await field.click({ timeout: 3000 });
       if (!await field.isEditable()) throw Error('Field did not enter edit mode');
       await sample('editing-' + i);
@@ -70,9 +81,9 @@ try {
     }
     const reference = samples[0].bounds[0];
     const ok = samples.every(({ bounds }) => bounds.length === 3 &&
-      bounds.every(([x, w]) => w >= 360 && x >= 0 && x + w <= width &&
+      bounds.every(([x, w]) => (isXbox ? Math.abs(w / width - 499 / 1920) < .003 : w >= 255 && w <= 360) && x >= 0 && x + w <= width &&
         Math.abs(x - reference[0]) <= 1 && Math.abs(w - reference[1]) <= 1));
-    results.push({ width, ok, widths: samples.map(s => s.bounds[0][1]) });
+    results.push({ isXbox, width, ok, widths: samples.map(s => s.bounds[0][1]) });
     await page.close();
   }
   console.log(JSON.stringify({ kind: 'browser-layout', results }));

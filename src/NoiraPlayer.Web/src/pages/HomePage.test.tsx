@@ -980,7 +980,10 @@ describe('HomePage', () => {
       /\.media-row\s*{[^}]*scroll-margin-block:\s*var\(--tv-safe\)/s,
     );
     expect(stylesSource).toMatch(
-      /\.media-card\s*{[^}]*scroll-margin-block:\s*var\(--tv-safe\)/s,
+      /\.media-card\s*{[^}]*scroll-margin-block:\s*\.48em/s,
+    );
+    expect(stylesSource).toContain(
+      'scroll-padding-block: 8.1vw 5vh;',
     );
     expect(stylesSource).toContain('height: var(--bar-height);');
     expect(stylesSource).toContain('padding: var(--bar-height) 0 var(--tv-safe);');

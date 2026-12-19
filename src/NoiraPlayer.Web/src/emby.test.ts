@@ -246,7 +246,7 @@ describe('EmbyWebClient', () => {
           banner:
             'https://media.example/emby/Items/banner%20owner/Images/Banner?maxWidth=480&quality=90&api_key=token+%2B%2Ftest',
           backdrop:
-            'https://media.example/emby/Items/backdrop%20owner/Images/Backdrop?maxWidth=480&quality=90&api_key=token+%2B%2Ftest',
+            'https://media.example/emby/Items/backdrop%20owner/Images/Backdrop?maxWidth=1440&quality=90&api_key=token+%2B%2Ftest',
         },
         imageUrl:
           'https://media.example/emby/Items/primary%20owner/Images/Primary?maxWidth=480&quality=90&api_key=token+%2B%2Ftest',
@@ -256,7 +256,7 @@ describe('EmbyWebClient', () => {
     const url = new URL(String(fetcher.mock.calls[0][0]));
     expect(url.pathname).toBe('/emby/Users/user%201%2Fslash/Items/Resume');
     expect(url.searchParams.get('IncludeItemTypes')).toBe('Movie,Episode');
-    expect(url.searchParams.get('Fields')).toBe(mappedItemFields.join(','));
+    expect(url.searchParams.get('Fields')).toBe([...mappedItemFields, 'Genres'].join(','));
     expect(url.searchParams.get('Limit')).toBe('24');
     expectImageQuery(url);
   });
@@ -565,7 +565,7 @@ describe('EmbyWebClient', () => {
       banner:
         'https://media.example/emby/Items/banner%20owner/Images/Banner?maxWidth=480&quality=90&api_key=token+%2B%2Ftest',
       backdrop:
-        'https://media.example/emby/Items/backdrop%20owner/Images/Backdrop?maxWidth=480&quality=90&api_key=token+%2B%2Ftest',
+        'https://media.example/emby/Items/backdrop%20owner/Images/Backdrop?maxWidth=1440&quality=90&api_key=token+%2B%2Ftest',
     });
 
     const url = new URL(String(fetcher.mock.calls[0][0]));

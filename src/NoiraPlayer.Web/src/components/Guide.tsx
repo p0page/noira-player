@@ -1,4 +1,4 @@
-import { LogOut, Search } from 'lucide-react';
+import { ChevronRight, LogOut, Search } from 'lucide-react';
 import type { FocusEvent, KeyboardEvent } from 'react';
 import { Focusable } from '../focus/Focusable';
 import { FocusScope } from '../focus/FocusScope';
@@ -13,6 +13,7 @@ export type GuideActiveRoute =
   | { kind: 'library'; libraryId: string };
 
 export interface GuideProps {
+  userName?: string;
   activeRoute: GuideActiveRoute;
   defaultFocus?: boolean;
   disabled?: boolean;
@@ -38,6 +39,7 @@ const favoritesFocusKey = 'guide:favorites';
 const logoutFocusKey = 'guide:logout';
 
 export function Guide({
+  userName,
   activeRoute,
   defaultFocus = false,
   disabled,
@@ -144,14 +146,19 @@ export function Guide({
           <Search aria-hidden="true" strokeWidth={1.8} />
         </Focusable>
         <Focusable
-          aria-label="退出登录"
+          aria-label={userName ? `账户 · ${userName}` : '退出登录'}
+          aria-haspopup={userName ? 'dialog' : undefined}
           className="guide__button guide__button--logout"
           disabled={disabled}
           focusKey={logoutFocusKey}
-          title="退出登录"
+          title={userName || '退出登录'}
           onSelect={onLogout}
         >
-          <LogOut aria-hidden="true" size={24} strokeWidth={1.8} />
+          {userName ? <>
+            <span className="account-orbit" />
+            <span className="account-name">{userName}</span>
+            <ChevronRight aria-hidden="true" />
+          </> : <LogOut aria-hidden="true" size={24} strokeWidth={1.8} />}
         </Focusable>
       </FocusScope>
     </aside>

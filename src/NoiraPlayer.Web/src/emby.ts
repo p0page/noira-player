@@ -112,6 +112,8 @@ interface EmbyItemDto {
   ProductionYear?: number;
   RunTimeTicks?: number;
   SeriesName?: string;
+  SeriesId?: string;
+  SeasonId?: string;
   IndexNumber?: number;
   ParentIndexNumber?: number;
   UserData?: {
@@ -163,6 +165,8 @@ export class EmbyWebClient {
     this.fetcher = (input, init) => fetcher(input, init);
   }
 
+  get userName() { return this.session.userName; }
+
   async getViews(): Promise<LibraryView[]> {
     const query = new URLSearchParams({
       Fields: 'PrimaryImageAspectRatio,ImageTags',
@@ -184,7 +188,7 @@ export class EmbyWebClient {
   async getResumeItems(limit = 20): Promise<MediaItem[]> {
     const query = new URLSearchParams({
       IncludeItemTypes: 'Movie,Episode',
-      Fields: itemFields,
+      Fields: itemFields + ',Genres',
       Limit: String(normalizeLimit(limit, 20)),
     });
     this.addImageQueryParameters(query);
@@ -324,7 +328,6 @@ export class EmbyWebClient {
     return {
       ...this.mapItem(response),
       originalTitle: response.OriginalTitle,
-      genres: response.Genres,
       officialRating: response.OfficialRating,
       communityRating: response.CommunityRating,
       directors: people('Director'),
@@ -392,6 +395,8 @@ export class EmbyWebClient {
   private mapItem(item: EmbyItemDto): MediaItem {
     const id = item.Id ?? '';
     const artwork: MediaArtwork = {
+      seriesPoster: item.SeriesId ? this.getImageUrl(item.SeriesId) : undefined,
+      seasonPoster: item.SeasonId ? this.getImageUrl(item.SeasonId) : undefined,
       primary: this.createArtworkUrl(
         id,
         item.PrimaryImageItemId,
@@ -422,6 +427,7 @@ export class EmbyWebClient {
       id,
       name: item.Name || id || 'Untitled',
       type: item.Type ?? 'Video',
+      genres: item.Genres,
       productionYear: item.ProductionYear,
       runtimeTicks: item.RunTimeTicks,
       seriesName: item.SeriesName,
@@ -448,7 +454,7 @@ export class EmbyWebClient {
 
     const resolvedItemId = imageItemId?.trim() ? imageItemId : itemId;
     return resolvedItemId.trim()
-      ? this.getImageUrl(resolvedItemId, imageType, 480)
+      ? this.getImageUrl(resolvedItemId, imageType, imageType === 'Backdrop' ? 1440 : 480)
       : undefined;
   }
 

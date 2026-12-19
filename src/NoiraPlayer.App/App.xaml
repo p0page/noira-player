@@ -219,21 +219,26 @@
             <x:Double x:Key="TvLibraryOptionSheetMaxHeight">600</x:Double>
             <Thickness x:Key="TvLibraryOptionSheetMargin">0,96,0,0</Thickness>
             <Thickness x:Key="TvLibraryOptionSheetPadding">26</Thickness>
-            <SolidColorBrush x:Key="PlaybackSurfaceBrush" Color="#F411111D" />
+            <SolidColorBrush x:Key="PlaybackSurfaceBrush" Color="#F20B0B16" />
             <SolidColorBrush x:Key="PlaybackDrawerFocusBrush" Color="#443D345F" />
             <SolidColorBrush x:Key="PlaybackFocusBrush" Color="#FAF9FF" />
-            <SolidColorBrush x:Key="PlaybackInkBrush" Color="#11111B" />
+            <LinearGradientBrush x:Key="PlaybackTimelineBrush" StartPoint="0,0" EndPoint="1,0">
+                <GradientStop Color="#936AF8" Offset="0" />
+                <GradientStop Color="#C7AEFF" Offset="1" />
+            </LinearGradientBrush>
+            <LinearGradientBrush x:Key="PlaybackSelectedBrush" StartPoint="0,0" EndPoint="1,1">
+                <GradientStop Color="#684CA3" Offset="0" />
+                <GradientStop Color="#3A305F" Offset=".55" />
+                <GradientStop Color="#51437F" Offset="1" />
+            </LinearGradientBrush>
             <SolidColorBrush x:Key="PlaybackActionBrush" Color="#14FFFFFF" />
             <SolidColorBrush x:Key="PlaybackHoverLayer" Color="#16EFEDFF" />
             <SolidColorBrush x:Key="PlaybackSecondaryBrush" Color="#C8F5F4FF" />
             <Thickness x:Key="TvPlaybackTransportStripMargin">28,0,28,36</Thickness>
-            <Thickness x:Key="TvPlaybackTransportStripPadding">30,20,30,22</Thickness>
             <CornerRadius x:Key="TvPlaybackTransportStripCornerRadius">30</CornerRadius>
-            <x:Double x:Key="TvPlaybackTransportMaxWidth">1060</x:Double>
-            <x:Double x:Key="TvPlaybackActionsMaxWidth">760</x:Double>
-            <x:Double x:Key="TvPlaybackButtonSize">56</x:Double>
-            <x:Double x:Key="TvPlaybackButtonCompactSize">44</x:Double>
-            <x:Double x:Key="TvPlaybackButtonNarrowSize">36</x:Double>
+            <x:Double x:Key="TvPlaybackTransportMaxWidth">1224</x:Double>
+            <x:Double x:Key="TvPlaybackActionsMaxWidth">1164</x:Double>
+            <x:Double x:Key="TvPlaybackButtonSize">70</x:Double>
             <x:Double x:Key="TvPlaybackMoreMenuWidth">430</x:Double>
             <x:Double x:Key="TvPlaybackMoreMenuMaxHeight">620</x:Double>
             <Thickness x:Key="TvPlaybackMoreMenuMargin">16,36,16,36</Thickness>

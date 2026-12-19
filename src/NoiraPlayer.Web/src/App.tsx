@@ -79,6 +79,7 @@ export function App() {
   const operationGenerationRef = useRef(0);
   const logoutPendingRef = useRef(false);
   const playbackLaunchInFlightRef = useRef(false);
+  const playbackOriginRef = useRef<FocusTarget | null>(null);
   const homeRowsRef = useRef<readonly HomeRow[]>([]);
   const currentRoute: BrowseRoute = routeStack[routeStack.length - 1] ?? {
     kind: 'home',
@@ -104,6 +105,7 @@ export function App() {
           currentRoute.kind === 'home' ? null : currentRoute.origin;
         beginOperation();
         playbackLaunchInFlightRef.current = false;
+        playbackOriginRef.current = null;
         focusPolicy.resume();
         setBusy(false);
         setRouteStack([{ kind: 'home' }]);
@@ -122,9 +124,14 @@ export function App() {
       }
 
       playbackLaunchInFlightRef.current = false;
-      if (currentRoute.kind !== 'details') {
+      const origin = playbackOriginRef.current;
+      playbackOriginRef.current = null;
+      if (currentRoute.kind === 'home' && origin) {
+        setBusy(false);
+        setRestoreRequest(createFocusRestoreRequest(origin));
         return;
       }
+      if (currentRoute.kind !== 'details') return;
 
       setBusy(false);
       setRestoreRequest(
@@ -443,12 +450,13 @@ export function App() {
     }
   }
 
-  async function playNatively(item: MediaItem) {
+  async function playNatively(item: MediaItem, origin?: FocusTarget) {
     if (logoutPendingRef.current || playbackLaunchInFlightRef.current) {
       return;
     }
 
     playbackLaunchInFlightRef.current = true;
+    playbackOriginRef.current = origin ?? null;
     const generation = beginOperation();
     focusPolicy.pause();
     setBusy(true);
@@ -466,11 +474,12 @@ export function App() {
       });
     } catch (cause) {
       playbackLaunchInFlightRef.current = false;
+      playbackOriginRef.current = null;
       focusPolicy.resume();
       if (isCurrentOperation(generation)) {
         setError(describeError(cause));
         setRestoreRequest(
-          createFocusRestoreRequest({
+          createFocusRestoreRequest(origin ?? {
             scopeKey: getDetailsActionsScopeKey(),
             focusKey: getDetailsPlayFocusKey(),
           }),
@@ -545,6 +554,7 @@ export function App() {
 
   function resetAuthenticatedState() {
     playbackLaunchInFlightRef.current = false;
+    playbackOriginRef.current = null;
     setClient(null);
     replaceHomeRows([]);
     setRouteStack([{ kind: 'home' }]);
@@ -582,6 +592,7 @@ export function App() {
 
       {authState === 'browse' ? (
         <BrowseShell
+          userName={client?.userName || '我的账户'}
           activeRoute={guideActiveRoute}
           defaultGuideFocus={
             currentRoute.kind === 'home' && !hasFocusableHomeContent(homeRows)
@@ -616,6 +627,7 @@ export function App() {
                 ? homeRows.filter(row => row.kind === 'libraries')
                 : homeRows}
               onOpenLibrary={openLibrary}
+              onResume={(item, origin) => void playNatively(item, origin)}
               onOpenMedia={(item, origin) => void loadDetails(item.id, origin)}
             />
           ) : null}

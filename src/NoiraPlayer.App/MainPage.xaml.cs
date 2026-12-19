@@ -48,6 +48,10 @@ namespace NoiraPlayer.App
         public MainPage()
         {
             InitializeComponent();
+            // SplashScreen has a 120-unit mark viewport within its 620-unit canvas.
+            // Match the WebView loading state even before bootstrap reports the device.
+            LaunchCover.SizeChanged += (_, args) =>
+                LaunchMark.Width = Math.Clamp(args.NewSize.Width * 110 / 1920, 48, 120) * 620 / 120;
             if (AnalyticsInfo.VersionInfo.DeviceFamily == "Windows.Xbox")
             {
                 _webBridge.EditTextField = EditTextFieldAsync;

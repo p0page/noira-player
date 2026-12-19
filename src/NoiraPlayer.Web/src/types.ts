@@ -19,6 +19,8 @@ export interface LibraryView {
 }
 
 export interface MediaArtwork {
+  seriesPoster?: string;
+  seasonPoster?: string;
   primary?: string;
   thumb?: string;
   banner?: string;

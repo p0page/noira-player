@@ -698,11 +698,15 @@ describe('App Home orchestration', () => {
     const focusKey = card.getAttribute('data-focus-key') as string;
     policy.remember('home-row:latest', focusKey, [focusKey]);
 
-    fireEvent.click(screen.getByRole('button', { name: '退出登录' }));
+    fireEvent.click(screen.getByRole('button', { name: /^账户 ·/ }));
+    await screen.findByRole('dialog');
+    fireEvent.click(await screen.findByRole('button', { name: '退出登录' }));
     await screen.findByRole('alert');
 
     expect(screen.getByText('Logout item anonymous')).toBeTruthy();
-    expect(document.activeElement).toBe(card);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /^账户 ·/ }));
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
+    await waitFor(() => expect(document.activeElement).toBe(card));
     expect(policy.resolve('home-row:latest', [focusKey])).toBe(focusKey);
     expect(clear).not.toHaveBeenCalled();
   });

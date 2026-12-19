@@ -4,6 +4,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { type BrowseShellLayer, useBrowseShellContentRestoreRequest } from '../components/BrowseShell';
+import { ArtworkImage, artworkCandidates } from '../components/MediaCard';
 import { Focusable } from '../focus/Focusable';
 import { FocusScope } from '../focus/FocusScope';
 import { createFocusRestoreRequest, type FocusRestoreRequest } from '../navigation/focusRequests';
@@ -49,7 +50,6 @@ export function DetailsPage({
 }: DetailsPageProps) {
   const [selection, setSelection] = useState<TrackSelection>({});
   const [panel, setPanel] = useState<Panel | null>(null);
-  const [failedPoster, setFailedPoster] = useState(false);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState('');
   const shellRequest = useBrowseShellContentRestoreRequest();
@@ -66,7 +66,7 @@ export function DetailsPage({
   const position = item.startPositionTicks ?? 0;
   const resume = position > 0 && (!runtime || position < runtime);
   const atmosphere = resolveDetailsAtmosphereUrl(item.artwork);
-  const poster = !failedPoster && item.artwork.primary;
+  const images = artworkCandidates(item, 'wide');
   const metadata = [
     item.productionYear, item.type === 'Movie' ? '电影' : item.type === 'Episode' ? '单集' : item.type,
     runtime && runtime > 0 ? formatRuntime(runtime) : undefined,
@@ -150,16 +150,17 @@ export function DetailsPage({
     <main className="details-page" aria-busy={busy || undefined}>
       <div aria-hidden="true" className="details-page__atmosphere"
         data-has-artwork={!!atmosphere} data-testid="details-atmosphere"
-        style={atmosphere ? { backgroundImage: `url(${JSON.stringify(atmosphere)})` } : undefined} />
+      >
+        {!!images.length && <ArtworkImage key={JSON.stringify(images)} candidates={images} priority="initial-viewport" />}
+      </div>
       <div className="details-layout" inert={!!panel}>
-        {poster && <img alt="" className="details-poster" src={poster} onError={() => setFailedPoster(true)} />}
         <section className="details-page__content" aria-labelledby="details-title">
-          <h1 id="details-title">{item.name}</h1>
           {item.originalTitle && item.originalTitle !== item.name &&
             <div className="details-original">{item.originalTitle}</div>}
           {item.seriesName && <div className="details-original">{joinFacts(item.seriesName,
             item.parentIndexNumber != null && `第 ${item.parentIndexNumber} 季`,
             item.indexNumber != null && `第 ${item.indexNumber} 集`)}</div>}
+          <h1 id="details-title">{item.name}</h1>
           <div className="details-page__metadata" aria-label="媒体概况">
             {metadata.map((fact, index) => <span key={index}>{fact}</span>)}
             {item.communityRating != null && <span><Star fill="currentColor" />{item.communityRating}</span>}
@@ -177,7 +178,7 @@ export function DetailsPage({
             <div className="details-page__actions">
               <Focusable className="details-page__play" focusKey={detailsPlayFocusKey}
                 disabled={busy || item.unavailable} onSelect={() => onPlay(playback(resume ? position : 0))}>
-                <Play fill="currentColor" />{item.unavailable ? '暂无片源' : resume ? '继续播放' : '播放'}
+                <span className="play-orbit"><Play fill="currentColor" /></span>{item.unavailable ? '暂无片源' : resume ? '继续播放' : '播放'}
               </Focusable>
               {resume && <Focusable className="details-restart" focusKey={actionKey('restart')} aria-label="从头播放"
                 disabled={busy || item.unavailable} onSelect={() => onPlay(playback(0))}><RotateCcw /></Focusable>}
@@ -196,17 +197,17 @@ export function DetailsPage({
               </Focusable>}
             </div>
             {failure && <p role="alert">{failure}</p>}
-            {!!options.length && <div className="details-options">
+            <div className="details-options">
               {options.map(({ key, Icon, title, detail }) => (
                 <Focusable key={key} focusKey={actionKey(key)} aria-haspopup="dialog" onSelect={() => setPanel(key)}>
                   <small><Icon />{panelTitles[key]}{key === 'source' && versions.length > 1 && <b>{versions.length}</b>}</small>
                   <strong>{title}</strong><span>{detail}</span><ChevronDown />
                 </Focusable>
               ))}
-            </div>}
-            <Focusable focusKey={actionKey('info')} className="details-info" onSelect={() => setPanel('info')}>
-              <Info />媒体信息<ChevronRight />
-            </Focusable>
+              <Focusable focusKey={actionKey('info')} className="details-info" onSelect={() => setPanel('info')}>
+                <Info />媒体信息<ChevronRight />
+              </Focusable>
+            </div>
             {onBack && <Focusable focusKey={actionKey('back')} className="details-back" aria-label="返回"
               onSelect={onBack}><ArrowLeft /></Focusable>}
           </FocusScope>

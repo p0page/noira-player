@@ -8,6 +8,7 @@ import {
 } from 'react';
 import type { FocusEvent, KeyboardEvent, ReactNode } from 'react';
 import { doesFocusableExist, getCurrentFocusKey, setFocus } from '@noriginmedia/norigin-spatial-navigation';
+import { DetailsPanel } from '../pages/DetailsPanel';
 import type { HostInputEvent } from '../bridge';
 import { useGlobalInputHandler } from '../focus/FocusProvider';
 import { createGlobalInputPolicy } from '../focus/globalInputPolicy';
@@ -46,6 +47,7 @@ interface TextInputEngagement {
 const BrowseShellContext = createContext<BrowseShellState | null>(null);
 
 export interface BrowseShellProps {
+  userName?: string;
   activeRoute: GuideActiveRoute;
   children: ReactNode;
   defaultGuideFocus?: boolean;
@@ -65,6 +67,7 @@ export interface BrowseShellProps {
 }
 
 export function BrowseShell({
+  userName,
   activeRoute,
   children,
   defaultGuideFocus,
@@ -202,8 +205,19 @@ export function BrowseShell({
     setGuideInteractionVersion((current) => current + 1);
   }, []);
 
+  const [accountOpen, setAccountOpen] = useState(false);
+  const closeAccount = useCallback(() => {
+    setAccountOpen(false);
+    setGuideExpanded(true);
+    restoreFocus({ scopeKey: 'home-guide', focusKey: 'guide:logout' });
+  }, [restoreFocus]);
+
   const handleInput = useCallback(
     (input: HostInputEvent): boolean => {
+      if (accountOpen && ['back', 'menu', 'view'].includes(input.command)) {
+        if (input.phase === 'pressed') closeAccount();
+        return true;
+      }
       if (
         input.phase === 'pressed' &&
         (input.command === 'menu' || input.command === 'view')
@@ -251,6 +265,8 @@ export function BrowseShell({
       }
     },
     [
+      accountOpen,
+      closeAccount,
       closeActiveLayer,
       guideExpanded,
       guideHidden,
@@ -273,7 +289,7 @@ export function BrowseShell({
       const key = event.target.dataset.focusKey;
       if (key && key !== getCurrentFocusKey()) void setFocus(key);
     }
-    if (!(event.target instanceof HTMLElement) || event.target.closest('.guide')) {
+    if (!(event.target instanceof HTMLElement) || event.target.closest('.guide, .account-panel')) {
       return;
     }
 
@@ -318,61 +334,65 @@ export function BrowseShell({
   return (
     <div
       className="tv-shell"
-      onPointerMove={event => {
-        if (event.movementX || event.movementY) event.currentTarget.dataset.pointer = 'true';
-      }}
-      onKeyDown={event => { delete event.currentTarget.dataset.pointer; }}
       onFocusCapture={handleFocus}
       onKeyDownCapture={handleKeyDown}
     >
-      <Guide
-        activeRoute={activeRoute}
-        defaultFocus={defaultGuideFocus}
-        disabled={guideUnavailable}
-        expanded={!guideHidden && guideExpanded}
-        hidden={guideUnavailable}
-        onExpandedChange={(expanded) => {
-          if (expanded && !guideExpanded) {
-            guideReturnTargetRef.current = contentTargetRef.current;
+      <div className="browse-content" inert={accountOpen}>
+        <Guide
+          userName={userName}
+          activeRoute={activeRoute}
+          defaultFocus={defaultGuideFocus}
+          disabled={guideUnavailable}
+          expanded={!guideHidden && guideExpanded}
+          hidden={guideUnavailable}
+          onExpandedChange={(expanded) => {
+            if (expanded && !guideExpanded) {
+              guideReturnTargetRef.current = contentTargetRef.current;
+            }
+            setGuideExpanded(expanded);
+          }}
+          onExitToContent={closeGuide}
+          onLibraries={onLibraries}
+          onFavorites={() => {
+            markGuideInteraction();
+            onFavorites();
+          }}
+          onHome={() => {
+            markGuideInteraction();
+            onHome();
+          }}
+          onKeyInteraction={markGuideInteraction}
+          onLogout={() => {
+            markGuideInteraction();
+            if (userName) setAccountOpen(true);
+            else onLogout();
+          }}
+          onSearch={() => {
+            markGuideInteraction();
+            onSearch();
+          }}
+          restoreRequest={
+            guideRestoreRequest ??
+            (restoreRequest?.target.scopeKey === 'home-guide'
+              ? restoreRequest
+              : null)
           }
-          setGuideExpanded(expanded);
-        }}
-        onExitToContent={closeGuide}
-        onLibraries={onLibraries}
-        onFavorites={() => {
-          markGuideInteraction();
-          onFavorites();
-        }}
-        onHome={() => {
-          markGuideInteraction();
-          onHome();
-        }}
-        onKeyInteraction={markGuideInteraction}
-        onLogout={() => {
-          markGuideInteraction();
-          onLogout();
-        }}
-        onSearch={() => {
-          markGuideInteraction();
-          onSearch();
-        }}
-        restoreRequest={
-          guideRestoreRequest ??
-          (restoreRequest?.target.scopeKey === 'home-guide'
-            ? restoreRequest
-            : null)
-        }
-      />
-      <BrowseShellContext.Provider
-        value={{
-          contentRestoreRequest,
-          engageTextInput,
-          guideInteractionVersion,
-          releaseTextInput,
-        }}
-      >
-        {children}
-      </BrowseShellContext.Provider>
+        />
+        <BrowseShellContext.Provider
+          value={{
+            contentRestoreRequest,
+            engageTextInput,
+            guideInteractionVersion,
+            releaseTextInput,
+          }}
+        >
+          {children}
+        </BrowseShellContext.Provider>
+      </div>
+      {accountOpen && <div className="account-panel">
+        <DetailsPanel title={userName || '我的账户'} close={closeAccount}
+          entries={[{ title: '退出登录', choose: onLogout }]} />
+      </div>}
     </div>
   );
 }

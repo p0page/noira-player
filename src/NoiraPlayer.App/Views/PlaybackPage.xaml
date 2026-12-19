@@ -65,180 +65,186 @@
                 Background="{StaticResource PlaybackSurfaceBrush}"
                 CornerRadius="{StaticResource TvPlaybackTransportStripCornerRadius}"
                 Margin="{StaticResource TvPlaybackTransportStripMargin}"
-                Padding="{StaticResource TvPlaybackTransportStripPadding}">
-                <StackPanel>
-                    <Grid ColumnSpacing="14">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <Button
-                            x:Name="StopButton"
-                            Grid.Column="0"
-                            AutomationProperties.Name="停止并返回"
-                            Click="Stop_OnClick"
-                            GotFocus="TransportButton_OnGotFocus"
-                            LostFocus="TransportButton_OnLostFocus"
-                            Style="{StaticResource TvPlaybackTransportButtonStyle}"
-                            Width="44" Height="44" ToolTipService.ToolTip="停止并返回">
-                            <SymbolIcon Symbol="Back" />
-                        </Button>
-                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                            <TextBlock x:Name="NowPlayingBlock" FontSize="26" FontWeight="Bold"
-                                Foreground="{StaticResource PlaybackFocusBrush}" TextTrimming="CharacterEllipsis" />
-                            <TextBlock x:Name="TrackSummaryBlock" FontSize="16"
-                                Foreground="{StaticResource PlaybackSecondaryBrush}" TextTrimming="CharacterEllipsis" />
-                        </StackPanel>
-                        <StackPanel x:Name="TimePanel" Grid.Column="2" Orientation="Horizontal"
-                            VerticalAlignment="Center" Spacing="12">
-                            <TextBlock x:Name="CurrentTimeBlock" FontSize="19" FontWeight="SemiBold"
-                                Foreground="{StaticResource PlaybackFocusBrush}" Text="0:00" />
-                            <TextBlock x:Name="TimeDivider" FontSize="19" Text="/" Foreground="{StaticResource PlaybackSecondaryBrush}" />
-                            <TextBlock x:Name="DurationBlock" FontSize="19" Text="0:00"
-                                Foreground="{StaticResource PlaybackSecondaryBrush}" />
-                        </StackPanel>
-                    </Grid>
-                    <TextBlock x:Name="StatusBlock" FontSize="16" Margin="0,6,0,0"
-                        Foreground="{StaticResource PlaybackSecondaryBrush}" TextWrapping="Wrap" MaxLines="3"
-                        TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
-                    <Grid Height="40">
-                        <Grid Margin="10,0" VerticalAlignment="Center" IsHitTestVisible="False">
+                BorderThickness="1" BorderBrush="#21E1D9FF">
+                <Viewbox Stretch="Uniform">
+                    <StackPanel x:Name="TransportCanvas" Width="{StaticResource TvPlaybackTransportMaxWidth}" Padding="30,16,30,18">
+                        <Grid ColumnSpacing="14">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition x:Name="ElapsedTrack" Width="0*" />
-                                <ColumnDefinition x:Name="RemainingTrack" Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <Border Grid.ColumnSpan="2" Height="5" CornerRadius="3" Background="#45FFFFFF" />
-                            <Border Height="5" CornerRadius="3" Background="{StaticResource AppWarmBrush}" />
-                            <Ellipse Width="16" Height="16" Margin="-8,0" HorizontalAlignment="Right"
-                                Fill="{StaticResource PlaybackFocusBrush}" />
+                            <Button
+                                x:Name="StopButton"
+                                Grid.Column="0"
+                                AutomationProperties.Name="停止并返回"
+                                Click="Stop_OnClick"
+                                GotFocus="TransportButton_OnGotFocus"
+                                LostFocus="TransportButton_OnLostFocus"
+                                Style="{StaticResource TvPlaybackTransportButtonStyle}"
+                                Width="46" Height="46" ToolTipService.ToolTip="停止并返回">
+                                <SymbolIcon Symbol="Back" />
+                            </Button>
+                            <Grid Grid.Column="1" VerticalAlignment="Center" ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="NowPlayingBlock" FontSize="26" FontWeight="Bold"
+                                    Foreground="{StaticResource PlaybackFocusBrush}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock x:Name="TrackSummaryBlock" Grid.Column="1" FontSize="21" VerticalAlignment="Center"
+                                    Foreground="{StaticResource PlaybackSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                            </Grid>
+                            <StackPanel x:Name="TimePanel" Grid.Column="2" Orientation="Horizontal"
+                                VerticalAlignment="Center" Spacing="12">
+                                <TextBlock x:Name="CurrentTimeBlock" FontSize="19" FontWeight="SemiBold"
+                                    Foreground="{StaticResource PlaybackFocusBrush}" Text="0:00" />
+                                <TextBlock x:Name="TimeDivider" FontSize="19" Text="/" Foreground="{StaticResource PlaybackSecondaryBrush}" />
+                                <TextBlock x:Name="DurationBlock" FontSize="19" Text="0:00"
+                                    Foreground="{StaticResource PlaybackSecondaryBrush}" />
+                            </StackPanel>
                         </Grid>
-                        <!-- Keep the native Slider for input and accessibility. -->
-                        <Slider
-                            x:Name="ProgressSlider"
-                            AutomationProperties.HelpText="鼠标拖动定位，手柄可用快进和后退按钮"
-                            AutomationProperties.Name="播放进度"
-                            Foreground="{StaticResource PlaybackFocusBrush}"
-                            Background="#45FFFFFF"
-                            Opacity="0"
-                            IsEnabled="False"
-                            IsTabStop="False"
-                            IsThumbToolTipEnabled="False"
-                            Maximum="1"
-                            Minimum="0"
-                            Value="0"
-                            ValueChanged="ProgressSlider_OnValueChanged" />
-                    </Grid>
-                    <TextBlock x:Name="SeekPreviewBlock" HorizontalAlignment="Center"
-                        Foreground="{StaticResource PlaybackFocusBrush}" FontSize="16" Margin="0,0,0,8"
-                        TextWrapping="Wrap" Visibility="Collapsed" />
-                    <Grid x:Name="TransportControlsPanel" MaxWidth="{StaticResource TvPlaybackActionsMaxWidth}"
-                        ColumnSpacing="14">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="1.8*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="1.8*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <Button
-                            x:Name="SourceButton"
-                            Grid.Column="0"
-                            AutomationProperties.Name="切换片源"
-                            Click="Track_OnClick"
-                            GotFocus="TransportButton_OnGotFocus"
-                            LostFocus="TransportButton_OnLostFocus"
-                            Style="{StaticResource TvPlaybackTransportButtonStyle}"
-                            ToolTipService.ToolTip="切换片源">
-                            <FontIcon FontFamily="Segoe MDL2 Assets" Glyph="&#xE7F4;" />
-                        </Button>
-                        <Button
-                            x:Name="AudioButton"
-                            Grid.Column="1"
-                            AutomationProperties.Name="切换音轨"
-                            Click="Track_OnClick"
-                            GotFocus="TransportButton_OnGotFocus"
-                            LostFocus="TransportButton_OnLostFocus"
-                            Style="{StaticResource TvPlaybackTransportButtonStyle}"
-                            ToolTipService.ToolTip="切换音轨">
-                            <FontIcon FontFamily="Segoe MDL2 Assets" Glyph="&#xE7F6;" />
-                        </Button>
-                        <Button
-                            x:Name="SeekBackButton"
-                            Grid.Column="2"
-                            AutomationProperties.Name="后退10 秒"
-                            Click="SeekBack_OnClick"
-                            GotFocus="TransportButton_OnGotFocus"
-                            LostFocus="TransportButton_OnLostFocus"
-                            Style="{StaticResource TvPlaybackTransportButtonStyle}"
-                            MaxWidth="144">
-                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                <SymbolIcon Symbol="Undo" />
-                                <TextBlock x:Name="SeekBackLabel" Text="10 秒" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                        <Button
-                            x:Name="PauseButton"
-                            Grid.Column="3"
-                            AutomationProperties.Name="暂停"
-                            Click="Pause_OnClick"
-                            GotFocus="TransportButton_OnGotFocus"
-                            LostFocus="TransportButton_OnLostFocus"
-                            Style="{StaticResource TvPlaybackTransportButtonStyle}"
-                            ToolTipService.ToolTip="暂停">
-                            <SymbolIcon Symbol="Pause" />
-                        </Button>
-                        <Button
-                            x:Name="ResumeButton"
-                            Grid.Column="3"
-                            AutomationProperties.Name="继续播放"
-                            Click="Resume_OnClick"
-                            GotFocus="TransportButton_OnGotFocus"
-                            LostFocus="TransportButton_OnLostFocus"
-                            Style="{StaticResource TvPlaybackTransportButtonStyle}"
-                            Visibility="Collapsed" ToolTipService.ToolTip="继续播放">
-                            <SymbolIcon Symbol="Play" />
-                        </Button>
-                        <Button
-                            x:Name="SeekForwardButton"
-                            Grid.Column="4"
-                            AutomationProperties.Name="快进30 秒"
-                            Click="SeekForward_OnClick"
-                            GotFocus="TransportButton_OnGotFocus"
-                            LostFocus="TransportButton_OnLostFocus"
-                            Style="{StaticResource TvPlaybackTransportButtonStyle}"
-                            MaxWidth="144">
-                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                <SymbolIcon Symbol="Redo" />
-                                <TextBlock x:Name="SeekForwardLabel" Text="30 秒" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                        <Button
-                            x:Name="SubtitleButton"
-                            Grid.Column="5"
-                            AutomationProperties.Name="切换字幕"
-                            Click="Track_OnClick"
-                            GotFocus="TransportButton_OnGotFocus"
-                            LostFocus="TransportButton_OnLostFocus"
-                            Style="{StaticResource TvPlaybackTransportButtonStyle}"
-                            ToolTipService.ToolTip="切换字幕">
-                            <SymbolIcon Symbol="ClosedCaption" />
-                        </Button>
-                        <Button
-                            x:Name="MoreButton"
-                            Grid.Column="6"
-                            AutomationProperties.Name="播放选项"
-                            Click="More_OnClick"
-                            GotFocus="TransportButton_OnGotFocus"
-                            LostFocus="TransportButton_OnLostFocus"
-                            Style="{StaticResource TvPlaybackTransportButtonStyle}"
-                            ToolTipService.ToolTip="播放选项">
-                            <FontIcon FontFamily="Segoe MDL2 Assets" Glyph="&#xE9E9;" />
-                        </Button>
-                    </Grid>
-                </StackPanel>
+                        <TextBlock x:Name="StatusBlock" FontSize="16" Margin="0,6,0,0"
+                            Foreground="{StaticResource PlaybackSecondaryBrush}" TextWrapping="Wrap" MaxLines="3"
+                            TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
+                        <Grid Height="40">
+                            <Grid Margin="10,0" VerticalAlignment="Center" IsHitTestVisible="False">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition x:Name="ElapsedTrack" Width="0*" />
+                                    <ColumnDefinition x:Name="RemainingTrack" Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.ColumnSpan="2" Height="5" CornerRadius="3" Background="#45FFFFFF" />
+                                <Border Height="5" CornerRadius="3" Background="{StaticResource PlaybackTimelineBrush}" />
+                                <Ellipse Width="16" Height="16" Margin="-8,0" HorizontalAlignment="Right"
+                                    Fill="{StaticResource PlaybackFocusBrush}" />
+                            </Grid>
+                            <!-- Keep the native Slider for input and accessibility. -->
+                            <Slider
+                                x:Name="ProgressSlider"
+                                AutomationProperties.HelpText="鼠标拖动定位，手柄可用快进和后退按钮"
+                                AutomationProperties.Name="播放进度"
+                                Foreground="{StaticResource PlaybackFocusBrush}"
+                                Background="#45FFFFFF"
+                                Opacity="0"
+                                IsEnabled="False"
+                                IsTabStop="False"
+                                IsThumbToolTipEnabled="False"
+                                Maximum="1"
+                                Minimum="0"
+                                Value="0"
+                                ValueChanged="ProgressSlider_OnValueChanged" />
+                        </Grid>
+                        <TextBlock x:Name="SeekPreviewBlock" HorizontalAlignment="Center"
+                            Foreground="{StaticResource PlaybackFocusBrush}" FontSize="16" Margin="0,0,0,8"
+                            TextWrapping="Wrap" Visibility="Collapsed" />
+                        <Grid x:Name="TransportControlsPanel" MaxWidth="{StaticResource TvPlaybackActionsMaxWidth}"
+                            ColumnSpacing="14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="1.8*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="1.8*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Button
+                                x:Name="SourceButton"
+                                Grid.Column="0"
+                                AutomationProperties.Name="切换片源"
+                                Click="Track_OnClick"
+                                GotFocus="TransportButton_OnGotFocus"
+                                LostFocus="TransportButton_OnLostFocus"
+                                Style="{StaticResource TvPlaybackTransportButtonStyle}"
+                                ToolTipService.ToolTip="切换片源">
+                                <FontIcon FontFamily="Segoe MDL2 Assets" Glyph="&#xE7F4;" />
+                            </Button>
+                            <Button
+                                x:Name="AudioButton"
+                                Grid.Column="1"
+                                AutomationProperties.Name="切换音轨"
+                                Click="Track_OnClick"
+                                GotFocus="TransportButton_OnGotFocus"
+                                LostFocus="TransportButton_OnLostFocus"
+                                Style="{StaticResource TvPlaybackTransportButtonStyle}"
+                                ToolTipService.ToolTip="切换音轨">
+                                <FontIcon FontFamily="Segoe MDL2 Assets" Glyph="&#xE7F6;" />
+                            </Button>
+                            <Button
+                                x:Name="SeekBackButton"
+                                Grid.Column="2"
+                                AutomationProperties.Name="后退10 秒"
+                                Click="SeekBack_OnClick"
+                                GotFocus="TransportButton_OnGotFocus"
+                                LostFocus="TransportButton_OnLostFocus"
+                                Style="{StaticResource TvPlaybackTransportButtonStyle}"
+                                MaxWidth="144">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <SymbolIcon Symbol="Undo" />
+                                    <TextBlock x:Name="SeekBackLabel" Text="10 秒" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button
+                                x:Name="PauseButton"
+                                Grid.Column="3"
+                                AutomationProperties.Name="暂停"
+                                Click="Pause_OnClick"
+                                GotFocus="TransportButton_OnGotFocus"
+                                LostFocus="TransportButton_OnLostFocus"
+                                Style="{StaticResource TvPlaybackTransportButtonStyle}"
+                                ToolTipService.ToolTip="暂停">
+                                <SymbolIcon Symbol="Pause" />
+                            </Button>
+                            <Button
+                                x:Name="ResumeButton"
+                                Grid.Column="3"
+                                AutomationProperties.Name="继续播放"
+                                Click="Resume_OnClick"
+                                GotFocus="TransportButton_OnGotFocus"
+                                LostFocus="TransportButton_OnLostFocus"
+                                Style="{StaticResource TvPlaybackTransportButtonStyle}"
+                                Visibility="Collapsed" ToolTipService.ToolTip="继续播放">
+                                <SymbolIcon Symbol="Play" />
+                            </Button>
+                            <Button
+                                x:Name="SeekForwardButton"
+                                Grid.Column="4"
+                                AutomationProperties.Name="快进30 秒"
+                                Click="SeekForward_OnClick"
+                                GotFocus="TransportButton_OnGotFocus"
+                                LostFocus="TransportButton_OnLostFocus"
+                                Style="{StaticResource TvPlaybackTransportButtonStyle}"
+                                MaxWidth="144">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <SymbolIcon Symbol="Redo" />
+                                    <TextBlock x:Name="SeekForwardLabel" Text="30 秒" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button
+                                x:Name="SubtitleButton"
+                                Grid.Column="5"
+                                AutomationProperties.Name="切换字幕"
+                                Click="Track_OnClick"
+                                GotFocus="TransportButton_OnGotFocus"
+                                LostFocus="TransportButton_OnLostFocus"
+                                Style="{StaticResource TvPlaybackTransportButtonStyle}"
+                                ToolTipService.ToolTip="切换字幕">
+                                <SymbolIcon Symbol="ClosedCaption" />
+                            </Button>
+                            <Button
+                                x:Name="MoreButton"
+                                Grid.Column="6"
+                                AutomationProperties.Name="播放选项"
+                                Click="More_OnClick"
+                                GotFocus="TransportButton_OnGotFocus"
+                                LostFocus="TransportButton_OnLostFocus"
+                                Style="{StaticResource TvPlaybackTransportButtonStyle}"
+                                ToolTipService.ToolTip="播放选项">
+                                <FontIcon FontFamily="Segoe MDL2 Assets" Glyph="&#xE9E9;" />
+                            </Button>
+                        </Grid>
+                    </StackPanel>
+                </Viewbox>
             </Border>
 
             <Border
@@ -250,70 +256,72 @@
                 Background="{StaticResource PlaybackSurfaceBrush}"
                 CornerRadius="24"
                 Margin="{StaticResource TvPlaybackMoreMenuMargin}"
-                Padding="{StaticResource TvPlaybackMoreMenuPadding}"
-                Visibility="Collapsed">
-                <ScrollViewer>
-                    <StackPanel
-                        x:Name="MoreMenuPanel"
-                        Spacing="14"
-                        GotFocus="MoreMenuPanel_OnGotFocus">
-                        <Grid>
-                            <TextBlock Text="播放选项" FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center" />
-                            <Button HorizontalAlignment="Right" Width="40" Height="40" IsTabStop="False"
-                                AutomationProperties.Name="关闭" Click="More_OnClick" Style="{StaticResource TvPlaybackTransportButtonStyle}">
-                                <SymbolIcon Symbol="Cancel" />
+                BorderThickness="1" BorderBrush="#21E1D9FF" Visibility="Collapsed">
+                <Viewbox Stretch="Uniform">
+                    <ScrollViewer Width="480" MaxHeight="{StaticResource TvPlaybackMoreMenuMaxHeight}"
+                        Padding="{StaticResource TvPlaybackMoreMenuPadding}">
+                        <StackPanel
+                            x:Name="MoreMenuPanel"
+                            Spacing="14"
+                            GotFocus="MoreMenuPanel_OnGotFocus">
+                            <Grid>
+                                <TextBlock Text="播放选项" FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <Button HorizontalAlignment="Right" Width="40" Height="40" IsTabStop="False"
+                                    AutomationProperties.Name="关闭" Click="More_OnClick" Style="{StaticResource TvPlaybackTransportButtonStyle}">
+                                    <SymbolIcon Symbol="Cancel" />
+                                </Button>
+                            </Grid>
+                            <ComboBox
+                                x:Name="SourceBox"
+                                AutomationProperties.Name="片源"
+                                HorizontalAlignment="Stretch"
+                                Header="片源"
+                                ProcessKeyboardAccelerators="MoreDrawerComboBox_OnProcessKeyboardAccelerators"
+                                Style="{StaticResource TvPlaybackOptionComboBoxStyle}"
+                                SelectionChanged="SourceBox_OnSelectionChanged" />
+                            <ComboBox
+                                x:Name="AudioStreamBox"
+                                AutomationProperties.Name="音轨"
+                                HorizontalAlignment="Stretch"
+                                Header="音轨"
+                                ProcessKeyboardAccelerators="MoreDrawerComboBox_OnProcessKeyboardAccelerators"
+                                Style="{StaticResource TvPlaybackOptionComboBoxStyle}"
+                                SelectionChanged="AudioStreamBox_OnSelectionChanged" />
+                            <ComboBox
+                                x:Name="SubtitleStreamBox"
+                                AutomationProperties.Name="字幕"
+                                HorizontalAlignment="Stretch"
+                                Header="字幕"
+                                ProcessKeyboardAccelerators="MoreDrawerComboBox_OnProcessKeyboardAccelerators"
+                                Style="{StaticResource TvPlaybackOptionComboBoxStyle}"
+                                SelectionChanged="SubtitleStreamBox_OnSelectionChanged" />
+                            <Button
+                                x:Name="InfoButton"
+                                AutomationProperties.Name="播放信息"
+                                HorizontalAlignment="Stretch"
+                                Click="Info_OnClick"
+                                Style="{StaticResource TvPlaybackMoreMenuButtonStyle}"
+                                ToolTipService.ToolTip="查看播放信息">
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <SymbolIcon Symbol="More" />
+                                    <TextBlock Text="播放信息" />
+                                </StackPanel>
                             </Button>
-                        </Grid>
-                        <ComboBox
-                            x:Name="SourceBox"
-                            AutomationProperties.Name="片源"
-                            HorizontalAlignment="Stretch"
-                            Header="片源"
-                            ProcessKeyboardAccelerators="MoreDrawerComboBox_OnProcessKeyboardAccelerators"
-                            Style="{StaticResource TvPlaybackOptionComboBoxStyle}"
-                            SelectionChanged="SourceBox_OnSelectionChanged" />
-                        <ComboBox
-                            x:Name="AudioStreamBox"
-                            AutomationProperties.Name="音轨"
-                            HorizontalAlignment="Stretch"
-                            Header="音轨"
-                            ProcessKeyboardAccelerators="MoreDrawerComboBox_OnProcessKeyboardAccelerators"
-                            Style="{StaticResource TvPlaybackOptionComboBoxStyle}"
-                            SelectionChanged="AudioStreamBox_OnSelectionChanged" />
-                        <ComboBox
-                            x:Name="SubtitleStreamBox"
-                            AutomationProperties.Name="字幕"
-                            HorizontalAlignment="Stretch"
-                            Header="字幕"
-                            ProcessKeyboardAccelerators="MoreDrawerComboBox_OnProcessKeyboardAccelerators"
-                            Style="{StaticResource TvPlaybackOptionComboBoxStyle}"
-                            SelectionChanged="SubtitleStreamBox_OnSelectionChanged" />
-                        <Button
-                            x:Name="InfoButton"
-                            AutomationProperties.Name="播放信息"
-                            HorizontalAlignment="Stretch"
-                            Click="Info_OnClick"
-                            Style="{StaticResource TvPlaybackMoreMenuButtonStyle}"
-                            ToolTipService.ToolTip="查看播放信息">
-                            <StackPanel Orientation="Horizontal" Spacing="10">
-                                <SymbolIcon Symbol="More" />
-                                <TextBlock Text="播放信息" />
-                            </StackPanel>
-                        </Button>
-                        <Border
-                            x:Name="InfoPanel"
-                            CornerRadius="14"
-                            Background="{StaticResource PlaybackActionBrush}"
-                            Padding="14"
-                            Visibility="Collapsed">
-                            <TextBlock
-                                x:Name="InfoBlock"
-                                FontSize="15"
-                                Foreground="{StaticResource AppMutedTextBrush}"
-                                TextWrapping="Wrap" />
-                        </Border>
-                    </StackPanel>
-                </ScrollViewer>
+                            <Border
+                                x:Name="InfoPanel"
+                                CornerRadius="14"
+                                Background="{StaticResource PlaybackActionBrush}"
+                                Padding="14"
+                                Visibility="Collapsed">
+                                <TextBlock
+                                    x:Name="InfoBlock"
+                                    FontSize="15"
+                                    Foreground="{StaticResource AppMutedTextBrush}"
+                                    TextWrapping="Wrap" />
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Viewbox>
             </Border>
         </Grid>
     </Grid>

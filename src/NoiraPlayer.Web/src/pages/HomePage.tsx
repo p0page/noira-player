@@ -15,6 +15,7 @@ export interface HomePageProps {
   busy?: boolean;
   onOpenLibrary: (library: LibraryView, origin: FocusTarget) => void;
   onOpenMedia: (item: MediaItem, origin: FocusTarget) => void;
+  onResume?: (item: MediaItem, origin: FocusTarget) => void;
   restoreRequest?: FocusRestoreRequest | null;
   rows: readonly HomeRow[];
 }
@@ -23,6 +24,7 @@ export function HomePage({
   busy = false,
   onOpenLibrary,
   onOpenMedia,
+  onResume,
   restoreRequest,
   rows,
 }: HomePageProps) {
@@ -45,7 +47,7 @@ export function HomePage({
       return;
     }
 
-    const card = event.target.closest<HTMLElement>('.media-card[data-focus-key]');
+    const card = event.target.closest<HTMLElement>('.media-card');
     if (card) {
       setPreferredRowTargets(resolveNearestRowTargets(card));
     }
@@ -70,6 +72,7 @@ export function HomePage({
                 defaultFocus={index === 0}
                 onOpenLibrary={onOpenLibrary}
                 onOpenMedia={onOpenMedia}
+                onResume={row.kind === 'resume' ? onResume : undefined}
                 preferredFocusKey={preferredRowTargets[scopeKey]}
                 restoreFocusKey={
                   effectiveRestoreRequest?.target.scopeKey === scopeKey
@@ -113,9 +116,9 @@ function resolveNearestRowTargets(origin: HTMLElement): Readonly<Record<string, 
     let nearestKey: string | undefined;
     let nearestDistance = Number.POSITIVE_INFINITY;
     for (const candidate of scope.querySelectorAll<HTMLElement>(
-      '.media-card[data-focus-key]',
+      '.media-card',
     )) {
-      const candidateKey = candidate.dataset.focusKey;
+      const candidateKey = candidate.dataset.cardKey ?? candidate.dataset.focusKey;
       if (!candidateKey) {
         continue;
       }

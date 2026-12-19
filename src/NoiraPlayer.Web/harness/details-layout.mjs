@@ -23,7 +23,7 @@ try {
       if (!id) return;
       const session = { serverUrl: 'https://media.test', userId: 'me', userName: 'me',
         accessToken: 'fixture', authorization: 'fixture' };
-      const result = type === 'auth.bootstrap' ? { session, isXbox: sessionStorage.getItem('device') === 'xbox' } : {};
+      const result = type === 'search.editQuery' ? { value: '电影' } : type === 'auth.bootstrap' ? { session, isXbox: sessionStorage.getItem('device') === 'xbox' } : {};
       if (type === 'playback.nativePlayItem') window.launch = payload;
       if (type === 'emby.setUserData') Object.assign(result, { [payload.field]: payload.value });
       queueMicrotask(() => host.dispatchEvent(new MessageEvent('message', { data: { id, ok: true, result } })));
@@ -50,8 +50,9 @@ try {
   const library = { Id: 'movies', Name: '电影', CollectionType: 'movies' };
   const titles = ['沙丘 2', '布达佩斯大饭店', '盗梦空间', '她', '降临', '子弹列车', '蝙蝠侠：黑暗骑士', '爱乐之城', '千与千寻', '奥本海默', '疯狂的麦克斯', '银翼杀手 2049', '星际穿越'];
   const ids = ['dune', 'hotel', 'inception', 'her', 'arr', 'fall', 'bat', 'la', 'spirit', 'oppen', 'mad', 'br', 'inter'];
+  const years = [2024, 2014, 2010, 2013, 2016, 2022, 2008, 2016, 2001, 2023, 2015, 2017, 2014];
   const latest = titles.map((Name, i) => ({
-    Name, Id: ids[i], Type: 'Movie', ProductionYear: 2010 + i, ImageTags: { Primary: 'p' },
+    Name, Id: ids[i], Type: 'Movie', ProductionYear: years[i], ImageTags: { Primary: 'p' },
   }));
   const resume = [item, ...latest.slice(7), ...latest.slice(0, 7)].map((entry, index) => ({
     ...entry, RunTimeTicks: item.RunTimeTicks, UserData: { PlaybackPositionTicks: (25 + index * 8) * 600000000 },
@@ -60,7 +61,7 @@ try {
   await page.route('https://media.test/**', async route => {
     const path = new URL(route.request().url()).pathname;
     if (path.includes('/Images/')) {
-      const id = path.split('/')[2];
+      const id = path.split('/')[2].replace(/-extra$/, '');
       const file = process.env.NOIRA_TEST_ART && poster && ids.includes(id)
         ? resolve(dirname(poster), id + '.jpg') : path.endsWith('Primary') ? poster : backdrop;
       return route.fulfill(file ? { path: file } : { contentType: 'image/svg+xml',
@@ -94,7 +95,7 @@ try {
     await page.evaluate(() => document.fonts.ready);
   };
   await page.goto(server.resolvedUrls.local[0]);
-  await page.locator('.media-card:focus').waitFor();
+  await page.locator('.media-card:focus-within').waitFor();
   await page.waitForTimeout(450);
   await shot('home');
   // Resize the same window to catch layouts that only adapt on first load.
@@ -119,9 +120,9 @@ try {
     });
     measurements.push({ width, ...sizes });
     assert.equal(sizes.page, width);
-    assert(sizes.nav <= 19 && sizes.title <= 26 && sizes.hero <= 460 && sizes.poster <= 184,
+    assert(sizes.nav <= 19 && sizes.title <= 26 && sizes.hero <= 578 && sizes.poster <= 184,
       JSON.stringify(sizes));
-    if (width === 1280) assert.equal(sizes.hero, 431);
+    if (width === 1280) assert.equal(sizes.hero, 544);
     if (width === 2559) {
       await page.waitForTimeout(350);
       await shot('desktop-wide');
@@ -130,8 +131,10 @@ try {
   console.table(measurements);
   await resize(1600, 900);
   await key('ArrowRight');
+  await page.locator('.resume-info:focus').waitFor();
+  await key('ArrowRight');
   await page.waitForTimeout(320);
-  assert.equal(await page.locator('.media-card:focus').getAttribute('data-card-variant'), 'wide');
+  assert.equal(await page.locator('.media-card:focus-within').getAttribute('data-card-variant'), 'wide');
   await shot('fallback');
   await key('ArrowUp');
   await page.locator('.guide__button:focus').waitFor();
@@ -139,9 +142,9 @@ try {
   await key('ArrowRight');
   await page.locator('[data-focus-key="guide:libraries"]:focus').waitFor();
   await key('Enter');
-  await page.locator('[data-kind="libraries"] .media-card:focus').waitFor();
+  await page.locator('[data-kind="libraries"] .media-card:focus-within').waitFor();
   await key('Enter');
-  await page.locator('.library-page__grid .media-card:focus').waitFor();
+  await page.locator('.library-page__grid .media-card:focus-within').waitFor();
   await page.waitForTimeout(400);
   await shot('library');
   for (const [width, height, columns] of displays) {
@@ -155,25 +158,22 @@ try {
   }
   await resize(1600, 900);
   await key('Escape');
-  await page.locator('[data-kind="libraries"] .media-card:focus').waitFor();
+  await page.locator('[data-kind="libraries"] .media-card:focus-within').waitFor();
   await open();
-  const dimensions = () => page.evaluate(() => {
-    const rect = s => document.querySelector(s).getBoundingClientRect();
-    const info = rect('.details-info'), options = rect('.details-options button'), play = rect('.details-page__play');
-    return [info.left - options.left, play.left - options.left, info.top - options.bottom];
-  });
+  const dimensions = () => page.locator('.details-options button').evaluateAll(buttons =>
+    buttons.map(button => [button.offsetLeft, button.offsetTop, button.offsetWidth, button.offsetHeight]));
   const before = await dimensions();
-  assert.equal(before[0], 0);
-  assert.equal(before[1], 0);
-  assert(before[2] >= 24);
+  assert.equal(before.length, 4);
+  assert(before.every(([, top,, height]) => top === before[0][1] && height === before[0][3]));
   await page.locator('.details-info').hover();
   await shot('resume');
-  assert.equal(await page.locator('.details-page button').evaluateAll(nodes =>
-    nodes.filter(node => getComputedStyle(node).backgroundColor === 'rgb(250, 249, 255)').length), 1);
+  assert.equal(await page.locator('.details-page button:focus').count(), 1);
   await pad('moveDown');
   await focus('source');
-  await key('ArrowDown');
-  await focus('info');
+  for (const name of ['audio', 'subtitle', 'info']) {
+    await key('ArrowRight');
+    await focus(name);
+  }
   await page.waitForTimeout(250);
   assert.deepEqual(await dimensions(), before);
   await shot('info-focus');
@@ -181,7 +181,7 @@ try {
   await page.getByRole('dialog').waitFor();
   await pad('back');
   await focus('info');
-  await key('ArrowUp');
+  for (let step = 0; step < 3; step++) await key('ArrowLeft');
   await focus('source');
   await key('Enter');
   await page.locator('.details-choice:focus').waitFor();
@@ -192,7 +192,7 @@ try {
   await page.locator('.details-options button').nth(1).click();
   await page.locator('.details-choice').nth(1).click();
   await focus('audio');
-  await page.locator('.details-options button').last().click();
+  await page.locator('.details-options button').nth(2).click();
   await page.locator('.details-choice').first().click();
   await focus('subtitle');
   await page.locator('.details-info').click();
@@ -211,11 +211,187 @@ try {
     await open();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     if (width >= 1920) {
-      const size = await page.locator('.details-poster').evaluate(el => el.offsetWidth);
-      assert(size <= 345 && size > 300);
+      const size = await page.locator('.details-page__play').evaluate(el => el.offsetHeight);
+      assert(size >= 50 && size <= 58);
     }
     await shot(String(width));
   }
+  await page.evaluate(() => sessionStorage.setItem('device', 'xbox'));
+  for (const [width, height] of [[960, 540], [1280, 720], [1920, 1080], [3840, 2160]]) {
+    await resize(width, height);
+    await page.goto(server.resolvedUrls.local[0]);
+    await page.locator('[data-device="xbox"] .media-card:focus-within').waitFor();
+    await page.waitForTimeout(350);
+    const tv = await page.evaluate(() => {
+      const box = s => document.querySelector(s).getBoundingClientRect();
+      const count = kind => [...document.querySelector('[data-kind="' + kind + '"]').querySelectorAll('.media-card')]
+        .filter(card => card.getBoundingClientRect().right <= innerWidth * .95 + 1).length;
+      const hero = box('[data-kind="resume"] .media-card');
+      return { resume: count('resume'), latest: count('latest'),
+        heroWidth: hero.width / innerWidth, heroHeight: hero.height / innerHeight,
+        top: box('.guide__button--logout').top / innerHeight,
+        bottom: box('[data-kind="latest"] .media-card').bottom / innerHeight };
+    });
+    console.log({ width, ...tv });
+    assert.equal(tv.resume, 5);
+    assert.equal(tv.latest, 9);
+    assert(Math.abs(tv.heroWidth - .425) < .002 && Math.abs(tv.heroHeight - .288) < .002);
+    assert(tv.top >= .049 && tv.bottom <= .95);
+    const readFocus = () => page.locator('.resume-action:focus').evaluate(button => {
+      const art = button.closest('.media-card').querySelector('.media-card__artwork');
+      const orbit = button.querySelector('.play-orbit');
+      return {
+        fill: getComputedStyle(button).backgroundColor,
+        shadow: getComputedStyle(button).boxShadow,
+        orbit: getComputedStyle(orbit).boxShadow,
+        ratio: orbit.getBoundingClientRect().width / button.getBoundingClientRect().height,
+        height: button.getBoundingClientRect().height / innerHeight,
+        rim: getComputedStyle(art, '::before').content,
+        artwork: getComputedStyle(art).boxShadow,
+      };
+    });
+    const lit = await readFocus();
+    assert.equal(lit.rim, 'none');
+    assert(!lit.artwork.includes('inset'));
+    assert.equal(lit.fill, 'rgb(46, 40, 86)');
+    assert(!lit.shadow.includes('inset'));
+    // Sample the rendered falloff below the label over the card's solid area.
+    // A crisp rim or a clipped shadow can both pass computed-style checks.
+    const play = await page.locator('.resume-action:focus').boundingBox();
+    const strip = await page.screenshot({ scale: 'css', clip: {
+      x: Math.round(play.x + play.width * .4), y: Math.round(play.y + play.height),
+      width: 1, height: Math.round(play.height * .46),
+    } });
+    const levels = await page.evaluate(async png => {
+      const bitmap = await createImageBitmap(new Blob([new Uint8Array(png)], { type: 'image/png' }));
+      const canvas = document.createElement('canvas');
+      canvas.width = 1;
+      canvas.height = bitmap.height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      return [0, .2, .45, .95].map(t => {
+        const [r, g, b] = ctx.getImageData(0, Math.floor(t * canvas.height), 1, 1).data;
+        return Math.round(.21 * r + .72 * g + .07 * b);
+      });
+    }, [...strip]);
+    console.log({ width, levels });
+    const [edge, near, tail, base] = levels;
+    assert(edge < 49 && edge > near && near >= base + 5 && near > tail && tail > base,
+      'Expected diffuse light without a bright rim: ' + levels);
+    assert(lit.orbit.includes('rgb(145, 87, 255)'));
+    assert(Math.abs(lit.ratio - 37 / 70) < .01 && Math.abs(lit.height - 70 / 1080) < .001);
+    await page.mouse.move(width * .12, height * .42);
+    await page.waitForTimeout(180);
+    assert.deepEqual(await readFocus(), lit);
+    await shot('tv-' + width);
+    if (width === 960) {
+      await pad('moveRight');
+      await page.locator('.resume-info:focus').waitFor();
+      await pad('moveRight');
+      await page.locator('[data-item-id="la"] .resume-action:focus').waitFor();
+      await pad('accept');
+      const request = await page.evaluate(() => window.launch);
+      assert.equal(request.itemId, 'la');
+      assert.equal(request.startPositionTicks, resume[1].UserData.PlaybackPositionTicks);
+      await page.evaluate(() => {
+        document.activeElement.blur();
+        window.chrome.webview.dispatchEvent(new MessageEvent('message', {
+          data: { type: 'host.lifecycle', event: 'playback-returned' },
+        }));
+      });
+      await page.locator('[data-item-id="la"] .resume-action:focus').waitFor();
+      await pad('moveLeft');
+      await page.locator('[data-item-id="movie"] .resume-action:focus').waitFor();
+      await page.getByRole('button', { name: '下一部' }).click();
+      await page.locator('[data-item-id="la"]:focus-within').waitFor();
+      await page.getByRole('button', { name: '上一部' }).click();
+      await page.locator('[data-item-id="movie"]:focus-within').waitFor();
+      await page.waitForTimeout(350);
+      for (let i = 1; i <= 7; i++) {
+        await key('ArrowRight');
+        await page.locator('.resume-info:focus').waitFor();
+        await key('ArrowRight');
+        await page.locator('.resume-action:focus').waitFor();
+        await page.waitForTimeout(220);
+        const card = await page.locator('[data-kind="resume"] .media-card:focus-within').boundingBox();
+        assert(card.x >= 47 && card.x + card.width <= 913, JSON.stringify(card));
+        if (i >= 4) assert(Math.abs(card.x + card.width - 912) < 2, JSON.stringify(card));
+      }
+      await shot('scrolled');
+      await key('ArrowDown');
+      assert.equal(await page.evaluate(() => scrollY), 0);
+      await page.reload();
+      await page.locator('.media-card:focus-within').waitFor();
+      await page.locator('.guide__button--logout').click();
+      await page.getByRole('dialog').waitFor();
+      await pad('back');
+      await page.locator('.guide__button--logout:focus').waitFor();
+      await key('ArrowDown');
+      await page.locator('.media-card:focus-within').waitFor();
+    }
+    await pad('moveRight');
+    await page.locator('.resume-info:focus').waitFor();
+    await pad('accept');
+    await focus('play');
+    await page.waitForTimeout(200);
+    assert.equal(await page.locator('.details-page__play').evaluate(button =>
+      getComputedStyle(button).backgroundColor), lit.fill);
+    const bounds = await page.locator('.details-options').boundingBox();
+    assert(bounds.y + bounds.height <= .95 * height + 1);
+    assert(Math.abs(bounds.height / height - .14) < .01);
+    await shot('detail-' + width);
+    await page.locator('.details-back').click();
+    await page.locator('.media-card:focus-within').waitFor();
+    await page.locator('[data-focus-key="guide:libraries"]').click();
+    await page.locator('[data-kind="libraries"] .media-card:focus-within').waitFor();
+    await key('Enter');
+    await page.locator('.library-page__grid .media-card:focus-within').waitFor();
+    const secondRow = await page.locator('.library-page__grid .media-card').nth(17).boundingBox();
+    assert(secondRow.y + secondRow.height <= .95 * height + 1);
+    assert(Math.abs((secondRow.x + secondRow.width) / width - .95) < .002);
+    await shot('grid-' + width);
+    await key('ArrowDown');
+    await key('ArrowDown');
+    const thirdRow = await page.locator('.library-page__grid .media-card:focus-within').boundingBox();
+    assert(thirdRow.y + thirdRow.height <= height && thirdRow.y >= .08 * height);
+    for (const tab of ['favorites', 'search']) {
+      await page.locator('[data-focus-key="guide:' + tab + '"]').click();
+      if (tab === 'search') {
+        await page.locator('input[type=search]').waitFor();
+      }
+      const last = page.locator('.library-page__grid .media-card').nth(17);
+      await last.waitFor();
+      const rect = await last.boundingBox();
+      assert(rect.y + rect.height <= .95 * height + 1, tab + ' second row clipped at ' + width);
+      assert(Math.abs((rect.x + rect.width) / width - .95) < .002);
+      if (width === 960) { await page.waitForTimeout(320); await shot(tab); }
+    }
+  }
+  // Exercise the actual image decoder, including incorrectly tagged Primary
+  // and requests for season/series posters. No external media server required.
+  await resize(960, 540);
+  const episode = { ...resume[1], Name: '第二集', Type: 'Episode', SeriesId: 'inter', SeasonId: 'season',
+    SeriesName: '星际穿越', ParentIndexNumber: 1, IndexNumber: 2 };
+  resume[1] = episode;
+  resume[2] = { ...resume[2], Id: 'still', ProductionYear: 2001, Genres: ['动画'] };
+  resume[3] = { ...resume[3], ProductionYear: 2023, Genres: ['剧情'], ImageTags: { Thumb: 't' } };
+  resume[4] = { ...resume[4], ProductionYear: 2015, Genres: ['动作'], ImageTags: {} };
+  await page.route('**/Items/still/Images/**', route => route.fulfill(backdrop ?
+    { path: backdrop } : { contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"/>' }));
+  await page.reload();
+  const portraits = page.locator('[data-kind="resume"] [data-card-variant="poster"]');
+  await portraits.first().locator('img[data-shape="poster"]').waitFor();
+  assert.match(await portraits.first().locator('img').getAttribute('src'), /Items\/inter\/Images\/Primary/);
+  for (const index of [1, 2, 3]) {
+    await portraits.nth(index).locator('.media-card__fallback').waitFor({ state: 'attached' });
+    assert.equal(await portraits.nth(index).locator('img').count(), 0);
+    assert(await portraits.nth(index).locator('.media-card__title').isVisible());
+    assert(await portraits.nth(index).locator('[role="progressbar"]').isVisible());
+  }
+  await page.waitForTimeout(350);
+  await shot('mixed');
+  await page.evaluate(() => sessionStorage.removeItem('device'));
   delete item.ImageTags;
   delete item.BackdropImageTags;
   item.Name = item.Name.repeat(4);
@@ -233,7 +409,7 @@ try {
   await page.evaluate(() => sessionStorage.setItem('device', 'xbox'));
   await resize(1920, 1080);
   await page.reload();
-  await page.locator('[data-device="xbox"] .media-card:focus').waitFor();
+  await page.locator('[data-device="xbox"] .media-card:focus-within').waitFor();
   const tv = await page.locator('[data-kind="resume"] .media-card').first().evaluate(el => el.offsetWidth);
   assert(tv > 630, 'TV scale must not inherit the desktop cap');
   assert.deepEqual(errors, []);

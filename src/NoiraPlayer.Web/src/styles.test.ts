@@ -71,10 +71,11 @@ describe('TV visual contracts', () => {
     );
     expect(artworkFocus).toContain('filter: brightness(1.07);');
 
-    const detailsFocus = readRule('.details-page button:focus');
-    expect(detailsFocus).toContain('background: var(--detail-focus);');
+    expect(stylesSource).not.toContain('.media-card:focus .media-card__artwork::before');
+    const detailsFocus = readRule('.resume-actions button:focus,\n.auth-page button:focus');
+    expect(detailsFocus).toContain('background: var(--lit-fill);');
     expect(detailsFocus).not.toMatch(/(?:transform|padding|margin|outline)\s*:/);
-    expect(readRule('.details-page .details-info')).toContain('margin-top: var(--detail-info-gap);');
+    expect(readRule('.details-options')).toContain('margin-top: var(--detail-info-gap);');
   });
 });
 

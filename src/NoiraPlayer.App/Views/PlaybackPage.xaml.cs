@@ -76,7 +76,6 @@ namespace NoiraPlayer.App.Views
         private PlaybackMoreDrawerFocusTarget? _moreDrawerFocusTarget;
         private PlaybackTransportFocusTarget? _transportFocusTarget;
         private PlaybackTransportFocusTarget _drawerOrigin = PlaybackTransportFocusTarget.More;
-        private readonly Thickness _transportPadding;
         private VirtualKey? _handledMoreDrawerComboBoxDirectionalKey;
         private DateTimeOffset _handledMoreDrawerComboBoxDirectionalKeyAt;
         private double _nativeSurfaceAttachedWidth;
@@ -116,7 +115,6 @@ namespace NoiraPlayer.App.Views
             // XAML resolves the typed values. Unboxing a ResourceDictionary entry as
             // Thickness can fail with E_NOINTERFACE on the NativeAOT projection.
             _transportMargin = PlaybackTransportStrip.Margin;
-            _transportPadding = PlaybackTransportStrip.Padding;
             _drawerMargin = MoreDrawer.Margin;
 
             if (UseNativePlaybackBackend)
@@ -3375,43 +3373,29 @@ namespace NoiraPlayer.App.Views
 
         private void UpdateOverlayPlacement()
         {
-            var compact = ActualWidth < 800 || ActualHeight < 540;
-            var narrow = ActualWidth < 540;
-            PlaybackTransportStrip.Visibility = _moreVisible ? Visibility.Collapsed : Visibility.Visible;
-            var margin = compact ? new Thickness(8, 0, 8, 10) : _transportMargin;
+            // Measure the visible border for subtitle placement, never the unscaled child.
+            var xbox = Windows.System.Profile.AnalyticsInfo.VersionInfo.DeviceFamily == "Windows.Xbox";
+            var layout = PlaybackOverlayLayout.Measure(ActualWidth, ActualHeight, xbox);
+            var compact = layout.Compact;
+            var narrow = layout.Narrow;
+            var margin = xbox ? new Thickness(0, 0, 0, layout.BottomInset)
+                : compact ? new Thickness(8, 0, 8, layout.BottomInset) : _transportMargin;
             ManualDebugPanel.Margin = new Thickness(margin.Left, margin.Bottom, margin.Right, margin.Bottom);
+            PlaybackTransportStrip.Visibility = _moreVisible ? Visibility.Collapsed : Visibility.Visible;
             PlaybackTransportStrip.Margin = margin;
-            PlaybackTransportStrip.Padding = compact ? new Thickness(12, 10, 12, 12) : _transportPadding;
-            TransportControlsPanel.ColumnSpacing = compact ? 4 : 14;
-            NowPlayingBlock.FontSize = narrow ? 17 : compact ? 21 : 26;
-            TrackSummaryBlock.FontSize = narrow ? 13 : 16;
-            TrackSummaryBlock.TextWrapping = narrow ? TextWrapping.Wrap : TextWrapping.NoWrap;
-            TrackSummaryBlock.MaxLines = narrow ? 2 : 1;
-            TimePanel.Spacing = narrow ? 2 : 12;
-            TimePanel.Orientation = narrow ? Orientation.Vertical : Orientation.Horizontal;
-            TimeDivider.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
-            CurrentTimeBlock.FontSize = DurationBlock.FontSize = narrow ? 14 : 19;
+            PlaybackTransportStrip.MaxWidth = layout.StripWidth;
+            TransportCanvas.Width = layout.CanvasWidth;
+            TransportCanvas.Padding = compact ? new Thickness(12, 10, 12, 12) : new Thickness(30, 16, 30, 18);
+            PlaybackTransportStrip.CornerRadius = new CornerRadius(Math.Min(31, PlaybackTransportStrip.MaxWidth / 40));
+            TransportControlsPanel.ColumnSpacing = compact ? 6 : 14;
+            UpdateSummaryVisibility(compact);
+            TimePanel.Spacing = narrow ? 4 : 12;
+            CurrentTimeBlock.FontSize = DurationBlock.FontSize = TimeDivider.FontSize = narrow ? 19 : 23;
             SeekBackLabel.Text = narrow ? "10" : "10 秒";
             SeekForwardLabel.Text = narrow ? "30" : "30 秒";
-            var sizeKey = narrow ? "TvPlaybackButtonNarrowSize" : compact ? "TvPlaybackButtonCompactSize" : "TvPlaybackButtonSize";
-            var size = (double)Application.Current.Resources[sizeKey];
-            foreach (var target in TransportTargets)
-            {
-                if (target == PlaybackTransportFocusTarget.Stop)
-                {
-                    continue;
-                }
-
-                var button = TransportButton(target);
-                button.FontSize = narrow ? 13 : 18;
-                button.Height = size;
-                if (target != PlaybackTransportFocusTarget.SeekBack && target != PlaybackTransportFocusTarget.SeekForward)
-                {
-                    button.MaxWidth = size;
-                }
-            }
-
-            MoreDrawer.Margin = compact ? new Thickness(8) : _drawerMargin;
+            MoreDrawer.MaxWidth = layout.DrawerWidth;
+            MoreDrawer.MaxHeight = ActualHeight * .8;
+            MoreDrawer.Margin = xbox ? margin : compact ? new Thickness(8) : _drawerMargin;
             UpdateSubtitleInset();
         }
 
@@ -3769,8 +3753,8 @@ namespace NoiraPlayer.App.Views
             {
                 var button = TransportButton(item);
                 var focused = item == target && !_moreVisible;
-                button.Background = (Brush)resources[focused ? "PlaybackFocusBrush" : "PlaybackActionBrush"];
-                button.Foreground = (Brush)resources[focused ? "PlaybackInkBrush" : "PlaybackFocusBrush"];
+                button.Background = (Brush)resources[focused ? "PlaybackSelectedBrush" : "PlaybackActionBrush"];
+                button.Foreground = (Brush)resources["PlaybackFocusBrush"];
             }
         }
 
@@ -4266,6 +4250,13 @@ namespace NoiraPlayer.App.Views
                 CreateDisplayDiagnosticLines();
         }
 
+        private void UpdateSummaryVisibility(bool compact)
+        {
+            var visible = !compact && !string.IsNullOrWhiteSpace(TrackSummaryBlock.Text);
+            TrackSummaryBlock.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            Grid.SetColumnSpan(NowPlayingBlock, visible ? 1 : 2);
+        }
+
         private void UpdateTrackSummary()
         {
             var descriptor = _orchestrator.CurrentDescriptor;
@@ -4273,7 +4264,7 @@ namespace NoiraPlayer.App.Views
             if (descriptor == null || source == null)
             {
                 TrackSummaryBlock.Text = "";
-                TrackSummaryBlock.Visibility = Visibility.Collapsed;
+                UpdateSummaryVisibility(true);
                 return;
             }
 
@@ -4292,7 +4283,7 @@ namespace NoiraPlayer.App.Views
             parts.Add("音轨 " + TrackLanguage(source.AudioStreams, descriptor.AudioStreamIndex, "默认"));
             parts.Add("字幕 " + TrackLanguage(source.SubtitleStreams, descriptor.SubtitleStreamIndex, "关闭"));
             TrackSummaryBlock.Text = string.Join("   ·   ", parts);
-            TrackSummaryBlock.Visibility = Visibility.Visible;
+            UpdateSummaryVisibility(TransportCanvas.Width < 1224);
         }
 
         private static string TrackLanguage(IEnumerable<EmbyMediaStream> streams, int? index, string fallback)
