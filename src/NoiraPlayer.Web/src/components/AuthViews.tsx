@@ -23,6 +23,7 @@ import {
   useNoiraFocusScope,
 } from '../focus/FocusProvider';
 import { FocusScope } from '../focus/FocusScope';
+import { LoginBrand } from './LoginBrand';
 
 const retryScopeKey = 'auth-status';
 const retryFocusKey = 'auth:retry';
@@ -266,7 +267,7 @@ export function LoginView({
 
   return (
     <main className="auth-page auth-page--login">
-      <div className="login-brand" aria-hidden="true"><span className="launch-mark" />NOIRA</div>
+      <LoginBrand />
       <FocusScope
         boundaryDirections={['left', 'right']}
         defaultFocusKey={serverUrlFocusKey}

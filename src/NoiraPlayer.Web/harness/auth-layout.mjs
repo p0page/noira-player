@@ -15,7 +15,7 @@ try {
     : { channel: 'msedge' });
   const results = [];
   for (const isXbox of [true, false]) for (const [width, height] of [[960, 540], [1280, 720], [1920, 1080], [3840, 2160]]) {
-    const page = await browser.newPage({ viewport: { width, height } });
+    const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'no-preference' });
     await page.addInitScript(isXbox => {
       const host = new EventTarget();
       host.postMessage = ({ id, type }) => {
@@ -69,6 +69,13 @@ try {
     const input = await fields.first().boundingBox();
     if (isXbox && Math.abs(input.height / height - 74 / 1080) > .003) throw Error('Incorrect login height');
     await sample('idle');
+    if (isXbox) {
+      const sky = await page.locator('.login-sky').boundingBox();
+      if (!sky || Math.abs(sky.width - width * 1070 / 1920) > 1 ||
+          Math.abs(sky.height - height) > 1 || Math.abs(sky.x) > 1 || Math.abs(sky.y) > 1) {
+        throw Error('Login artwork no longer matches the TV canvas at ' + width);
+      }
+    }
     for (let i = 0; i < 3; i++) {
       const field = fields.nth(i);
       if (isXbox) {
@@ -108,6 +115,7 @@ try {
       bounds.every(([x, w]) => (isXbox ? Math.abs(w / width - 499 / 1920) < .003 : w >= 255 && w <= 360) && x >= 0 && x + w <= width &&
         Math.abs(x - reference[0]) <= 1 && Math.abs(w - reference[1]) <= 1));
     results.push({ isXbox, width, ok, widths: samples.map(s => s.bounds[0][1]) });
+    if (isXbox && width === 1920) await checkLoginMotion(page);
     await page.close();
   }
   console.log(JSON.stringify({ kind: 'browser-layout', results }));
@@ -115,4 +123,43 @@ try {
 } finally {
   await browser?.close();
   await server.close();
+}
+
+async function checkLoginMotion(page) {
+  const sky = page.locator('.login-sky');
+  await sky.evaluate(svg => {
+    const rings = [...svg.querySelectorAll('.login-ripple')];
+    const lights = [...svg.querySelectorAll('.login-light')];
+    const planet = svg.querySelector('circle[fill="url(#login-planet)"]');
+    const animations = svg.getAnimations({ subtree: true });
+    if (rings.length !== 5 || lights.length !== 3 || !planet || animations.length !== 8) {
+      throw Error('Expected five ripples and three moving lights');
+    }
+    function seek(time) {
+      for (const animation of animations) animation.currentTime = time;
+    }
+    for (const animation of animations) animation.pause();
+    seek(0);
+    const anchor = planet.getBoundingClientRect();
+    const start = lights.map(light => light.getBoundingClientRect());
+    // Sample the crest of each successive ring without sleeping through the loop.
+    rings.forEach((ring, index) => {
+      seek(1620 + 630 * index);
+      const peak = Number(getComputedStyle(ring).opacity);
+      if (!peak || rings.some(other => other !== ring && Number(getComputedStyle(other).opacity) >= peak)) {
+        throw Error('Incorrect ripple sequence at ring ' + index);
+      }
+      const { x, y } = planet.getBoundingClientRect();
+      if (x !== anchor.x || y !== anchor.y) throw Error('Login planet moved');
+    });
+    seek(3000);
+    lights.forEach((light, i) => {
+      const { x, y } = light.getBoundingClientRect();
+      if (Math.hypot(x - start[i].x, y - start[i].y) < 1) throw Error('Login light did not move');
+    });
+  });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  if (await sky.evaluate(svg => svg.getAnimations({ subtree: true }).length)) {
+    throw Error('Reduced motion must leave the login sky still');
+  }
 }
