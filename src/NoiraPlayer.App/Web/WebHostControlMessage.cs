@@ -11,8 +11,14 @@ namespace NoiraPlayer.App.Web
 
     internal readonly record struct WebHostControlMessage(
         WebHostControlCommand Command,
-        int InputVersion)
+        int InputVersion,
+        int ViewportWidth = 0,
+        int ViewportHeight = 0)
     {
+        private static int ReadSize(JsonElement root, string property) =>
+            root.TryGetProperty(property, out var element) && element.ValueKind == JsonValueKind.Number &&
+            element.TryGetInt32(out var size) ? size : 0;
+
         public static bool TryParse(string json, out WebHostControlMessage message)
         {
             message = default;
@@ -35,7 +41,7 @@ namespace NoiraPlayer.App.Web
                                 : 0;
                         message = new WebHostControlMessage(
                             WebHostControlCommand.Ready,
-                            version);
+                            version, ReadSize(root, "viewportWidth"), ReadSize(root, "viewportHeight"));
                         return true;
 
                     case "host.nativeBack":

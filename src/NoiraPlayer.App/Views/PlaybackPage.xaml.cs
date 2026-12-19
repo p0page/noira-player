@@ -95,6 +95,24 @@ namespace NoiraPlayer.App.Views
             HarnessSession.Mark("xaml");
 #endif
             InitializeComponent();
+            PreviewKeyDown += (_, args) =>
+            {
+                // The gamepad pump owns these moves. Stop XAML XY navigation before
+                // it moves a second time, but leave open dropdowns to the platform.
+                var key = args.OriginalKey;
+                if (IsGamepadVirtualKey(key) &&
+                    (ShouldProcessTransportDirectionalKey(key) || ShouldProcessMoreDrawerDirectionalKey(key)))
+                {
+                    args.Handled = true;
+                }
+            };
+            PlaybackTransportStrip.SizeChanged += (_, args) =>
+            {
+                if (args.NewSize.Width > 0 && args.NewSize.Height > 0 &&
+                    Windows.System.Profile.AnalyticsInfo.VersionInfo.DeviceFamily == "Windows.Xbox")
+                    NoiraPlayer.App.Input.InputDiagnosticsLog.Write($"layout playback={ActualWidth}x{ActualHeight} " +
+                        $"transport={args.NewSize.Width}x{args.NewSize.Height}");
+            };
             // XAML resolves the typed values. Unboxing a ResourceDictionary entry as
             // Thickness can fail with E_NOINTERFACE on the NativeAOT projection.
             _transportMargin = PlaybackTransportStrip.Margin;
@@ -865,6 +883,12 @@ namespace NoiraPlayer.App.Views
 
         private void MoreDrawerComboBox_OnProcessKeyboardAccelerators(UIElement sender, ProcessKeyboardAcceleratorEventArgs e)
         {
+            if (IsGamepadVirtualKey(e.Key) && ShouldProcessMoreDrawerDirectionalKey(e.Key))
+            {
+                e.Handled = true;
+                return;
+            }
+
             if (!(sender is ComboBox comboBox))
             {
                 return;
@@ -4321,8 +4345,13 @@ namespace NoiraPlayer.App.Views
                     ? "需要色调映射，显示色彩可能有差异" + Environment.NewLine
                     : "";
 
+            var output = status.HasValidatedHdr10Output ? "HDR10 · 10-bit PQ" :
+                status.HdrStatus == HdrOutputStatus.Failed ? "HDR 切换失败" :
+                status.IsHdrOutputActive ? "HDR 模式 · 输出未验证" :
+                status.HdrStatus == HdrOutputStatus.Unknown ? "检测中" : "SDR";
+            var refresh = status.RefreshRateHz > 0 ? $" · {status.RefreshRateHz:0.###} Hz" : "";
             return
-                "HDR 输出  " + status.HdrStatus + (status.IsHdrOutputActive ? " 已启用" : "") + Environment.NewLine +
+                "视频输出  " + output + refresh + Environment.NewLine +
                 "交换链  " + swapChainFormat + " / " + colorSpace + (status.IsTenBitSwapChain ? " / 10-bit" : " / 8-bit") + Environment.NewLine +
                 "视频处理  " + conversionStatus + " / " + inputColorSpace + " -> " + outputColorSpace + Environment.NewLine +
                 toneMappingLine;

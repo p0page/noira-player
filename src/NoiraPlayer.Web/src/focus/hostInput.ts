@@ -20,14 +20,24 @@ const dedupeKeysByCommand = {
 const dedupeKeys = new Set<string>(Object.values(dedupeKeysByCommand).flat());
 
 const defaultDedupeWindowMilliseconds = 80;
+// Keep keyboard simulation in step with Core/Input/InputRepeatState.
+const initialRepeatMs = 400;
+const repeatMs = 120;
+const repeatDeliveryToleranceMs = 20;
+const directionKeys = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
 
 interface NativeKeyboardEventLike {
   readonly isTrusted: boolean;
   readonly key: string;
   readonly type: string;
+  readonly repeat?: boolean;
 }
 
 export class HostInputKeyDeduper {
+  // WebView can deliver the same held D-pad key as both platform DOM events
+  // and host.input. Pair the whole press, not just the first 80 ms of it.
+  private readonly hostHeld = new Map<string, number>();
+  private readonly keyboardHeld = new Map<string, number>();
   private readonly expiresAtByKey = new Map<string, number>();
   private readonly nativeExpiresAtByKey = new Map<string, number>();
 
@@ -41,6 +51,11 @@ export class HostInputKeyDeduper {
       return;
     }
 
+    const key = domKeyByCommand[input.command as keyof typeof domKeyByCommand];
+    if (directionKeys.has(key)) {
+      if (input.phase === 'released') this.hostHeld.delete(key);
+      else this.hostHeld.set(key, this.now());
+    }
     const signatures = getHostInputKeySignatures(input);
     if (signatures.length === 0) {
       return;
@@ -57,14 +72,35 @@ export class HostInputKeyDeduper {
       return false;
     }
 
-    const signatures = getHostInputKeySignatures(input);
     const now = this.now();
+    const key = domKeyByCommand[input.command as keyof typeof domKeyByCommand];
+    if (directionKeys.has(key)) {
+      if (input.phase === 'repeated') {
+        // The pump owns repeat timing. Discard stale messages batched by a busy WebView.
+        const last = this.hostHeld.get(key);
+        return last === undefined || now - last < repeatMs - repeatDeliveryToleranceMs;
+      }
+      if (input.phase === 'released') {
+        this.hostHeld.delete(key);
+      } else if (this.hostHeld.has(key)) {
+        return true;
+      } else if (this.keyboardHeld.has(key)) {
+        this.keyboardHeld.delete(key);
+        this.nativeExpiresAtByKey.delete(createKeySignature('keydown', key));
+        this.hostHeld.set(key, now);
+        return true;
+      }
+    }
+    const signatures = getHostInputKeySignatures(input);
     const matched = signatures.some((signature) => {
       const expiresAt = this.nativeExpiresAtByKey.get(signature);
       return expiresAt !== undefined && now <= expiresAt;
     });
     for (const signature of signatures) {
       this.nativeExpiresAtByKey.delete(signature);
+    }
+    if (matched && directionKeys.has(key) && input.phase === 'pressed') {
+      this.hostHeld.set(key, now);
     }
     return matched;
   }
@@ -75,6 +111,23 @@ export class HostInputKeyDeduper {
     }
 
     const signature = createKeySignature(event.type, event.key);
+    if (directionKeys.has(event.key)) {
+      if (event.type === 'keyup') {
+        this.keyboardHeld.delete(event.key);
+        if (this.hostHeld.has(event.key)) return true;
+      } else {
+        if (this.hostHeld.has(event.key)) {
+          this.expiresAtByKey.delete(signature);
+          return true;
+        }
+        const due = this.keyboardHeld.get(event.key);
+        if (event.repeat || due !== undefined) {
+          if (due === undefined || this.now() < due) return true;
+          this.keyboardHeld.set(event.key, this.now() + repeatMs);
+          return false;
+        }
+      }
+    }
     const expiresAt = this.expiresAtByKey.get(signature);
     if (expiresAt !== undefined) {
       this.expiresAtByKey.delete(signature);
@@ -84,6 +137,9 @@ export class HostInputKeyDeduper {
     }
 
     if (dedupeKeys.has(event.key)) {
+      if (directionKeys.has(event.key) && event.type === 'keydown') {
+        this.keyboardHeld.set(event.key, this.now() + initialRepeatMs);
+      }
       this.nativeExpiresAtByKey.set(
         signature,
         this.now() + this.windowMilliseconds,
@@ -93,6 +149,8 @@ export class HostInputKeyDeduper {
   }
 
   clear(): void {
+    this.hostHeld.clear();
+    this.keyboardHeld.clear();
     this.expiresAtByKey.clear();
     this.nativeExpiresAtByKey.clear();
   }
@@ -102,6 +160,8 @@ export function installHostInputDedupeCapture(
   deduper: HostInputKeyDeduper,
 ): () => void {
   const handleKeyboardEvent = (event: KeyboardEvent) => {
+    if (event.type === 'keydown' && directionKeys.has(event.key) &&
+        event.target instanceof HTMLInputElement && !event.target.readOnly) return;
     if (!deduper.shouldSuppressNativeEvent(event)) {
       return;
     }
@@ -109,9 +169,12 @@ export function installHostInputDedupeCapture(
     event.preventDefault();
     event.stopImmediatePropagation();
   };
+  const reset = () => deduper.clear();
+  window.addEventListener('blur', reset);
   window.addEventListener('keydown', handleKeyboardEvent, true);
   window.addEventListener('keyup', handleKeyboardEvent, true);
   return () => {
+    window.removeEventListener('blur', reset);
     window.removeEventListener('keydown', handleKeyboardEvent, true);
     window.removeEventListener('keyup', handleKeyboardEvent, true);
   };

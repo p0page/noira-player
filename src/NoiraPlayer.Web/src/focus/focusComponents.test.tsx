@@ -90,6 +90,8 @@ describe('FocusProvider', () => {
     expect(postMessage).toHaveBeenCalledWith({
       type: 'host.ready',
       inputVersion: 1,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
     });
 
     act(() => {
@@ -158,8 +160,8 @@ describe('FocusProvider', () => {
     expect(spatialNavigation.enabled).toBe(true);
     expect(SpatialNavigation.options.shouldFocusDOMNode).toBe(true);
     expect(spatialNavigation.layoutAdapter).toBeInstanceOf(GetBoundingClientRectAdapter);
-    expect(spatialNavigation.throttle).toBe(100);
-    expect(spatialNavigation.throttleKeypresses).toBe(true);
+    expect(spatialNavigation.throttle).toBe(0);
+    expect(spatialNavigation.throttleKeypresses).toBe(false);
     expect(spatialNavigation.focusOnPresetKey).toBe(false);
     expect(spatialNavigation.debug).toBe(false);
     expect(spatialNavigation.visualDebugger).toBeNull();
@@ -216,6 +218,8 @@ describe('FocusProvider', () => {
     expect(postMessage).toHaveBeenLastCalledWith({
       type: 'host.ready',
       inputVersion: 1,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
     });
 
     act(() => {

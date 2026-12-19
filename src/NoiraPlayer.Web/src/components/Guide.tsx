@@ -104,7 +104,7 @@ export function Guide({
         }
         scopeKey={guideScopeKey}
       >
-        <div aria-hidden="true" className="guide__brand"><i>N</i> NOIRA</div>
+        <div aria-hidden="true" className="guide__brand"><span className="launch-mark" />NOIRA</div>
         <div className="guide__destinations">
           <Focusable
             aria-current={activeRoute.kind === 'home' ? 'page' : undefined}

@@ -24,7 +24,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         HdrDisplaySnapshot RestoreInitialState();
 
     private:
-        HdrDisplaySnapshot Apply(bool enableHdr, double preferredRefreshRate);
+        HdrDisplaySnapshot Apply(bool enableHdr, double preferredRefreshRate, bool restoring = false);
         HdrDisplaySnapshot Remember(HdrDisplaySnapshot const& snapshot);
         void CaptureInitialStateIfNeeded(HdrDisplaySnapshot const& snapshot);
 
@@ -33,6 +33,6 @@ namespace winrt::NoiraPlayer::Native::implementation
         bool m_desktopHdrActive{false};
         bool m_hasInitialState{false};
         bool m_initialHdrActive{false};
-        double m_initialRefreshRate{0.0};
+        winrt::Windows::Graphics::Display::Core::HdmiDisplayMode m_initialMode{nullptr};
     };
 }

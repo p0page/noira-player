@@ -1,21 +1,26 @@
 :root {
   color-scheme: dark;
-  --primary: #252D35;
+  --primary: #262534;
+  --violet: #9d83ff;
+  --violet-soft: #c0afff;
+  --accent-surface: #272143;
+  --surface-edge: inset 0 0 0 1px #eeebff14;
+  --brand-tracking: .38em;
   --on-primary: #EEF3F6;
   --play-accent: #8B7CF6;
   --secondary: #8B7CF6;
   --on-secondary: #05070A;
   --tertiary: #84909A;
   --neutral: #05070A;
-  --canvas: #05070A;
+  --canvas: #06060c;
   --canvas-alt: #080D12;
-  --surface: #10161C;
-  --surface-raised: #202832;
+  --surface: #12121d;
+  --surface-raised: #1d1c2d;
   /* DESIGN.md alpha-first tokens are written here in CSS alpha-last order. */
   --surface-overlay: #10161CD9;
   --artwork-blur-surface: #10161CD9;
   --artwork-blur-tint: #080D1233;
-  --hairline: #2E3944;
+  --hairline: #302f41;
   --guide-focus-fill: #20283233;
   --focus: #EEF3F6;
   --focus-fill: #68727A80;
@@ -25,9 +30,9 @@
   --warning: #D3A64A;
   --error: #D66A5F;
   --danger: #E05F5F;
-  --text: #EEF3F6;
-  --text-muted: #A9B3BA;
-  --text-subtle: #73818C;
+  --text: #f5f4fb;
+  --text-muted: #b1afc3;
+  --text-subtle: #918fa5;
   --scrim: #05070AD9;
   --transparent: #00000000;
   --shell-rail: #080D12E6;
@@ -50,10 +55,6 @@
   --tv-safe: 56px;
   --card-scale: 1.062;
   --card-lift: -5px;
-  --card-shine: .34;
-  --nav-rim: .11;
-  --tab-rim: .35;
-  --bar-rim: .18;
   --resume-expand: 270ms cubic-bezier(.2,.78,.2,1);
   --motion-settle: 320ms cubic-bezier(.2,.78,.2,1);
   --library-grid-card-width: 168px;
@@ -248,93 +249,252 @@ h2 {
   background: var(--canvas);
 }
 
-.app-page--centered {
+.app-root {
+  --auth-duration: 460ms;
+  --auth-curve: cubic-bezier(.2,.78,.2,1);
+  --auth-canvas: var(--canvas);
+}
+
+.app-root[data-auth] {
+  background: var(--auth-canvas);
+  isolation: isolate;
+}
+
+.auth-page {
+  --auth-size: clamp(16px, min(1.4 * var(--layout-vw), 2.6vh), 36px);
+  --auth-height: max(52px, 3.4em);
+  --auth-glass: #10101bd9;
+  --auth-muted: #c1bfd2;
+  position: relative;
   display: grid;
   place-items: center;
+  min-height: 100vh;
+  padding: var(--tv-safe) min(var(--tv-safe), 5vw);
+  color: var(--detail-focus);
+  font: 500 var(--auth-size)/1.45 "Segoe UI Variable Text", "Microsoft YaHei UI", sans-serif;
 }
 
-/* The grid item is the focus scope. Don't size it from the changing edit hint. */
-.app-page--centered > [data-focus-scope="auth-login"] {
-  width: min(520px, 100%);
-  min-width: 0;
+/* Keep the same backdrop mounted while session restoration resolves. */
+.app-root[data-auth="loading"]::before, .app-root[data-auth="login"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: url("./launch-background.svg") center / cover no-repeat;
+  pointer-events: none;
+  animation: auth-light var(--auth-duration) var(--auth-curve) backwards;
+  transition: opacity var(--motion-settle);
 }
 
-.status-view,
-.login-form {
-  display: grid;
-  width: min(520px, 100%);
-  gap: var(--space-md);
+.app-root[data-auth="loading"]::before {
+  opacity: .62;
 }
 
-.login-form {
-  max-height: calc(100vh - (2 * var(--tv-safe)));
-  overflow-y: auto;
-  scrollbar-width: none;
-}
-
-.login-form::-webkit-scrollbar {
-  display: none;
+.launch-mark {
+  width: 120px;
+  aspect-ratio: 1;
+  margin: 0;
+  background: url("./brand.svg") center / contain no-repeat;
 }
 
 .status-view {
-  align-content: center;
-  min-height: 248px;
-}
-
-.status-view__message,
-.login-form__status {
-  min-height: 52px;
-  margin: 0;
-}
-
-.login-form__status {
-  color: var(--text-muted);
-}
-
-.status-view p,
-.login-form label,
-.legacy-page p {
-  color: var(--text-muted);
-}
-
-.login-form label {
   display: grid;
-  gap: var(--space-sm);
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 20px;
+  gap: 1.3em;
+  justify-items: center;
+  text-align: center;
 }
 
-.login-form input {
+.status-view__message {
+  margin: 0;
+  color: var(--auth-muted);
+}
+
+.auth-page--launch .status-view__message {
+  position: absolute;
+  top: calc(50% + 84px);
+  font-size: .9em;
+  animation: auth-light 280ms 800ms both;
+}
+
+.auth-page--launch .status-view__message::before {
+  content: "";
+  display: inline-block;
+  width: .8em;
+  height: .8em;
+  margin-right: .65em;
+  vertical-align: -.1em;
+  border-radius: 50%;
+  border: .11em solid #efedff42;
+  border-top-color: currentColor;
+  animation: auth-spin 900ms linear infinite;
+}
+
+.auth-page > [data-focus-scope="auth-login"] {
+  width: min(28em, 100%);
+  min-width: 0;
+}
+
+.login-form {
+  display: grid;
+  gap: .72em;
+  max-height: calc(100vh - (2 * var(--tv-safe)));
+  overflow-y: auto;
+  padding: .65em;
+  scrollbar-width: none;
+  animation: auth-in var(--auth-duration) var(--auth-curve) both;
+}
+
+.login-form::-webkit-scrollbar { display: none; }
+
+.login-brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .55em;
+  margin: 0 0 1.15em;
+  font: 500 1.65em/1 "Segoe UI Variable Display", "Segoe UI", sans-serif;
+  letter-spacing: var(--brand-tracking);
+  padding-left: var(--brand-tracking);
+}
+
+.login-brand .launch-mark {
+  width: 1.8em;
+}
+
+.login-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  color: var(--auth-muted);
+  transition: color var(--detail-ease);
+}
+
+.login-field svg, .login-field span {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.login-field svg {
+  left: 1.08em;
+  width: 1.17em;
+  height: 1.17em;
+  stroke-width: 1.7;
+}
+
+.login-field span { left: 3em; }
+.login-field input, .auth-page button {
+  min-width: 0;
+  min-height: var(--auth-height);
   width: 100%;
-  min-height: 52px;
-  padding: 0 var(--space-md);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-md);
-  outline: 2px solid transparent;
-  outline-offset: 1px;
-  background: var(--surface);
-  color: var(--text);
+  padding: 0 1.15em;
+  border: 0;
+  border-radius: 1em;
+  outline: none;
+  background: var(--auth-glass);
+  color: inherit;
+  box-shadow: var(--surface-edge);
+  transition: background-color var(--detail-ease), box-shadow var(--detail-ease), color var(--detail-ease);
 }
 
-.login-form input:focus-visible {
-  border-color: var(--text-muted);
-  outline-color: var(--focus);
-  background: var(--surface-raised);
+.login-field input {
+  padding-left: 8.8em;
+  text-align: right;
+  color: var(--detail-focus);
+  caret-color: var(--violet-soft);
 }
 
-.login-form input[data-text-engaged="true"] {
-  border-color: var(--play-accent);
-  outline-color: var(--play-accent);
-  background: var(--surface-raised);
+.login-field input::placeholder { color: #9a98af; }
+.login-field input:focus::placeholder { color: #c2bddc; font-weight: 400; }
+.login-field input[data-text-engaged]::placeholder { opacity: 0; }
+.auth-page button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .55em;
+  margin-top: .55em;
+  font-weight: 600;
+  border-radius: var(--radius-pill);
+  background: #313040;
+  letter-spacing: .06em;
+}
+.auth-page button svg { width: 1.15em; height: 1.15em; }
+.status-view button { width: auto; min-width: 10em; }
+
+@media (hover: hover) {
+  .login-field:hover input, .auth-page button:hover { background-color: var(--detail-hover); }
 }
 
-.login-form__status[role="alert"] {
-  color: var(--error);
+.login-field:focus-within { color: var(--detail-focus); }
+.login-field:focus-within svg { color: var(--violet-soft); }
+.login-field input:focus, .auth-page button:focus {
+  color: var(--detail-focus);
+  background: var(--accent-surface);
+  box-shadow: inset 0 0 0 max(2px, .1em) var(--violet);
+}
+.login-field input[data-text-engaged] {
+  box-shadow: inset 0 0 0 2px var(--detail-focus);
 }
 
-.status-view button,
-.login-form button,
+.login-form__status {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: .5em;
+  margin: .6em 0 0;
+  min-height: 2.8em;
+  color: var(--auth-muted);
+  font-size: .87em;
+  text-align: center;
+}
+
+.login-form__status kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.72em;
+  height: 1.72em;
+  padding: 0 .45em;
+  border-radius: .55em;
+  background: #ffffff12;
+  font: 600 .95em/1 "Segoe UI", sans-serif;
+}
+.login-form__status kbd + kbd { margin-left: .85em; }
+.app-root[data-device="xbox"] .login-form__status kbd:last-child { border-radius: 50%; }
+.login-form__status[role="alert"] { color: #ffcfdb; }
+
+@keyframes auth-light { from { opacity: 0; } }
+@keyframes auth-spin { to { transform: rotate(1turn); } }
+@keyframes auth-in {
+  from { opacity: 0; transform: translateY(.6em); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (max-width: 540px), (max-height: 490px) {
+  .auth-page { --tv-safe: 16px; }
+  .login-form { padding: .35em; }
+  .login-field svg { display: none; }
+  .login-field span { left: 1em; }
+  .login-field input { padding-left: 6.5em; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-root[data-auth]::before, .login-form, .auth-page--launch .status-view__message,
+  .auth-page--launch .status-view__message::before {
+    animation: none;
+  }
+  .auth-page--launch .status-view__message::before { display: none; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .app-root > .tv-shell { animation: auth-light var(--motion-settle); }
+}
+
+@media (forced-colors: active) {
+  .login-field input:focus, .auth-page button:focus { outline: 2px solid Highlight; }
+}
+
+.legacy-page p { color: var(--text-muted); }
 .legacy-page > button,
 .legacy-page__header button,
 .legacy-details section > button {
@@ -344,9 +504,7 @@ h2 {
 }
 
 .tv-shell {
-  background: radial-gradient(ellipse 90% 55% at 30% 30%, #64548473, transparent),
-    linear-gradient(164deg, #231f40, #383065 36%, #141226 82%) fixed;
-  background-attachment: fixed;
+  background: var(--canvas);
 }
 
 .guide {
@@ -356,7 +514,7 @@ h2 {
   left: 0;
   width: 100%;
   font-size: var(--detail-unit);
-  background: linear-gradient(#17142bb3, transparent);
+  background: var(--canvas);
 }
 
 .guide__scope {
@@ -372,16 +530,12 @@ h2 {
   gap: .68em;
   align-items: center;
   margin-right: auto;
-  font-weight: 750;
-  letter-spacing: .16em;
+  font-weight: 550;
+  letter-spacing: var(--brand-tracking);
 }
 
-.guide__brand i { font: 1000 1.9em/1 "Arial Black", sans-serif; transform: skewX(-12deg); letter-spacing: -.05em; }
-
-.guide__destinations, .guide__scope > button {
-  backdrop-filter: blur(var(--detail-blur));
-  background: #24213f66;
-}
+.guide__brand .launch-mark { width: 2.05em; }
+.guide__scope > button { box-shadow: var(--surface-edge); }
 
 .guide__destinations {
   display: flex;
@@ -390,8 +544,7 @@ h2 {
   transform: translateX(-50%);
   padding: .23em;
   border-radius: 4em;
-  background-color: #e4daff0e;
-  box-shadow: inset 0 1px rgb(255 255 255 / var(--nav-rim)), 0 .5em 1em #09071c21;
+  background: transparent;
 }
 
 .guide__button {
@@ -402,10 +555,11 @@ h2 {
   padding: 0;
   min-height: 2.3em;
   background: transparent;
-  color: #f3f2ffc9;
+  color: var(--text-muted);
   border-radius: 4em;
   font-size: 1em;
-  font-weight: 600;
+  font-weight: 500;
+  letter-spacing: .06em;
   transition: color var(--detail-ease);
 }
 
@@ -423,10 +577,20 @@ h2 {
   width: 5.2em;
   opacity: 0;
   border-radius: inherit;
-  background: #f6f4ff2b;
-  box-shadow: inset 0 1px rgb(255 255 255 / var(--bar-rim)), 0 .18em .55em #08071a36;
+  background: transparent;
   transition: transform var(--motion-settle), background-color var(--detail-ease), opacity var(--detail-ease);
 }
+
+.guide__lens::after {
+  content: "";
+  position: absolute;
+  inset: auto 27% 0;
+  height: max(3px, .14em);
+  background: var(--violet);
+  border-radius: inherit;
+  transition: opacity var(--detail-ease);
+}
+.guide__destinations:focus-within .guide__lens::after { opacity: 0; }
 
 .guide__destinations:has([aria-current], :focus) .guide__lens { opacity: 1; }
 .guide__destinations:not(:focus-within) button:nth-child(2)[aria-current] ~ .guide__lens,
@@ -434,8 +598,7 @@ h2 {
 .guide__destinations:not(:focus-within) button:nth-child(3)[aria-current] ~ .guide__lens,
 .guide__destinations button:nth-child(3):focus ~ .guide__lens { transform: translateX(200%); }
 .guide__destinations:focus-within .guide__lens {
-  background: #f6f5ff;
-  box-shadow: inset 0 1px rgb(255 255 255 / var(--tab-rim)), var(--detail-shadow);
+  background: var(--detail-focus);
 }
 .guide__destinations button:focus { color: var(--detail-ink); }
 
@@ -522,7 +685,8 @@ h2 {
 }
 
 .search-page__input-wrap:focus-within {
-  background: var(--surface-raised);
+  border-color: var(--violet);
+  background: var(--accent-surface);
   color: var(--focus);
 }
 
@@ -742,7 +906,7 @@ h2 {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: #faf9ff;
+  background: var(--violet-soft);
 }
 
 .media-card:focus { background: transparent; }
@@ -752,16 +916,10 @@ h2 {
 }
 
 .media-card:focus .media-card__artwork {
-  box-shadow: 0 calc(1.4 * var(--layout-vw)) calc(1.65 * var(--layout-vw)) calc(-.65 * var(--layout-vw)) #080517b3, 0 calc(.25 * var(--layout-vw)) calc(.45 * var(--layout-vw)) #0b072854;
+  box-shadow: 0 .48em 1em -.28em #000a;
 }
 
-.media-card:focus .media-card__artwork::before {
-  content: "";
-  position: absolute;
-  z-index: 1;
-  inset: 0;
-  background: radial-gradient(ellipse 85% 50% at 24% -25%, rgb(255 255 255 / var(--card-shine)), transparent);
-}
+.media-card:focus .media-card__title { color: var(--violet-soft); }
 
 .media-card:focus .media-card__artwork img { filter: brightness(1.07); }
 .tv-shell[data-pointer] .media-card:hover:not(:focus) img { filter: brightness(1.08); }
@@ -788,7 +946,7 @@ h2 {
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(transparent 43%, #09081ae8);
+  background: linear-gradient(transparent 43%, #030309ed);
 }
 
 [data-kind="resume"] .media-card__copy {
@@ -923,15 +1081,7 @@ h2 {
     gap: var(--space-sm);
   }
 
-  .login-form h1 {
-    margin-bottom: 0;
-    font-size: 32px;
-    line-height: 38px;
-  }
-
-  .login-form label {
-    gap: var(--space-xs);
-  }
+  .login-brand { margin-bottom: .5em; font-size: 1.35em; }
 
   .home-page__rows {
     gap: var(--space-sm);
@@ -967,11 +1117,10 @@ h2 {
 /* Details use the 1600 × 900 reference, with a legible floor on small PCs. */
 :root {
   --detail-focus: #faf9ff;
-  --detail-tint: #efedff1c;
-  --detail-hover: #efedff30;
-  --detail-ink: #17152a;
-  --detail-rim: .085;
-  --detail-glass: rgba(26, 23, 43, .92);
+  --detail-tint: #ffffff10;
+  --detail-hover: #ffffff1d;
+  --detail-ink: #11111b;
+  --detail-glass: rgba(17, 17, 29, .98);
   --detail-blur: 24px;
   --detail-shadow: 0 .36em .9em -.4em #07061765;
   --detail-ease: 170ms cubic-bezier(.22,.72,.18,1);
@@ -980,7 +1129,7 @@ h2 {
 .details-page {
   position: relative;
   isolation: isolate;
-  background: linear-gradient(160deg, #382845, #272041 54%, #141322);
+  background: var(--canvas);
   min-height: 100vh;
   color: #faf9ff;
   font-size: var(--detail-unit);
@@ -988,26 +1137,16 @@ h2 {
   font-family: "Segoe UI Variable Text", "Microsoft YaHei UI", sans-serif;
 }
 
-.details-page__atmosphere, .details-page::before {
+.details-page__atmosphere {
   position: fixed;
   inset: 0;
   pointer-events: none;
   z-index: -1;
-}
-
-.details-page__atmosphere {
   background-position: center;
   background-size: cover;
-  filter: blur(calc(6 * var(--layout-vw))) saturate(1.25);
-  transform: scale(1.26);
-  opacity: .55;
-}
-
-.details-page::before {
-  content: "";
-  z-index: 0;
-  background: linear-gradient(110deg, #21133133, #13102587 75%),
-    linear-gradient(0deg, #100e21bd, transparent 80%);
+  filter: blur(calc(5 * var(--layout-vw))) saturate(.5);
+  transform: scale(1.24);
+  opacity: .075;
 }
 
 .details-layout {
@@ -1101,7 +1240,7 @@ h2 {
 }
 
 .details-progress progress::-webkit-progress-bar { background: #ffffff38; }
-.details-progress progress::-webkit-progress-value { background: #edeaff; }
+.details-progress progress::-webkit-progress-value { background: var(--violet); }
 
 .details-page__actions {
   margin-top: 1.32em;
@@ -1139,7 +1278,7 @@ h2 {
 .details-page .details-page__play {
   min-width: 7.5em;
   font-size: 1.06em;
-  background: #ffffff29;
+  background: var(--accent-surface);
 }
 
 .details-page button:disabled { opacity: .5; }
@@ -1161,8 +1300,8 @@ h2 {
   text-align: left;
   padding: .87em 1em;
   border-radius: .94em;
-  background: linear-gradient(rgb(247 245 255 / var(--detail-rim)), #fcfaff0d);
-  box-shadow: inset 0 1px rgb(255 255 255 / var(--detail-rim)), var(--detail-shadow);
+  background: var(--surface);
+  box-shadow: var(--surface-edge);
 }
 
 .details-options small { font-size: .86em; opacity: .8; }
@@ -1258,7 +1397,7 @@ h2 {
   }
   [data-kind="resume"] { --resume-height: 26vw; }
   .guide__brand { font-size: 0; }
-  .guide__brand i { font-size: 28px; }
+  .guide__brand .launch-mark { width: 32px; }
 }
 
 @media (max-width: 600px) {

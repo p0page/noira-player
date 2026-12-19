@@ -155,8 +155,27 @@ Kodi 在配置 renderer 时保存初始 HDR 状态，并在播放停止时恢复
 - 在 stop、failure、suspend、resume 时恢复显示状态
 - 覆盖 1080p H.264 SDR、4K HEVC SDR、4K HEVC HDR10 的 fixture 测试或硬件冒烟脚本
 
+## Xbox HDR10 首版验证
+
+本阶段只启用 HDR10 输出。Dolby Vision 片源有兼容的 HDR10 基础层时，可以验证基础层播放，不能据此声明支持 Dolby Vision。原生 DV 的系统组件、设备兼容性和发布条件另行评估。
+
+以 Xbox 的显示设置为准。只在系统返回的 [HDMI 模式列表](https://learn.microsoft.com/en-us/uwp/api/windows.graphics.display.core.hdmidisplayinformation.getsupporteddisplaymodes) 中选择。HDR10 模式需要同时支持 BT.2020 和 ST 2084。优先保留当前 HDMI 输出分辨率，再按视频帧率选刷新率。片源尺寸不决定输出分辨率。当前输出为 1080p 时，即使有 4K 模式也优先选可用的 1080p 模式。仅当同分辨率没有合适的模式时，才考虑系统允许的其他分辨率。
+
+若电视拒绝切换到电影刷新率，在原刷新率下重试 HDR10。记录切换前的完整模式，以便退出时恢复原分辨率和刷新率。
+
+用同一台 Xbox 和电视对照播放 Emby 中的两种片源，确保服务器使用原文件直接播放（Direct Play）。记录主机型号、系统显示设置、电视信号信息和应用的「播放信息」。
+
+1. 先播放 SDR，确认应用输出为 BT.709。10 位交换链本身不能证明 HDR 已开启。
+2. 播放确定为 HEVC Main 10、BT.2020、PQ 的 4K HDR10 样片。确认应用显示 HDR10，记录刷新率，并单独查看电视输入信号是否切到 HDR10。对照电视报告的分辨率，避免因切换刷新率而降低分辨率。
+3. 分别测试自然播完、提前返回和播放失败。检查退出后分辨率、刷新率和 HDR 状态是否恢复，再次播放 SDR 检查有无残留偏色。
+4. 在不支持 HDR10 的输出模式下复测。不得标示 HDR10 已启用，检查是否出现色调映射告警。
+
+Windows 本地样片测试只能证明应用和桌面合成器的输出路径。Xbox HDMI、电视信号和实际 Emby 播放结果需要独立记录。
+
 ## 参考
 
 - Kodi repository: https://github.com/xbmc/xbmc
 - Kodi Xbox HDR10 passthrough PR: https://github.com/xbmc/xbmc/pull/24083
 - Kodi 21.3 release notes: https://kodi.tv/article/kodi-21-3-omega-release/
+- Microsoft Xbox UWP 4K/HDR10: https://learn.microsoft.com/en-us/windows/uwp/audio-video-camera/hevc-xbox
+- Microsoft HDMI ST 2084: https://learn.microsoft.com/en-us/uwp/api/windows.graphics.display.core.hdmidisplaymode.issmpte2084supported

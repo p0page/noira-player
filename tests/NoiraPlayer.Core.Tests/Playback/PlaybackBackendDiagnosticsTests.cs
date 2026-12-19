@@ -6,6 +6,23 @@ namespace NoiraPlayer.Core.Tests.Playback;
 
 public sealed class PlaybackBackendDiagnosticsTests
 {
+    [Theory]
+    [InlineData(true, true, true, "RGB_FULL_G2084_NONE_P2020", "RGB_FULL_G2084_NONE_P2020", true)]
+    [InlineData(false, true, true, "RGB_FULL_G2084_NONE_P2020", "RGB_FULL_G2084_NONE_P2020", false)]
+    [InlineData(true, false, true, "RGB_FULL_G2084_NONE_P2020", "RGB_FULL_G2084_NONE_P2020", false)]
+    [InlineData(true, true, false, "RGB_FULL_G2084_NONE_P2020", "RGB_FULL_G2084_NONE_P2020", false)]
+    [InlineData(true, true, true, "RGB_FULL_G22_NONE_P709", "RGB_FULL_G22_NONE_P709", false)]
+    [InlineData(true, true, true, "RGB_FULL_G2084_NONE_P2020", "RGB_FULL_G22_NONE_P709", false)]
+    public void Hdr10_Requires_Active_Validated_Pq_Presentation(
+        bool active, bool tenBit, bool validated, string swap, string output, bool expected)
+    {
+        var status = new PlaybackDisplayStatus(
+            active ? HdrOutputStatus.On : HdrOutputStatus.Off, true, active,
+            swapChainColorSpace: swap, isTenBitSwapChain: tenBit,
+            isVideoProcessorColorSpaceValidated: validated, videoProcessorOutputColorSpace: output);
+        Assert.Equal(expected, status.HasValidatedHdr10Output);
+    }
+
     [Fact]
     public void Capabilities_Can_Report_Native_Hdr_Features()
     {

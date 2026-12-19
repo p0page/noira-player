@@ -101,14 +101,25 @@ public sealed class GamepadInputNormalizerState
         InputButtonState.ThumbstickLeft |
         InputButtonState.ThumbstickRight;
     private InputButtonState _thumbstickDirection;
+    private InputButtonState _dpadDirection;
 
     public InputButtonState Normalize(GamepadPhysicalState state)
     {
         var normalized = GamepadInputNormalizer.Normalize(state);
-        if ((normalized & DirectionMask) != InputButtonState.None)
+        var dpad = normalized & DirectionMask;
+        if (dpad != InputButtonState.None)
         {
-            return normalized;
+            // Rocking across a D-pad corner must not navigate two axes on one poll.
+            // Retain the current direction until it is lifted.
+            if ((dpad & _dpadDirection) == InputButtonState.None)
+            {
+                _dpadDirection = dpad.HasFlag(InputButtonState.MoveLeft) ? InputButtonState.MoveLeft :
+                    dpad.HasFlag(InputButtonState.MoveRight) ? InputButtonState.MoveRight :
+                    dpad.HasFlag(InputButtonState.MoveUp) ? InputButtonState.MoveUp : InputButtonState.MoveDown;
+            }
+            return (normalized & ~DirectionMask) | _dpadDirection;
         }
+        _dpadDirection = InputButtonState.None;
 
         var actions = normalized & ~ThumbstickMask;
         if (

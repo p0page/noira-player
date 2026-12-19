@@ -219,15 +219,11 @@
             <x:Double x:Key="TvLibraryOptionSheetMaxHeight">600</x:Double>
             <Thickness x:Key="TvLibraryOptionSheetMargin">0,96,0,0</Thickness>
             <Thickness x:Key="TvLibraryOptionSheetPadding">26</Thickness>
-            <LinearGradientBrush x:Key="PlaybackSurfaceBrush" StartPoint="0,0" EndPoint="0.8,1">
-                <GradientStop Color="#EF302C46" Offset="0" />
-                <GradientStop Color="#EB1A172B" Offset="0.65" />
-                <GradientStop Color="#F01F1C33" Offset="1" />
-            </LinearGradientBrush>
-            <SolidColorBrush x:Key="PlaybackDrawerFocusBrush" Color="#52FFFFFF" />
+            <SolidColorBrush x:Key="PlaybackSurfaceBrush" Color="#F411111D" />
+            <SolidColorBrush x:Key="PlaybackDrawerFocusBrush" Color="#443D345F" />
             <SolidColorBrush x:Key="PlaybackFocusBrush" Color="#FAF9FF" />
-            <SolidColorBrush x:Key="PlaybackInkBrush" Color="#17152A" />
-            <SolidColorBrush x:Key="PlaybackActionBrush" Color="#1CEFEDFF" />
+            <SolidColorBrush x:Key="PlaybackInkBrush" Color="#11111B" />
+            <SolidColorBrush x:Key="PlaybackActionBrush" Color="#14FFFFFF" />
             <SolidColorBrush x:Key="PlaybackHoverLayer" Color="#16EFEDFF" />
             <SolidColorBrush x:Key="PlaybackSecondaryBrush" Color="#C8F5F4FF" />
             <Thickness x:Key="TvPlaybackTransportStripMargin">28,0,28,36</Thickness>

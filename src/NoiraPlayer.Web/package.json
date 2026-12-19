@@ -10,6 +10,7 @@
     "test": "vitest run",
     "test:details": "node harness/details-layout.mjs",
     "test:layout": "node harness/auth-layout.mjs",
+    "test:xbox-input": "node harness/xbox-input.mjs",
     "preview": "vite preview --host 0.0.0.0 --strictPort"
   },
   "dependencies": {

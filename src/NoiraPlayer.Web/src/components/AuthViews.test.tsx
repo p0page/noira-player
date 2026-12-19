@@ -35,10 +35,10 @@ describe('authentication focus surfaces', () => {
       </FocusProvider>,
     );
 
-    const serverUrl = await screen.findByRole('textbox', { name: 'Server URL' });
-    const username = screen.getByRole('textbox', { name: 'Username' });
-    const password = screen.getByLabelText('Password');
-    const submit = screen.getByRole('button', { name: 'Log in' });
+    const serverUrl = await screen.findByRole('textbox', { name: '服务器地址' });
+    const username = screen.getByRole('textbox', { name: '用户名' });
+    const password = screen.getByLabelText('密码');
+    const submit = screen.getByRole('button', { name: '登录 Emby' });
     const scope = document.querySelector<HTMLElement>('[data-focus-scope="auth-login"]');
     expect(scope).not.toBeNull();
 
@@ -58,7 +58,7 @@ describe('authentication focus surfaces', () => {
     expect(username).toHaveProperty('readOnly', false);
     expect(username.getAttribute('data-text-engaged')).toBe('true');
     expect(screen.getByRole('status').textContent).toBe(
-      'Editing field. Press B to return to navigation.',
+      'Enter 完成输入',
     );
 
     dispatchKey(username, 'ArrowDown', 40);
@@ -93,7 +93,7 @@ describe('authentication focus surfaces', () => {
         />
       </FocusProvider>,
     );
-    const serverUrl = await screen.findByRole('textbox', { name: 'Server URL' });
+    const serverUrl = await screen.findByRole('textbox', { name: '服务器地址' });
     await act(async () => {
       await setFocus('auth:server-url');
     });
@@ -149,7 +149,7 @@ describe('authentication focus surfaces', () => {
     );
 
     const retry = await screen.findByRole('button', {
-      name: 'Retry loading Noira',
+      name: '重新连接',
     });
     await waitFor(() => expect(document.activeElement).toBe(retry));
     fireEvent.click(retry);

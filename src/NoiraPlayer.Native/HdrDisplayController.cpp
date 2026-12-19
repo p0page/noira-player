@@ -1,7 +1,7 @@
 ﻿#include "pch.h"
 #include "HdrDisplayController.h"
 #include "HdrDisplayRefreshRateSnapshot.h"
-#include "HdrDisplayRefreshRatePolicy.h"
+#include "HdrDisplayModePolicy.h"
 #include "NativePlaybackDiagnostics.h"
 
 #include <cmath>
@@ -23,8 +23,6 @@ namespace winrt::NoiraPlayer::Native::implementation
 
     namespace
     {
-        constexpr double RefreshRateTolerance = 0.1;
-
         bool IsStaThread()
         {
 #ifdef NTDDI_WIN10_CO
@@ -77,182 +75,45 @@ namespace winrt::NoiraPlayer::Native::implementation
                 (mode.StereoEnabled() ? L"true" : L"false");
         }
 
-        bool IsHdrDisplayMode(HdmiDisplayMode const& mode)
+        HdmiModeInfo Describe(HdmiDisplayMode const& mode)
         {
-            return mode != nullptr &&
-                mode.ColorSpace() == HdmiDisplayColorSpace::BT2020;
-        }
-
-        bool MatchesRefreshRate(HdmiDisplayMode const& candidate, HdmiDisplayMode const& current)
-        {
-            return candidate != nullptr &&
-                current != nullptr &&
-                std::fabs(candidate.RefreshRate() - current.RefreshRate()) <= RefreshRateTolerance;
-        }
-
-        bool MatchesResolution(HdmiDisplayMode const& candidate, HdmiDisplayMode const& current)
-        {
-            return candidate != nullptr &&
-                current != nullptr &&
-                candidate.ResolutionWidthInRawPixels() == current.ResolutionWidthInRawPixels() &&
-                candidate.ResolutionHeightInRawPixels() == current.ResolutionHeightInRawPixels();
-        }
-
-        uint64_t PixelCount(HdmiDisplayMode const& mode)
-        {
-            if (mode == nullptr)
-            {
-                return 0;
-            }
-
-            return static_cast<uint64_t>(mode.ResolutionWidthInRawPixels()) *
-                static_cast<uint64_t>(mode.ResolutionHeightInRawPixels());
-        }
-
-        bool IsBetterHdrMode(
-            HdmiDisplayMode const& candidate,
-            HdmiDisplayMode const& selected,
-            HdmiDisplayMode const& current,
-            double preferredRefreshRate)
-        {
-            if (selected == nullptr)
-            {
-                return true;
-            }
-
-            if (HdrDisplayRefreshRatePolicy::HasUsableVideoFrameRate(preferredRefreshRate))
-            {
-                auto candidateWeight = HdrDisplayRefreshRatePolicy::RefreshWeight(
-                    candidate.RefreshRate(),
-                    preferredRefreshRate);
-                auto selectedWeight = HdrDisplayRefreshRatePolicy::RefreshWeight(
-                    selected.RefreshRate(),
-                    preferredRefreshRate);
-                if (candidateWeight != selectedWeight)
-                {
-                    return candidateWeight < selectedWeight;
-                }
-            }
-
-            auto candidateMatchesStereo = candidate.StereoEnabled() == current.StereoEnabled();
-            auto selectedMatchesStereo = selected.StereoEnabled() == current.StereoEnabled();
-            if (candidateMatchesStereo != selectedMatchesStereo)
-            {
-                return candidateMatchesStereo;
-            }
-
-            auto candidateMatchesResolution = MatchesResolution(candidate, current);
-            auto selectedMatchesResolution = MatchesResolution(selected, current);
-            if (candidateMatchesResolution != selectedMatchesResolution)
-            {
-                return candidateMatchesResolution;
-            }
-
-            return PixelCount(candidate) > PixelCount(selected);
-        }
-
-        bool MatchesPreferredRefresh(HdmiDisplayMode const& candidate, double preferredRefreshRate)
-        {
-            return candidate != nullptr &&
-                HdrDisplayRefreshRatePolicy::MatchesVideoFrameRate(
-                    candidate.RefreshRate(),
-                    preferredRefreshRate);
-        }
-
-        bool MatchesTargetRefresh(
-            HdmiDisplayMode const& candidate,
-            HdmiDisplayMode const& current,
-            double preferredRefreshRate)
-        {
-            if (HdrDisplayRefreshRatePolicy::HasUsableVideoFrameRate(preferredRefreshRate))
-            {
-                return MatchesPreferredRefresh(candidate, preferredRefreshRate);
-            }
-
-            return MatchesRefreshRate(candidate, current);
-        }
-
-        bool MatchesTargetHdrMode(
-            HdmiDisplayMode const& candidate,
-            HdmiDisplayMode const& current,
-            double preferredRefreshRate)
-        {
-            return IsHdrDisplayMode(candidate) &&
-                MatchesTargetRefresh(candidate, current, preferredRefreshRate);
-        }
-
-        bool MatchesTargetSdrMode(
-            HdmiDisplayMode const& candidate,
-            HdmiDisplayMode const& current,
-            double preferredRefreshRate)
-        {
-            return candidate != nullptr &&
-                !IsHdrDisplayMode(candidate) &&
-                MatchesTargetRefresh(candidate, current, preferredRefreshRate);
+            return {mode.ResolutionWidthInRawPixels(), mode.ResolutionHeightInRawPixels(),
+                mode.RefreshRate(), mode.StereoEnabled(),
+                mode.ColorSpace() == HdmiDisplayColorSpace::BT2020, mode.IsSmpte2084Supported()};
         }
 
         HdmiDisplayMode FindDisplayMode(
-            HdmiDisplayInformation const& hdmi,
-            HdmiDisplayMode const& current,
-            bool enableHdr,
-            double preferredRefreshRate)
+            HdmiDisplayInformation const& hdmi, HdmiDisplayMode const& current,
+            bool enableHdr, double preferredRefreshRate)
         {
             HdmiDisplayMode selected = nullptr;
-            AppendNativePlaybackDiagnostic(
-                L"HdrDisplayController.FindDisplayMode current " +
-                FormatDisplayMode(current) +
-                L" enableHdr=" +
-                (enableHdr ? L"true" : L"false") +
-                L" preferredRefresh=" +
-                std::to_wstring(preferredRefreshRate));
-            auto modes = hdmi.GetSupportedDisplayModes();
-            for (auto const& mode : modes)
+            std::optional<HdmiModeRank> best;
+            auto const initial = Describe(current);
+            for (auto const& mode : hdmi.GetSupportedDisplayModes())
             {
-                AppendNativePlaybackDiagnostic(L"HdrDisplayController.FindDisplayMode candidate " + FormatDisplayMode(mode));
-                auto matches = enableHdr
-                    ? MatchesTargetHdrMode(mode, current, preferredRefreshRate)
-                    : MatchesTargetSdrMode(mode, current, preferredRefreshRate);
-                if (matches)
+                auto rank = RankHdmiMode(Describe(mode), initial, enableHdr, preferredRefreshRate);
+                if (rank && (!best || *rank < *best))
                 {
-                    if (IsBetterHdrMode(mode, selected, current, preferredRefreshRate))
-                    {
-                        selected = mode;
-                    }
+                    best = rank;
+                    selected = mode;
                 }
             }
-
-            if (selected == nullptr &&
-                HdrDisplayRefreshRatePolicy::HasUsableVideoFrameRate(preferredRefreshRate))
-            {
-                AppendNativePlaybackDiagnostic(L"HdrDisplayController.FindDisplayMode retry current refresh");
-                for (auto const& mode : modes)
-                {
-                    auto matches = enableHdr
-                        ? MatchesTargetHdrMode(mode, current, 0.0)
-                        : MatchesTargetSdrMode(mode, current, 0.0);
-                    if (matches && IsBetterHdrMode(mode, selected, current, 0.0))
-                    {
-                        selected = mode;
-                    }
-                }
-            }
-
             AppendNativePlaybackDiagnostic(L"HdrDisplayController.FindDisplayMode selected " + FormatDisplayMode(selected));
             return selected;
         }
 
-        bool HasHdrMode(HdmiDisplayInformation const& hdmi, HdmiDisplayMode const& current)
+        bool RequestMode(HdmiDisplayInformation const& hdmi, HdmiDisplayMode const& mode, bool hdr)
         {
-            auto modes = hdmi.GetSupportedDisplayModes();
-            for (auto const& mode : modes)
+            auto option = hdr ? HdmiDisplayHdrOption::Eotf2084 : HdmiDisplayHdrOption::None;
+            try
             {
-                if (MatchesTargetHdrMode(mode, current, 0.0))
-                {
-                    return true;
-                }
+                return WaitForDisplayModeResult(hdmi.RequestSetCurrentDisplayModeAsync(mode, option));
             }
-
-            return false;
+            catch (winrt::hresult_error const& error)
+            {
+                AppendNativePlaybackDiagnostic(L"HDMI mode request failed: " + std::to_wstring(error.code().value));
+                return false;
+            }
         }
 
         void CaptureRefreshRate(HdrDisplaySnapshot& snapshot, HdmiDisplayMode const& mode)
@@ -263,6 +124,7 @@ namespace winrt::NoiraPlayer::Native::implementation
     }
 
     HdrDisplaySnapshot HdrDisplayController::Probe()
+    try
     {
         AppendNativePlaybackDiagnostic(L"HdrDisplayController.Probe begin");
         HdrDisplaySnapshot snapshot;
@@ -332,7 +194,7 @@ namespace winrt::NoiraPlayer::Native::implementation
 
         snapshot.IsHdrDisplayAvailable =
             current != nullptr &&
-            (current.IsSmpte2084Supported() || HasHdrMode(hdmi, current));
+            FindDisplayMode(hdmi, current, true, 0.0) != nullptr;
         snapshot.IsHdrOutputActive = false;
         snapshot.Status = snapshot.IsHdrDisplayAvailable
             ? NoiraPlayer::Native::NativeHdrStatus::NativeHdrStatus_Off
@@ -340,6 +202,14 @@ namespace winrt::NoiraPlayer::Native::implementation
         AppendNativePlaybackDiagnostic(snapshot.IsHdrDisplayAvailable
             ? L"HdrDisplayController.Probe end hdr display available"
             : L"HdrDisplayController.Probe end hdr display unavailable");
+        return Remember(snapshot);
+    }
+    catch (winrt::hresult_error const& error)
+    {
+        AppendNativePlaybackDiagnostic(L"HDR probe failed: " + std::to_wstring(error.code().value));
+        HdrDisplaySnapshot snapshot;
+        snapshot.Status = NoiraPlayer::Native::NativeHdrStatus::NativeHdrStatus_Failed;
+        snapshot.Message = L"Could not query the display for HDR10.";
         return Remember(snapshot);
     }
 
@@ -365,6 +235,8 @@ namespace winrt::NoiraPlayer::Native::implementation
     HdrDisplaySnapshot HdrDisplayController::LeaveHdr10()
     {
         AppendNativePlaybackDiagnostic(L"HdrDisplayController.LeaveHdr10 begin");
+        if (!m_lastSnapshot.IsHdrOutputActive && m_initialMode == nullptr)
+            return m_lastSnapshot;
         CaptureInitialStateIfNeeded(m_lastSnapshot);
         return Apply(false, 0.0);
     }
@@ -377,10 +249,22 @@ namespace winrt::NoiraPlayer::Native::implementation
             return m_lastSnapshot;
         }
 
-        return Apply(m_initialHdrActive, m_initialRefreshRate);
+        // Restore the captured mode object, including resolution and exact
+        // fractional refresh, rather than ranking it as a video frame rate.
+        auto result = m_lastSnapshot;
+        if (m_initialMode != nullptr || (m_hdmi == nullptr && m_desktopHdrActive))
+        {
+            result = Apply(m_initialHdrActive, 0.0, true);
+            if (result.Status == NoiraPlayer::Native::NativeHdrStatus::NativeHdrStatus_Failed)
+                return result;
+        }
+        m_hasInitialState = false;
+        m_initialMode = nullptr;
+        return result;
     }
 
-    HdrDisplaySnapshot HdrDisplayController::Apply(bool enableHdr, double preferredRefreshRate)
+    HdrDisplaySnapshot HdrDisplayController::Apply(bool enableHdr, double preferredRefreshRate, bool restoring)
+    try
     {
         AppendNativePlaybackDiagnostic(enableHdr
             ? L"HdrDisplayController.Apply enable begin"
@@ -430,49 +314,42 @@ namespace winrt::NoiraPlayer::Native::implementation
         }
 
         CaptureRefreshRate(snapshot, mode);
-        if (m_hasInitialState && m_initialRefreshRate <= 0.0)
+        auto targetMode = restoring || (!enableHdr && !m_initialHdrActive && m_initialMode != nullptr)
+            ? m_initialMode
+            : FindDisplayMode(hdmi, mode, enableHdr, preferredRefreshRate);
+        if (targetMode == nullptr)
         {
-            m_initialRefreshRate = mode.RefreshRate();
-            AppendNativePlaybackDiagnostic(
-                L"HdrDisplayController.Apply captured initial refresh=" +
-                std::to_wstring(m_initialRefreshRate));
-        }
-
-        auto targetMode = mode;
-        if (enableHdr || HdrDisplayRefreshRatePolicy::HasUsableVideoFrameRate(preferredRefreshRate))
-        {
-            AppendNativePlaybackDiagnostic(L"HdrDisplayController.Apply FindDisplayMode begin");
-            targetMode = FindDisplayMode(hdmi, mode, enableHdr, preferredRefreshRate);
-            AppendNativePlaybackDiagnostic(L"HdrDisplayController.Apply FindDisplayMode end");
-            if (targetMode == nullptr)
-            {
-                snapshot.Status = NoiraPlayer::Native::NativeHdrStatus::NativeHdrStatus_Unsupported;
-                snapshot.Message = enableHdr
-                    ? L"No matching BT.2020 HDMI display mode is available for HDR10."
-                    : L"No matching SDR HDMI display mode is available.";
-                AppendNativePlaybackDiagnostic(L"HdrDisplayController.Apply no matching mode");
-                return Remember(snapshot);
-            }
-        }
-
-        auto option = enableHdr ? HdmiDisplayHdrOption::Eotf2084 : HdmiDisplayHdrOption::None;
-        AppendNativePlaybackDiagnostic(enableHdr
-            ? L"HdrDisplayController.Apply RequestSetCurrentDisplayModeAsync HDR begin"
-            : L"HdrDisplayController.Apply RequestSetCurrentDisplayModeAsync SDR begin");
-        auto operation = hdmi.RequestSetCurrentDisplayModeAsync(targetMode, option);
-        AppendNativePlaybackDiagnostic(L"HdrDisplayController.Apply RequestSetCurrentDisplayModeAsync get begin");
-        auto result = WaitForDisplayModeResult(operation);
-        AppendNativePlaybackDiagnostic(result
-            ? L"HdrDisplayController.Apply RequestSetCurrentDisplayModeAsync get success"
-            : L"HdrDisplayController.Apply RequestSetCurrentDisplayModeAsync get failed");
-
-        if (!result)
-        {
-            CaptureRefreshRate(snapshot, mode);
-            snapshot.Status = NoiraPlayer::Native::NativeHdrStatus::NativeHdrStatus_Failed;
-            snapshot.Message = enableHdr ? L"Failed to enter HDR10 display mode." : L"Failed to restore SDR display mode.";
+            snapshot.Status = NoiraPlayer::Native::NativeHdrStatus::NativeHdrStatus_Unsupported;
+            snapshot.Message = enableHdr
+                ? L"No matching BT.2020 / PQ HDMI mode for HDR10."
+                : L"No matching SDR HDMI display mode.";
             return Remember(snapshot);
         }
+
+        auto result = RequestMode(hdmi, targetMode, enableHdr);
+        // A receiver may reject the cinema refresh even if advertised.
+        // Retry HDR10 at the current timing before falling back to SDR.
+        if (!result && !restoring && enableHdr &&
+            std::fabs(targetMode.RefreshRate() - mode.RefreshRate()) > 0.1)
+        {
+            auto fallback = FindDisplayMode(hdmi, mode, true, 0.0);
+            if (fallback != nullptr)
+            {
+                targetMode = fallback;
+                result = RequestMode(hdmi, targetMode, true);
+            }
+        }
+        if (!result)
+        {
+            snapshot.Status = NoiraPlayer::Native::NativeHdrStatus::NativeHdrStatus_Failed;
+            snapshot.Message = restoring ? L"Failed to restore the initial HDMI mode." :
+                enableHdr ? L"Failed to enter HDR10 display mode." : L"Failed to enter SDR display mode.";
+            AppendNativePlaybackDiagnostic(snapshot.Message.c_str());
+            return Remember(snapshot);
+        }
+
+        if (!restoring && m_initialMode == nullptr)
+            m_initialMode = mode;
 
         CaptureRefreshRate(snapshot, targetMode);
         snapshot.IsHdrDisplayAvailable = true;
@@ -483,6 +360,14 @@ namespace winrt::NoiraPlayer::Native::implementation
         AppendNativePlaybackDiagnostic(enableHdr
             ? L"HdrDisplayController.Apply enable end active"
             : L"HdrDisplayController.Apply disable end inactive");
+        return Remember(snapshot);
+    }
+    catch (winrt::hresult_error const& error)
+    {
+        AppendNativePlaybackDiagnostic(L"HDMI mode change failed: " + std::to_wstring(error.code().value));
+        HdrDisplaySnapshot snapshot;
+        snapshot.Status = NoiraPlayer::Native::NativeHdrStatus::NativeHdrStatus_Failed;
+        snapshot.Message = L"HDMI display mode change failed.";
         return Remember(snapshot);
     }
 
@@ -501,7 +386,6 @@ namespace winrt::NoiraPlayer::Native::implementation
 
         m_hasInitialState = true;
         m_initialHdrActive = snapshot.IsHdrOutputActive;
-        m_initialRefreshRate = snapshot.RefreshRateHz;
         AppendNativePlaybackDiagnostic(snapshot.IsHdrOutputActive
             ? L"HdrDisplayController initial HDR state active"
             : L"HdrDisplayController initial HDR state inactive");

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
@@ -54,42 +54,33 @@ public sealed class IconAssetContractTests
     }
 
     [Fact]
-    public void Icon_Generator_Tokens_Map_To_Design_Tokens()
+    public void Shared_Mark_Uses_Flat_Paths_And_Design_Token_Fills()
     {
         var root = FindRepositoryRoot();
-        var designColors = ReadDesignColors(Path.Combine(root, "docs", "DESIGN.md"));
-        var iconColors = ReadIconTokenColors(Path.Combine(root, "tools", "Generate-AppIconAssets.ps1"));
-
-        Assert.Equal(designColors["canvas"], iconColors["Canvas"]);
-        Assert.Equal(designColors["surface"], iconColors["Surface"]);
-        Assert.Equal(designColors["surface_raised"], iconColors["Raised"]);
-        Assert.Equal(designColors["hairline"], iconColors["Hairline"]);
-        Assert.Equal(designColors["focus"], iconColors["Focus"]);
-        Assert.Equal(designColors["primary"], iconColors["Play"]);
-        Assert.Equal(designColors["play_accent"], iconColors["PlayCut"]);
-        Assert.Equal(designColors["secondary"], iconColors["Progress"]);
-        Assert.Equal(designColors["text"], iconColors["Text"]);
-        Assert.Equal(designColors["text_muted"], iconColors["MutedText"]);
+        var colors = ReadDesignColors(Path.Combine(root, "docs", "DESIGN.md"));
+        var svg = System.Xml.Linq.XElement.Load(Path.Combine(root, "src", "NoiraPlayer.Web", "src", "brand.svg"));
+        Assert.Equal("0 0 120 120", (string?)svg.Attribute("viewBox"));
+        Assert.All(svg.Elements(), element =>
+        {
+            Assert.Equal("path", element.Name.LocalName);
+            Assert.Null(element.Attribute("transform"));
+            Assert.False(string.IsNullOrWhiteSpace((string?)element.Attribute("d")));
+        });
+        Assert.Equal(new[] { colors["focus"], colors["play_accent"] },
+            svg.Elements().Select(path => path.Attribute("fill")!.Value).ToArray());
     }
 
     [Fact]
-    public void Icon_Generator_Uses_Player_Status_Aperture_Primitives()
+    public void App_And_Web_Share_The_Same_Mark()
     {
         var root = FindRepositoryRoot();
-        var design = File.ReadAllText(Path.Combine(root, "docs", "DESIGN.md"));
+        var colors = ReadDesignColors(Path.Combine(root, "docs", "DESIGN.md"));
         var script = File.ReadAllText(Path.Combine(root, "tools", "Generate-AppIconAssets.ps1"));
-
-        Assert.Contains("Player Lift Mark", design, StringComparison.Ordinal);
-        Assert.Contains("Draw-PlayerLiftMark", script, StringComparison.Ordinal);
-        Assert.Contains("Draw-FocusPath", script, StringComparison.Ordinal);
-        Assert.Contains("Draw-LiftedPlaySurface", script, StringComparison.Ordinal);
-        Assert.Contains("Draw-ProgressBase", script, StringComparison.Ordinal);
-        Assert.DoesNotContain("Draw-PlayerStatusAperture", script, StringComparison.Ordinal);
-        Assert.DoesNotContain("Draw-PlaybackCore", script, StringComparison.Ordinal);
-        Assert.DoesNotContain("Draw-WidePlayerSignals", script, StringComparison.Ordinal);
-        Assert.DoesNotContain("sideMeter", script, StringComparison.Ordinal);
-        Assert.DoesNotContain("subtitleLine", script, StringComparison.Ordinal);
-        Assert.DoesNotContain("audioLine", script, StringComparison.Ordinal);
+        var styles = File.ReadAllText(Path.Combine(root, "src", "NoiraPlayer.Web", "src", "styles.css"));
+        Assert.Contains("brand.svg", styles, StringComparison.Ordinal);
+        Assert.Contains("brand.svg", script, StringComparison.Ordinal);
+        Assert.Contains("Geometry]::Parse", script, StringComparison.Ordinal);
+        Assert.Contains(colors["canvas"], script, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -97,9 +88,8 @@ public sealed class IconAssetContractTests
     {
         var root = FindRepositoryRoot();
         var assetRoot = Path.Combine(root, "src", "NoiraPlayer.App", "Assets");
-        var iconColors = ReadIconTokenColors(Path.Combine(root, "tools", "Generate-AppIconAssets.ps1"));
-        Assert.Equal(iconColors["PlayCut"], iconColors["Progress"]);
-        var expectedSignal = ParseOpaqueRgb(iconColors["PlayCut"]);
+        var colors = ReadDesignColors(Path.Combine(root, "docs", "DESIGN.md"));
+        var expectedSignal = ParseOpaqueRgb(colors["play_accent"]);
 
         AssertIconSignals(Path.Combine(assetRoot, "Square44x44Logo.png"), 8, 46, expectedSignal);
         AssertIconSignals(Path.Combine(assetRoot, "StoreLogo.png"), 10, 56, expectedSignal);
@@ -173,24 +163,6 @@ public sealed class IconAssetContractTests
             if (match.Success)
             {
                 colors[match.Groups[1].Value] = OpaqueRgb(match.Groups[2].Value);
-            }
-        }
-
-        return colors;
-    }
-
-    private static IReadOnlyDictionary<string, string> ReadIconTokenColors(string path)
-    {
-        var colors = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var line in File.ReadLines(path))
-        {
-            var match = Regex.Match(line, @"^\s+([A-Za-z]+) = New-IconColor (\d+) (\d+) (\d+)(?: \d+)?$");
-            if (match.Success)
-            {
-                colors[match.Groups[1].Value] = "#" +
-                    int.Parse(match.Groups[2].Value).ToString("X2") +
-                    int.Parse(match.Groups[3].Value).ToString("X2") +
-                    int.Parse(match.Groups[4].Value).ToString("X2");
             }
         }
 

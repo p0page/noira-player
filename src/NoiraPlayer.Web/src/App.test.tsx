@@ -58,6 +58,101 @@ afterEach(() => {
 });
 
 describe('App authentication surfaces', () => {
+  it.each(['gamepad', 'keyboard'])('handles Xbox login from boot to home using %s and native text edits', async (device) => {
+    const values = { serverUrl: 'https://emby.example', username: 'viewer', password: 'secret' };
+    const session = {
+      serverUrl: values.serverUrl, userId: 'viewer-id', userName: values.username,
+      accessToken: 'fixture-session', authorization: 'fixture-authorization',
+    };
+    let receive: ((event: { data: unknown }) => void) | undefined;
+    Object.defineProperty(window, 'chrome', {
+      configurable: true,
+      value: { webview: {
+        addEventListener: (_type: string, handler: typeof receive) => { receive = handler; },
+        removeEventListener: vi.fn(),
+        postMessage: vi.fn(),
+      } },
+    });
+
+    const canceled = deferred<{ value: null }>();
+    let editCount = 0;
+    vi.mocked(requestBridge).mockImplementation(async (type, payload) => {
+      if (type === 'auth.bootstrap') return { isXbox: true, session: null };
+      if (type === 'auth.editField' && ++editCount === 2) return canceled.promise;
+      if (type === 'auth.editField') return {
+        value: values[(payload as { field: keyof typeof values }).field],
+      };
+      if (type === 'auth.login') return { isXbox: true, session };
+      throw new Error('Unexpected fixture command');
+    });
+    vi.mocked(loadHomeCatalog).mockResolvedValue({
+      rows: [{
+        key: 'libraries', kind: 'libraries', title: 'Libraries',
+        items: [{ id: 'movies', name: 'Movies', collectionType: 'movies' }],
+      }],
+      failedKinds: [],
+    });
+    vi.mocked(loadLibraryLatestCatalog).mockResolvedValue({ rows: [], failedRowKeys: [] });
+
+    render(<FocusProvider><App /></FocusProvider>);
+    const server = await screen.findByRole('textbox', { name: '服务器地址' });
+    const fields = [
+      server, screen.getByRole('textbox', { name: '用户名' }), screen.getByLabelText('密码'),
+    ] as HTMLInputElement[];
+    let sequence = 0;
+    const press = (command: 'moveDown' | 'moveUp' | 'accept') => act(() => {
+      if (device === 'keyboard') {
+        const key = { moveDown: 'ArrowDown', moveUp: 'ArrowUp', accept: 'Enter' }[command];
+        fireEvent.keyDown(document.activeElement!, { key });
+        fireEvent.keyUp(document.activeElement!, { key });
+        return;
+      }
+      for (const phase of ['pressed', 'released']) {
+        receive?.({ data: {
+          type: 'host.input', version: 1, sequence: ++sequence, command,
+          phase, source: 'gamepad', timestamp: sequence,
+        } });
+      }
+    });
+
+    const submit = screen.getByRole('button', { name: '登录 Emby' });
+    await waitFor(() => expect(document.activeElement).toBe(server));
+    for (const next of [fields[1], fields[2], submit]) {
+      press('moveDown');
+      await waitFor(() => expect(document.activeElement).toBe(next));
+    }
+    for (const previous of [fields[2], fields[1], server]) {
+      press('moveUp');
+      await waitFor(() => expect(document.activeElement).toBe(previous));
+    }
+
+    for (const [index, value] of Object.values(values).entries()) {
+      await waitFor(() => expect(document.activeElement).toBe(fields[index]));
+      press('accept');
+      await waitFor(() => expect(fields[index].value).toBe(value));
+      if (index === 0) {
+        await waitFor(() => expect(document.activeElement).toBe(fields[1]));
+        press('moveUp');
+        await waitFor(() => expect(document.activeElement).toBe(server));
+        press('accept');
+        press('moveDown');
+        press('accept');
+        expect(editCount).toBe(2);
+        await act(async () => canceled.resolve({ value: null }));
+        expect(document.activeElement).toBe(server);
+        expect(fields[0].value).toBe(value);
+        press('moveDown');
+      }
+    }
+
+    await waitFor(() => expect(document.activeElement).toBe(submit));
+    expect(requestBridge).not.toHaveBeenCalledWith('auth.login', expect.anything(), expect.anything());
+    press('accept');
+    expect(requestBridge).toHaveBeenCalledWith('auth.login', values, { timeoutMs: 45000 });
+    await screen.findByRole('button', { name: 'Open Movies' });
+    expect(loadHomeCatalog).toHaveBeenCalledTimes(1);
+  });
+
   it('moves initial spatial focus into login after bootstrap finds no session', async () => {
     vi.mocked(requestBridge).mockResolvedValue({ session: null });
 
@@ -67,7 +162,7 @@ describe('App authentication surfaces', () => {
       </FocusProvider>,
     );
 
-    const serverUrl = await screen.findByRole('textbox', { name: 'Server URL' });
+    const serverUrl = await screen.findByRole('textbox', { name: '服务器地址' });
     await waitFor(() => expect(document.activeElement).toBe(serverUrl));
     expect(serverUrl).toHaveProperty('readOnly', true);
     expect(serverUrl.getAttribute('data-focus-key')).toBe('auth:server-url');
@@ -82,16 +177,16 @@ describe('App authentication surfaces', () => {
       </FocusProvider>,
     );
 
-    const serverUrl = await screen.findByRole('textbox', { name: 'Server URL' });
-    const username = screen.getByRole('textbox', { name: 'Username' });
-    const password = screen.getByLabelText('Password');
-    const submit = screen.getByRole('button', { name: 'Log in' });
+    const serverUrl = await screen.findByRole('textbox', { name: '服务器地址' });
+    const username = screen.getByRole('textbox', { name: '用户名' });
+    const password = screen.getByLabelText('密码');
+    const submit = screen.getByRole('button', { name: '登录 Emby' });
     submit.focus();
     expect(document.activeElement).toBe(submit);
     fireEvent.click(submit);
 
     expect((await screen.findByRole('alert')).textContent).toBe(
-      'Enter your server address, username, and password.',
+      '请填写服务器地址、用户名和密码。',
     );
     expect(requestBridge).toHaveBeenCalledTimes(1);
     expect(requestBridge).toHaveBeenCalledWith('auth.bootstrap');
@@ -118,10 +213,10 @@ describe('App authentication surfaces', () => {
 
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toBe(
-      'Noira could not reach your Emby server. Check that the server is online and this device is connected.',
+      '无法连接到 Emby，请检查网络和服务器状态。',
     );
     expect(document.body.textContent).not.toMatch(/CORS|certificate|WebView/i);
-    const retry = screen.getByRole('button', { name: 'Retry loading Noira' });
+    const retry = screen.getByRole('button', { name: '重新连接' });
     await waitFor(() => expect(document.activeElement).toBe(retry));
   });
 
@@ -138,22 +233,22 @@ describe('App authentication surfaces', () => {
       </FocusProvider>,
     );
 
-    const serverUrl = await screen.findByRole('textbox', { name: 'Server URL' });
+    const serverUrl = await screen.findByRole('textbox', { name: '服务器地址' });
     fireEvent.change(serverUrl, { target: { value: 'https://emby.example' } });
-    fireEvent.change(screen.getByRole('textbox', { name: 'Username' }), {
+    fireEvent.change(screen.getByRole('textbox', { name: '用户名' }), {
       target: { value: 'viewer' },
     });
-    fireEvent.change(screen.getByLabelText('Password'), {
+    fireEvent.change(screen.getByLabelText('密码'), {
       target: { value: 'secret' },
     });
-    const submit = screen.getByRole('button', { name: 'Log in' });
+    const submit = screen.getByRole('button', { name: '登录 Emby' });
     submit.focus();
     expect(document.activeElement).toBe(submit);
     fireEvent.click(submit);
 
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toBe(
-      'Noira could not sign in. Check the server address and credentials, then try again.',
+      '登录失败，请检查服务器地址、用户名和密码。',
     );
     expect(document.body.textContent).not.toMatch(/bridge\.cs|saved Emby session/i);
     await waitFor(() => expect(document.activeElement).toBe(serverUrl));
@@ -764,7 +859,7 @@ describe('App browse route integration', () => {
         }),
       );
 
-      await screen.findByRole('textbox', { name: 'Server URL' });
+      await screen.findByRole('textbox', { name: '服务器地址' });
       expect(clear).toHaveBeenCalledTimes(1);
       expect(screen.queryByText('Expired library anonymous')).toBeNull();
       expect(screen.queryByRole('alert')).toBeNull();

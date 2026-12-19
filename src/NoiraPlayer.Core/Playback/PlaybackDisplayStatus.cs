@@ -70,6 +70,14 @@ namespace NoiraPlayer.Core.Playback
 
         public double RefreshRateHz { get; }
 
+        // Display capability alone does not establish how the current frame
+        // was presented. This describes the app pipeline, not the TV signal.
+        public bool HasValidatedHdr10Output =>
+            HdrStatus == HdrOutputStatus.On && IsHdrOutputActive && IsTenBitSwapChain &&
+            IsVideoProcessorColorPipelineComplete &&
+            SwapChainColorSpace == "RGB_FULL_G2084_NONE_P2020" &&
+            VideoProcessorOutputColorSpace == SwapChainColorSpace;
+
         public bool RequiresExplicitToneMapping
         {
             get

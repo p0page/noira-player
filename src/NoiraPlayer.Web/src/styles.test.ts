@@ -30,16 +30,8 @@ describe('TV visual contracts', () => {
 
   it('keeps the compact login footprint inside the 960 by 540 TV safe area', async () => {
     await loadStyles();
-    const safeHeight = 540 - 2 * 56;
-    const compactFootprint =
-      38 + // heading
-      3 * (20 + 4 + 52) + // field label, gap, and input
-      52 + // submit button
-      52 + // stable status region
-      5 * 8; // six grid rows
-
-    expect(compactFootprint).toBe(410);
-    expect(compactFootprint).toBeLessThanOrEqual(safeHeight);
+    // The built-bundle layout harness measures actual controls against this inset.
+    expect(readRule('.auth-page')).toContain('padding: var(--tv-safe)');
     expect(stylesSource).toMatch(
       /\.login-form\s*\{[^}]*max-height:\s*calc\(100vh - \(2 \* var\(--tv-safe\)\)\);[^}]*overflow-y:\s*auto;/s,
     );

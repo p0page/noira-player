@@ -6,6 +6,20 @@ namespace NoiraPlayer.Core.Tests.Input;
 public sealed class GamepadInputNormalizerTests
 {
     [Fact]
+    public void Crossing_Dpad_Corner_Keeps_One_Axis_Until_Release()
+    {
+        var normalizer = new GamepadInputNormalizerState();
+        var up = Physical(0, 0) with { DPadUp = true };
+        var corner = up with { DPadRight = true, Accept = true };
+        Assert.Equal(InputButtonState.MoveUp, normalizer.Normalize(up));
+        Assert.Equal(InputButtonState.MoveUp | InputButtonState.Accept, normalizer.Normalize(corner));
+        Assert.Equal(InputButtonState.MoveRight | InputButtonState.Accept,
+            normalizer.Normalize(corner with { DPadUp = false }));
+        Assert.Equal(InputButtonState.None, normalizer.Normalize(Physical(0, 0)));
+        Assert.Equal(InputButtonState.MoveRight | InputButtonState.Accept, normalizer.Normalize(corner));
+    }
+
+    [Fact]
     public void Dpad_Wins_Over_Thumbstick_And_Preserves_Action_Buttons()
     {
         var normalized = GamepadInputNormalizer.Normalize(new GamepadPhysicalState(

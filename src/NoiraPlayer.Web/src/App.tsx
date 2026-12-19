@@ -59,6 +59,7 @@ const coreRowOrder: readonly { key: string; kind: HomeRowKind }[] = [
 export function App() {
   const focusPolicy = useFocusNavigationPolicy();
   const [isXbox, setIsXbox] = useState(false);
+  const [openSearchKeyboard, setOpenSearchKeyboard] = useState(false);
   const [authState, setAuthState] = useState<AuthState>('loading');
   const [client, setClient] = useState<EmbyWebClient | null>(null);
   const [homeRows, setHomeRows] = useState<HomeRow[]>([]);
@@ -175,11 +176,11 @@ export function App() {
     const username = String(data.get('username') || '').trim();
     const password = String(data.get('password') || '');
     if (!serverUrl || !username || !password) {
-      showLoginError('Enter your server address, username, and password.');
+      showLoginError('请填写服务器地址、用户名和密码。');
       return;
     }
     if (!isHttpServerUrl(serverUrl)) {
-      showLoginError('Enter a full server address beginning with http:// or https://.');
+      showLoginError('服务器地址需要以 http:// 或 https:// 开头。');
       return;
     }
 
@@ -553,7 +554,7 @@ export function App() {
   }
 
   return (
-    <div className="app-root" data-device={isXbox ? 'xbox' : 'desktop'}>
+    <div className="app-root" data-device={isXbox ? 'xbox' : 'desktop'} data-auth={authState}>
       {authState === 'browse' && (error || busy) ? (
         <div className="app-notices">
           {error ? <p role="alert">{error}</p> : null}
@@ -574,6 +575,7 @@ export function App() {
           busy={busy}
           error={error}
           errorRequestId={loginErrorRequestId}
+          nativeTextEntry={isXbox}
           onSubmit={login}
         />
       ) : null}
@@ -597,6 +599,7 @@ export function App() {
           onNavigateBack={(target) => browseBack(target)}
           onNativeBack={() => void postNativeBack()}
           onSearch={() => {
+            if (isXbox) setOpenSearchKeyboard(true);
             if (currentRoute.kind !== 'search') {
               openShellDestination('search');
             }
@@ -631,6 +634,9 @@ export function App() {
           {currentRoute.kind === 'search' && client ? (
           <SearchPage
             client={client}
+            nativeTextEntry={isXbox}
+            openKeyboard={openSearchKeyboard}
+            onKeyboardOpened={() => setOpenSearchKeyboard(false)}
             onOpenMedia={(item, origin) => void loadDetails(item.id, origin)}
           />
           ) : null}
@@ -803,41 +809,41 @@ function describeCatalogFailures(catalog: HomeCatalog): string {
   }
 
   return catalog.failedKinds.length === coreRowOrder.length
-    ? 'Unable to load Home from Emby.'
-    : 'Some Home rows could not be loaded.';
+    ? '无法加载 Emby 首页。'
+    : '部分首页内容暂时无法加载。';
 }
 
 function describeError(cause: unknown): string {
   if (cause instanceof EmbyRequestError) {
     if (cause.status === 401 || cause.status === 403) {
-      return 'Your Emby session has expired. Sign in again.';
+      return '登录已过期，请重新登录。';
     }
     if (cause.status === 404) {
-      return 'That item is no longer available.';
+      return '该项目已不可用。';
     }
     if (cause.status >= 500) {
-      return 'Your Emby server is not responding right now. Try again in a moment.';
+      return 'Emby 服务器暂时没有响应，请稍后重试。';
     }
-    return 'Noira could not complete that request. Try again.';
+    return '请求失败，请重试。';
   }
 
   if (cause instanceof TypeError) {
-    return 'Noira could not reach your Emby server. Check that the server is online and this device is connected.';
+    return '无法连接到 Emby，请检查网络和服务器状态。';
   }
 
   if (cause instanceof Error && /timed?\s*out/i.test(cause.message)) {
-    return 'The connection took too long. Try again.';
+    return '连接超时，请重试。';
   }
 
-  return 'Noira could not complete that request. Try again.';
+  return '请求失败，请重试。';
 }
 
 function describeLoginError(cause: unknown): string {
   if (cause instanceof Error && /timed?\s*out/i.test(cause.message)) {
-    return 'The connection took too long. Check the server address and try again.';
+    return '连接超时，请检查服务器地址后重试。';
   }
 
-  return 'Noira could not sign in. Check the server address and credentials, then try again.';
+  return '登录失败，请检查服务器地址、用户名和密码。';
 }
 
 function isHttpServerUrl(candidate: string): boolean {

@@ -33,6 +33,7 @@
   <ItemGroup>
     <ClInclude Include="DxDeviceResources.h" />
     <ClInclude Include="HdrDisplayController.h" />
+    <ClInclude Include="HdrDisplayModePolicy.h" />
     <ClInclude Include="HdrDisplayRefreshRateSnapshot.h" />
     <ClInclude Include="HdrDisplayRefreshRatePolicy.h" />
     <ClInclude Include="Media\AudioBufferAccumulator.h" />

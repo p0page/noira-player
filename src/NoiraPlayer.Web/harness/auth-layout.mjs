@@ -3,7 +3,7 @@ import { preview } from 'vite';
 import { resolve } from 'node:path';
 import { mkdir } from 'node:fs/promises';
 
-// Serve the exact built bundle. Only the signed-out bootstrap is simulated.
+// Serve the exact built bundle. Hold bootstrap to inspect the frame before login.
 const outDir = resolve(process.argv[2] ?? 'dist');
 const evidence = resolve(process.argv[3] ?? '../../artifacts/harness/layout');
 await mkdir(evidence, { recursive: true });
@@ -19,18 +19,38 @@ try {
     await page.addInitScript(() => {
       const host = new EventTarget();
       host.postMessage = ({ id, type }) => {
-        if (type === 'auth.bootstrap') queueMicrotask(() =>
-          host.dispatchEvent(new MessageEvent('message', { data: { id, ok: true, result: { session: null } } })));
+        if (type === 'auth.bootstrap') {
+          window.showLogin = () => host.dispatchEvent(
+            new MessageEvent('message', { data: { id, ok: true, result: { session: null } } }));
+        }
       };
       window.chrome.webview = host;
     });
     await page.goto(server.resolvedUrls.local[0]);
+    await page.waitForFunction(() => Boolean(window.showLogin));
+    const mark = await page.locator('.launch-mark').boundingBox();
+    if (!mark || Math.abs(mark.x + mark.width / 2 - width / 2) > 1 ||
+        Math.abs(mark.y + mark.height / 2 - height / 2) > 1) {
+      throw Error('Launch mark moved away from the center');
+    }
+    await page.evaluate(() => window.showLogin());
     const fields = page.locator('.login-form input');
     await fields.first().waitFor({ timeout: 5000 });
-    await page.evaluate(() => document.fonts.ready);
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await Promise.all(document.getAnimations().filter(a => a.effect.getTiming().iterations !== Infinity)
+        .map(a => a.finished));
+    });
     const samples = [];
     async function sample(state) {
       await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      const form = await page.locator('.login-form').evaluate(node => {
+        const { top, bottom } = node.getBoundingClientRect();
+        return { top, bottom, clipped: node.scrollHeight > node.clientHeight };
+      });
+      if (form.clipped || form.top < 56 || form.bottom > height - 56) {
+        throw Error('Login controls exceed the TV safe area at ' + width);
+      }
       const bounds = await fields.evaluateAll(nodes => nodes.map(input => {
         const { x, width } = input.getBoundingClientRect();
         return [x, width];

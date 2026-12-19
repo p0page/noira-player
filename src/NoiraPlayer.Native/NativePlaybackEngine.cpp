@@ -687,6 +687,16 @@ namespace winrt::NoiraPlayer::Native::implementation
         auto display = desiredHdrOutput
             ? m_hdr.EnterHdr10(preferredRefreshRate)
             : m_hdr.LeaveHdr10();
+        if (desiredHdrOutput && display.IsHdrOutputActive && !m_dx.SetHdr10ColorSpace())
+        {
+            // An accepted HDMI request alone does not mean we can present PQ.
+            AppendNativePlaybackDiagnostic(L"HDR10 swap chain rejected PQ; restoring display");
+            auto restored = m_hdr.RestoreInitialState();
+            display.RefreshRateHz = restored.RefreshRateHz;
+            display.IsHdrOutputActive = false;
+            display.Status = NoiraPlayer::Native::NativeHdrStatus::NativeHdrStatus_Failed;
+            display.Message = L"DXGI rejected the HDR10 color space.";
+        }
         AppendNativePlaybackDiagnostic(
             L"NativePlaybackEngine.OnGraphHdrOutputChanged display end " + FormatHdrSnapshot(display));
         UpdateDisplayStatus(display);
@@ -703,6 +713,14 @@ namespace winrt::NoiraPlayer::Native::implementation
         PlaybackGraphState state,
         winrt::hstring const& message)
     {
+        // EOF and render failures can precede the managed StopAsync call.
+        // Restore before notifying the shell so its UI uses the original mode.
+        if (state == PlaybackGraphState::Stopped || state == PlaybackGraphState::Failed)
+        {
+            auto display = m_hdr.RestoreInitialState();
+            UpdateDisplayStatus(display);
+            ApplySwapChainColorSpace(display);
+        }
         switch (state)
         {
         case PlaybackGraphState::Stopped:

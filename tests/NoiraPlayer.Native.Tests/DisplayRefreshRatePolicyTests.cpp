@@ -1,11 +1,38 @@
 ﻿#include <cassert>
 
 #include "HdrDisplayRefreshRatePolicy.h"
+#include "HdrDisplayModePolicy.h"
 
 using winrt::NoiraPlayer::Native::implementation::HdrDisplayRefreshRatePolicy;
+using winrt::NoiraPlayer::Native::implementation::HdmiModeInfo;
+using winrt::NoiraPlayer::Native::implementation::RankHdmiMode;
 
 int main()
 {
+    const HdmiModeInfo dashboard{3840, 2160, 59.94006, false, false, false};
+    const HdmiModeInfo hdr60{3840, 2160, 59.94006, false, true, true};
+    const HdmiModeInfo hdr24{3840, 2160, 23.976024, false, true, true};
+    const HdmiModeInfo hd24{1920, 1080, 23.976024, false, true, true};
+    auto rank = [&](HdmiModeInfo mode) { return RankHdmiMode(mode, dashboard, true, 23.976); };
+    assert(rank(hdr24).value() < rank(hdr60).value());
+    assert(rank(hdr60).value() < rank(hd24).value());
+    // The preference follows the user's output in both directions. Even
+    // perfect film cadence at 4K must not outrank a usable 1080p output.
+    const HdmiModeInfo dashboard1080{1920, 1080, 59.94006, false, false, false};
+    const HdmiModeInfo hd60{1920, 1080, 59.94006, false, true, true};
+    auto rank1080 = [&](HdmiModeInfo mode) { return RankHdmiMode(mode, dashboard1080, true, 23.976); };
+    assert(rank1080(hd24).value() < rank1080(hd60).value());
+    assert(rank1080(hd60).value() < rank1080(hdr24).value());
+    assert(!rank(dashboard));
+    assert(!rank({3840, 2160, 60, false, true, false}));
+    assert(!rank({3840, 2160, 60, false, false, true}));
+    assert(!rank({3840, 2160, 60, true, true, true}));
+    assert(!RankHdmiMode(hdr24, dashboard, true, 0));
+    assert(RankHdmiMode(hdr60, dashboard, true, 0));
+    assert(RankHdmiMode(hdr60, dashboard, true, 25));
+    assert(!RankHdmiMode(hdr60, dashboard, false, 0));
+    assert(RankHdmiMode(dashboard, hdr60, false, 0));
+
     assert(HdrDisplayRefreshRatePolicy::HasUsableVideoFrameRate(23.976));
     assert(HdrDisplayRefreshRatePolicy::HasUsableVideoFrameRate(24.0));
     assert(!HdrDisplayRefreshRatePolicy::HasUsableVideoFrameRate(0.0));

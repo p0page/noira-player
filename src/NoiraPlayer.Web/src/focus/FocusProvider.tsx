@@ -150,6 +150,7 @@ export function FocusProvider({ children, policy }: FocusProviderProps) {
       });
       const unsubscribeLifecycle = subscribeHostLifecycle((event) => {
         if (event.event === 'playback-returned') {
+          inputDeduperRef.current?.clear();
           focusPolicy.resume();
           postHostReady(true);
         }
@@ -690,8 +691,9 @@ function ensureSpatialNavigationInitialized(): void {
   init({
     shouldFocusDOMNode: true,
     layoutAdapter: GetBoundingClientRectAdapter,
-    throttle: 100,
-    throttleKeypresses: true,
+    // InputRepeatState and the DOM capture handle holds. Separate taps must survive.
+    throttle: 0,
+    throttleKeypresses: false,
     focusOnPresetKey: false,
     debug: false,
     visualDebug: false,

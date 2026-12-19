@@ -109,7 +109,7 @@
                                 <ColumnDefinition x:Name="RemainingTrack" Width="*" />
                             </Grid.ColumnDefinitions>
                             <Border Grid.ColumnSpan="2" Height="5" CornerRadius="3" Background="#45FFFFFF" />
-                            <Border Height="5" CornerRadius="3" Background="{StaticResource PlaybackFocusBrush}" />
+                            <Border Height="5" CornerRadius="3" Background="{StaticResource AppWarmBrush}" />
                             <Ellipse Width="16" Height="16" Margin="-8,0" HorizontalAlignment="Right"
                                 Fill="{StaticResource PlaybackFocusBrush}" />
                         </Grid>

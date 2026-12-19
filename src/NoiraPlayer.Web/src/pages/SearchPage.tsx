@@ -1,4 +1,6 @@
 import { Search } from 'lucide-react';
+import { getCurrentFocusKey, setFocus } from '@noriginmedia/norigin-spatial-navigation';
+import { requestBridge } from '../bridge';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, KeyboardEvent } from 'react';
 import {
@@ -25,6 +27,9 @@ export interface SearchPageClient {
 
 export interface SearchPageProps {
   client: SearchPageClient;
+  nativeTextEntry?: boolean;
+  openKeyboard?: boolean;
+  onKeyboardOpened?: () => void;
   onOpenMedia: (item: MediaItem, origin: FocusTarget) => void;
 }
 
@@ -36,12 +41,16 @@ const resultsScopeKey = 'search-results';
 const retryScopeKey = 'search-recovery';
 const retryFocusKey = 'search-retry';
 
-export function SearchPage({ client, onOpenMedia }: SearchPageProps) {
+export function SearchPage({
+  client, nativeTextEntry, openKeyboard, onKeyboardOpened, onOpenMedia,
+}: SearchPageProps) {
   const restoreRequest = useBrowseShellContentRestoreRequest();
   const [query, setQuery] = useState('');
   const [submittedQuery, setSubmittedQuery] = useState('');
   const [items, setItems] = useState<MediaItem[]>([]);
   const [status, setStatus] = useState<SearchStatus>('idle');
+  const [editorError, setEditorError] = useState(false);
+  const editing = useRef(false);
   const requestIdRef = useRef(0);
   const entries = useMemo(() => createEntries(items), [items]);
   const resultKeys = entries.map(({ focusKey }) => focusKey);
@@ -52,6 +61,32 @@ export function SearchPage({ client, onOpenMedia }: SearchPageProps) {
     },
     [],
   );
+
+  async function editQuery(input: HTMLInputElement) {
+    if (editing.current) return;
+    editing.current = true;
+    input.focus();
+    setEditorError(false);
+    try {
+      const { value } = await requestBridge<{ value: string | null }>(
+        'search.editQuery', { value: query }, { timeoutMs: 600_000 },
+      );
+      if (!input.isConnected || typeof value !== 'string') return;
+      setQuery(value);
+      if (value.trim()) {
+        void runSearch(value);
+      } else {
+        requestIdRef.current += 1;
+        setItems([]);
+        setStatus('idle');
+      }
+    } catch {
+      if (input.isConnected) setEditorError(true);
+    } finally {
+      editing.current = false;
+      if (input.isConnected) input.focus();
+    }
+  }
 
   async function runSearch(candidate: string) {
     const normalizedQuery = candidate.trim();
@@ -103,12 +138,16 @@ export function SearchPage({ client, onOpenMedia }: SearchPageProps) {
         >
           <FocusableSearchInput
             focusKey={inputFocusKey}
+            onEdit={nativeTextEntry ? editQuery : undefined}
+            openKeyboard={openKeyboard}
+            onKeyboardOpened={onKeyboardOpened}
             onChange={(event) => setQuery(event.currentTarget.value)}
             onSubmit={() => void runSearch(query)}
             value={query}
           />
         </FocusScope>
       </header>
+      {editorError && <p role="alert">无法打开键盘，请按 A 重试。</p>}
 
       {entries.length > 0 ? (
         <div className="library-page__grid-shell" data-search-results>
@@ -188,11 +227,17 @@ export function SearchPage({ client, onOpenMedia }: SearchPageProps) {
 
 function FocusableSearchInput({
   focusKey,
+  onEdit,
+  openKeyboard,
+  onKeyboardOpened,
   onChange,
   onSubmit,
   value,
 }: {
   focusKey: string;
+  onEdit?: (input: HTMLInputElement) => void;
+  openKeyboard?: boolean;
+  onKeyboardOpened?: () => void;
   onChange: (event: ChangeEvent<HTMLInputElement>) => void;
   onSubmit: () => void;
   value: string;
@@ -262,16 +307,37 @@ function FocusableSearchInput({
     };
   }, [focusKey, owner, ownershipReady, registration.ref, registry]);
 
+  useEffect(() => {
+    if (ownershipReady && openKeyboard && onEdit && registration.ref.current) {
+      onKeyboardOpened?.();
+      onEdit(registration.ref.current);
+    }
+  }, [ownershipReady, openKeyboard, onEdit, onKeyboardOpened, registration.ref]);
+
+  function beginEditing() {
+    if (onEdit && registration.ref.current) {
+      onEdit(registration.ref.current);
+    } else if (!engaged) {
+      engageTextInput(inputTarget, () => setEngaged(false));
+      setEngaged(true);
+    }
+  }
+
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.nativeEvent.isComposing ||
+        (engaged && (event.key === 'ArrowLeft' || event.key === 'ArrowRight'))) {
+      event.stopPropagation();
+      return;
+    }
     if (event.key !== 'Enter') {
       return;
     }
 
     event.preventDefault();
     event.stopPropagation();
+    if (event.repeat) return;
     if (!engaged) {
-      engageTextInput(inputTarget, () => setEngaged(false));
-      setEngaged(true);
+      beginEditing();
       return;
     }
 
@@ -288,6 +354,10 @@ function FocusableSearchInput({
         data-focus-key={registration.focusKey}
         enterKeyHint="search"
         onChange={onChange}
+        onClick={beginEditing}
+        onFocus={() => {
+          if (getCurrentFocusKey() !== focusKey) void setFocus(focusKey);
+        }}
         onKeyDown={handleKeyDown}
         placeholder="搜索影片或剧集"
         readOnly={!engaged}

@@ -10,7 +10,9 @@ using NoiraPlayer.App.Views;
 using NoiraPlayer.Core.Diagnostics;
 using NoiraPlayer.Core.Input;
 using Windows.Storage;
+using Windows.System.Profile;
 using Windows.UI.Core;
+using Windows.UI.ViewManagement;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Controls;
 using Windows.UI.Xaml.Navigation;
@@ -41,10 +43,15 @@ namespace NoiraPlayer.App
         private bool _webViewInitialized;
         private bool _webInputReady;
         private bool _homeNavigationRequested;
+        private bool _textEditorOpen;
 
         public MainPage()
         {
             InitializeComponent();
+            if (AnalyticsInfo.VersionInfo.DeviceFamily == "Windows.Xbox")
+            {
+                _webBridge.EditTextField = EditTextFieldAsync;
+            }
             PlaybackDiagnosticsLog.WriteBuildMarker(typeof(MainPage));
             NavigationCacheMode = NavigationCacheMode.Required;
             Loaded += MainPage_OnLoaded;
@@ -110,6 +117,7 @@ namespace NoiraPlayer.App
                 CoreWebView2HostResourceAccessKind.Deny);
             core.WebMessageReceived += ShellWebView_OnWebMessageReceived;
             core.NavigationStarting += ShellWebView_OnNavigationStarting;
+            core.NavigationCompleted += OnFirstNavigationCompleted;
 
 #if DEBUG
             if (HarnessSession.Discover)
@@ -138,6 +146,19 @@ namespace NoiraPlayer.App
             ShellWebView.Focus(FocusState.Programmatic);
         }
 
+        private void OnFirstNavigationCompleted(CoreWebView2 sender, CoreWebView2NavigationCompletedEventArgs args)
+        {
+            sender.NavigationCompleted -= OnFirstNavigationCompleted;
+            // The transition overlays the first web frame and never gates input.
+            if (args.IsSuccess && new UISettings().AnimationsEnabled)
+            {
+                RevealShell.Completed += (_, _) => LaunchCover.Visibility = Visibility.Collapsed;
+                RevealShell.Begin();
+                return;
+            }
+            LaunchCover.Visibility = Visibility.Collapsed;
+        }
+
         private void EnsureBrowseInputRegistration()
         {
             if (_browseInputRegistration != null)
@@ -154,7 +175,7 @@ namespace NoiraPlayer.App
         private void PostBrowseInput(InputEnvelope input)
         {
             var core = ShellWebView.CoreWebView2;
-            if (!_webInputReady || core == null)
+            if (!_webInputReady || _textEditorOpen || core == null)
             {
                 return;
             }
@@ -169,6 +190,73 @@ namespace NoiraPlayer.App
                 InputDiagnosticsLog.Write(
                     "web input transport failed type=" + error.GetType().FullName +
                     " hresult=0x" + error.HResult.ToString("X8"));
+            }
+        }
+
+        private async Task<string?> EditTextFieldAsync(string field, string value)
+        {
+            if (_textEditorOpen || !ReferenceEquals(Frame?.Content, this))
+            {
+                return null;
+            }
+
+            var title = field switch
+            {
+                "serverUrl" => "服务器地址",
+                "username" => "用户名",
+                "password" => "密码",
+                "search" => "搜索影片或剧集",
+                _ => throw new ArgumentException("Unknown editor field.", nameof(field))
+            };
+            var password = field == "password"
+                ? new PasswordBox { Password = value, PasswordRevealMode = PasswordRevealMode.Hidden }
+                : null;
+            var text = password == null
+                ? new TextBox { Text = value, IsSpellCheckEnabled = false, IsTextPredictionEnabled = false }
+                : null;
+            Control editor = (Control?)password ?? text!;
+            Windows.UI.Xaml.Automation.AutomationProperties.SetName(editor, title);
+            var dialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                Title = title,
+                Content = editor,
+                DefaultButton = ContentDialogButton.Primary,
+                RequestedTheme = ElementTheme.Dark,
+                Background = (Windows.UI.Xaml.Media.Brush)Application.Current.Resources["PlaybackSurfaceBrush"],
+                CornerRadius = new CornerRadius(20),
+                PrimaryButtonText = field == "search" ? "搜索" : "完成",
+                CloseButtonText = "取消"
+            };
+            dialog.Opened += (_, _) =>
+            {
+                editor.Focus(FocusState.Programmatic);
+                try
+                {
+                    InputPane.GetForCurrentView()?.TryShow();
+                }
+                catch (Exception ex)
+                {
+                    // Leave the native field accessible for manual activation.
+                    InputDiagnosticsLog.Write("text keyboard request failed " + ex.GetType().Name);
+                }
+            };
+
+            _textEditorOpen = true;
+            try
+            {
+                var result = await dialog.ShowAsync();
+                return result == ContentDialogResult.Primary ? password?.Password ?? text?.Text : null;
+            }
+            finally
+            {
+                // A or B may still be held when the native dialog closes.
+                ((App)Application.Current).InputRouter.ResetInputState();
+                _textEditorOpen = false;
+                if (ReferenceEquals(Frame?.Content, this))
+                {
+                    ShellWebView.Focus(FocusState.Programmatic);
+                }
             }
         }
 
@@ -325,6 +413,8 @@ namespace NoiraPlayer.App
                 ((App)Application.Current).InputRouter.ResetInputState();
                 _webInputReady = true;
                 InputDiagnosticsLog.Write("web input transport ready");
+                InputDiagnosticsLog.Write($"layout xaml={ActualWidth}x{ActualHeight} " +
+                    $"scale={XamlRoot?.RasterizationScale} css={message.ViewportWidth}x{message.ViewportHeight}");
                 return true;
             }
 

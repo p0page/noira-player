@@ -143,6 +143,8 @@ describe('host input adapter', () => {
         createInput('moveLeft', 'pressed', 'gamepad'),
       ),
     ).toBe(true);
+    expect(deduper.shouldSuppressHostInput(createInput('moveLeft', 'pressed', 'gamepad'))).toBe(true);
+    deduper.rememberHostInput(createInput('moveLeft', 'released', 'gamepad'));
     expect(
       deduper.shouldSuppressHostInput(
         createInput('moveLeft', 'pressed', 'gamepad'),
@@ -177,6 +179,7 @@ describe('host input adapter', () => {
       }),
     ).toBe(false);
 
+    deduper.shouldSuppressNativeEvent({ type: 'keyup', key: 'ArrowLeft', isTrusted: true });
     deduper.rememberHostInput(createInput('moveLeft', 'pressed', 'gamepad'));
     expect(
       deduper.shouldSuppressNativeEvent({
@@ -186,6 +189,7 @@ describe('host input adapter', () => {
       }),
     ).toBe(false);
     now += 51;
+    deduper.rememberHostInput(createInput('moveLeft', 'released', 'gamepad'));
     expect(
       deduper.shouldSuppressNativeEvent({
         isTrusted: true,
@@ -193,6 +197,39 @@ describe('host input adapter', () => {
         type: 'keydown',
       }),
     ).toBe(false);
+  });
+
+  it('lets the pump own delayed and repeated platform mappings until release', () => {
+    let now = 0;
+    const deduper = new HostInputKeyDeduper(() => now);
+    const down = { type: 'keydown', key: 'ArrowRight', isTrusted: true };
+    deduper.rememberHostInput(createInput('moveRight', 'pressed', 'gamepad'));
+    for (now of [110, 240, 399, 420]) {
+      expect(deduper.shouldSuppressNativeEvent({ ...down, repeat: now !== 110 })).toBe(true);
+    }
+    const repeat = createInput('moveRight', 'repeated', 'gamepad');
+    expect(deduper.shouldSuppressHostInput(repeat)).toBe(false);
+    deduper.rememberHostInput(repeat);
+    expect(deduper.shouldSuppressHostInput(repeat)).toBe(true);
+    deduper.rememberHostInput(createInput('moveRight', 'released', 'gamepad'));
+    now += 150;
+    expect(deduper.shouldSuppressHostInput(repeat)).toBe(true);
+    expect(deduper.shouldSuppressNativeEvent(down)).toBe(false);
+  });
+
+  it('paces keyboard holds while immediate release and re-press always move', () => {
+    let now = 0;
+    const deduper = new HostInputKeyDeduper(() => now);
+    const down = { type: 'keydown', key: 'ArrowRight', isTrusted: true };
+    expect(deduper.shouldSuppressNativeEvent(down)).toBe(false);
+    for (now of [100, 399, 400, 401, 519, 520, 1000, 1001]) {
+      expect(deduper.shouldSuppressNativeEvent({ ...down, repeat: true }))
+        .toBe(![400, 520, 1000].includes(now));
+    }
+    deduper.shouldSuppressNativeEvent({ ...down, type: 'keyup' });
+    expect(deduper.shouldSuppressNativeEvent(down)).toBe(false);
+    deduper.clear();
+    expect(deduper.shouldSuppressNativeEvent(down)).toBe(false);
   });
 
   it('keys release dedupe separately from keydown', () => {

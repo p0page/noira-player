@@ -1,6 +1,8 @@
 export type BridgeCommandType =
   | 'auth.bootstrap'
   | 'auth.login'
+  | 'auth.editField'
+  | 'search.editQuery'
   | 'auth.logout'
   | 'emby.get'
   | 'emby.setUserData'
@@ -70,6 +72,8 @@ export interface HostInputEvent {
 export interface HostReadyRequest {
   type: 'host.ready';
   inputVersion: typeof hostInputVersion;
+  viewportWidth: number;
+  viewportHeight: number;
 }
 
 export interface HostNativeBackRequest {
@@ -224,6 +228,8 @@ export function postHostReady(force = false): boolean {
   const request: HostReadyRequest = {
     type: 'host.ready',
     inputVersion: hostInputVersion,
+    viewportWidth: window.innerWidth,
+    viewportHeight: window.innerHeight,
   };
   try {
     webview.postMessage(request);

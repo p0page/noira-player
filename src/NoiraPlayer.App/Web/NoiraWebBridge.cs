@@ -16,6 +16,7 @@ namespace NoiraPlayer.App.Web
     {
         private readonly ISessionStore _sessionStore;
         private readonly EmbyMetadataTransport _metadataTransport;
+        internal Func<string, string, Task<string?>>? EditTextField { get; set; }
 
         public NoiraWebBridge()
             : this(new ApplicationDataSessionStore(), EmbyMetadataTransport.CreateDefault())
@@ -64,6 +65,15 @@ namespace NoiraPlayer.App.Web
 
                     case "auth.login":
                         return await LoginAsync(id, root);
+
+                    case "auth.editField":
+                    case "search.editQuery":
+                        if (EditTextField == null)
+                            return Result(Error(id, "editor-unavailable", "The text editor is unavailable."));
+                        var field = ReadString(root, "type") == "search.editQuery"
+                            ? "search" : ReadPayloadString(root, "field", "");
+                        var value = await EditTextField(field, ReadPayloadString(root, "value", ""));
+                        return Result(Ok(id, "{\"value\":" + (value == null ? "null" : Quote(value)) + "}"));
 
                     case "auth.logout":
                         await _sessionStore.ClearAsync();

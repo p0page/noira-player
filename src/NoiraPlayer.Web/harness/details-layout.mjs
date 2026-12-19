@@ -77,12 +77,14 @@ try {
   const key = async k => { await page.keyboard.press(k); await page.waitForTimeout(130); };
   let sequence = 0;
   const pad = async command => {
-    await page.evaluate(({ command, sequence }) => {
-      window.chrome.webview.dispatchEvent(new MessageEvent('message', { data: {
-        type: 'host.input', version: 1, sequence, command, source: 'gamepad',
-        phase: 'pressed', timestamp: Date.now(),
-      } }));
-    }, { command, sequence: ++sequence });
+    for (const phase of ['pressed', 'released']) {
+      await page.evaluate(({ command, sequence, phase }) => {
+        window.chrome.webview.dispatchEvent(new MessageEvent('message', { data: {
+          type: 'host.input', version: 1, sequence, command, source: 'gamepad',
+          phase, timestamp: Date.now(),
+        } }));
+      }, { command, sequence: ++sequence, phase });
+    }
     await page.waitForTimeout(140);
   };
   const open = async () => {

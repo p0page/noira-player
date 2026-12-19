@@ -19,6 +19,20 @@ afterEach(() => {
 });
 
 describe('SearchPage', () => {
+  it('lets a PC user click to edit and confirm an IME composition before searching', async () => {
+    const searchItems = vi.fn<SearchPageClient['searchItems']>().mockResolvedValue([]);
+    renderSearch({ searchItems });
+    const input = await screen.findByRole('searchbox');
+    fireEvent.click(input);
+    expect(input).toHaveProperty('readOnly', false);
+    fireEvent.change(input, { target: { value: '星际' } });
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    expect(searchItems).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(searchItems).toHaveBeenCalledWith('星际');
+    await screen.findByText('没有匹配的影片。');
+  });
+
   it('focuses the search input and submits a trimmed query', async () => {
     let resolveSearch!: (items: readonly MediaItem[]) => void;
     const searchItems = vi.fn<SearchPageClient['searchItems']>().mockReturnValue(

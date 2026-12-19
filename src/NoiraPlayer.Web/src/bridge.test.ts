@@ -292,6 +292,8 @@ describe('bridge', () => {
   it('posts host.ready with the supported semantic input protocol version', () => {
     const postMessage = vi.fn();
     (globalThis as { window?: unknown }).window = {
+      innerWidth: 960,
+      innerHeight: 540,
       chrome: {
         webview: {
           addEventListener: vi.fn(),
@@ -306,6 +308,8 @@ describe('bridge', () => {
     expect(postMessage).toHaveBeenCalledWith({
       type: 'host.ready',
       inputVersion: 1,
+      viewportWidth: 960,
+      viewportHeight: 540,
     });
     expect(postMessage).toHaveBeenCalledOnce();
   });
