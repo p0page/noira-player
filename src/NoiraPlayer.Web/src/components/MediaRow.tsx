@@ -66,19 +66,13 @@ export function MediaRow({
       className="media-row"
       defaultFocusKey={defaultFocus ? orderedKeys[0] : undefined}
       orderedKeys={orderedKeys}
+      onMemberFocus={row.kind === 'resume' ? setExpanded : undefined}
       preferredFocusKey={preferredFocusKey}
       restoreFocusKey={restoreFocusKey}
       restoreRequestId={restoreRequestId}
       scopeKey={scopeKey}
     >
-      <section aria-labelledby={headingId} data-row-key={row.key} data-kind={row.kind}
-        onFocusCapture={event => {
-          const card = event.target.closest<HTMLElement>('.media-card');
-          if (!card) return;
-          const index = orderedKeys.indexOf(card.dataset.focusKey ?? '');
-          if (index < 0) return;
-          if (row.kind === 'resume') setExpanded(orderedKeys[index]);
-        }}>
+      <section aria-labelledby={headingId} data-row-key={row.key} data-kind={row.kind}>
         <div className="media-row__heading">
           <h2 id={headingId}>{title}</h2>
           {row.kind === 'resume' && entries.length > 1 && <>

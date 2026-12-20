@@ -19,11 +19,18 @@ export interface GlobalInputState {
   layers: GlobalInputLayerState;
   routeStack: readonly BrowseRoute[];
   tabsDisabled?: boolean;
+  awaitingTabEntry?: boolean;
   accountOpen?: boolean;
 }
 
 const browseTabs = ['home', 'libraries', 'favorites'] as const;
 export type BrowseTab = typeof browseTabs[number];
+
+// Directional travel selects a tab. Search and account are commands, not
+// tabs: crossing either must never launch an editor or open a dialog.
+export function navigatedTab(key: string, current: string) {
+  return browseTabs.find(tab => key === 'guide:' + tab && tab !== current);
+}
 
 export type GlobalInputDecision =
   | { kind: 'closeAccount' }

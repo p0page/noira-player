@@ -22,6 +22,7 @@ namespace NoiraPlayer.App.Services
         public static bool FailNavigation { get; private set; }
         public static bool Discover { get; private set; }
         public static bool Remote { get; private set; }
+        public static bool Controls { get; private set; }
         public static string Item { get; private set; } = "";
         public static string Source { get; private set; } = "";
         public static long LastTestTicks { get; private set; }
@@ -35,7 +36,8 @@ namespace NoiraPlayer.App.Services
                 !Guid.TryParseExact(parts[1], "N", out var run) ||
                 !ushort.TryParse(parts[2], out var port) || port < 1024 ||
                 (parts[3] != "normal" && parts[3] != "navigation" && parts[3] != "discover" &&
-                 parts[3] != "hdr" && parts[3] != "remote")) return;
+                 parts[3] != "hdr" && parts[3] != "remote" && parts[3] != "controls")) return;
+            Controls = parts[3] == "controls";
             _trace = Path.Combine(ApplicationData.Current.LocalFolder.Path, $"fixture-{run:N}.log");
             FailNavigation = parts[3] == "navigation";
             Discover = parts[3] == "discover" || parts[3] == "hdr";
@@ -220,7 +222,22 @@ namespace NoiraPlayer.App.Services
                         clicked = result == "true";
                         if (!clicked) await Task.Delay(100);
                     }
-                    if (!clicked) { Mark("missing-control"); return; }
+                    if (!clicked)
+                    {
+                        if (Remote)
+                        {
+                            // Record only structural state. Never put the query, titles or server in the trace.
+                            var reason = await core.ExecuteScriptAsync(
+                                "(() => {const p=document.querySelector('.search-page');" +
+                                "if(!p)return 'not-search';if(p.querySelector('[role=alert]'))return 'request-error';" +
+                                "if(p.matches('[aria-busy=true]'))return 'loading';" +
+                                "if(!p.querySelector('input')?.value)return 'no-query';" +
+                                "return 'cards-'+p.querySelectorAll('.media-card').length;})()");
+                            Mark("search-state " + reason);
+                        }
+                        Mark("missing-control");
+                        return;
+                    }
                     Mark(selector.StartsWith(".media", StringComparison.Ordinal) ? "card-click" : "play-click");
                 }
             }

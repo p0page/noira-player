@@ -20,7 +20,7 @@ export function usePageFocus({
 }: Omit<EntryState, 'requested'> & {
   route?: FocusRestoreRequest | null;
 }) {
-  const { contentRestoreRequest: shell, routeRequest: parent } = useBrowseFocusOwner();
+  const { contentRestoreRequest: shell, routeRequest: parent, holdEntry } = useBrowseFocusOwner();
   const request = route === undefined ? parent : route;
   const target = resolveEntry({
     requested: request?.target, first, recovery, pending,
@@ -29,7 +29,11 @@ export function usePageFocus({
   const id = request?.requestId;
   const entry = useMemo(() => target && (target === request?.target ? request : createFocusRestoreRequest(target)),
     [target?.scopeKey, target?.focusKey, id]);
-  return shell ?? entry;
+  // A handoff into a retry control expires when that region disappears.
+  // It must not mask the newly available grid after a successful retry.
+  if (shell && (shell.target.scopeKey === first?.scopeKey ||
+      shell.target.scopeKey === recovery?.scopeKey)) return shell;
+  return holdEntry ? null : entry;
 }
 
 export function restoreProps(scopeKey: string, request?: FocusRestoreRequest | null) {

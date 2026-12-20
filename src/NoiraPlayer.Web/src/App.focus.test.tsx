@@ -53,6 +53,24 @@ function setup(failure = false) {
 }
 
 describe('route handoff without measured layout', () => {
+  it('selects tabs on one direction and keeps the guide owner through a late favorites load', async () => {
+    setup();
+    await active(resume(0));
+    press('ArrowUp');
+    await active('guide:home');
+    press('ArrowRight');
+    await active('guide:libraries');
+    expect(target('guide:libraries')?.getAttribute('aria-current')).toBe('page');
+    expect(target(resume(0))).toBeNull();
+    press('ArrowRight');
+    await active('guide:favorites');
+    await waitFor(() => expect(target('favorite-card:id0')).toBeTruthy());
+    await active('guide:favorites');
+    expect(target('guide:favorites')?.getAttribute('aria-current')).toBe('page');
+    press('ArrowDown');
+    await active('favorite-card:id0');
+  });
+
   it.each([
     ['refresh', [0,1,2], 1], ['removal', [0,2], 2],
   ] as const)('%s', async (_, indices, expected) => {

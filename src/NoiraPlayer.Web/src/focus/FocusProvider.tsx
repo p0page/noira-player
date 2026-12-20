@@ -1,6 +1,6 @@
 import { installFocusViewport } from './focusViewport';
+import { OwnerAdapter, spatialOwner } from './spatialOwner';
 import {
-  GetBoundingClientRectAdapter,
   doesFocusableExist,
   getCurrentFocusKey,
   init,
@@ -137,27 +137,26 @@ export function FocusProvider({ children, policy }: FocusProviderProps) {
           resumeSpatialNavigation();
         }
       });
-      // A native editor or playback handoff can leave <body> active. Either
-      // WebView's key or host.input can arrive first. Recover after deduplication
-      // so the first direction also goes through the current card's handlers.
-      const recoverCard = () => {
-        if (document.activeElement !== document.body || focusPolicy.isPaused()) return;
-        const card = document.querySelector<HTMLButtonElement>(
-          '.tv-shell button.media-card[data-focused="true"]',
-        );
-        if (!card || card.disabled || card.dataset.focusKey !== getCurrentFocusKey()) return;
-        card.focus({ preventScroll: true });
-        return card;
+      // DOM focus is a best-effort mirror. Do not hijack live text entry.
+      const recoverOwner = () => {
+        if (focusPolicy.isPaused()) return;
+        const active = document.activeElement;
+        if (active instanceof HTMLInputElement && !active.readOnly) return;
+        const owner = spatialOwner();
+        if (!owner) return;
+        if (owner !== active) owner.focus({ preventScroll: true });
+        return owner;
       };
       const recoverKeyboardTarget = (event: KeyboardEvent) => {
-        if (event.target !== document.body || event.defaultPrevented || event.isComposing ||
+        if (event.defaultPrevented || event.isComposing ||
             event.altKey || event.ctrlKey || event.metaKey ||
             !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter', 'i', 'I'].includes(event.key)) return;
-        const card = recoverCard();
-        if (!card) return;
+        if (event.target !== document.body && (!event.isTrusted || event.target === spatialOwner())) return;
+        const owner = recoverOwner();
+        if (!owner || owner === event.target) return;
         event.preventDefault();
         event.stopImmediatePropagation();
-        card.dispatchEvent(new KeyboardEvent('keydown', {
+        owner.dispatchEvent(new KeyboardEvent('keydown', {
           key: event.key, code: event.code, repeat: event.repeat, bubbles: true, cancelable: true,
         }));
       };
@@ -174,8 +173,7 @@ export function FocusProvider({ children, policy }: FocusProviderProps) {
           return;
         }
 
-        if (input.phase === 'pressed') recoverCard();
-        dispatchHostInput(input);
+        dispatchHostInput(input, input.phase === 'released' ? spatialOwner() ?? undefined : recoverOwner());
       });
       const unsubscribeLifecycle = subscribeHostLifecycle((event) => {
         if (event.event === 'playback-returned') {
@@ -734,7 +732,7 @@ function ensureSpatialNavigationInitialized(): void {
   init({
     shouldFocusDOMNode: true,
     domNodeFocusOptions: { preventScroll: true },
-    layoutAdapter: GetBoundingClientRectAdapter,
+    layoutAdapter: OwnerAdapter,
     // InputRepeatState and the DOM capture handle holds. Separate taps must survive.
     throttle: 0,
     throttleKeypresses: false,

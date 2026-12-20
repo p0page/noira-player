@@ -30,13 +30,16 @@ test('cannot splice the installed DLL, Web assets, scenario or run',()=>{
     assert.throws(()=>check(change));
 });
 
-test('completed playback methods without exactly one input receipt per action are not input evidence',()=>{
-  const rows=['1 pause','2 page-input pause Space','3 paused','4 resume','5 page-input resume Space',
-    '6 seek','7 page-input seek Right','8 seek-complete'];
+test('pause/resume and three taps require a single delayed native seek and completion',()=>{
+  const rows=['1 pause','2 page-input pause GamepadA','3 paused','4 resume','5 page-input resume GamepadA',
+    '6 seek','7 page-input seek GamepadDPadRight','127 page-input seek GamepadDPadRight',
+    '247 page-input seek GamepadDPadLeft','747 seek-start 100000000','800 seek-complete'];
   assert.ok(verifiedInputs(rows));
   for(const row of rows) assert.ok(!verifiedInputs(rows.filter(r=>r!==row)));
   assert.ok(!verifiedInputs([...rows,rows[6]]));
-  assert.ok(!verifiedInputs(rows.toSpliced(6,1,'7 page-input seek Left')));
+  assert.ok(!verifiedInputs(rows.toSpliced(6,1,'7 page-input seek GamepadDPadLeft')));
+  assert.ok(!verifiedInputs(rows.toSpliced(9,1,'600 seek-start 100000000')));
+  assert.ok(!verifiedInputs(rows.toSpliced(7,0,'12 seek-start 100000000','40 seek-complete')));
 });
 
 test('prolonged natural stillness or silence cannot masquerade as continuous output',()=>{
@@ -50,6 +53,7 @@ test('new scopes, raw buttons, page navigation shortcuts and native controls req
   for (const [file,source] of [
     ['pages/HomePage', 'const v=<main onKeyDownCapture={handleCardKey}/>'],
     ['components/MediaRow', 'track.scrollLeft = 12'],
+    ['components/MediaRow', 'const row=<section onFocusCapture={expand}/>'],
     ['pages/LibraryPage', 'card.scrollIntoView()'],
     ['pages/SearchPage', 'const v=<input onKeyDown={handleKeyDown}/>'],
     ['components/MediaCard', 'const v=<button className="resume-info" tabIndex={-1}/>'],

@@ -6,6 +6,7 @@ using Windows.ApplicationModel;
 using Windows.ApplicationModel.Activation;
 using Windows.Storage;
 using Windows.UI;
+using Windows.UI.Core;
 using Windows.UI.ViewManagement;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Controls;
@@ -67,6 +68,12 @@ namespace NoiraPlayer.App
                 WriteStartupDiagnostic("App.OnLaunched start previousState=" + e.PreviousExecutionState);
                 ApplicationView.GetForCurrentView().SetDesiredBoundsMode(ApplicationViewBoundsMode.UseCoreWindow);
                 ApplyA3TitleBarTreatment();
+                if (Windows.System.Profile.AnalyticsInfo.VersionInfo.DeviceFamily == "Windows.Xbox")
+                {
+                    var navigation = SystemNavigationManager.GetForCurrentView();
+                    navigation.BackRequested -= OnXboxBackRequested;
+                    navigation.BackRequested += OnXboxBackRequested;
+                }
 
                 var rootFrame = Window.Current.Content as Frame;
                 if (rootFrame == null)
@@ -105,6 +112,13 @@ namespace NoiraPlayer.App
                 WriteStartupDiagnostic("App.OnLaunched exception " + FormatException(ex));
                 throw;
             }
+        }
+
+        // The gamepad pump already routes B to the active page. Consume the
+        // system fallback even during a focus handoff, never dispatch B twice.
+        private static void OnXboxBackRequested(object? sender, BackRequestedEventArgs args)
+        {
+            args.Handled = true;
         }
 
         private void App_OnSuspending(object sender, SuspendingEventArgs e)

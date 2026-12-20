@@ -9,7 +9,8 @@ import { assessDiagnostic, assessHighlights } from './evaluate.mjs';
 import { hdrEvidence } from './remote-evidence.mjs';
 
 const scenario = process.argv[2] ?? 'normal';
-if (!['normal','navigation','freeze','mute','late','hdr'].includes(scenario)) throw Error('Unknown scenario');
+if (!['normal','navigation','freeze','mute','late','hdr','controls'].includes(scenario)) throw Error('Unknown scenario');
+const controls = scenario==='controls';
 const hdr = scenario==='hdr';
 const mode = scenario==='navigation'?'navigation':'normal';
 const run = process.env.NOIRA_ATTEMPT_ID ?? randomUUID().replaceAll('-', '');
@@ -17,6 +18,8 @@ if(!/^[a-f0-9]{32}$/.test(run)) throw Error('Invalid attempt');
 const output = fileURLToPath(new URL('../../artifacts/harness/', import.meta.url));
 mkdirSync(output, { recursive: true });
 const clip = join(output, (hdr?'moving-tone-v7-':'moving-tone-v5-')+scenario+'.mp4');
+// Two forward taps must not hit the end before the reverse tap.
+const seconds = controls ? 40 : 30;
 // Gray code: adjacent frames differ in one bit, even when the compositor blends frames.
 const markers = ['drawbox=128:132:384:48:black:t=fill','drawbox=128:132:32:48:white:t=fill',
   ...Array.from({length:10},(_,i)=>`drawbox=${160+32*i}:132:32:48:white:t=fill:enable='bitand(n+floor(n/2)-2*bitand(n,floor(n/2)),${1<<(9-i)})'`),
@@ -33,14 +36,14 @@ const sound = ["volume=0:enable='lt(mod(t,1),0.1)'"];
 if (scenario==='mute') sound.push("volume=0:enable='between(t,5,6)'");
 if (scenario==='late') sound.push('adelay=220:all=1');
 if (!existsSync(clip)) execFileSync('ffmpeg', ['-v','error','-nostdin','-f','lavfi','-i',
-  'testsrc2=s=640x360:r=30:d=30','-f','lavfi','-i','sine=frequency=997:duration=30:sample_rate=48000',
+  'testsrc2=s=640x360:r=30:d='+seconds,'-f','lavfi','-i','sine=frequency=997:duration='+seconds+':sample_rate=48000',
   ...filter,'-af',sound.join(','),
   ...(hdr ? ['-c:v','libx265','-pix_fmt','yuv420p10le','-tag:v','hvc1','-color_primaries','bt2020',
     '-color_trc','smpte2084','-colorspace','bt2020nc','-x265-params',
     'log-level=error:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:hdr10=1:repeat-headers=1:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=1000,400'] :
     ['-c:v','libx264']),'-preset','veryfast','-g','30','-c:a','aac','-movflags','+faststart',clip]);
 const media = readFileSync(clip);
-const source = { Id:'fixture-source', Name:'Motion', Container:'mp4', RunTimeTicks:300000000,
+const source = { Id:'fixture-source', Name:'Motion', Container:'mp4', RunTimeTicks:seconds*10000000,
   SupportsDirectPlay:true, SupportsDirectStream:true, MediaStreams:[
     { Index:0, Type:'Video', Codec:hdr?'hevc':'h264', Width:640, Height:360, RealFrameRate:30,
       ...(hdr ? {VideoRange:'HDR10',ColorTransfer:'smpte2084',ColorSpace:'bt2020nc',ColorPrimaries:'bt2020'} : {}) },
@@ -75,11 +78,11 @@ const server = createServer((req,res) => {
 await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
 try {
   const activation = JSON.parse(execFileSync('pwsh.exe', ['-NoProfile','-File',
-    fileURLToPath(new URL('Activate.ps1',import.meta.url)), '-Run',run,'-Port',String(server.address().port),'-Mode',mode],
+    fileURLToPath(new URL('Activate.ps1',import.meta.url)), '-Run',run,'-Port',String(server.address().port),'-Mode',controls?'controls':mode],
     {encoding:'utf8'}));
   const { trace, ...build } = activation;
   const capture = mode !== 'normal' ? null : new Promise(resolve => {
-    execFile(join(output,hdr?'observer-pq.exe':'observer.exe'),[String(build.pid),...(hdr?['pq']:[])],{timeout:24000}, (error,stdout,stderr) =>
+    execFile(join(output,hdr?'observer-pq.exe':'observer.exe'),[String(build.pid),...(hdr?['pq']:controls?['controls']:[])],{timeout:controls?32000:24000}, (error,stdout,stderr) =>
       resolve({error:error ? stderr.trim() || String(error.code) : null, data:stdout.trim().split(/\r?\n/)}));
   });
   let lines = [];

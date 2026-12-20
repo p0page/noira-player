@@ -1,4 +1,5 @@
-import { useFocusable } from '@noriginmedia/norigin-spatial-navigation';
+import { getCurrentFocusKey, useFocusable } from '@noriginmedia/norigin-spatial-navigation';
+import { reattachOwner } from './spatialOwner';
 import type {
   ButtonHTMLAttributes,
   ReactNode,
@@ -112,9 +113,7 @@ export function Focusable(props: FocusableProps) {
     <FocusableButton
       {...props}
       focusKey={mountedIdentity.focusKey}
-      onEngineFocus={() =>
-        policy.remember(scope.scopeKey, focusKey, scope.orderedKeys)
-      }
+      onEngineFocus={() => policy.remember(scope.scopeKey, focusKey, scope.orderedKeys)}
       owner={owner}
       registry={registry}
     />
@@ -193,9 +192,9 @@ function useDomFocusHandoff(
     let cancelled = false;
     queueMicrotask(() => {
       const node = ref.current;
-      if (!cancelled && node && document.activeElement !== node &&
+      if (!cancelled && node && node.dataset.focused !== 'true' &&
           registry.canHandoffDomFocus(focusKey, owner)) {
-        node.focus({ preventScroll: true });
+        reattachOwner(node);
       }
     });
     return () => { cancelled = true; };
@@ -285,7 +284,10 @@ export function useNoiraFocusable<Element extends HTMLElement>({
     focusable,
     isFocusBoundary: boundaryDirections !== undefined,
     onEnterPress: onEnter,
-    onFocus,
+    onFocus: () => {
+      if (getCurrentFocusKey() !== focusKey) return;
+      onFocus?.();
+    },
     preferredChildFocusKey: preferredFocusKey,
     saveLastFocusedChild: false,
   });

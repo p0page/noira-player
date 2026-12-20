@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { FocusEvent } from 'react';
 import {
   initialGridArtworkPriorityCount,
   MediaCard,
@@ -268,19 +267,9 @@ export function LibraryPage({
     void requestPage(context, failedStart);
   }
 
-  function handleContentFocus(event: FocusEvent<HTMLElement>) {
-    if (!(event.target instanceof HTMLElement)) {
-      return;
-    }
-
-    const card = event.target.closest<HTMLElement>('.media-card[data-focus-key]');
-    const itemContainer = card?.closest<HTMLElement>('[data-library-grid-index]');
-    const focusKey = card?.dataset.focusKey;
-    const itemIndex = Number(itemContainer?.dataset.libraryGridIndex);
-    if (!card || !focusKey || !Number.isSafeInteger(itemIndex) || itemIndex < 0) {
-      return;
-    }
-
+  function handleContentFocus(focusKey: string) {
+    const itemIndex = orderedKeys.indexOf(focusKey);
+    if (itemIndex < 0) return;
     const target = { focusKey, scopeKey };
     setReturnTarget((current) =>
       current?.focusKey === focusKey && current.scopeKey === scopeKey
@@ -301,7 +290,6 @@ export function LibraryPage({
     <main
       aria-busy={busy || loadStatus === 'loading' || loadingMore || undefined}
       className="library-page"
-      onFocusCapture={handleContentFocus}
     >
         <header className="library-page__header">
           <h1>{library.name}</h1>
@@ -311,6 +299,7 @@ export function LibraryPage({
           <div ref={gridRef} className="library-page__grid-shell" data-library-grid>
             <FocusScope
               key={scopeKey}
+              onMemberFocus={handleContentFocus}
               boundaryDirections={loadError ? ['right'] : ['right', 'down']}
               className="library-page__grid"
               defaultFocusKey={orderedKeys[0]}

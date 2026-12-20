@@ -18,6 +18,23 @@
             Visibility="Collapsed" />
 
         <!-- Read-only feedback. No hit targets, keyboard focus or subtitle repositioning. -->
+        <Border x:Name="PauseFlash" Visibility="Collapsed" IsHitTestVisible="False"
+            Canvas.ZIndex="8" HorizontalAlignment="Center" VerticalAlignment="Center"
+            Width="96" Height="96" CornerRadius="48" Background="{StaticResource PlaybackSurfaceBrush}">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10">
+                <Rectangle Width="10" Height="38" RadiusX="3" RadiusY="3" Fill="{StaticResource PlaybackFocusBrush}" />
+                <Rectangle Width="10" Height="38" RadiusX="3" RadiusY="3" Fill="{StaticResource PlaybackFocusBrush}" />
+            </StackPanel>
+        </Border>
+        <Border x:Name="PlaybackBadge" Visibility="Collapsed" IsHitTestVisible="False"
+            Canvas.ZIndex="9" HorizontalAlignment="Left" VerticalAlignment="Top"
+            Margin="48,36,0,0" Padding="18,10" CornerRadius="22" Background="{StaticResource PlaybackSurfaceBrush}">
+            <StackPanel Orientation="Horizontal" Spacing="10">
+                <SymbolIcon x:Name="PausedIcon" Symbol="Pause" Foreground="{StaticResource PlaybackFocusBrush}" />
+                <TextBlock x:Name="PlaybackBadgeText" FontSize="20" FontWeight="SemiBold"
+                    Foreground="{StaticResource PlaybackFocusBrush}" VerticalAlignment="Center" />
+            </StackPanel>
+        </Border>
         <Viewbox x:Name="ScrubHint" Visibility="Collapsed" Stretch="Uniform"
             HorizontalAlignment="Center" VerticalAlignment="Bottom" MaxHeight="54"
             Canvas.ZIndex="9" IsHitTestVisible="False">

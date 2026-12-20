@@ -62,17 +62,17 @@ describe('TV visual contracts', () => {
 
   it('uses soft lift for artwork and stable bounds for focused controls', async () => {
     await loadStyles();
-    const cardFocus = readRule('.media-card:focus .media-card__visual');
+    const cardFocus = readRule('.media-card[data-focused="true"] .media-card__visual');
     expect(cardFocus).toContain('transform: translateY(var(--card-lift)) scale(var(--card-scale));');
     expect(cardFocus).not.toMatch(/(?:border|outline|box-shadow)\s*:/);
 
     const artworkFocus = readRule(
-      '.media-card:focus .media-card__artwork img',
+      '.media-card[data-focused="true"] .media-card__artwork img',
     );
     expect(artworkFocus).toContain('filter: brightness(1.07);');
 
-    expect(stylesSource).not.toContain('.media-card:focus .media-card__artwork::before');
-    const detailsFocus = readRule('.app-root button[data-focus-surface="action"]:enabled:focus');
+    expect(stylesSource).not.toContain('.media-card[data-focused="true"] .media-card__artwork::before');
+    const detailsFocus = readRule('.app-root button[data-focus-surface="action"]:enabled[data-focused="true"]');
     expect(detailsFocus).toContain('background: var(--pill-fill);');
     expect(detailsFocus).toContain('box-shadow: var(--pill-shadow);');
     expect(detailsFocus).not.toMatch(/(?:transform|padding|margin|outline)\s*:/);

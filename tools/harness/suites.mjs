@@ -108,7 +108,8 @@ export function runPlayback({root,dir,layout,files,plan,record,localOnly,build})
   });
   if(ready.status!=='pass') return;
   const deep=plan.level==='L3';
-  for(const scenario of ['navigation',...(deep?['freeze','mute','late']:[]),'normal',...(deep?['hdr']:[])]) {
+  for(const scenario of ['navigation',...(deep?['freeze','mute','late']:[]),'normal',
+    ...(plan.cases.includes('seek') || plan.cases.includes('pause') ? ['controls'] : []),...(deep?['hdr']:[])]) {
     record('fixture-'+scenario,()=>{
       const raw=attempt('fixture','scenario',scenario);
       const observed=assessDiagnostic(raw);

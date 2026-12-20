@@ -31,15 +31,16 @@ export function windowEvidence(data, start, end) {
 }
 
 export function verifiedInputs(lines) {
-  const inputs=lines.map(line=>line.split(' ')).filter(row=>row[1]==='page-input');
-  return inputs.length===3 && [['pause','Space','paused'],['resume','Space','seek'],['seek','Right','seek-complete']]
-    .every(([action,key,end],i)=>{
-      const [time,,cmd,button]=inputs[i];
-      const index=name=>lines.findIndex(l=>l.split(' ')[1]===name);
-      const pos=lines.indexOf(inputs[i].join(' '));
-      return cmd===action && key===button && Number.isFinite(+time) && index(action)>=0 &&
-        index(action)<pos && pos<index(end);
-    });
+  const events=lines.map(line=>line.split(' ')).filter(r=>
+    ['pause','paused','resume','seek','page-input','seek-start','seek-complete'].includes(r[1]));
+  const expected=['pause','page-input pause GamepadA','paused','resume','page-input resume GamepadA',
+    'seek','page-input seek GamepadDPadRight','page-input seek GamepadDPadRight',
+    'page-input seek GamepadDPadLeft','seek-start','seek-complete'];
+  return events.length===expected.length && events.every(([time,kind,...args],i)=>
+    Number.isFinite(+time) && (i===0 || +time>=+events[i-1][0]) &&
+    (kind==='page-input'?[kind,...args].join(' '):kind)===expected[i]) &&
+    // Input receipt is recorded just after the release; allow clock quantization.
+    events[9][0]-events[8][0]>=480;
 }
 
 export function summarize({run,category,lines,observation}) {
@@ -51,6 +52,7 @@ export function summarize({run,category,lines,observation}) {
   if(!verifiedInputs(lines)) incomplete.push('page-input');
   const failed = rows.find(r=>r[1]?.endsWith('-failed') || r[1]==='missing-control');
   if (failed || quality.some(r=>r.at(-1)==='Failed')) issues.push(failed?.[1]??'playback-failed');
+  if (stage('search-state')?.[2]==='"request-error"') issues.push('search-request-error');
   for (const s of ['cold-start','web-ready','search-entry','search','card-click','play-click','bridge','navigated','pause','paused','resume','seek','seek-complete','return-focus','return-key','returned'])
     if (!stage(s)) incomplete.push(s);
   if (!stage('stream') || !stage('display')) incomplete.push('pipeline-not-observed');

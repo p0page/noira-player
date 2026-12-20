@@ -1,3 +1,5 @@
+import {verifiedInputs} from './remote-evidence.mjs';
+
 // Diagnostic thresholds for the 30 fps numbered fixture only, not a calibrated L2 policy.
 const maxGap = rows => rows.slice(1).reduce((m, r, i) => Math.max(m, r[0] - rows[i][0]), 0);
 const ms = ticks => ticks / 10000;
@@ -12,7 +14,7 @@ export function assessHighlights(observation) {
     verified:!observation?.error && valid.length>=250 && ms(valid.at(-1)[0]-valid[0][0])>=9500 &&
       ms(maxGap(valid))<250};
 }
-export function assessOutput(observation) {
+export function assessOutput(observation, controls=false) {
   const missing = reason => ({ status:'unverified', reason });
   if (!observation || observation.error) return missing('observer-unavailable');
   const video = [], audio = [];
@@ -43,6 +45,17 @@ export function assessOutput(observation) {
       maxGap(video.filter(window))>160 || maxGap(frames)>160 || frames.at(-1)[0]-frames[0][0]<9850)
     return missing('capture-gap');
   const issues = new Set();
+  if (controls) {
+    // After the normal measurement window, verify a single +10 s jump
+    // independently from the player's own reported position (30 fps).
+    const jumps=valid.slice(1).flatMap(([t,n],i)=>
+      t>start+11050 && n-valid[i][1]>100 ? [[valid[i][1],n]] : []);
+    // Playback continues for 2 x 120 ms and the 500 ms quiet period,
+    // so the visible step is ~276 frames even though the target is +300.
+    if (jumps.length!==1 || jumps[0][0]<390 || jumps[0][0]>480 ||
+        Math.abs(jumps[0][1]-jumps[0][0]-276)>12 || valid.at(-1)[1]<760)
+      issues.add('seek-output');
+  }
   const unique = new Set(frames.map(f=>f[1])).size;
   let lastChange = frames[0][0], longest = 0;
   for (let i=1;i<frames.length;i++) {
@@ -77,22 +90,29 @@ export function assessOutput(observation) {
     tonePackets:tone.length, offsetsMs:offsets };
 }
 
-export function assessDiagnostic({mode, lines, events, observation}) {
+export function assessDiagnostic({mode, lines, events, observation, scenario}) {
   const stages = lines.map(l=>l.split(' ')[1]);
   const metrics = lines.filter(l=>l.includes(' metrics ')).map(l=>l.split(' ').slice(2).map(Number));
   const route = ['cold-start','web-ready','card-click','play-click','bridge'].every(s=>stages.includes(s))
     && ['catalog','details'].every(s=>events.includes(s));
   const injected = mode==='navigation';
-  const external = injected ? null : assessOutput(observation);
+  const controls = scenario==='controls';
+  const external = injected ? null : assessOutput(observation,controls);
   const failure = stages.find(s=>s?.endsWith('-failed') || s==='missing-control');
   const injectionDetected = lines.some(l=>l.endsWith('navigation-failed InvalidOperationException 80131509'))
     && !stages.includes('navigated') && !events.includes('stream') && !metrics.length;
-  const progress = metrics.length>=20 && metrics.at(-1)[0]-metrics[0][0]>250 &&
-    metrics.at(-1)[1]>metrics[0][1] && metrics.at(-1)[2]-metrics[0][2]>90000000;
+  // Seeking resets native counters; assess the uninterrupted window separately.
+  const steady = controls ? metrics.slice(0,24) : metrics;
+  const progress = steady.length>=20 && steady.at(-1)[0]-steady[0][0]>250 &&
+    steady.at(-1)[1]>steady[0][1] && steady.at(-1)[2]-steady[0][2]>90000000;
+  const ticks = name=>Number(lines.find(l=>l.split(' ')[1]===name)?.split(' ')[2]);
+  const landing = lines.find(l=>l.includes(' landing '))?.match(/ first=(\d+) /);
+  const interaction = !controls || (verifiedInputs(lines) && Math.abs(ticks('resume')-ticks('paused'))<=1000000 &&
+    Math.abs(Number(landing?.[1])-ticks('seek')-100000000)<=1000000);
   const ok = route && (injected ? injectionDetected :
     mode==='normal' && !failure && stages.includes('navigated') && stages.includes('returned') &&
     events.includes('info') && events.includes('stream') && events.includes('session') &&
-    progress && external.status==='pass');
+    progress && interaction && external.status==='pass');
   return { diagnostic:ok?'pass':'fail', external, failure:failure ?? null,
     acceptance:'unverified', reason:'Loopback fixture is not Emby Server', stages:[...new Set(stages)],
     first:metrics[0], last:metrics.at(-1) };

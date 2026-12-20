@@ -1,5 +1,6 @@
 import type { FocusNavigationPolicy } from './focusPolicy';
 import { regionFor } from './regionNavigation';
+import { observeOwner, spatialOwner } from './spatialOwner';
 
 // Coordinates are relative to the current frame, not the scroll origin.
 // Prefer the whole context, then the visual, then a stable leading edge.
@@ -65,14 +66,14 @@ export function installFocusViewport(policy: FocusNavigationPolicy) {
     frame = requestAnimationFrame(() => {
       frame = 0;
       // A queued restore or transition may belong to a previous route.
-      const current = document.activeElement;
+      const current = spatialOwner();
       if (current instanceof HTMLElement && current.dataset.focusKey) ensureVisible(current, policy);
     });
   };
   const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
   const watch = () => {
     observer?.disconnect();
-    const el = document.activeElement;
+    const el = spatialOwner();
     if (!el?.matches('[data-focus-key]')) return;
     for (let node: Element | null = el; node; node = node.parentElement) observer?.observe(node);
     const guide = el.closest('.tv-shell')?.querySelector('.guide:not([hidden])');
@@ -82,19 +83,19 @@ export function installFocusViewport(policy: FocusNavigationPolicy) {
     schedule();
   };
   const settled = (event: Event) => {
-    const el = document.activeElement;
+    const el = spatialOwner();
     if (event.target instanceof Element && el &&
         (el.contains(event.target) || event.target.contains(el))) schedule();
   };
   watch();
-  document.addEventListener('focusin', watch);
+  const unsubscribe = observeOwner(watch);
   document.addEventListener('transitionend', settled);
   document.addEventListener('animationend', settled);
   window.addEventListener('resize', schedule);
   return () => {
     observer?.disconnect();
     cancelAnimationFrame(frame);
-    document.removeEventListener('focusin', watch);
+    unsubscribe();
     document.removeEventListener('transitionend', settled);
     document.removeEventListener('animationend', settled);
     window.removeEventListener('resize', schedule);

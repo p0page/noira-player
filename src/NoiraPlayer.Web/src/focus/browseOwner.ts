@@ -4,6 +4,7 @@ import type { FocusTarget } from '../navigation/routes';
 import type { createInteractionClock } from './entryPolicy';
 
 interface BrowseShellState {
+  holdEntry: boolean;
   contentRestoreRequest: FocusRestoreRequest | null;
   routeRequest: FocusRestoreRequest | null;
   engageTextInput: (

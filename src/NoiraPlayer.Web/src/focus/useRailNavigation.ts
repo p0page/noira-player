@@ -1,4 +1,5 @@
-import { useRef, useState, type KeyboardEvent, type FocusEvent } from 'react';
+import { useOwnerChange } from './spatialOwner';
+import { useRef, useState, type KeyboardEvent } from 'react';
 import { useFocusNavigationPolicy, useNoiraFocusRegistry } from './FocusProvider';
 import { isDirection, move, nearest, type Crossing, type Lane } from './regionNavigation';
 
@@ -26,10 +27,12 @@ export function useRailNavigation() {
     }
   }
 
-  function onFocusCapture(event: FocusEvent<HTMLElement>) {
-    const key = event.target.dataset.focusKey;
+  const root = useRef<HTMLElement>(null);
+  useOwnerChange(node => {
+    const key = node.dataset.focusKey;
     if (previous.current?.to !== key) previous.current = undefined;
-    const rows = measure(event.currentTarget);
+    if (!root.current?.contains(node)) return;
+    const rows = measure(root.current);
     const cell = rows.flatMap(r => r.cells).find(c => c.key === key);
     if (!cell) return;
     const targets: Record<string, string> = {};
@@ -38,13 +41,9 @@ export function useRailNavigation() {
       if (target) targets[row.id] = target;
     }
     setTargets(targets);
-  }
-
-  function onBlurCapture(event: FocusEvent<HTMLElement>) {
-    if (!event.currentTarget.contains(event.relatedTarget)) previous.current = undefined;
-  }
+  });
   return {
-    rootProps: { onKeyDownCapture: onKeyDown, onFocusCapture, onBlurCapture },
+    rootProps: { onKeyDownCapture: onKeyDown, ref: root },
     preferredRowTargets,
   };
 }

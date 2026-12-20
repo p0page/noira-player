@@ -20,6 +20,15 @@ function capture(fault = '') {
 test('normal 30fps and intentional silence are accepted',()=>{
   assert.equal(assessOutput(capture()).status,'pass');
 });
+test('controls need one visible jump, not just an internal seek receipt',()=>{
+  const sample=capture();
+  assert.ok(assessOutput(sample,true).issues.includes('seek-output'));
+  for(let i=370;i<=530;i++){
+    const id=i>=441?i+275:i;
+    sample.data.push('v '+Math.round(1e7+i*1e7/30)+' '+(2048+2*(id^(id>>1))));
+  }
+  assert.equal(assessOutput(sample,true).status,'pass');
+});
 test('a single future frame followed by a reversal is not a clean run',()=>{
   const input=capture();
   input.data[213]=input.data[220].replace(/^v \d+/,input.data[213].match(/^v \d+/)[0]);

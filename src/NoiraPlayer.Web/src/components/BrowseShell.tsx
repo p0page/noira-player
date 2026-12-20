@@ -1,3 +1,4 @@
+import { spatialOwner, useOwnerChange } from '../focus/spatialOwner';
 import { BrowseShellContext, useBrowseFocusOwner } from '../focus/browseOwner';
 import { createInteractionClock, type ReturnIntent } from '../focus/entryPolicy';
 import {
@@ -6,7 +7,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { FocusEvent, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { DetailsPanel } from '../pages/DetailsPanel';
 import { isTextInput, useBrowseInput } from '../focus/useBrowseInput';
 import type { BrowseTab } from '../focus/globalInputPolicy';
@@ -41,6 +42,7 @@ export interface BrowseShellProps {
   guideOverlayOnly?: boolean;
   modalLayer?: BrowseShellLayer;
   onSwitchTab?: (tab: BrowseTab) => void;
+  onNavigateTab?: (tab: BrowseTab) => void;
   onLibraries?: () => void;
   onFavorites: () => void;
   onHome: (intent: ReturnIntent) => void;
@@ -62,6 +64,7 @@ export function BrowseShell({
   guideOverlayOnly,
   modalLayer,
   onSwitchTab,
+  onNavigateTab,
   onLibraries,
   onFavorites,
   onHome,
@@ -78,6 +81,7 @@ export function BrowseShell({
   const guideReturnTargetRef = useRef<FocusTarget | null>(null);
   const textInputOriginRef = useRef<FocusTarget | null>(null);
   const [guideExpanded, setGuideExpanded] = useState(false);
+  const [tabPreview, setTabPreview] = useState<BrowseTab | null>(null);
   const [localRequest, setLocalRequest] = useState<{
     route: readonly BrowseRoute[]; parent?: FocusRestoreRequest | null; request: FocusRestoreRequest;
   } | null>(null);
@@ -122,8 +126,8 @@ export function BrowseShell({
           : null;
       const returnTarget =
         textInputOriginRef.current ??
-        routeOrigin ??
         contentTargetRef.current ??
+        routeOrigin ??
         inputTarget;
       setTextInputEngagement({ inputTarget, onExit, returnTarget });
     },
@@ -143,7 +147,7 @@ export function BrowseShell({
       guideReturnTargetRef.current = textInputEngagement.inputTarget;
     } else {
       guideReturnTargetRef.current =
-        readFocusTarget(document.activeElement) ?? contentTargetRef.current;
+        readFocusTarget(spatialOwner()) ?? contentTargetRef.current;
     }
     setGuideExpanded(true);
     const guideRoute = !onLibraries && activeRoute.kind === 'library' ? { kind: 'home' as const } : activeRoute;
@@ -191,9 +195,11 @@ export function BrowseShell({
       return {
         routeStack,
         accountOpen,
-        tabsDisabled: !onSwitchTab || guideHidden || isTextInput(document.activeElement),
+        awaitingTabEntry: tabPreview === activeRoute.kind,
+        tabsDisabled: !onSwitchTab || guideHidden || isTextInput(spatialOwner()),
         layers: {
-          guide: guideExpanded && returnTarget ? { returnTarget } : undefined,
+          guide: guideExpanded && returnTarget && spatialOwner()?.closest('[data-focus-region="guide"]')
+            ? { returnTarget } : undefined,
           modal: modalLayer,
           overlay: overlayLayer,
           textInput: textInputEngagement ?? undefined,
@@ -205,6 +211,7 @@ export function BrowseShell({
         case 'closeAccount':
           return closeAccount();
         case 'switchTab':
+          setTabPreview(null);
           setGuideExpanded(false);
           setGuideRestoreRequest(null);
           return onSwitchTab?.(decision.tab);
@@ -222,33 +229,27 @@ export function BrowseShell({
     },
   });
 
-  function handleFocus(event: FocusEvent<HTMLElement>) {
-    if (!(event.target instanceof HTMLElement) || event.target.closest('.guide, [role=dialog]')) {
+  useOwnerChange(node => {
+    const target = readFocusTarget(node);
+    if (!target) return;
+    if (target.scopeKey === 'home-guide') {
+      if (!guideExpanded) guideReturnTargetRef.current = contentTargetRef.current;
+      setGuideExpanded(true);
       return;
     }
-
-    const target = readFocusTarget(event.target);
-    if (isTextInput(event.target)) {
-      const relatedTarget =
-        event.relatedTarget instanceof HTMLElement && event.relatedTarget.isConnected
-          ? readFocusTarget(event.relatedTarget)
-          : null;
-      textInputOriginRef.current = relatedTarget;
+    if (node.closest('[role=dialog]')) return;
+    setGuideExpanded(false);
+    setTabPreview(null);
+    if (isTextInput(node)) {
+      textInputOriginRef.current = contentTargetRef.current;
       return;
     }
-
-    if (target) {
-      contentTargetRef.current = target;
-      textInputOriginRef.current = null;
-    }
-  }
+    contentTargetRef.current = target;
+    textInputOriginRef.current = null;
+  });
 
   return (
-    <div
-      className="tv-shell"
-      {...inputProps}
-      onFocusCapture={handleFocus}
-    >
+    <div className="tv-shell" {...inputProps}>
       <div className="browse-content" inert={accountOpen}>
         <Guide
           userName={userName}
@@ -257,13 +258,15 @@ export function BrowseShell({
           disabled={guideUnavailable}
           expanded={!guideHidden && guideExpanded}
           hidden={guideUnavailable}
-          onExpandedChange={(expanded) => {
-            if (expanded && !guideExpanded) {
-              guideReturnTargetRef.current = contentTargetRef.current;
-            }
-            setGuideExpanded(expanded);
-          }}
           onLibraries={onLibraries}
+          onNavigateTab={onNavigateTab && (tab => {
+            contentTargetRef.current = null;
+            guideReturnTargetRef.current = null;
+            setGuideRestoreRequest(null);
+            setGuideExpanded(true);
+            setTabPreview(tab);
+            onNavigateTab(tab);
+          })}
           onFavorites={onFavorites}
           onHome={() => {
             const here = routeStack.at(-1)?.kind === 'home';
@@ -284,6 +287,7 @@ export function BrowseShell({
         <BrowseShellContext.Provider
           value={{
             contentRestoreRequest,
+            holdEntry: tabPreview === activeRoute.kind && (guideExpanded || accountOpen),
             routeRequest: restoreRequest?.target.scopeKey === 'home-guide' ? null : restoreRequest ?? null,
             engageTextInput,
             clock,

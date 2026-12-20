@@ -74,7 +74,8 @@ BOOL CALLBACK visit(HWND window, LPARAM arg) {
 int main(int argc, char** argv) try {
     const bool natural = argc == 3 && strcmp(argv[2], "natural") == 0;
     const bool fp16 = argc == 3 && strcmp(argv[2], "pq") == 0;
-    if (argc != 2 && !natural && !fp16) return 2;
+    const bool controls = argc == 3 && strcmp(argv[2], "controls") == 0;
+    if (argc != 2 && !natural && !fp16 && !controls) return 2;
     init_apartment();
     Target target{static_cast<DWORD>(strtoul(argv[1], nullptr, 10))};
     for (int i=0; i<100 && !target.window; ++i) {
@@ -115,7 +116,7 @@ int main(int argc, char** argv) try {
         printf("t %.3f %.3f\n", counter.QuadPart*1000.0/frequency.QuadPart,
             (fileTime.QuadPart-116444736000000000ull)/10000.0);
     }
-    while (GetTickCount64()-start < (natural ? 110000u : 18000u) && IsWindow(target.window)) {
+    while (GetTickCount64()-start < (natural ? 110000u : controls ? 26000u : 18000u) && IsWindow(target.window)) {
         UINT32 count{};
         check_hresult(audio->GetNextPacketSize(&count));
         while (count) {

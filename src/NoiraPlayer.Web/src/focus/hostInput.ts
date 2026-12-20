@@ -185,7 +185,7 @@ export function installHostInputDedupeCapture(
   };
 }
 
-export function dispatchHostInput(input: HostInputEvent): boolean {
+export function dispatchHostInput(input: HostInputEvent, owner?: HTMLElement): boolean {
   const key = domKeyByCommand[input.command as keyof typeof domKeyByCommand];
   if (!key) {
     return false;
@@ -200,7 +200,7 @@ export function dispatchHostInput(input: HostInputEvent): boolean {
   });
   const target =
     document.activeElement instanceof HTMLElement ? document.activeElement : window;
-  target.dispatchEvent(event);
+  (owner ?? target).dispatchEvent(event);
   return true;
 }
 

@@ -341,7 +341,7 @@ export function App() {
     setRouteStack(nextStack);
   }
 
-  function openShellDestination(kind: 'home' | 'search' | 'favorites' | 'libraries') {
+  function openShellDestination(kind: 'home' | 'search' | 'favorites' | 'libraries', keepGuide = false) {
     if (logoutPendingRef.current || !client) {
       return;
     }
@@ -358,7 +358,7 @@ export function App() {
     setError('');
     setActiveLibrary(null);
     setSelectedItem(null);
-    const first = kind === 'favorites' ? origin
+    const first = keepGuide || kind === 'favorites' ? origin
       : kind === 'home' ? firstHomeTarget(homeRows[0])
       : kind === 'libraries' ? firstHomeTarget(homeRows.find(row => row.kind === 'libraries')) : null;
     setRestoreRequest(first ? createFocusRestoreRequest(first) : null);
@@ -616,6 +616,7 @@ export function App() {
           guideOverlayOnly={currentRoute.kind === 'details'}
           modalLayer={detailsLayer}
           onSwitchTab={openShellDestination}
+          onNavigateTab={tab => openShellDestination(tab, true)}
           onLibraries={() => openShellDestination('libraries')}
           onFavorites={() => {
             if (currentRoute.kind !== 'favorites') {

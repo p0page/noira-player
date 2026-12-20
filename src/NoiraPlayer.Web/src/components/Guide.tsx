@@ -1,8 +1,8 @@
 import { restoreProps } from '../focus/usePageFocus';
 import { ChevronRight, LogOut, Search } from 'lucide-react';
-import type { FocusEvent } from 'react';
 import { Focusable } from '../focus/Focusable';
 import { FocusScope } from '../focus/FocusScope';
+import { navigatedTab, type BrowseTab } from '../focus/globalInputPolicy';
 import type { FocusRestoreRequest } from '../navigation/focusRequests';
 import type { FocusTarget } from '../navigation/routes';
 
@@ -21,10 +21,10 @@ export interface GuideProps {
   expanded: boolean;
   hidden?: boolean;
   onLibraries?: () => void;
+  onNavigateTab?: (tab: BrowseTab) => void;
   onFavorites: () => void;
   onHome: () => void;
   onLogout: () => void;
-  onExpandedChange: (expanded: boolean) => void;
   onSearch: () => void;
   restoreRequest?: FocusRestoreRequest | null;
 }
@@ -45,21 +45,14 @@ export function Guide({
   expanded,
   hidden,
   onLibraries,
+  onNavigateTab,
   onFavorites,
   onHome,
   onLogout,
-  onExpandedChange,
   onSearch,
   restoreRequest,
 }: GuideProps) {
   const orderedKeys = [homeFocusKey, librariesFocusKey, favoritesFocusKey, searchFocusKey, logoutFocusKey];
-
-  function handleBlur(event: FocusEvent<HTMLElement>) {
-    const nextTarget = event.relatedTarget;
-    if (!(nextTarget instanceof Node) || !event.currentTarget.contains(nextTarget)) {
-      onExpandedChange(false);
-    }
-  }
 
   return (
     <aside
@@ -68,14 +61,16 @@ export function Guide({
       className={`guide${expanded ? ' guide--expanded' : ''}`}
       hidden={hidden}
       role="navigation"
-      onBlurCapture={handleBlur}
-      onFocusCapture={() => onExpandedChange(true)}
     >
       <FocusScope
         boundaryDirections={['left', 'right', 'up']}
         className="guide__scope"
         defaultFocusKey={defaultFocus ? homeFocusKey : undefined}
         orderedKeys={orderedKeys}
+        onNavigate={key => {
+          const tab = navigatedTab(key, activeRoute.kind);
+          if (tab) onNavigateTab?.(tab);
+        }}
         {...restoreProps(guideScopeKey, restoreRequest)}
         scopeKey={guideScopeKey}
       >

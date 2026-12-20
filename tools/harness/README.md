@@ -18,6 +18,7 @@ active. Default and full runs **play pinned SDR and HDR media and update progres
 | `node tools/harness/run.mjs --native` | Run the isolated PlaybackQuality matrix, with strict report validation **and** per-case outcomes. No package activation. |
 | `node tools/harness/run.mjs --full` | L3 including both scopes, installed package, injected faults, SDR/HDR controls and pinned real attempts. Also used by CutoverCheck. |
 | `node tools/harness/fixture.mjs normal` | Rerun one synthetic scenario after building the observer. Alternatives: navigation, freeze, mute, late. |
+| `node tools/harness/fixture.mjs controls` | Check native pause feedback, resume and merged D-pad seeks on the numbered local clip. Requires a rebuilt observer. |
 | `node --test tools/harness/*.test.mjs` | Check detectors, coverage, evidence identity, failure policy and baseline decisions without opening Noira. |
 | `node tools/harness/discover.mjs` | Explicit, one-time, read-only real catalog query. No streams or watch updates. Stops if a local selection already exists. |
 | `node tools/harness/discover.mjs hdr 40` | Query one page of unplayed movies, at the supplied offset. Hints only; inspect actual decoder evidence before accepting a title. |
@@ -87,7 +88,9 @@ after the native bridge because ExecuteScriptAsync returns asynchronously.
   yield unverified results. HDR requires PQ/BT.2020 source, active HDR, a
   10-bit PQ swap chain and validated PQ video processor conversion at every
   sample. Dolby Vision with an HDR10 base is **not** native DV rendering.
-- Remote pause/resume and seek require page-level input receipts, in addition
+- Remote pause/resume check GamepadA, transient pause feedback and the persistent
+  badge. Two right taps followed by one left tap must produce exactly one
+  delayed native seek (+10 s). These require page-level input receipts, in addition
   to progress, landing, first presentation and independent output. This exercises
   the page handler, not the OS keyboard pump. Old direct calls are insufficient.
   A selector or launch failure before playback supplies no HDR/SDR quality verdict.

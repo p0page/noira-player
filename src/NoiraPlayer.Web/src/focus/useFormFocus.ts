@@ -3,6 +3,7 @@ import { createFocusRestoreRequest, type FocusRestoreRequest } from '../navigati
 import { useGlobalInputHandler } from './FocusProvider';
 import { restoreProps } from './usePageFocus';
 import { formInput } from './entryPolicy';
+import { spatialOwner } from './spatialOwner';
 
 // Editor completion, validation and host re-entry all use the same one-shot
 // handoff. The scope resolves availability after its controls have committed.
@@ -23,7 +24,7 @@ export function useFormFocus({
   }, [scopeKey]);
   useGlobalInputHandler(input => {
     const decision = formInput(input, {
-      blocked: blocked(), editing, inside: !!root.current?.contains(document.activeElement),
+      blocked: blocked(), editing, inside: !!root.current?.contains(spatialOwner()),
     });
     if (decision === 'cancel') cancel();
     if (decision === 'enter') recover(defaultFocusKey);

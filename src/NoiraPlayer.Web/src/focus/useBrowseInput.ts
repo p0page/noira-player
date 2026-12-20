@@ -2,6 +2,7 @@ import { useEffect, useRef, type KeyboardEvent as ReactKey } from 'react';
 import type { HostInputEvent } from '../bridge';
 import { useGlobalInputHandler, useNoiraFocusRegistry } from './FocusProvider';
 import { isGuideReturn } from './entryPolicy';
+import { spatialOwner } from './spatialOwner';
 import { createGlobalInputPolicy, type GlobalInputDecision, type GlobalInputState } from './globalInputPolicy';
 
 export function isTextInput(target: Element | null): target is HTMLElement {
@@ -28,9 +29,17 @@ export function useBrowseInput({
   function currentState() {
     const snapshot = state();
     const origin = snapshot.layers.guide?.returnTarget;
-    if (origin && !registry.resolveScope(origin.scopeKey)) {
-      return { ...snapshot, layers: { ...snapshot.layers, guide: undefined } };
+    if (origin && registry.resolveScope(origin.scopeKey)) return snapshot;
+    const guide = spatialOwner()?.closest('[data-focus-region="guide"]');
+    if (guide && snapshot.awaitingTabEntry && !snapshot.accountOpen) {
+      const scopeKey = guide.closest('.tv-shell')?.querySelector<HTMLElement>(
+        'main [data-focus-scope]:has([data-focus-key]:enabled)',
+      )?.dataset.focusScope;
+      const focusKey = scopeKey && registry.resolveScope(scopeKey);
+      if (scopeKey && focusKey) return { ...snapshot, layers: { ...snapshot.layers,
+        guide: { returnTarget: { scopeKey, focusKey } } } };
     }
+    if (origin) return { ...snapshot, layers: { ...snapshot.layers, guide: undefined } };
     return snapshot;
   }
   useGlobalInputHandler(input => {
@@ -64,14 +73,17 @@ export function useBrowseInput({
     onPointerDownCapture: interact,
     onKeyDownCapture(event: ReactKey<HTMLElement>) {
       if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
       if (event.key === 'PageUp' || event.key === 'PageDown') return;
       interact();
-      if (!isGuideReturn(event.key)) return;
       const guide = event.target instanceof HTMLElement && event.target.closest('[data-focus-region="guide"]');
+      const enterTab = guide && event.key === 'Enter' && event.target instanceof HTMLElement &&
+        event.target.matches('.guide__destinations [aria-current=page]') && state().routeStack.at(-1)?.kind !== 'home';
+      if (!isGuideReturn(event.key) && !enterTab) return;
       if (!guide && event.key !== 'Escape') return;
       const snapshot = currentState();
       if (guide && event.key !== 'Escape' && !snapshot.layers.guide) return;
-      if (!event.repeat || event.key !== 'Escape') {
+      if (!event.repeat || event.key === 'ArrowDown') {
         const decision = policy.decide(keyboardInput('back'), snapshot);
         if (decision.kind !== 'consume' && decision.kind !== 'spatial') apply(decision);
       }

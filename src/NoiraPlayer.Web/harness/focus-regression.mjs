@@ -18,8 +18,13 @@ const paths={
     ['ArrowRight','auth:https'],['ArrowRight','auth:port'],['ArrowDown','auth:username'],
     ['ArrowDown','auth:password'],['ArrowDown','auth:submit'],['ArrowDown','auth:submit'],['ArrowUp','auth:password']],
   'bootstrap-error':[['start','auth:retry'],['ArrowUp','auth:retry'],['Enter',resume(0)]],
-  guide:[right,up,['ArrowRight','guide:libraries'],['ArrowDown',resume(1)]],
-  'guide-back':[right,up,['ArrowRight','guide:libraries'],['Escape',resume(1)],['ArrowLeft',resume(0)]],
+  guide:[right,up,['ArrowRight','guide:libraries'],['ArrowDown',library]],
+  'guide-back':[right,up,['Escape',resume(1)],['ArrowLeft',resume(0)]],
+  'guide-tabs':[up,['ArrowRight','guide:libraries'],['ArrowRight','guide:favorites'],
+    ['ArrowDown','favorite-card:id0'],['ArrowUp','guide:favorites'],
+    ['ArrowLeft','guide:libraries'],['ArrowLeft','guide:home'],['ArrowDown',resume(0)]],
+  'guide-retry':[up,['ArrowRight','guide:libraries'],['ArrowRight','guide:favorites'],
+    ['ArrowDown','favorites-retry'],['Enter','favorite-card:id0']],
   'login-recovery':[['start','auth:server-url'],['ArrowDown','auth:https'],['ArrowDown','auth:username'],
     ['ArrowDown','auth:password'],['ArrowDown','auth:submit'],['Enter','auth:server-url'],['ArrowDown','auth:https']],
   resume:[['ArrowLeft',resume(0)],...Array.from({length:12},(_,i)=>['ArrowRight',resume(i+1)]),
@@ -71,6 +76,7 @@ async function mount(page,id){
     const host=new EventTarget();
     let booted=false;
     host.postMessage=({id:request,type,payload})=>{
+      if(type==='host.nativeBack') window.nativeBackCount=(window.nativeBackCount??0)+1;
       if(!request) return;
       if(type==='playback.nativePlayItem') window.playedItem=payload.itemId;
       const session=id.startsWith('login')?null:{serverUrl:'https://media.test',userId:'me',userName:'me',
@@ -94,7 +100,10 @@ async function mount(page,id){
     if(path.includes('/Images/')) return route.fulfill({headers,contentType:'image/svg+xml',
       body:'<svg xmlns="http://www.w3.org/2000/svg" width="200" height="300"/>'});
     if(id==='append' && path.endsWith('/Latest') && url.searchParams.has('ParentId')) await pending.promise;
-    const error=!failed && path.endsWith('/Items') && ['library-error','favorites-error','search-error'].includes(id);
+    const error=!failed && path.endsWith('/Items') && (
+      (id==='library-error' && url.searchParams.has('ParentId')) ||
+      (['favorites-error','guide-retry'].includes(id) && url.searchParams.get('Filters')==='IsFavorite') ||
+      (id==='search-error' && url.searchParams.has('SearchTerm')));
     if(error) failed=true;
     const item=movies.find(m=>path.endsWith('/Items/'+m.Id));
     if(item) opened.push(item.Id);
@@ -117,9 +126,67 @@ async function mount(page,id){
   return {append:pending.resolve,opened,loads:()=>loads};
 }
 
+// This is deliberately separate from normal journeys: those still require
+// the DOM and spatial owner to agree on every step. Here the host refuses
+// DOM focus, and we verify the rendered result and command target instead.
+async function blockedDomFocus() {
+  const page=await browser.newPage({viewport:{width:1280,height:720}});
+  const trace=[];
+  let sequence=0;
+  try {
+    await mount(page,'host-handoff');
+    await page.addInitScript(()=>{
+      const original=HTMLElement.prototype.focus;
+      HTMLElement.prototype.focus=function(...args){
+        if(!this.matches('button[data-focus-key]')) original.apply(this,args);
+      };
+    });
+    await page.goto(server.resolvedUrls.local[0]);
+    await page.waitForSelector('.media-card[data-focused=true]',{timeout:4000});
+    for(const [command,key] of [
+      ['moveRight',resume(1)],['moveRight',resume(2)],['moveLeft',resume(1)],
+      ['moveUp','guide:home'],['moveRight','guide:libraries'],['moveRight','guide:favorites'],
+      ['moveDown','favorite-card:id0'],['moveUp','guide:favorites'],['moveLeft','guide:libraries'],
+      ['moveLeft','guide:home'],['back',resume(1)],['moveUp','guide:home'],
+      ['moveDown',resume(1)],['accept',resume(1)],
+    ]){
+      for(const phase of ['pressed','released']) await page.evaluate(data=>
+        window.chrome.webview.dispatchEvent(new MessageEvent('message',{data})),
+        {type:'host.input',version:1,sequence:++sequence,source:'gamepad',command,phase,timestamp:Date.now()});
+      await page.waitForTimeout(410);
+      const result=await page.evaluate(()=>{
+        const [el,...others]=document.querySelectorAll('[data-focus-key][data-focused=true]');
+        if(!el || others.length || document.activeElement!==document.body) return {error:'invalid-host-handoff'};
+        const play=el.querySelector('.resume-action');
+        const wide=document.querySelectorAll('[data-kind=resume] [data-card-variant=wide]');
+        const box=el.getBoundingClientRect();
+        const glow=play && getComputedStyle(play.querySelector('.play-orbit')).boxShadow;
+        const lit=[...document.querySelectorAll('.resume-action,.guide__button')].filter(n=>
+          getComputedStyle(n).backgroundColor==='rgb(46, 40, 86)');
+        return {key:el.dataset.focusKey,wide:wide.length===1 && el===wide[0],width:box.width,
+          visible:box.left>=0 && box.right<=innerWidth+1 && box.top>=0 && box.bottom<=innerHeight,
+          pill:lit.length===1 && (lit[0]===play || lit[0]===el),glow:glow?.includes('rgb(145, 87, 255)'),
+          ring:parseFloat(getComputedStyle(el).outlineWidth),current:el.getAttribute('aria-current'),
+          played:window.playedItem,nativeBackCount:window.nativeBackCount??0};
+      });
+      trace.push({command,expected:key,...result});
+      if(key!==result.key || !result.visible || result.nativeBackCount!==0 ||
+          (key.startsWith('home-card:resume') && (!result.wide || result.width<500 || !result.glow || !result.pill)) ||
+          (key.startsWith('guide:') && (!result.pill || result.ring<2 || result.current!=='page')) ||
+          (command==='accept' && result.played!=='id1')) throw Error('host-handoff:'+JSON.stringify(trace.at(-1)));
+      if(sequence===2 || sequence===10) await page.screenshot({path:join(dir,'host-handoff-'+sequence+'.png')});
+    }
+    return {status:'pass',trace};
+  } catch(error) {
+    await page.screenshot({path:join(dir,'host-handoff-failed.png')});
+    return {status:'fail',error:error.message,trace};
+  } finally { await page.close(); }
+}
+
 const [, ,outDir,dir]=process.argv;
 const server=await preview({build:{outDir},preview:{host:'127.0.0.1',port:0}});
 const cases=[];
+let handoff;
 let browser;
 async function exercise([id,steps]){
   const page=await browser.newPage({viewport:{width:1920,height:id==='viewport-tall'?1280:1080}});
@@ -174,6 +241,14 @@ async function exercise([id,steps]){
         snapshot=await page.evaluate(collectFocus);
       }
       const issues=inspect(snapshot,expected);
+      if(['guide:home','guide:libraries','guide:favorites'].includes(expected)){
+        const current=await page.locator('.guide [aria-current=page]').getAttribute('data-focus-key');
+        if(current!==expected) issues.push('tab-not-selected');
+        if(expected==='guide:home' && !snapshot.rows.some(row=>row.scope==='home-row:resume')) issues.push('home-not-rendered');
+        if(expected==='guide:libraries' && (snapshot.rows.length!==1 ||
+          snapshot.rows[0].scope!=='home-row:libraries')) issues.push('library-tab-not-rendered');
+        if(expected==='guide:favorites' && !await page.locator('.favorites-page').isVisible()) issues.push('favorites-not-rendered');
+      }
       if(projected && snapshot.active!==projected) issues.push('geometry-mismatch');
       if(id==='scrolled-return' && action==='Escape'){
         const prior=trace.at(-2);
@@ -216,6 +291,7 @@ try{
   const queue=Object.entries({...paths,'generated-rails':[['start',resume(0)]],
     'generated-grid':[tab,['Enter',grid(0)]]});
   await Promise.all(Array.from({length:3},async()=>{while(queue.length) await exercise(queue.shift());}));
+  handoff=await blockedDomFocus();
 } finally {await browser?.close();await server.close();}
 const missing=regions.filter(([name,,id])=>!cases.find(c=>c.id===id)?.trace.some(step=>
   step.issues.length===0 && (region(step.scope)?.[0]===name ||
@@ -225,9 +301,10 @@ const failures=cases.filter(c=>c.errors.length).map(({id,errors,trace})=>{
   const {action,expected,active}=trace.find(t=>t.issues.length)??{};
   return {id,errors,action,expected,active};
 });
+if(handoff?.status!=='pass') failures.push({id:'host-handoff',errors:[handoff?.error??'not-run']});
 const projections=cases.flatMap(c=>c.trace).filter(t=>t.projected).length;
 if(!projections) missing.push('rail-geometry');
 const status=failures.length?'fail':missing.length || roles.unreached.length || roles.noExit.length?'unverified':'pass';
-writeFileSync(join(dir,'focus.json'),JSON.stringify({status,missing,roles,cases},null,2));
+writeFileSync(join(dir,'focus.json'),JSON.stringify({status,missing,roles,cases,handoff},null,2));
 console.log(JSON.stringify({status,validated:status==='pass',missing,roles,failures,projections,paths:cases.length,
   steps:cases.reduce((n,c)=>n+c.trace.length,0)}));

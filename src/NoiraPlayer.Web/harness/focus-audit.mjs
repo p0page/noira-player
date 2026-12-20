@@ -47,13 +47,14 @@ export function scan(file,source){
         if(!input) local.push([tag,attr.className,attr.tabIndex,attr.key].join(':'));
       }
       if(attr['data-focus-scope']) issues.push('manual-scope');
-      for(const prop of ['onKeyDown','onKeyDownCapture','onArrowPress','onKeyUp','onKeyUpCapture'])
+      for(const prop of ['onKeyDown','onKeyDownCapture','onArrowPress','onKeyUp','onKeyUpCapture',
+        'onFocusCapture','onBlurCapture','onFocus'])
         if(attr[prop]) local.push(prop+attr[prop]);
     }
     if(node.type==='CallExpression'){
       const callee=code(node.callee);
       if(/(?:^|\.)(?:scrollIntoView|scrollTo|scrollBy|focus|blur|setFocus|requestMoveFocus|requestInitialFocus|requestRestoreFocus|useFocusable|useNoiraFocusRegistry|useGlobalInputHandler|navigateByDirection)$/.test(callee) ||
-         (callee.endsWith('addEventListener') && /^key/.test(node.arguments[0]?.value)))
+         (callee.endsWith('addEventListener') && /^(key|focus|blur)/.test(node.arguments[0]?.value)))
         local.push(code(node).replace(/\s+/g,' '));
     }
     if(node.type==='Literal' && /^Arrow(Left|Right|Down|Up)$/.test(node.value)) local.push(node.value);

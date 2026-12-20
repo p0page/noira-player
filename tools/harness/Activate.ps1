@@ -1,5 +1,5 @@
 param([Parameter(Mandatory)][guid]$Run, [Parameter(Mandatory)][int]$Port,
-    [ValidateSet('normal','navigation','discover','hdr','remote')][string]$Mode = 'normal',
+    [ValidateSet('normal','navigation','discover','hdr','remote','controls')][string]$Mode = 'normal',
     [string]$Target)
 $ErrorActionPreference = 'Stop'
 $package = Get-AppxPackage -Name NoiraPlayer.App

@@ -3,11 +3,12 @@ using NoiraPlayer.Core.Input;
 
 namespace NoiraPlayer.Core.Playback;
 
-// A tap commits on release. Once held, only explicit confirmation seeks.
+// Short taps accumulate until quiet. Once held, only explicit confirmation seeks.
 // Rate-limit repeats by elapsed time so a keyboard and a D-pad scrub alike.
 public sealed class PlaybackSeekGesture
 {
     public const int TapSeconds = 10;
+    public const long TapDelayMs = 500;
     private const int FineSeconds = 2;
     private const long StepIntervalMs = 230;
     private const long RepeatGapMs = 4 * InputRepeatState.RepeatIntervalMilliseconds;
@@ -15,16 +16,20 @@ public sealed class PlaybackSeekGesture
     private long _pressedAt;
     private long _lastInputAt;
     private long _lastMove;
+    private long? _commitAt;
+    private long _origin;
 
     public bool IsPreviewing { get; private set; }
+    public bool HasPendingTarget => IsPreviewing || _commitAt.HasValue;
+    public bool HasDeadline => _commitAt.HasValue && _heldDirection == 0;
     public long TargetTicks { get; private set; }
 
-    public SeekPreviewDecision Handle(int direction, InputPhase phase, long nowMs,
+    public void Handle(int direction, InputPhase phase, long nowMs,
         long positionTicks, long durationTicks, bool previewOnly = false)
     {
         // A stalled input stream can resume without a release/press pair.
         // Measure incoming repeats, including those filtered by the step limiter.
-        if (phase != InputPhase.Pressed && direction != _heldDirection) return default;
+        if (phase != InputPhase.Pressed && direction != _heldDirection) return;
         var resumed = phase == InputPhase.Repeated && nowMs - _lastInputAt >= RepeatGapMs;
         _lastInputAt = nowMs;
         if (phase == InputPhase.Pressed || resumed)
@@ -32,9 +37,13 @@ public sealed class PlaybackSeekGesture
             _heldDirection = direction;
             _pressedAt = nowMs;
             _lastMove = nowMs;
-            if (!IsPreviewing) TargetTicks = positionTicks;
+            if (!HasPendingTarget) _origin = TargetTicks = positionTicks;
             IsPreviewing |= previewOnly || resumed;
-            if (IsPreviewing) Move(direction * FineSeconds, durationTicks);
+            if (IsPreviewing)
+            {
+                _commitAt = null;
+                Move(direction * FineSeconds, durationTicks);
+            }
         }
         else
         {
@@ -49,28 +58,50 @@ public sealed class PlaybackSeekGesture
                         // Released at the long-press threshold, before the first repeat.
                         IsPreviewing = true;
                         Move(direction * FineSeconds, durationTicks);
-                        return default;
+                        _commitAt = null;
+                        return;
                     }
                     Move(direction * TapSeconds, durationTicks);
-                    return new(SeekPreviewDecisionKind.Commit, TargetTicks);
+                    _commitAt = TargetTicks == _origin ? null : nowMs + TapDelayMs;
                 }
             }
             else if (held >= InputRepeatState.InitialRepeatDelayMilliseconds && nowMs - _lastMove >= StepIntervalMs)
             {
                 IsPreviewing = true;
+                _commitAt = null;
                 _lastMove = nowMs;
                 Move(direction * (held < 1600 ? FineSeconds : held < 3500 ? 5 : 10), durationTicks);
             }
         }
-        return default;
     }
 
-    public SeekPreviewDecision Finish(bool confirm)
+    // Transport skip buttons and shoulder shortcuts have no release gesture.
+    public void Tap(int direction, long nowMs, long positionTicks, long durationTicks)
     {
-        var commit = IsPreviewing && confirm;
+        Handle(direction, InputPhase.Pressed, nowMs, positionTicks, durationTicks);
+        Handle(direction, InputPhase.Released, nowMs, positionTicks, durationTicks);
+    }
+
+    public void Confirm(long positionTicks)
+    {
+        Cancel();
+        _origin = TargetTicks = positionTicks;
+        _commitAt = 0;
+    }
+
+    public void Cancel()
+    {
+        _commitAt = null;
         _heldDirection = 0;
         IsPreviewing = false;
-        return new(commit ? SeekPreviewDecisionKind.Commit : SeekPreviewDecisionKind.Cancel, TargetTicks);
+    }
+
+    // Keep the latest preview editable while the previous native seek drains.
+    public SeekPreviewDecision TakeDue(long nowMs, bool busy)
+    {
+        if (busy || !HasDeadline || nowMs < _commitAt) return default;
+        Cancel();
+        return new(SeekPreviewDecisionKind.Commit, TargetTicks);
     }
 
     private void Move(int seconds, long durationTicks)

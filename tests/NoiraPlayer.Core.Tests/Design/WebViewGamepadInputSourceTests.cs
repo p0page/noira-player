@@ -7,6 +7,18 @@ namespace NoiraPlayer.Core.Tests.Design;
 public sealed class WebViewGamepadInputSourceTests
 {
     [Fact]
+    public void Xbox_System_Back_Is_Consumed_Without_Replaying_Gamepad_B()
+    {
+        var source = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src", "NoiraPlayer.App", "App.xaml.cs"));
+        Assert.Contains("navigation.BackRequested += OnXboxBackRequested;", source);
+        var handler = source.Split("private static void OnXboxBackRequested(")[1].Split('}')[0];
+        Assert.Contains("args.Handled = true;", handler);
+        Assert.DoesNotContain("GoBack(", handler);
+        Assert.DoesNotContain("Dispatch(", handler);
+        Assert.DoesNotContain("Exit(", handler);
+    }
+
+    [Fact]
     public void App_Owns_One_Gamepad_Registry_And_Global_Input_Router()
     {
         var root = FindRepositoryRoot();

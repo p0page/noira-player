@@ -1,3 +1,4 @@
+import { useOwnerChange } from './spatialOwner';
 import { resolveMember } from './entryPolicy';
 import { actionLanes, exitTarget, gridLanes, isDirection, move, panelLanes, regionFor, type Crossing, type Lane } from './regionNavigation';
 import { FocusContext, getCurrentFocusKey, setFocus } from '@noriginmedia/norigin-spatial-navigation';
@@ -35,6 +36,8 @@ export interface FocusScopeProps {
   className?: string;
   defaultFocusKey?: string;
   lanes?: readonly Lane[];
+  onMemberFocus?: (key: string) => void;
+  onNavigate?: (key: string) => void;
   orderedKeys: readonly string[];
   preferredFocusKey?: string;
   restoreFocusKey?: string;
@@ -49,6 +52,8 @@ export function FocusScope({
   className,
   defaultFocusKey,
   lanes,
+  onMemberFocus,
+  onNavigate,
   orderedKeys,
   preferredFocusKey,
   restoreFocusKey,
@@ -88,6 +93,11 @@ export function FocusScope({
     () => ({ controller, orderedKeys, scopeKey: mountedScopeKeyRef.current }),
     [controller, orderedKeys],
   );
+  useOwnerChange(node => {
+    if (onMemberFocus && node.closest<HTMLElement>('[data-focus-scope]')?.dataset.focusScope === scopeKey) {
+      onMemberFocus(node.dataset.focusKey!);
+    }
+  });
   const initialRequestConsumedRef = useRef(false);
 
   useLayoutEffect(() => {
@@ -174,6 +184,7 @@ export function FocusScope({
       boundaryDirections={boundaryDirections}
       className={className}
       lanes={lanes}
+      onNavigate={onNavigate}
       enabledKeys={enabledKeys}
       preferredEntryKey={preferredEntryKey}
       scopeKey={mountedScopeKeyRef.current}
@@ -185,6 +196,7 @@ export function FocusScope({
 }
 
 function FocusScopeRegistration({
+  onNavigate,
   boundaryDirections,
   children,
   className,
@@ -202,6 +214,7 @@ function FocusScopeRegistration({
   preferredEntryKey: string | null;
   scopeKey: string;
   scopeState: NoiraFocusScopeState;
+  onNavigate?: FocusScopeProps['onNavigate'];
 }) {
   const region = regionFor(scopeKey);
   const previous = useRef<Crossing | undefined>(undefined);
@@ -249,6 +262,7 @@ function FocusScopeRegistration({
             if (target) {
               previous.current = result.crossing;
               registry.requestMoveFocus(target);
+              if (result.target !== key) onNavigate?.(target);
             }
           }}
           onBlurCapture={event => {
