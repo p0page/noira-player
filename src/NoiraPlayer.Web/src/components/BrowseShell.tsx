@@ -1,4 +1,5 @@
 import { spatialOwner, useOwnerChange } from '../focus/spatialOwner';
+import { useGridRowFeedback } from './useGridRowFeedback';
 import { BrowseShellContext, useBrowseFocusOwner } from '../focus/browseOwner';
 import { createInteractionClock, type ReturnIntent } from '../focus/entryPolicy';
 import {
@@ -76,6 +77,8 @@ export function BrowseShell({
   restoreRequest,
   routeStack,
 }: BrowseShellProps) {
+  const shell = useRef<HTMLDivElement>(null);
+  useGridRowFeedback(shell);
   const clock = useRef(createInteractionClock()).current;
   const contentTargetRef = useRef<FocusTarget | null>(null);
   const guideReturnTargetRef = useRef<FocusTarget | null>(null);
@@ -249,7 +252,7 @@ export function BrowseShell({
   });
 
   return (
-    <div className="tv-shell" {...inputProps}>
+    <div ref={shell} className="tv-shell" data-focus-shell {...inputProps}>
       <div className="browse-content" inert={accountOpen}>
         <Guide
           userName={userName}

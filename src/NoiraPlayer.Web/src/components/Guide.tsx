@@ -58,6 +58,7 @@ export function Guide({
     <aside
       aria-expanded={expanded}
       aria-label="Guide"
+      data-focus-guide
       className={`guide${expanded ? ' guide--expanded' : ''}`}
       hidden={hidden}
       role="navigation"
@@ -75,7 +76,7 @@ export function Guide({
         scopeKey={guideScopeKey}
       >
         <div aria-hidden="true" className="guide__brand"><span className="launch-mark" />NOIRA</div>
-        <div className="guide__destinations">
+        <div className="guide__destinations" data-focus-tabs>
           <Focusable
             aria-current={activeRoute.kind === 'home' ? 'page' : undefined}
             aria-label="首页"

@@ -6,6 +6,16 @@ import {verifiedInputs,windowEvidence} from './remote-evidence.mjs';
 import {inspect,auditXaml,nativeRegions,projectedTarget} from '../../src/NoiraPlayer.Web/harness/focus-contract.mjs';
 import {scan} from '../../src/NoiraPlayer.Web/harness/focus-audit.mjs';
 
+test('focus policies stay DOM free and focus adapters cannot own presentation',()=>{
+  const policy='focus/regionNavigation.ts', adapter='focus/FocusScope.tsx';
+  assert.deepEqual(scan(policy,"import regions from './regions.json';").issues,[]);
+  assert.deepEqual(scan(adapter,'getComputedStyle(root)').issues,[]);
+  assert.ok(scan(policy,'getComputedStyle(root)').issues.includes('focus/regionNavigation:policy-dom'));
+  assert.ok(scan(policy,"import {useRef} from 'react';").issues.includes('focus/regionNavigation:policy-dependency'));
+  assert.ok(scan(adapter,"import {feedback} from '../components/feedback';").issues.includes('focus/FocusScope:view-dependency'));
+  assert.ok(scan(adapter,"node.setAttribute('data-active-row', '')").issues.includes('focus/FocusScope:presentation-marker'));
+});
+
 test('a strict-valid native report cannot hide pre-open failure, missing samples or replay',()=>{
   const caseId='local/example', revision='source-attempt';
   const manifest={cases:[{caseId,executionRequirement:{scenario:'playback'}}]};

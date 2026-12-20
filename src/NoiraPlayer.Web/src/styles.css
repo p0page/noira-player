@@ -21,7 +21,11 @@
   --artwork-blur-surface: #10161CD9;
   --artwork-blur-tint: #080D1233;
   --hairline: #302f41;
-  --guide-focus-fill: #20283233;
+  --guide-rest-fill: #1b1a29;
+  --guide-focus-fill: #44396f;
+  --guide-focus-shadow: 0 .23em .62em rgb(0 0 0 / .25), inset 0 1px 0 #ffffff18;
+  --guide-slide: 185ms cubic-bezier(.22,.8,.2,1);
+  --guide-tone: 145ms ease-out;
   --focus: #EEF3F6;
   --focus-fill: #68727A80;
   --card-focus-fill: #68727A4D;
@@ -53,9 +57,16 @@
   --space-xl: 32px;
   --space-xxl: 48px;
   --tv-safe: 56px;
-  --card-scale: 1.035;
-  --card-lift: -5px;
-  --resume-expand: 270ms cubic-bezier(.2,.78,.2,1);
+  --row-rest-opacity: .48;
+  --row-fade: 160ms ease;
+  --card-motion: 185ms cubic-bezier(.2,.72,.2,1);
+  --card-shadow: 0 .77em 1.15em -.19em #000b;
+  --poster-rest-scale: .958;
+  --poster-focus-scale: 1.138;
+  --resume-rest-scale: .908;
+  --resume-focus-x: 1.036;
+  --resume-focus-y: 1.08;
+  --resume-expand: 180ms ease;
   --motion-settle: 210ms cubic-bezier(.2,.78,.2,1);
   --library-grid-card-width: 168px;
   --library-grid-column-gap: 16px;
@@ -213,9 +224,6 @@ h2 {
   --tv-safe: 5vh;
   --detail-unit: calc(26 * var(--unit));
   --space-sm: calc(12 * var(--unit));
-  --card-lift: calc(-6 * var(--unit));
-  --card-scale: 1.055;
-  --poster-rest-opacity: .68;
 }
 
 html:has(.tv-shell .guide:not([hidden])) {
@@ -723,21 +731,23 @@ button .play-orbit svg {
   padding: 0;
   min-height: 2.3em;
   background: transparent;
-  color: var(--text-muted);
+  color: #aaa8ba;
   border-radius: 4em;
   font-size: 1em;
   font-weight: 500;
   letter-spacing: .06em;
-  transition: color var(--detail-ease);
+  transition: color var(--guide-tone), background-color var(--guide-tone), box-shadow var(--guide-tone);
 }
 
 .guide__scope > button { width: 2.4em; background: transparent; }
 .guide__button svg { width: 1.24em; height: 1.24em; }
-.guide__button[aria-current] { color: white; }
-.guide__button:focus-visible { background: transparent; }
+.guide__button[aria-current] { color: #edeafc; }
+.guide__destinations:has([data-focused="true"]) .guide__button:not([data-focused="true"]) { color: #9c99ab; }
+.guide__button[data-focused="true"] { color: white; }
 
-[data-device="desktop"] .guide__button:hover:not(:focus) { background: #ffffff16; color: white; }
+[data-device="desktop"] .guide__button:hover:not([data-focused="true"], [aria-current]) { background: #ffffff16; color: white; }
 
+/* One moving capsule. Tab/Shift+Tab can visit a tab before its route opens. */
 .guide__lens {
   z-index: -1;
   position: absolute;
@@ -745,33 +755,25 @@ button .play-orbit svg {
   width: 5.2em;
   opacity: 0;
   border-radius: inherit;
-  background: transparent;
-  transition: transform var(--motion-settle), background-color var(--detail-ease), opacity var(--detail-ease);
+  background: var(--guide-rest-fill);
+  box-shadow: inset 0 1px 0 #ffffff09;
+  pointer-events: none;
+  transition: transform var(--guide-slide), background-color var(--guide-tone),
+    box-shadow var(--guide-tone), opacity var(--guide-tone);
 }
 
-.guide__lens::after {
-  content: "";
-  position: absolute;
-  inset: auto 27% 0;
-  height: max(2px, .14em);
-  background: var(--violet);
-  border-radius: inherit;
-  transition: opacity var(--detail-ease);
+.guide__destinations:has([aria-current], [data-focused="true"]) .guide__lens { opacity: 1; }
+.guide__destinations:not(:has([data-focused="true"])) button:nth-child(2)[aria-current] ~ .guide__lens,
+.guide__destinations button:nth-child(2)[data-focused="true"] ~ .guide__lens { transform: translateX(100%); }
+.guide__destinations:not(:has([data-focused="true"])) button:nth-child(3)[aria-current] ~ .guide__lens,
+.guide__destinations button:nth-child(3)[data-focused="true"] ~ .guide__lens { transform: translateX(200%); }
+
+.guide__destinations:has([data-focused="true"]) .guide__lens,
+.guide__scope > .guide__button[data-focused="true"]:enabled {
+  background: var(--guide-focus-fill);
+  box-shadow: var(--guide-focus-shadow);
 }
-.guide__destinations:has([aria-current]) .guide__lens { opacity: 1; }
-.guide__destinations button:nth-child(2)[aria-current] ~ .guide__lens { transform: translateX(100%); }
-.guide__destinations button:nth-child(3)[aria-current] ~ .guide__lens { transform: translateX(200%); }
-/* The underline identifies the open page; only the input owner gets a pill. */
-.app-root .guide .guide__button[data-focused="true"]:enabled {
-  outline: max(2px, .09em) solid var(--violet-soft);
-  outline-offset: .08em;
-  color: white;
-  background: var(--pill-fill);
-  box-shadow: var(--pill-shadow);
-}
-.guide__destinations:has(button[aria-current][data-focused="true"]) .guide__lens::after {
-  opacity: 0;
-}
+.guide__button--search { border-radius: 50%; }
 
 .home-page {
   min-height: 100vh;
@@ -948,8 +950,8 @@ button .play-orbit svg {
 .home-page__rows > .media-row:nth-child(3) { margin-top: 1.65em; }
 
 .app-root[data-device="xbox"] .media-row__track {
-  /* Fade just beyond the safe edges; preserve the focus lift on the last poster. */
-  mask-image: linear-gradient(90deg, transparent 4%, black 4.9%, black 95.1%, transparent 96%);
+  /* The expanded card extends 0.77vw into the 1.09vw gap at the rail ends. */
+  mask-image: linear-gradient(90deg, transparent 3.94%, black 4.18%, black 95.82%, transparent 96.06%);
 }
 .app-root[data-device="xbox"] [data-kind="resume"] {
   --resume-height: calc(311 * var(--unit));
@@ -1010,6 +1012,12 @@ button .play-orbit svg {
   scrollbar-width: none;
 }
 
+/* Give the lifted artwork room in short desktop windows without moving the rail. */
+[data-device="desktop"] [data-kind="latest"] .media-row__track {
+  padding-top: 1.45em;
+  margin-top: -.54em;
+}
+
 .app-root[data-device="desktop"] .tv-shell .media-row__track:hover {
   scrollbar-width: thin;
   scrollbar-color: #f7f5ff4d transparent;
@@ -1030,7 +1038,6 @@ button .play-orbit svg {
   text-align: left;
   /* The viewport already reserves the guide and 5% safe inset. */
   scroll-margin-block: .48em;
-  transition: opacity 120ms ease;
 }
 
 .media-card[data-card-variant="wide"] {
@@ -1045,9 +1052,7 @@ button .play-orbit svg {
   padding: 0;
   border-radius: var(--radius-lg);
   background: var(--transparent);
-  transform: scale(1);
-  transform-origin: center;
-  transition: transform var(--motion-settle);
+  transition: transform var(--card-motion), clip-path var(--card-motion);
 }
 
 .media-card__artwork {
@@ -1058,7 +1063,7 @@ button .play-orbit svg {
   overflow: hidden;
   border-radius: .62em;
   box-shadow: 0 calc(.5 * var(--layout-vw)) calc(1 * var(--layout-vw)) calc(-.5 * var(--layout-vw)) #08061880;
-  transition: box-shadow var(--motion-settle);
+  transition: transform var(--card-motion), box-shadow var(--card-motion);
   background: var(--surface);
 }
 
@@ -1066,7 +1071,6 @@ button .play-orbit svg {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  transition: filter 100ms ease;
 }
 
 .media-card__fallback {
@@ -1128,15 +1132,15 @@ button .play-orbit svg {
   background: var(--violet-soft);
 }
 
-/* Only the focused card is fully lit. The expanded slot keeps its width
-   when leaving the row. */
-[data-device="xbox"] :is(.home-page, .library-page__grid):has([data-focused="true"])
-  .media-card:not([data-focused="true"]) {
-  opacity: var(--poster-rest-opacity);
+/* TV focus is two levels: the whole lane is lit, only its owner lifts.
+   Keep desktop browsing at full brightness when using a pointer. */
+[data-device="xbox"] :is(.media-row, .library-page__item, .library-page__header) {
+  transition: opacity var(--row-fade);
 }
-[data-device="xbox"] .home-page:has([data-focused="true"])
-  [data-kind="resume"]:not(:has([data-focused="true"])) .media-card {
-  opacity: .52;
+[data-device="xbox"] .media-row:not(:has([data-focused="true"])),
+[data-device="xbox"] .library-page__item:not([data-active-row], :has([data-focused="true"])),
+[data-device="xbox"] .tv-shell:has(.guide [data-focused="true"]) .library-page__header {
+  opacity: var(--row-rest-opacity);
 }
 .media-row__details-hint { display: none; }
 [data-device="xbox"] [data-kind="resume"] .media-row__heading button { display: none; }
@@ -1161,20 +1165,44 @@ button .play-orbit svg {
 
 .media-card:focus { background: transparent; }
 
-.media-card[data-focused="true"] .media-card__visual {
-  transform: translateY(var(--card-lift)) scale(var(--card-scale));
+.media-card[data-focused="true"] {
+  position: relative;
+  z-index: 1;
 }
 
 .media-card[data-focused="true"] .media-card__artwork {
-  box-shadow: 0 .48em 1em -.28em #000a;
+  box-shadow: var(--card-shadow);
 }
 
-.media-card[data-focused="true"] .media-card__title { color: var(--violet-soft); }
+/* Keep the focus target and the grid pitch stable. The caption follows
+   the artwork's bottom edge without scaling its type. */
+:is(.library-page__item, [data-kind="latest"]) .media-card__visual {
+  container-type: inline-size;
+}
+:is(.library-page__item, [data-kind="latest"]) .media-card__artwork {
+  transform: scale(var(--poster-rest-scale));
+}
+:is(.library-page__item, [data-kind="latest"]) .media-card[data-focused="true"] .media-card__artwork {
+  transform: translateY(-.04em) scale(var(--poster-focus-scale));
+}
+:is(.library-page__item, [data-kind="latest"]) .media-card[data-focused="true"] .media-card__artwork::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  border-radius: inherit;
+  background: linear-gradient(154deg, #fff2, transparent 37%);
+  box-shadow: inset 0 1px 0 #fff3;
+}
+:is([data-kind="libraries"], [data-kind="nextUp"]) .media-card[data-focused="true"] .media-card__visual {
+  transform: translateY(-.16em) scale(1.062);
+}
 
-.media-card[data-focused="true"] .media-card__artwork img { filter: brightness(1.07); }
 .media-card__remaining { display: none; }
 .media-card[data-card-variant="poster"] img:not([data-shape="poster"]) { visibility: hidden; }
 .media-card[data-focused="true"] .media-card__title {
+  color: var(--detail-focus);
   white-space: normal;
   overflow-wrap: anywhere;
   display: -webkit-box;
@@ -1186,6 +1214,11 @@ button .play-orbit svg {
   display: block;
   height: 3.3em;
   overflow: hidden;
+  transition: transform var(--card-motion);
+  transform: translate(2.1%, -2.9cqw);
+}
+:is(.library-page__item, [data-kind="latest"]) .media-card[data-focused="true"] .media-card__copy {
+  transform: translate(-4.6%, 8.6cqw);
 }
 :is(.library-page__item, [data-kind="latest"]) .media-card__metadata { margin-top: .12em; }
 
@@ -1196,10 +1229,11 @@ button .play-orbit svg {
 [data-kind="resume"] .media-card {
   min-width: 0;
   position: relative;
-  transition: flex-basis var(--resume-expand), opacity 120ms ease;
+  transition: flex-basis var(--resume-expand);
   --media-card-width: calc(var(--resume-height) * 2 / 3);
-  --card-scale: 1;
-  --card-lift: 0px;
+}
+[data-kind="resume"] [data-card-variant="poster"] .media-card__visual {
+  transform: scale(var(--resume-rest-scale));
 }
 [data-kind="resume"] [data-card-variant="wide"] { --media-card-width: var(--resume-wide); }
 [data-kind="resume"] .media-card__artwork { height: var(--resume-height); aspect-ratio: auto; }
@@ -1255,16 +1289,27 @@ button .play-orbit svg {
 [data-kind="resume"] [data-card-variant="wide"] img {
   margin-left: auto;
   width: 70%;
+  transition: transform var(--card-motion);
   mask-image: linear-gradient(90deg, transparent, #0005 28%, black 60%);
 }
 [data-kind="resume"] [data-card-variant="wide"] img[data-shape="poster"] {
   width: 61%;
   object-position: 50% 30%;
 }
-/* Lay out the copy at its final width while the card reveals it. */
+/* Lift only the backdrop. Keep the copy, action and its bloom at 1:1. */
 [data-kind="resume"] [data-card-variant="wide"] .media-card__visual {
-  overflow: clip;
+  isolation: isolate;
+  clip-path: inset(4.5% 1.23% round .62em);
   border-radius: .62em;
+}
+[data-kind="resume"] [data-card-variant="wide"][data-focused="true"] .media-card__visual {
+  clip-path: inset(-.9em round .62em);
+}
+[data-kind="resume"] [data-card-variant="wide"][data-focused="true"] .media-card__artwork {
+  transform: scale(var(--resume-focus-x), var(--resume-focus-y));
+}
+[data-kind="resume"] [data-card-variant="wide"][data-focused="true"] img {
+  transform: scaleX(calc(var(--resume-focus-y) / var(--resume-focus-x)));
 }
 [data-kind="resume"] [data-card-variant="wide"] .media-card__copy {
   inset: 0;
@@ -1447,9 +1492,6 @@ button .play-orbit svg {
   :root {
     --library-grid-card-width: 152px;
   }
-
-  .media-card { --card-lift: -3px; }
-
 }
 
 @media (max-height: 600px) {
@@ -1467,18 +1509,17 @@ button .play-orbit svg {
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
   }
-
-  .media-card[data-focused="true"] .media-card__visual {
-    transform: none;
-  }
 }
 
 @media (forced-colors: active) {
+  .guide__button[data-focused="true"],
+  .media-card[data-focused="true"],
   button:focus-visible,
   input:focus-visible {
     outline: 2px solid CanvasText;
     outline-offset: 2px;
   }
+  .app-root { --row-rest-opacity: 1; }
 }
 
 /* Shared interaction surfaces and details. */
@@ -1759,14 +1800,14 @@ button .play-orbit svg {
 /* Shared action surface. Poster focus retains its lift and input fields
    keep a caret/outline. Selected tabs and toggles are not keyboard focus. */
 .app-root .media-card:enabled[data-focused="true"] .resume-action,
-.app-root button[data-focus-surface="action"]:enabled[data-focused="true"] {
+.app-root button[data-focus-key]:where(:not(.guide__button, .media-card)):enabled[data-focused="true"] {
   background: var(--pill-fill);
   color: white;
   box-shadow: var(--pill-shadow);
   text-shadow: 0 0 .14em rgb(227 223 255 / calc(.3 * var(--glyph-bloom))),
     0 0 .5em rgb(151 120 255 / calc(.75 * var(--glyph-bloom)));
 }
-.app-root button[data-focus-surface="action"][data-focused="true"] > svg {
+.app-root button[data-focus-key]:where(:not(.guide__button, .media-card))[data-focused="true"] > svg {
   filter: drop-shadow(0 0 .24em rgb(157 115 255 / var(--glyph-bloom)));
 }
 @media (forced-colors: active) {

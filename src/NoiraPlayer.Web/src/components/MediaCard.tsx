@@ -39,8 +39,8 @@ export function MediaCard({
   const progress = isLibraryView(item) ? null : resolveProgress(item);
 
   const visual = (
-    <span className="media-card__visual">
-      <span className="media-card__artwork" data-media-artwork>
+    <span className="media-card__visual" data-focus-bounds>
+      <span className="media-card__artwork" data-media-artwork data-focus-bounds>
         {images.length ? (
           <ArtworkImage
             key={JSON.stringify([variant, ...images])}
@@ -64,7 +64,7 @@ export function MediaCard({
           </span>
         ) : null}
       </span>
-      <span className="media-card__copy">
+      <span className="media-card__copy" data-focus-bounds data-focus-expanded-width={variant === 'wide' || undefined}>
         <span className="media-card__title">{item.name}</span>
         <span className="media-card__metadata">{caption}</span>
         {remaining > 0 && <span className="media-card__remaining">
@@ -91,7 +91,6 @@ export function MediaCard({
       aria-keyshortcuts={onResume ? 'I' : undefined}
       aria-label={onResume ? `继续播放 ${item.name}` : `Open ${item.name}`}
       className="media-card"
-      focusSurface="artwork"
       data-card-variant={variant}
       data-item-id={item.id}
       disabled={disabled}

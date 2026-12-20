@@ -161,18 +161,26 @@ async function blockedDomFocus() {
         const wide=document.querySelectorAll('[data-kind=resume] [data-card-variant=wide]');
         const box=el.getBoundingClientRect();
         const glow=play && getComputedStyle(play.querySelector('.play-orbit')).boxShadow;
-        const lit=[...document.querySelectorAll('.resume-action,.guide__button')].filter(n=>
-          getComputedStyle(n).backgroundColor==='rgb(46, 40, 86)');
+        const lens=document.querySelector('.guide__lens');
+        const lit=[...document.querySelectorAll('.resume-action,.guide__button,.guide__lens')].filter(n=>
+          ['rgb(46, 40, 86)','rgb(68, 57, 111)'].includes(getComputedStyle(n).backgroundColor));
+        const aligned=lens && getComputedStyle(lens).opacity==='1' &&
+          Math.abs(lens.getBoundingClientRect().left-box.left)<.5 &&
+          Math.abs(lens.getBoundingClientRect().width-box.width)<.5;
+        const grid=el.closest('.library-page__grid');
+        const lane=grid && [...grid.children].every(cell=>
+          Number(getComputedStyle(cell).opacity)===(cell.offsetTop===el.parentElement.offsetTop ? 1 : .48));
         return {key:el.dataset.focusKey,wide:wide.length===1 && el===wide[0],width:box.width,
           visible:box.left>=0 && box.right<=innerWidth+1 && box.top>=0 && box.bottom<=innerHeight,
-          pill:lit.length===1 && (lit[0]===play || lit[0]===el),glow:glow?.includes('rgb(145, 87, 255)'),
-          ring:parseFloat(getComputedStyle(el).outlineWidth),current:el.getAttribute('aria-current'),
+          pill:lit.length===1 && (play ? lit[0]===play : lit[0]===lens && aligned),glow:glow?.includes('rgb(145, 87, 255)'),
+          outline:getComputedStyle(el).outlineStyle,current:el.getAttribute('aria-current'),lane,
           played:window.playedItem,nativeBackCount:window.nativeBackCount??0};
       });
       trace.push({command,expected:key,...result});
       if(key!==result.key || !result.visible || result.nativeBackCount!==0 ||
           (key.startsWith('home-card:resume') && (!result.wide || result.width<500 || !result.glow || !result.pill)) ||
-          (key.startsWith('guide:') && (!result.pill || result.ring<2 || result.current!=='page')) ||
+          (key.startsWith('guide:') && (!result.pill || result.outline!=='none' || result.current!=='page')) ||
+          (key.startsWith('favorite-card:') && !result.lane) ||
           (command==='accept' && result.played!=='id1')) throw Error('host-handoff:'+JSON.stringify(trace.at(-1)));
       if(sequence===2 || sequence===10) await page.screenshot({path:join(dir,'host-handoff-'+sequence+'.png')});
     }

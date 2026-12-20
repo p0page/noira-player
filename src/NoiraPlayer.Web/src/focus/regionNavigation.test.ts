@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createFocusNavigationPolicy } from './focusPolicy';
 import regions from './regions.json';
-import { directions, gridLanes, loginLanes, move, regionFor, type Lane, type Crossing } from './regionNavigation';
+import { directions, gridLaneRange, gridLanes, loginLanes, move, regionFor, type Lane, type Crossing } from './regionNavigation';
 
 const rails = regions.filter(r => r.type === 'rail');
 const arrows = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'] as const;
@@ -118,6 +118,8 @@ describe.each(regions.filter(r => r.type === 'grid' || r.type === 'guide'))('$id
     const keys = Array.from({ length: count }, (_, i) => region.id + i);
     const rows = gridLanes(region.id, keys, columns, keys);
     keys.forEach((key, i) => {
+      const range = gridLaneRange(i, columns, keys.length)!;
+      expect(keys.slice(range.start, range.end)).toEqual(rows[Math.floor(i / columns)].cells.map(c => c.key));
       const targets = [
         i % columns ? i - 1 : i,
         (i + 1) % columns && i + 1 < count ? i + 1 : i,
@@ -134,6 +136,10 @@ describe.each(regions.filter(r => r.type === 'grid' || r.type === 'guide'))('$id
   });
 
   it('skips disabled controls without reflowing the remaining columns', () => {
+    expect(gridLaneRange(2, 3, 6)).toEqual({ start: 0, end: 3 });
+    expect(gridLaneRange(-1, 3, 6)).toBeNull();
+    expect(gridLaneRange(6, 3, 6)).toBeNull();
+    expect(gridLaneRange(0, 0, 6)).toBeNull();
     const rows = gridLanes(region.id, ['a','b','c','d','e','f'], 3, ['a','c','d','e','f']);
     expect(move(rows, 'a', 'ArrowRight').target).toBe('c');
     expect(move(rows, 'c', 'ArrowDown').target).toBe('f');

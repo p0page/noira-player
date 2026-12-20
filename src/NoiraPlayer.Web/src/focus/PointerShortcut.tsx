@@ -25,7 +25,6 @@ export function PointerShortcut(props: Shortcut) {
   return (
     <button type="button" tabIndex={-1} disabled={disabled} aria-label={props.label}
       data-pointer-command={action} data-pointer-owner={ownerKey}
-      data-focus-surface="action"
       onMouseDown={event => event.preventDefault()}
       onClick={() => {
         if (disabled || policy.isPaused()) return;

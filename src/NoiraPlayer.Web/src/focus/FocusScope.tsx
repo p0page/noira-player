@@ -1,4 +1,5 @@
 import { useOwnerChange } from './spatialOwner';
+import { currentGuideKey, gridColumns } from './domLayout';
 import { resolveMember } from './entryPolicy';
 import { actionLanes, exitTarget, gridLanes, isDirection, move, panelLanes, regionFor, type Crossing, type Lane } from './regionNavigation';
 import { FocusContext, getCurrentFocusKey, setFocus } from '@noriginmedia/norigin-spatial-navigation';
@@ -253,8 +254,7 @@ function FocusScopeRegistration({
             const result = move(layout, key, event.key, { previous: region.type === 'form' ? undefined : edge });
             const target = result.target !== key ? result.target : exitTarget(scopeKey, event.key, id =>
               id === '$guide'
-                ? root.closest('.tv-shell')?.querySelector<HTMLElement>('.guide:not([hidden]) [aria-current="page"]')?.dataset.focusKey
-                  ?? registry.resolveScope('home-guide')
+                ? currentGuideKey(root) ?? registry.resolveScope('home-guide')
                 : registry.resolveScope(id));
             if (!target && region.type === 'guide' && event.key === 'ArrowDown') return;
             event.preventDefault();
@@ -321,9 +321,7 @@ function scopeLanes(type: string, root: HTMLElement, id: string, keys: readonly 
     return actionLanes(controls.filter(c => c.height > 0));
   }
   if (type === 'grid') {
-    const tracks = getComputedStyle(root).gridTemplateColumns;
-    if (!tracks || tracks === 'none') return [];
-    return gridLanes(id, keys, tracks.trim().split(/\s+/).length, enabled);
+    return gridLanes(id, keys, gridColumns(root), enabled);
   }
   return gridLanes(id, keys, keys.length, enabled);
 }

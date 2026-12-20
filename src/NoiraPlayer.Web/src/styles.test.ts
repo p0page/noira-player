@@ -57,22 +57,23 @@ describe('TV visual contracts', () => {
     expect(readRule('.guide')).toContain('position: fixed');
     expect(readRule('.guide__scope')).toContain('height: var(--bar-height)');
     expect(readRule('.library-page')).toContain('padding: var(--bar-height) var(--page-inset)');
-    expect(readRule('.guide__lens')).toContain('transition: transform var(--motion-settle)');
+    const lens = readRule('.guide__lens');
+    expect(lens).toContain('transition: transform var(--guide-slide)');
+    expect(lens).toContain('background: var(--guide-rest-fill)');
+    expect(stylesSource).not.toContain('.guide__lens::after');
+    expect(stylesSource).toMatch(/\.guide__destinations:has\(\[data-focused="true"\]\) \.guide__lens[^{]*{[^}]*background: var\(--guide-focus-fill\)/);
   });
 
-  it('uses soft lift for artwork and stable bounds for focused controls', async () => {
+  it('lifts the artwork independently of the resume action and its label', async () => {
     await loadStyles();
-    const cardFocus = readRule('.media-card[data-focused="true"] .media-card__visual');
-    expect(cardFocus).toContain('transform: translateY(var(--card-lift)) scale(var(--card-scale));');
-    expect(cardFocus).not.toMatch(/(?:border|outline|box-shadow)\s*:/);
-
-    const artworkFocus = readRule(
-      '.media-card[data-focused="true"] .media-card__artwork img',
-    );
-    expect(artworkFocus).toContain('filter: brightness(1.07);');
-
-    expect(stylesSource).not.toContain('.media-card[data-focused="true"] .media-card__artwork::before');
-    const detailsFocus = readRule('.app-root button[data-focus-surface="action"]:enabled[data-focused="true"]');
+    const hero = '[data-kind="resume"] [data-card-variant="wide"][data-focused="true"]';
+    expect(readRule(hero + ' .media-card__visual')).not.toMatch(/(?:transform|border|outline|box-shadow)\s*:/);
+    expect(readRule(hero + ' .media-card__artwork')).toContain('transform: scale(');
+    const posters = ':is(.library-page__item, [data-kind="latest"])';
+    expect(readRule(posters + ' .media-card[data-focused="true"] .media-card__artwork'))
+      .toContain('scale(var(--poster-focus-scale))');
+    expect(stylesSource).not.toMatch(/\.media-card[^{}]*img\s*{[^}]*brightness\(/);
+    const detailsFocus = readRule('.app-root button[data-focus-key]:where(:not(.guide__button, .media-card)):enabled[data-focused="true"]');
     expect(detailsFocus).toContain('background: var(--pill-fill);');
     expect(detailsFocus).toContain('box-shadow: var(--pill-shadow);');
     expect(detailsFocus).not.toMatch(/(?:transform|padding|margin|outline)\s*:/);

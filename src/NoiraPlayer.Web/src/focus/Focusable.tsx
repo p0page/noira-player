@@ -32,7 +32,6 @@ type NativeButtonProps = Omit<
 export interface FocusableProps extends NativeButtonProps {
   children: ReactNode;
   className?: string;
-  focusSurface?: 'action' | 'artwork';
   focusKey: string;
   onSelect: () => void;
   onDetails?: () => void;
@@ -125,7 +124,6 @@ function FocusableButton({
   className,
   disabled,
   focusKey,
-  focusSurface = 'action',
   onEngineFocus,
   onDetails,
   onSelect,
@@ -154,7 +152,6 @@ function FocusableButton({
       ref={registration.ref}
       className={className}
       data-focus-key={registration.focusKey}
-      data-focus-surface={focusSurface}
       disabled={disabled}
       type={type}
       onClick={event => {

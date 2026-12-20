@@ -102,7 +102,12 @@ export function collectFocus() {
   // Use painted card rectangles (not the application's model or animated button).
   const mounted=[...document.querySelectorAll('[data-focus-scope]')].filter(enabled);
   const types=mounted.map(e=>({id:e.dataset.focusScope,type:e.dataset.focusRegion,policy:e.dataset.focusViewport}));
-  const paint=(card.querySelector('.media-card__visual')??card).getBoundingClientRect().toJSON();
+  // Artwork lifts and captions follow it independently of the button's layout box.
+  const parts=[...card.querySelectorAll('.media-card__artwork,.media-card__copy')];
+  const rects=(parts.length?parts:[card]).map(node=>node.getBoundingClientRect());
+  const leftEdge=Math.min(...rects.map(r=>r.left)), topEdge=Math.min(...rects.map(r=>r.top));
+  const paint=new DOMRect(leftEdge,topEdge,Math.max(...rects.map(r=>r.right))-leftEdge,
+    Math.max(...rects.map(r=>r.bottom))-topEdge).toJSON();
   const panel=el.closest('[role=dialog]');
   const cover=panel ? (el.closest('header')?null:panel.querySelector('header'))
     : el.closest('.guide')?null:el.closest('.tv-shell')?.querySelector('.guide:not([hidden])');

@@ -32,7 +32,7 @@ export function useBrowseInput({
     if (origin && registry.resolveScope(origin.scopeKey)) return snapshot;
     const guide = spatialOwner()?.closest('[data-focus-region="guide"]');
     if (guide && snapshot.awaitingTabEntry && !snapshot.accountOpen) {
-      const scopeKey = guide.closest('.tv-shell')?.querySelector<HTMLElement>(
+      const scopeKey = guide.closest('[data-focus-shell]')?.querySelector<HTMLElement>(
         'main [data-focus-scope]:has([data-focus-key]:enabled)',
       )?.dataset.focusScope;
       const focusKey = scopeKey && registry.resolveScope(scopeKey);
@@ -78,7 +78,7 @@ export function useBrowseInput({
       interact();
       const guide = event.target instanceof HTMLElement && event.target.closest('[data-focus-region="guide"]');
       const enterTab = guide && event.key === 'Enter' && event.target instanceof HTMLElement &&
-        event.target.matches('.guide__destinations [aria-current=page]') && state().routeStack.at(-1)?.kind !== 'home';
+        event.target.matches('[data-focus-tabs] [aria-current=page]') && state().routeStack.at(-1)?.kind !== 'home';
       if (!isGuideReturn(event.key) && !enterTab) return;
       if (!guide && event.key !== 'Escape') return;
       const snapshot = currentState();

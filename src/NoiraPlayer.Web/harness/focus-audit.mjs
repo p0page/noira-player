@@ -11,6 +11,31 @@ for(const {owner,binding} of declarations){
 }
 const pages=['Home','Details','Search','Favorites','Library'];
 const routes=['home','libraries','library','search','favorites','details'];
+const policies=new Set(['./focusPolicy','./globalInputPolicy','./entryPolicy','./regionNavigation']);
+
+// The DOM adapters may measure controls. Neither adapters nor policies own
+// presentation. Policies must also remain executable without React or a DOM.
+function checkFocusBoundary(name,program){
+  const issues=new Set();
+  const pure=policies.has(name.replace(/^focus\//,'./'));
+  function walk(node){
+    if(!node || typeof node!=='object') return;
+    if(node.type==='ImportDeclaration' || node.type==='ExportNamedDeclaration' || node.type==='ExportAllDeclaration'){
+      const path=node.source?.value;
+      if(path && (/(^|\/)(components|pages)\//.test(path) || /\.(css|svg)$/.test(path))) issues.add('view-dependency');
+      if(pure && path && node.importKind!=='type' && node.exportKind!=='type' &&
+          !policies.has(path) && path!=='./regions.json' && path!=='../navigation/routes')
+        issues.add('policy-dependency');
+    }
+    if(pure && node.type==='Identifier' && /^(window|document|getComputedStyle|ResizeObserver|MutationObserver)$/.test(node.name))
+      issues.add('policy-dom');
+    if((node.type==='Literal' || node.type==='JSXIdentifier') && /data-(active-row|focus-surface)/.test(node.value ?? node.name))
+      issues.add('presentation-marker');
+    for(const value of Object.values(node)) walk(value);
+  }
+  walk(program);
+  return {issues:[...issues].map(issue=>name+':'+issue),local:[]};
+}
 // Count declarations, not data rows. Conditional actions must not disappear
 // behind a fixture which happens to omit their state.
 const registrations={
@@ -22,6 +47,7 @@ export function scan(file,source){
   const {program,errors}=parseSync(file,source);
   if(errors.length) throw Error(file+': invalid TSX');
   const name=file.replace(/\.tsx?$/,''), found=[], issues=[], local=[];
+  if(file.startsWith('focus/')) return checkFocusBoundary(name,program);
   let controls=0;
   const code=node=>source.slice(node.start,node.end);
   function walk(node){
@@ -84,7 +110,7 @@ export function audit(){
   const debt={},owners=new Set([...Object.keys(bindings),...Object.keys(registrations),...pages.map(p=>'pages/'+p+'Page')]);
   for(const relative of readdirSync(src,{recursive:true})){
     const file=relative.replaceAll('\\','/');
-    if(!/\.tsx?$/.test(file) || file.startsWith('focus/') || /\.(test|spec|d)\.tsx?$/.test(file)) continue;
+    if(!/\.tsx?$/.test(file) || /\.(test|spec|d)\.tsx?$/.test(file)) continue;
     const result=scan(file,readFileSync(new URL(file,src),'utf8'));
     owners.delete(file.replace(/\.tsx?$/,''));
     issues.push(...result.issues);

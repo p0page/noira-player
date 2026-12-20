@@ -67,16 +67,23 @@ export function loginLanes(protocol: string): Lane[] {
 export const loginFocusOrder = loginLanes('https').flatMap(row => row.cells.map(c => c.key));
 
 // A regular CSS grid keeps its column even if a control is disabled.
-// The guide is a single row; external exits remain with the scope owner.
+export function gridLaneRange(index: number, columns: number, count: number) {
+  if (index < 0 || index >= count || !Number.isInteger(columns) || columns < 1) return null;
+  const start = index - index % columns;
+  return { start, end: Math.min(start + columns, count) };
+}
+
 export function gridLanes(id: string, keys: readonly string[], columns: number, enabled: readonly string[]): Lane[] {
-  if (!Number.isInteger(columns) || columns < 1) return [];
   const available = new Set(enabled);
   const rows: Lane[] = [];
-  for (let start = 0; start < keys.length; start += columns) {
+  let range = gridLaneRange(0, columns, keys.length);
+  while (range) {
+    const { start, end } = range;
     rows.push({
       id: id + '/' + start,
-      cells: keys.slice(start, start + columns).map((key, center) => ({ key, center, disabled: !available.has(key) })),
+      cells: keys.slice(start, end).map((key, center) => ({ key, center, disabled: !available.has(key) })),
     });
+    range = gridLaneRange(end, columns, keys.length);
   }
   return rows;
 }

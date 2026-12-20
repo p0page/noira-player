@@ -9,7 +9,7 @@ const browser = await chromium.launch({ args: ['--disable-gpu'], ...(process.env
   ? { executablePath: process.env.NOIRA_CHROMIUM } : { channel: 'msedge' }) });
 try {
   const page = await browser.newPage({ viewport: { width: 512, height: 256 } });
-  await page.setContent('<div class="app-root"><button data-focus-surface="action"></button></div>');
+  await page.setContent('<div class="app-root"><button data-focus-key="orbit" data-focused="true"></button></div>');
   await page.addStyleTag({ path: fileURLToPath(new URL('../src/styles.css', import.meta.url)) });
   await page.addStyleTag({ content: `
     html, body, .app-root { background: transparent; }

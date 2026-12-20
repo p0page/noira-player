@@ -1,4 +1,5 @@
 import type { FocusNavigationPolicy } from './focusPolicy';
+import { railSlotWidth, verticalBounds, visibleGuide } from './domLayout';
 import { regionFor } from './regionNavigation';
 import { observeOwner, spatialOwner } from './spatialOwner';
 
@@ -16,7 +17,7 @@ export function pageDialog(panel: HTMLElement | null, direction: number) {
 }
 
 function alignRail(card: HTMLElement, scope: HTMLElement, policy: FocusNavigationPolicy) {
-  const track = card.closest<HTMLElement>('.media-row__track');
+  const track = card.closest<HTMLElement>('[data-focus-track]');
   if (!track) return;
   const id = scope.dataset.focusScope!;
   const region = regionFor(id);
@@ -25,7 +26,7 @@ function alignRail(card: HTMLElement, scope: HTMLElement, policy: FocusNavigatio
   if (region?.slots && track.closest('[data-device="xbox"]')) {
     const index = Array.prototype.indexOf.call(track.children, card);
     const first = policy.visibleStart(id, index, track.childElementCount, region.slots);
-    const width = region.kind === 'resume' ? bounds.height * 2 / 3 : bounds.width;
+    const width = railSlotWidth(track, bounds);
     track.scrollLeft = first * (width + (parseFloat(styles.columnGap) || 0));
   } else {
     const frame = track.getBoundingClientRect();
@@ -39,8 +40,7 @@ function ensureVisible(el: HTMLElement, policy: FocusNavigationPolicy) {
   const mode = scope?.dataset.focusViewport;
   if (!scope || !mode || mode === 'fixed' || !el.getClientRects().length) return;
   if (mode === 'rail') alignRail(el, scope, policy);
-  const visual = mode === 'rail' || mode === 'tile' ? el.querySelector('.media-card__visual') : null;
-  const box = (visual ?? el).getBoundingClientRect();
+  const box = verticalBounds(el);
   if (mode === 'dialog') {
     const panel = el.closest<HTMLElement>('[role=dialog]');
     if (!panel || el.closest('header')) return;
@@ -49,8 +49,8 @@ function ensureVisible(el: HTMLElement, policy: FocusNavigationPolicy) {
     panel.scrollTop += reveal(box.top, box.bottom, edge, frame.bottom);
     return;
   }
-  const guide = el.closest('.tv-shell')?.querySelector('.guide:not([hidden])');
-  const heading = mode === 'rail' ? scope.querySelector('.media-row__heading') : null;
+  const guide = visibleGuide(el);
+  const heading = mode === 'rail' ? scope.querySelector('[data-focus-heading]') : null;
   const style = getComputedStyle(document.documentElement);
   const top = Math.max(guide?.getBoundingClientRect().bottom ?? 0, parseFloat(style.scrollPaddingTop) || 0);
   const bottom = innerHeight - (parseFloat(style.scrollPaddingBottom) || 0);
@@ -76,7 +76,7 @@ export function installFocusViewport(policy: FocusNavigationPolicy) {
     const el = spatialOwner();
     if (!el?.matches('[data-focus-key]')) return;
     for (let node: Element | null = el; node; node = node.parentElement) observer?.observe(node);
-    const guide = el.closest('.tv-shell')?.querySelector('.guide:not([hidden])');
+    const guide = visibleGuide(el);
     if (guide) observer?.observe(guide);
     const header = el.closest('[role=dialog]')?.querySelector('header');
     if (header) observer?.observe(header);

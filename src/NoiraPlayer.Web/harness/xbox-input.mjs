@@ -84,7 +84,7 @@ try {
     };
     const checkSurface = async () => {
       await page.waitForFunction(() => {
-        const actions = [...document.querySelectorAll('[data-focus-surface="action"],.resume-action')];
+        const actions = [...document.querySelectorAll('button[data-focus-key],.resume-action')];
         const lit = actions.filter(el => getComputedStyle(el).backgroundColor === 'rgb(46, 40, 86)');
         return lit.length === 1 && lit[0].closest('[data-focus-key]') === document.activeElement &&
           getComputedStyle(lit[0]).boxShadow.includes('rgba(146, 121, 255');
@@ -201,14 +201,38 @@ try {
     };
     const highlighted = async card => {
       await page.waitForFunction(el => {
-        const lit = [...document.querySelectorAll('.home-page .media-card')]
-          .filter(node => Number(getComputedStyle(node).opacity) > .95);
-        return lit.length === 1 && lit[0] === el && el.matches(':focus-within') &&
-          document.activeElement?.dataset.focused === 'true';
+        const row = el.closest('.media-row');
+        const grid = el.closest('.library-page__grid');
+        const lanes = grid ? grid.children : document.querySelectorAll('.home-page .media-row');
+        const onRow = node => grid ? node.offsetTop === el.parentElement.offsetTop : node === row;
+        return document.activeElement === el && el.dataset.focused === 'true' &&
+          [...lanes].every(node => Number(getComputedStyle(node).opacity) === (onRow(node) ? 1 : .48)) &&
+          [...(row ?? grid).querySelectorAll('.media-card')].every(node => {
+            const art = node.querySelector('.media-card__artwork').getBoundingClientRect();
+            const box = node.getBoundingClientRect();
+            return getComputedStyle(node).opacity === '1' && (node === el
+              ? art.width > box.width && art.left >= 0 && art.right <= innerWidth
+              : art.width <= box.width);
+          });
       }, await card.elementHandle());
+    };
+    const checkTab = async (name, focused) => {
+      await page.waitForFunction(({ name, focused }) => {
+        const tab = document.querySelector('.guide__destinations [aria-current]');
+        const lens = document.querySelector('.guide__lens');
+        if (!tab || tab.dataset.focusKey !== 'guide:' + name || !lens) return false;
+        const style = getComputedStyle(lens);
+        const box = lens.getBoundingClientRect();
+        const target = tab.getBoundingClientRect();
+        return (tab.dataset.focused === 'true') === focused && style.opacity === '1' &&
+          style.backgroundColor === (focused ? 'rgb(68, 57, 111)' : 'rgb(27, 26, 41)') &&
+          getComputedStyle(tab).backgroundColor === 'rgba(0, 0, 0, 0)' &&
+          Math.abs(box.left - target.left) < .5 && Math.abs(box.width - target.width) < .5;
+      }, { name, focused });
     };
     await checkResume(0);
     await highlighted(resume.first());
+    await checkTab('home', false);
     await checkSurface();
     // One Xbox target per title, even if platform navigation bypasses key capture.
     assert.deepEqual(await resume.evaluateAll(cards => cards.map(card =>
@@ -330,17 +354,21 @@ try {
     await page.locator('[data-kind="resume"] .media-card:focus').waitFor();
     await page.keyboard.press('ArrowUp');
     await page.locator('.guide :focus').waitFor();
+    await checkTab('home', true);
     await press('moveRight');
     await focused(page.locator('[data-focus-key="guide:libraries"]'));
-    await checkSurface();
+    await checkTab('libraries', true);
     await press('accept');
     await focused(page.locator('[data-kind="libraries"] .media-card').first());
+    await checkTab('libraries', false);
     await press('accept');
     const grid = page.locator('[data-library-grid] .media-card');
     await focused(grid.first());
+    await highlighted(grid.first());
     await press('moveRight');
     await press('moveDown');
     await focused(grid.nth(10));
+    await highlighted(grid.nth(10));
     await press('accept');
     await page.locator('.details-page').waitFor();
     assert.equal(detailRequests.at(-1), 'id10');

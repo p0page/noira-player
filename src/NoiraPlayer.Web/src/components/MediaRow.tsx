@@ -73,7 +73,7 @@ export function MediaRow({
       scopeKey={scopeKey}
     >
       <section aria-labelledby={headingId} data-row-key={row.key} data-kind={row.kind}>
-        <div className="media-row__heading">
+        <div className="media-row__heading" data-focus-heading>
           <h2 id={headingId}>{title}</h2>
           {row.kind === 'resume' && entries.length > 1 && <>
             <span className="media-row__position"><b>{String(current + 1).padStart(2, '0')}</b> / {String(entries.length).padStart(2, '0')}</span>
@@ -88,7 +88,8 @@ export function MediaRow({
             <kbd>X</kbd> 详情
           </span>}
         </div>
-        <div className="media-row__track">
+        <div className="media-row__track" data-focus-track
+          data-focus-collapsed-ratio={row.kind === 'resume' ? 2 / 3 : undefined}>
           {entries.map(({ focusKey, item }, itemIndex) => (
             <MediaCard
               key={focusKey}
