@@ -13,6 +13,7 @@ namespace NoiraPlayer.App.Playback
 {
     public sealed class WinRtNativePlaybackEngine :
         INativePlaybackEngine,
+        IExternalSubtitlePlayback,
         IPlaybackQualityMetricsProvider,
         IPlaybackQualityMetricsProviderIdentity
     {
@@ -403,6 +404,7 @@ namespace NoiraPlayer.App.Playback
             await PlaybackDiagnosticsLog.WriteLineAsync("Native request set audio fields end");
 
             await PlaybackDiagnosticsLog.WriteLineAsync("Native request set subtitle fields begin");
+            nativeRequest.ExternalSubtitleText = request.ExternalSubtitleText ?? "";
             nativeRequest.HasSubtitleStreamIndex = request.SubtitleStreamIndex.HasValue;
             nativeRequest.SubtitleStreamIndex = request.SubtitleStreamIndex.GetValueOrDefault();
             await PlaybackDiagnosticsLog.WriteLineAsync("Native request set subtitle fields end");
@@ -455,6 +457,9 @@ namespace NoiraPlayer.App.Playback
         {
             return _engine.SwitchAudioStreamAsync(audioStreamIndex).AsTask();
         }
+
+        public Task SwitchExternalSubtitleAsync(int index, string text) =>
+            _engine.SwitchExternalSubtitleAsync(index, text).AsTask();
 
         public Task SwitchSubtitleStreamAsync(int? subtitleStreamIndex)
         {

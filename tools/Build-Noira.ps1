@@ -24,7 +24,6 @@ $modernVerificationScriptPath = Join-Path $repoRoot 'tools\Test-NoiraModernUwp.p
 $modernPlaybackQualityScriptPath = Join-Path $repoRoot 'tools\Test-NoiraModernPlaybackQuality.ps1'
 $modernToolchainScriptPath = Join-Path $PSScriptRoot 'NoiraModernToolchain.ps1'
 $coreTestsProjectPath = Join-Path $repoRoot 'tests\NoiraPlayer.Core.Tests\NoiraPlayer.Core.Tests.csproj'
-$CutoverPlaybackQualityMaxAttempts = 3
 
 . $modernToolchainScriptPath
 
@@ -139,74 +138,37 @@ function New-HomePageGateSummary([string]$OutputPath) {
     }
 }
 
-function New-PlaybackGateSummary([string]$OutputPath) {
-    $report = Read-MigrationChildReport $OutputPath
-
-    [ordered]@{
-        caseId = $report.caseId
-        runId = $report.runId
-        qualityResult = $report.qualityResult
-        sourceStatus = $report.sourceStatus
-        runtimeMetricsStatus = $report.runtimeMetricsStatus
-        hasPlaybackSample = $report.hasPlaybackSample
-        startupDurationMs = $report.startupDurationMs
-        primaryFailureArea = $report.primaryFailureArea
-        primaryFailureClass = $report.primaryFailureClass
-        plannedCaseCount = $report.plannedCaseCount
-        exportedReportCount = $report.exportedReportCount
-        analyzedReportCount = $report.analyzedReportCount
-        failedChecks = @($report.failedChecks)
-    }
-}
-
-function Invoke-CutoverPlaybackCheck([object]$Artifacts) {
-    $attemptErrors = [System.Collections.Generic.List[string]]::new()
-
-    for ($attempt = 1; $attempt -le $CutoverPlaybackQualityMaxAttempts; $attempt++) {
-        $artifactName = if ($attempt -eq 1) {
-            'modern-cutover-playback-check'
-        }
-        else {
-            "modern-cutover-playback-check-attempt-$attempt"
-        }
-
-        $playbackOutput = New-MigrationArtifactPath $Artifacts $artifactName '.local.json'
-        try {
-            Invoke-BuildEntryPoint (Add-OptionalMsBuildPathArgument @(
-                '-Target',
-                'PlaybackCheck',
-                '-Configuration',
-                'Debug',
-                '-Platform',
-                $Platform,
-                '-OutputPath',
-                $playbackOutput,
-                '-RequirePlaybackQualityPass'
-            ))
-
-            return [pscustomobject]@{
-                outputPath = $playbackOutput
-                attemptCount = $attempt
-                attemptErrors = @($attemptErrors)
-            }
-        }
-        catch {
-            $attemptErrors.Add($_.Exception.Message)
-            if ($attempt -ge $CutoverPlaybackQualityMaxAttempts) {
-                throw
-            }
-
-            Write-Warning "Strict playback-quality cutover attempt $attempt failed. Retrying to filter startup-only smoke variance. $($_.Exception.Message)"
-        }
-    }
-
-    throw 'Strict playback-quality cutover retry loop exited unexpectedly.'
-}
-
 function Invoke-CutoverCheck() {
     $startedAtUtc = [DateTimeOffset]::UtcNow.ToString('O')
     $artifacts = New-MigrationArtifactSet $OutputPath
     $gates = [System.Collections.Generic.List[object]]::new()
+
+    # Leave the freshly verified Debug package registered for the single harness.
+    $releaseOutput = New-MigrationArtifactPath $artifacts 'modern-cutover-release-check' '.local.json'
+    $releaseScreenshot = New-MigrationArtifactPath $artifacts 'modern-cutover-release-check' '.png'
+    Invoke-BuildEntryPoint (Add-OptionalMsBuildPathArgument @(
+        '-Target',
+        'Check',
+        '-Configuration',
+        'Release',
+        '-Platform',
+        $Platform,
+        '-PostLaunchDelaySeconds',
+        $PostLaunchDelaySeconds.ToString([System.Globalization.CultureInfo]::InvariantCulture),
+        '-ScreenshotPath',
+        $releaseScreenshot,
+        '-OutputPath',
+        $releaseOutput
+    ))
+    $releaseHomePageEvidence = New-HomePageGateSummary $releaseOutput
+    $gates.Add([ordered]@{
+            name = 'modern-cutover-release-check'
+            target = 'Check'
+            configuration = 'Release'
+            outputPath = $releaseOutput
+            screenshotPath = $releaseScreenshot
+            homePageEvidence = $releaseHomePageEvidence
+        })
 
     $debugOutput = New-MigrationArtifactPath $artifacts 'modern-cutover-debug-check' '.local.json'
     $debugScreenshot = New-MigrationArtifactPath $artifacts 'modern-cutover-debug-check' '.png'
@@ -234,77 +196,32 @@ function Invoke-CutoverCheck() {
             homePageEvidence = $debugHomePageEvidence
         })
 
-    $releaseOutput = New-MigrationArtifactPath $artifacts 'modern-cutover-release-check' '.local.json'
-    $releaseScreenshot = New-MigrationArtifactPath $artifacts 'modern-cutover-release-check' '.png'
-    Invoke-BuildEntryPoint (Add-OptionalMsBuildPathArgument @(
-        '-Target',
-        'Check',
-        '-Configuration',
-        'Release',
-        '-Platform',
-        $Platform,
-        '-PostLaunchDelaySeconds',
-        $PostLaunchDelaySeconds.ToString([System.Globalization.CultureInfo]::InvariantCulture),
-        '-ScreenshotPath',
-        $releaseScreenshot,
-        '-OutputPath',
-        $releaseOutput
-    ))
-    $releaseHomePageEvidence = New-HomePageGateSummary $releaseOutput
-    $gates.Add([ordered]@{
-            name = 'modern-cutover-release-check'
-            target = 'Check'
-            configuration = 'Release'
-            outputPath = $releaseOutput
-            screenshotPath = $releaseScreenshot
-            homePageEvidence = $releaseHomePageEvidence
-        })
-
-    $playbackResult = Invoke-CutoverPlaybackCheck $artifacts
-    $playbackOutput = $playbackResult.outputPath
-    $playbackEvidence = New-PlaybackGateSummary $playbackOutput
-    $gates.Add([ordered]@{
-            name = 'modern-cutover-playback-check'
-            target = 'PlaybackCheck'
-            configuration = 'Debug'
-            outputPath = $playbackOutput
-            playbackAttemptCount = $playbackResult.attemptCount
-            playbackAttemptErrors = $playbackResult.attemptErrors
-            requirePlaybackQualityPass = $true
-            playbackQualityGatePolicy = 'strict-pass-required'
-            playbackEvidence = $playbackEvidence
-        })
-
+    $runner = Join-Path $repoRoot 'tools\harness\run.mjs'
+    $output = & node $runner --full
+    $exitCode = $LASTEXITCODE
+    $result = $output | ConvertFrom-Json
+    if ($result.scope -ne 'application' -or !$result.run) {
+        throw 'Unified harness did not produce an application report.'
+    }
+    $ok = $exitCode -eq 0 -and $result.acceptance -eq 'pass'
     $report = [ordered]@{
-        cutoverCheckSucceeded = $true
+        cutoverCheckSucceeded = $ok
         startedAtUtc = $startedAtUtc
         completedAtUtc = [DateTimeOffset]::UtcNow.ToString('O')
         platform = $Platform
-        postLaunchDelaySeconds = $PostLaunchDelaySeconds
-        artifactRoot = $artifacts.root
-        modernStandalone = $true
-        legacyValidationIncluded = $false
-        requirePlaybackQualityPass = $true
-        playbackQualityGatePolicy = 'strict-pass-required'
-        playbackAttemptCount = $playbackResult.attemptCount
-        playbackAttemptErrors = $playbackResult.attemptErrors
-        homePageEvidence = [ordered]@{
-            debug = $debugHomePageEvidence
-            release = $releaseHomePageEvidence
-        }
-        playbackEvidence = $playbackEvidence
-        strictPlaybackQualityResult = $playbackEvidence.qualityResult
-        strictPlaybackQualityFailedChecks = $playbackEvidence.failedChecks
+        homePageEvidence = [ordered]@{ debug = $debugHomePageEvidence; release = $releaseHomePageEvidence }
         gates = $gates
+        harness = $result
+        evidence = Join-Path $repoRoot "artifacts\harness\$($result.run).json"
     }
-
-    $json = $report | ConvertTo-Json -Depth 8
+    $json = $report | ConvertTo-Json -Depth 10
     if ([string]::IsNullOrWhiteSpace($artifacts.summaryPath)) {
         Write-Output $json
     }
     else {
         Set-Content -LiteralPath $artifacts.summaryPath -Value $json -Encoding UTF8
     }
+    if (!$ok) { throw "Unified acceptance: $($result.acceptance). See $($report.evidence)" }
 }
 
 function Invoke-SolutionBuild([string]$MsBuild, [string]$SolutionPath, [string[]]$AdditionalProperties = @()) {

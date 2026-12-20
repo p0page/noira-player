@@ -8,7 +8,7 @@ const evidence = resolve(process.argv[2] ?? '../../artifacts/harness/details');
 await mkdir(evidence, { recursive: true });
 const poster = process.argv[3];
 const backdrop = process.argv[4];
-const server = await preview({ preview: { host: '127.0.0.1', port: 0, strictPort: false } });
+const server = await preview({ build: {outDir: process.argv[5] ?? 'dist'}, preview: { host: '127.0.0.1', port: 0, strictPort: false } });
 let browser;
 try {
   browser = await chromium.launch(process.env.NOIRA_CHROMIUM
@@ -67,10 +67,11 @@ try {
       return route.fulfill(file ? { path: file } : { contentType: 'image/svg+xml',
         body: '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="600"><rect width="400" height="600" fill="#58395d"/></svg>' });
     }
-    const json = path.endsWith('/Items/movie') ? item : path.endsWith('/Resume') ? { Items: resume }
+    const detail = resume.find(entry => path.endsWith('/Items/' + entry.Id));
+    const json = path.endsWith('/Items/movie') ? item : detail ?? (path.endsWith('/Resume') ? { Items: resume }
       : path.endsWith('/Views') ? { Items: [library] }
       : path.endsWith('/Items') ? { Items: libraryItems, TotalRecordCount: libraryItems.length }
-      : path.endsWith('/Latest') ? latest : { Items: [] };
+      : path.endsWith('/Latest') ? latest : { Items: [] });
     return route.fulfill({ json, headers: { 'Access-Control-Allow-Origin': '*' } });
   });
   const shot = name => page.screenshot({ path: resolve(evidence, name + '.jpg'), quality: 94 });
@@ -130,12 +131,29 @@ try {
   }
   console.table(measurements);
   await resize(1600, 900);
+  const previous = page.getByRole('button', {name:'上一部',exact:true});
+  const next = page.getByRole('button', {name:'下一部',exact:true});
+  assert.equal(await previous.isDisabled(), true);
+  await next.click();
+  await page.locator('[data-item-id="la"].media-card:focus').waitFor();
+  await previous.click();
+  await page.locator('[data-item-id="movie"].media-card:focus').waitFor();
+  const pointerInfo = page.locator('.resume-info');
+  assert.equal(await pointerInfo.getAttribute('data-focus-key'), null);
+  assert.equal(await pointerInfo.getAttribute('tabindex'), null);
+  await pointerInfo.click();
+  await focus('play');
+  await key('Escape');
+  await page.locator('[data-item-id="movie"].media-card:focus').waitFor();
   await key('ArrowRight');
-  await page.locator('.resume-info:focus').waitFor();
-  await key('ArrowRight');
+  await page.locator('[data-item-id="la"].media-card:focus').waitFor();
   await page.waitForTimeout(320);
   assert.equal(await page.locator('.media-card:focus-within').getAttribute('data-card-variant'), 'wide');
   await shot('fallback');
+  await key('i');
+  await page.getByRole('heading', { name: resume[1].Name, exact: true }).waitFor();
+  await key('Escape');
+  await page.locator('[data-item-id="la"].media-card:focus').waitFor();
   await key('ArrowUp');
   await page.locator('.guide__button:focus').waitFor();
   await page.locator('[data-focus-key="guide:home"]').focus();
@@ -237,7 +255,7 @@ try {
     assert.equal(tv.latest, 9);
     assert(Math.abs(tv.heroWidth - .425) < .002 && Math.abs(tv.heroHeight - .288) < .002);
     assert(tv.top >= .049 && tv.bottom <= .95);
-    const readFocus = () => page.locator('.resume-action:focus').evaluate(button => {
+    const readFocus = () => page.locator('.media-card:focus .resume-action').evaluate(button => {
       const art = button.closest('.media-card').querySelector('.media-card__artwork');
       const orbit = button.querySelector('.play-orbit');
       return {
@@ -257,7 +275,7 @@ try {
     assert(!lit.shadow.includes('inset'));
     // Sample the rendered falloff below the label over the card's solid area.
     // A crisp rim or a clipped shadow can both pass computed-style checks.
-    const play = await page.locator('.resume-action:focus').boundingBox();
+    const play = await page.locator('.media-card:focus .resume-action').boundingBox();
     const strip = await page.screenshot({ scale: 'css', clip: {
       x: Math.round(play.x + play.width * .4), y: Math.round(play.y + play.height),
       width: 1, height: Math.round(play.height * .46),
@@ -287,9 +305,7 @@ try {
     await shot('tv-' + width);
     if (width === 960) {
       await pad('moveRight');
-      await page.locator('.resume-info:focus').waitFor();
-      await pad('moveRight');
-      await page.locator('[data-item-id="la"] .resume-action:focus').waitFor();
+      await page.locator('[data-item-id="la"].media-card:focus').waitFor();
       await pad('accept');
       const request = await page.evaluate(() => window.launch);
       assert.equal(request.itemId, 'la');
@@ -300,19 +316,14 @@ try {
           data: { type: 'host.lifecycle', event: 'playback-returned' },
         }));
       });
-      await page.locator('[data-item-id="la"] .resume-action:focus').waitFor();
+      await page.locator('[data-item-id="la"].media-card:focus').waitFor();
       await pad('moveLeft');
-      await page.locator('[data-item-id="movie"] .resume-action:focus').waitFor();
-      await page.getByRole('button', { name: '下一部' }).click();
-      await page.locator('[data-item-id="la"]:focus-within').waitFor();
-      await page.getByRole('button', { name: '上一部' }).click();
-      await page.locator('[data-item-id="movie"]:focus-within').waitFor();
+      await page.locator('[data-item-id="movie"].media-card:focus').waitFor();
+      await page.locator('.media-row__details-hint').first().waitFor();
       await page.waitForTimeout(350);
       for (let i = 1; i <= 7; i++) {
         await key('ArrowRight');
-        await page.locator('.resume-info:focus').waitFor();
-        await key('ArrowRight');
-        await page.locator('.resume-action:focus').waitFor();
+        await page.locator('.media-card:focus .resume-action').waitFor();
         await page.waitForTimeout(220);
         const card = await page.locator('[data-kind="resume"] .media-card:focus-within').boundingBox();
         assert(card.x >= 47 && card.x + card.width <= 913, JSON.stringify(card));
@@ -330,9 +341,7 @@ try {
       await key('ArrowDown');
       await page.locator('.media-card:focus-within').waitFor();
     }
-    await pad('moveRight');
-    await page.locator('.resume-info:focus').waitFor();
-    await pad('accept');
+    await pad('details');
     await focus('play');
     await page.waitForTimeout(200);
     assert.equal(await page.locator('.details-page__play').evaluate(button =>
@@ -416,8 +425,12 @@ try {
   console.log({ before, launch, evidence });
 } catch (error) {
   const page = browser?.contexts()[0]?.pages()[0];
-  console.error(await page?.evaluate(() => [document.activeElement?.outerHTML.slice(0, 160), document.body.innerText.slice(0, 250)]));
-  await page?.screenshot({ path: resolve(evidence, 'failure.jpg') });
+  try {
+    console.error(await page?.evaluate(() => [document.activeElement?.outerHTML.slice(0, 160), document.body.innerText.slice(0, 250)]));
+    await page?.screenshot({ path: resolve(evidence, 'failure.jpg') });
+  } catch (captureError) {
+    console.error('Could not capture failure context:', captureError.message);
+  }
   throw error;
 } finally {
   await browser?.close();

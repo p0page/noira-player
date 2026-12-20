@@ -26,10 +26,27 @@
 | 浏览操作 | Xbox 手柄 | 键盘 |
 | --- | --- | --- |
 | 移动焦点 | 十字键或左摇杆 | 方向键 |
+| 循环切换首页、媒体库、收藏 | LB / RB | Page Up / Page Down |
 | 确认 | A | Enter |
 | 返回 | B | Esc |
 
-在首页的「继续观看」中，选中播放按钮并按 A 即可续播。向右移到 **ⓘ** 按钮可进入详情页，选择片源、音轨和字幕。如果影片提供章节，还可以直接跳转。你也可以搜索媒体库、收藏影片或标记已看。
+在首页的「继续观看」中，左右每次切换一部影片，按 **A** 或 **Enter** 续播。按手柄 **X**、键盘 **I** 或点击 **ⓘ** 可进入详情页，选择片源、音轨和字幕。如果影片提供章节，还可以直接跳转。你也可以搜索媒体库、收藏影片或标记已看。
+
+播放时，控制栏隐藏后可以直接操作。
+
+| 播放操作 | Xbox 手柄 | 键盘 |
+| --- | --- | --- |
+| 暂停或继续 | A | 空格或 Enter |
+| 后退或快进 10 秒 | 轻按十字键左右，或 LB / RB | 轻按左右方向键 |
+| 预览目标时间 | 长按十字键左右，或横推左摇杆 | 长按左右方向键，或 Shift + 左右方向键 |
+| 确认或取消预览 | A / B | Enter / Esc |
+| 显示控制栏 | X 或十字键上下 | X 或上下方向键 |
+| 收起控制栏 | B 或 X | Esc 或 X |
+| 打开播放选项 | 菜单键 | M |
+
+**控制栏隐藏时**，左右跳转只显示一条小进度条。长按时预览逐档加速，松开后停在目标时间。每次重新按下都从每步 2 秒开始，按 A 或 Enter 确认后才跳转。
+
+**控制栏显示时**，十字键和左摇杆遵循同一套导航。左右选择按钮，按上进入进度条，左右每步调整 5 秒。按 A 或 Enter 立即跳转，停留 1.8 秒后也会自动提交。按下返回原按钮，放弃尚未提交的调整。按 B 或 Esc 收起控制栏，未提交的调整一并取消。正常播放时，控制栏闲置 5 秒后自动隐藏。
 
 ## 在 Windows 上构建和运行
 
@@ -81,7 +98,7 @@ npm --prefix .\src\NoiraPlayer.Web test
 <details>
 <summary>本机发布前检查</summary>
 
-合并前的完整检查（CutoverCheck）会依次运行 Debug、Release 和严格播放质量验证。可按需单独运行前三项。这些检查可能会注册并启动应用，需要准备可用的服务器会话和播放样本。启用 Native AOT 时，IL2xxx 和 IL3xxx 警告会阻止发布。
+日常使用 `node tools/harness/run.mjs` [统一验收](tools/harness/README.md)。合并前 CutoverCheck 先检查 Release 再检查 Debug，并调用同一入口深测。PlaybackCheck 只做专项诊断。这些检查可能注册并启动应用，播放固定样本并产生观看进度。启用 Native AOT 时，IL2xxx 和 IL3xxx 警告会阻止发布。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Noira.ps1 -Target Check -Configuration Debug -Platform x64

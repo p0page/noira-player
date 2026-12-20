@@ -38,6 +38,8 @@ export interface MediaTrack {
   height?: number;
   external?: boolean;
   isDefault?: boolean;
+  isForced?: boolean;
+  isText?: boolean;
 }
 
 export interface MediaVersion {

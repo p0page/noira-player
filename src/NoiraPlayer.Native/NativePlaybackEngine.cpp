@@ -97,8 +97,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                 throw winrt::hresult_invalid_argument(L"Playback request is required.");
             }
 
-            return PlaybackGraphOpenRequest
-            {
+            PlaybackGraphOpenRequest result{
                 request.DirectStreamUrl(),
                 request.StartPositionTicks(),
                 request.AudioStreamIndex(),
@@ -107,6 +106,8 @@ namespace winrt::NoiraPlayer::Native::implementation
                 request.HasSubtitleStreamIndex(),
                 request.VideoFrameRate()
             };
+            result.ExternalSubtitleText = request.ExternalSubtitleText();
+            return result;
         }
     }
 
@@ -610,42 +611,24 @@ namespace winrt::NoiraPlayer::Native::implementation
     {
         auto lifetime = get_strong();
         co_await winrt::resume_background();
-        try
-        {
-            auto const timing = m_graph->SwitchSubtitleStream(subtitleStreamIndex);
-            StoreLastInteractionTiming(L"subtitle-switch", timing);
-        }
-        catch (winrt::hresult_error const& error)
-        {
-            RaiseFailed(error);
-        }
-        catch (std::exception const& error)
-        {
-            RaiseFailed(error);
-        }
+        auto const timing = m_graph->SwitchSubtitleStream(subtitleStreamIndex);
+        StoreLastInteractionTiming(L"subtitle-switch", timing);
+    }
 
-        co_return;
+    winrt::Windows::Foundation::IAsyncAction NativePlaybackEngine::SwitchExternalSubtitleAsync(int32_t index, winrt::hstring text)
+    {
+        auto lifetime = get_strong();
+        co_await winrt::resume_background();
+        auto const timing = m_graph->SwitchSubtitleStream(index, text);
+        StoreLastInteractionTiming(L"subtitle-switch", timing);
     }
 
     winrt::Windows::Foundation::IAsyncAction NativePlaybackEngine::DisableSubtitlesAsync()
     {
         auto lifetime = get_strong();
         co_await winrt::resume_background();
-        try
-        {
-            auto const timing = m_graph->SwitchSubtitleStream(std::nullopt);
-            StoreLastInteractionTiming(L"subtitle-switch", timing);
-        }
-        catch (winrt::hresult_error const& error)
-        {
-            RaiseFailed(error);
-        }
-        catch (std::exception const& error)
-        {
-            RaiseFailed(error);
-        }
-
-        co_return;
+        auto const timing = m_graph->SwitchSubtitleStream(std::nullopt);
+        StoreLastInteractionTiming(L"subtitle-switch", timing);
     }
 
     void NativePlaybackEngine::ResetLastInteractionTiming() noexcept

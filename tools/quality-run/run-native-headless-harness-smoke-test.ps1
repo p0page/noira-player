@@ -3,6 +3,7 @@ param(
     [string]$SourceRevision = 'smoke-native-headless-real-revision',
     [string]$ImportSourceRevision = 'smoke-native-headless-import-revision',
     [string]$BuildConfiguration = 'Debug',
+    [switch]$SubtitleTimelineOnly,
     [switch]$ParserContractOnly,
     [switch]$IsolatedOutput,
     [switch]$DemuxReadRecoveryOnly,
@@ -336,7 +337,9 @@ function Build-NativePlaybackGraphHelper {
 
     $vcvars = 'C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat'
     if (-not (Test-Path -LiteralPath $vcvars)) {
-        throw "Visual Studio vcvars64.bat was not found at $vcvars."
+        $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+        $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+        $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
     }
 
     New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
@@ -345,8 +348,9 @@ function Build-NativePlaybackGraphHelper {
     Copy-Item -LiteralPath (Get-AppRuntimePath) -Destination $OutputDirectory -Force
 
     $include = '/I src\NoiraPlayer.Native /I "' + (Join-Path $ffmpegPackage 'include') + '"'
+    $testName = if ($SubtitleTimelineOnly) { 'SubtitleTimelineTests' } else { 'NativePlaybackGraphHeadlessSmokeTests' }
     $sources = @(
-        'tests\NoiraPlayer.Native.Tests\NativePlaybackGraphHeadlessSmokeTests.cpp',
+        "tests\NoiraPlayer.Native.Tests\$testName.cpp",
         'src\NoiraPlayer.Native\DxDeviceResources.cpp',
         'src\NoiraPlayer.Native\NativePlaybackDiagnostics.cpp',
         'src\NoiraPlayer.Native\Media\DxgiColorSpaceMapper.cpp',
@@ -366,8 +370,8 @@ function Build-NativePlaybackGraphHelper {
     ) -join ' '
     $libs = 'd3d11.lib dxgi.lib d2d1.lib dwrite.lib d3dcompiler.lib xaudio2.lib windowsapp.lib avcodec.lib avformat.lib avutil.lib swresample.lib swscale.lib'
     $libPath = Join-Path $ffmpegPackage 'runtimes\win-x64\native'
-    $helperExe = Join-Path $OutputDirectory 'NativePlaybackGraphHeadlessSmokeTests.exe'
-    $command = '"' + $vcvars + '" >nul && cl /nologo /std:c++20 /EHsc /DWIN32_LEAN_AND_MEAN /DWINRT_LEAN_AND_MEAN ' + $include + ' /Fo:"' + $OutputDirectory + '\\" ' + $sources + ' /Fe:"' + $helperExe + '" /link /LIBPATH:"' + $libPath + '" ' + $libs
+    $helperExe = Join-Path $OutputDirectory "$testName.exe"
+    $command = '"' + $vcvars + '" >nul && cl /nologo /MP /std:c++20 /EHsc /DWIN32_LEAN_AND_MEAN /DWINRT_LEAN_AND_MEAN ' + $include + ' /Fo:"' + $OutputDirectory + '\\" ' + $sources + ' /Fe:"' + $helperExe + '" /link /LIBPATH:"' + $libPath + '" ' + $libs
 
     Push-Location $repoRoot
     try {
@@ -2235,6 +2239,30 @@ function Assert-NativeHeadlessParserContracts {
     }
 
     Write-Host 'native-headless-parser contracts ok'
+}
+
+if ($SubtitleTimelineOnly) {
+    $output = Join-Path $smokeRoot 'subtitle-timeline'
+    $exe = Build-NativePlaybackGraphHelper -OutputDirectory $output
+    Push-Location $output
+    try {
+        node (Join-Path $repoRoot 'tests\NoiraPlayer.Native.Tests\create-subtitle-fixtures.cjs')
+        if ($LASTEXITCODE) { throw 'Failed to create subtitle fixtures.' }
+        function Invoke-SubtitleMux {
+            ffmpeg -v error -y @args
+            if ($LASTEXITCODE) { throw 'Failed to mux subtitle fixtures.' }
+        }
+        Invoke-SubtitleMux -f lavfi -i 'color=size=320x180:rate=5:duration=11' -g 10 -bf 0 '-c:v' libx264 clip.mp4
+        Invoke-SubtitleMux -i clip.mp4 -itsoffset 1 -i two.sup -map 0:v -map 1:s -c copy pgs.mkv
+        Invoke-SubtitleMux -i clip.mp4 -i two.srt -map 0:v -map 1:s -c copy -output_ts_offset 5 offset.mkv
+        Invoke-SubtitleMux -i clip.mp4 -i overlap.srt -map 0:v -map 1:s -c copy overlap.mkv
+        Invoke-SubtitleMux -i overlap.mkv '-c:v' copy '-c:s' ass ass.mkv
+        $urls = 'pgs.mkv','offset.mkv','overlap.mkv','ass.mkv' | ForEach-Object { ([uri](Resolve-Path $_).Path).AbsoluteUri }
+        & $exe @urls
+        if ($LASTEXITCODE) { throw "Subtitle timeline failed ($LASTEXITCODE)." }
+    }
+    finally { Pop-Location }
+    exit 0
 }
 
 if (Test-Path $smokeRoot) {

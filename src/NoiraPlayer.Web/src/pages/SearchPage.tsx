@@ -1,22 +1,18 @@
+import { editorBounds } from '../editorBounds';
 import { Search } from 'lucide-react';
-import { getCurrentFocusKey, setFocus } from '@noriginmedia/norigin-spatial-navigation';
 import { requestBridge } from '../bridge';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { ChangeEvent, KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ChangeEvent } from 'react';
 import {
   initialGridArtworkPriorityCount,
   MediaCard,
 } from '../components/MediaCard';
 import {
-  useBrowseShellContentRestoreRequest,
   useBrowseShellTextInputEngagement,
 } from '../components/BrowseShell';
-import {
-  useFocusNavigationPolicy,
-  useNoiraFocusRegistry,
-  useNoiraFocusScope,
-} from '../focus/FocusProvider';
-import { Focusable, useNoiraFocusable } from '../focus/Focusable';
+import { useNoiraFocusScope } from '../focus/FocusProvider';
+import { Focusable, useFocusableInput } from '../focus/Focusable';
+import { restoreProps, useContentFocus } from '../focus/usePageFocus';
 import { FocusScope } from '../focus/FocusScope';
 import type { FocusTarget } from '../navigation/routes';
 import type { MediaItem } from '../types';
@@ -25,7 +21,15 @@ export interface SearchPageClient {
   searchItems(query: string): Promise<readonly MediaItem[]>;
 }
 
+export interface SearchSnapshot {
+  query: string;
+  submittedQuery: string;
+  items: MediaItem[];
+}
+
 export interface SearchPageProps {
+  snapshot?: SearchSnapshot;
+  onLeave?: (snapshot: SearchSnapshot) => void;
   client: SearchPageClient;
   nativeTextEntry?: boolean;
   openKeyboard?: boolean;
@@ -42,13 +46,13 @@ const retryScopeKey = 'search-recovery';
 const retryFocusKey = 'search-retry';
 
 export function SearchPage({
-  client, nativeTextEntry, openKeyboard, onKeyboardOpened, onOpenMedia,
+  client, nativeTextEntry, openKeyboard, onKeyboardOpened, onOpenMedia, snapshot, onLeave,
 }: SearchPageProps) {
-  const restoreRequest = useBrowseShellContentRestoreRequest();
-  const [query, setQuery] = useState('');
-  const [submittedQuery, setSubmittedQuery] = useState('');
-  const [items, setItems] = useState<MediaItem[]>([]);
-  const [status, setStatus] = useState<SearchStatus>('idle');
+  const { request: restoreRequest, restoreFocus } = useContentFocus();
+  const [query, setQuery] = useState(snapshot?.query ?? '');
+  const [submittedQuery, setSubmittedQuery] = useState(snapshot?.submittedQuery ?? '');
+  const [items, setItems] = useState<MediaItem[]>(snapshot?.items ?? []);
+  const [status, setStatus] = useState<SearchStatus>(snapshot ? 'ready' : 'idle');
   const [editorError, setEditorError] = useState(false);
   const editing = useRef(false);
   const requestIdRef = useRef(0);
@@ -65,11 +69,11 @@ export function SearchPage({
   async function editQuery(input: HTMLInputElement) {
     if (editing.current) return;
     editing.current = true;
-    input.focus();
+    restoreFocus({ scopeKey: inputScopeKey, focusKey: inputFocusKey });
     setEditorError(false);
     try {
       const { value } = await requestBridge<{ value: string | null }>(
-        'search.editQuery', { value: query }, { timeoutMs: 600_000 },
+        'search.editQuery', { value: query, ...editorBounds(input) }, { timeoutMs: 600_000 },
       );
       if (!input.isConnected || typeof value !== 'string') return;
       setQuery(value);
@@ -84,7 +88,7 @@ export function SearchPage({
       if (input.isConnected) setEditorError(true);
     } finally {
       editing.current = false;
-      if (input.isConnected) input.focus();
+      if (input.isConnected) restoreFocus({ scopeKey: inputScopeKey, focusKey: inputFocusKey });
     }
   }
 
@@ -124,16 +128,7 @@ export function SearchPage({
           className="search-page__input-scope"
           defaultFocusKey={inputFocusKey}
           orderedKeys={[inputFocusKey]}
-          restoreFocusKey={
-            restoreRequest?.target.scopeKey === inputScopeKey
-              ? restoreRequest.target.focusKey
-              : undefined
-          }
-          restoreRequestId={
-            restoreRequest?.target.scopeKey === inputScopeKey
-              ? restoreRequest.requestId
-              : undefined
-          }
+          {...restoreProps(inputScopeKey, restoreRequest)}
           scopeKey={inputScopeKey}
         >
           <FocusableSearchInput
@@ -156,16 +151,7 @@ export function SearchPage({
             className="library-page__grid search-page__grid"
             defaultFocusKey={resultKeys[0]}
             orderedKeys={resultKeys}
-            restoreFocusKey={
-              restoreRequest?.target.scopeKey === resultsScopeKey
-                ? restoreRequest.target.focusKey
-                : undefined
-            }
-            restoreRequestId={
-              restoreRequest?.target.scopeKey === resultsScopeKey
-                ? restoreRequest.requestId
-                : undefined
-            }
+            {...restoreProps(resultsScopeKey, restoreRequest)}
             scopeKey={resultsScopeKey}
           >
             {entries.map(({ focusKey, item }, index) => (
@@ -178,9 +164,10 @@ export function SearchPage({
                   }
                   focusKey={focusKey}
                   item={item}
-                  onSelect={() =>
-                    onOpenMedia(item, { focusKey, scopeKey: resultsScopeKey })
-                  }
+                  onSelect={() => {
+                    onLeave?.({ query, submittedQuery, items });
+                    onOpenMedia(item, { focusKey, scopeKey: resultsScopeKey });
+                  }}
                   variant="poster"
                 />
               </div>
@@ -242,25 +229,16 @@ function FocusableSearchInput({
   onSubmit: () => void;
   value: string;
 }) {
-  const policy = useFocusNavigationPolicy();
-  const registry = useNoiraFocusRegistry();
   const scope = useNoiraFocusScope();
   const { engageTextInput, releaseTextInput } =
     useBrowseShellTextInputEngagement();
-  const ownerRef = useRef<object | null>(null);
-  if (ownerRef.current === null) {
-    ownerRef.current = {};
-  }
-  const owner = ownerRef.current;
-  const [ownershipReady, setOwnershipReady] = useState(false);
   const [engaged, setEngaged] = useState(false);
   const inputTarget = useMemo(
     () => ({ focusKey, scopeKey: scope.scopeKey }),
     [focusKey, scope.scopeKey],
   );
-  const registration = useNoiraFocusable<HTMLInputElement>({
-    focusKey,
-    onFocus: () => policy.remember(scope.scopeKey, focusKey, scope.orderedKeys),
+  const registration = useFocusableInput(focusKey, {
+    engaged, onBegin: beginEditing, onCommit: onSubmit,
   });
 
   useEffect(
@@ -268,51 +246,12 @@ function FocusableSearchInput({
     [inputTarget, releaseTextInput],
   );
 
-  useLayoutEffect(() => {
-    const releaseKey = registry.claimFocusKey(focusKey, owner);
-    let releaseChild: (() => void) | null = null;
-    try {
-      releaseChild = scope.controller.registerChild(focusKey, true);
-    } catch (error) {
-      releaseKey();
-      throw error;
-    }
-
-    setOwnershipReady(true);
-    return () => {
-      releaseChild?.();
-      releaseKey();
-    };
-  }, [focusKey, owner, registry, scope.controller]);
-
   useEffect(() => {
-    if (!ownershipReady) {
-      return;
-    }
-
-    let cancelled = false;
-    queueMicrotask(() => {
-      const input = registration.ref.current;
-      if (
-        !cancelled &&
-        input &&
-        document.activeElement !== input &&
-        registry.canHandoffDomFocus(focusKey, owner)
-      ) {
-        input.focus();
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [focusKey, owner, ownershipReady, registration.ref, registry]);
-
-  useEffect(() => {
-    if (ownershipReady && openKeyboard && onEdit && registration.ref.current) {
+    if (openKeyboard && onEdit && registration.ref.current) {
       onKeyboardOpened?.();
       onEdit(registration.ref.current);
     }
-  }, [ownershipReady, openKeyboard, onEdit, onKeyboardOpened, registration.ref]);
+  }, [openKeyboard, onEdit, onKeyboardOpened, registration.ref]);
 
   function beginEditing() {
     if (onEdit && registration.ref.current) {
@@ -323,28 +262,7 @@ function FocusableSearchInput({
     }
   }
 
-  function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.nativeEvent.isComposing ||
-        (engaged && (event.key === 'ArrowLeft' || event.key === 'ArrowRight'))) {
-      event.stopPropagation();
-      return;
-    }
-    if (event.key !== 'Enter') {
-      return;
-    }
-
-    event.preventDefault();
-    event.stopPropagation();
-    if (event.repeat) return;
-    if (!engaged) {
-      beginEditing();
-      return;
-    }
-
-    onSubmit();
-  }
-
-  return ownershipReady ? (
+  return (
     <label className="search-page__input-wrap">
       <Search aria-hidden="true" size={24} />
       <input
@@ -354,18 +272,18 @@ function FocusableSearchInput({
         data-focus-key={registration.focusKey}
         enterKeyHint="search"
         onChange={onChange}
-        onClick={beginEditing}
-        onFocus={() => {
-          if (getCurrentFocusKey() !== focusKey) void setFocus(focusKey);
+        {...registration.inputProps}
+        onBlur={() => {
+          if (!engaged) return;
+          setEngaged(false);
+          releaseTextInput(inputTarget);
         }}
-        onKeyDown={handleKeyDown}
         placeholder="搜索影片或剧集"
-        readOnly={!engaged}
         type="search"
         value={value}
       />
     </label>
-  ) : null;
+  );
 }
 
 export function getSearchInputFocusKey(): string {

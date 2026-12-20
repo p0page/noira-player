@@ -1,0 +1,153 @@
+import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
+import { readFileSync, existsSync } from 'node:fs';
+import { packageFiles, checkAttempt, digest, targetId } from './identity.mjs';
+import { summarize, hdrEvidence, continuityLimits } from './remote-evidence.mjs';
+import { assessDiagnostic, assessHighlights } from './evaluate.mjs';
+import { recordSample } from './baseline.mjs';
+import { randomUUID } from 'node:crypto';
+import { hostname } from 'node:os';
+
+export function command(root,bin,args,opts={}) {
+  return execFileSync(bin,args,{cwd:root,encoding:'utf8',timeout:120000,stdio:'pipe',maxBuffer:8388608,...opts}).trim();
+}
+
+export function runFocusLogic(root,dir,record) {
+  const web=join(root,'src','NoiraPlayer.Web');
+  const audit=record('focus-architecture',()=>JSON.parse(command(web,process.execPath,
+    ['-e',"import('./harness/focus-audit.mjs').then(m=>console.log(JSON.stringify(m.audit())))"])));
+  const policy=record('focus-policy',()=>{
+    const report=join(dir,'vitest.json');
+    command(web,process.execPath,['node_modules/vitest/vitest.mjs','run','src/focus/','src/navigation/',
+      'src/pages/','src/components/AuthViews.test','src/components/BrowseShell.test','src/App.focus.test','src/App.playback.test','--reporter=json','--outputFile='+report]);
+    const results=JSON.parse(readFileSync(report));
+    if(!results.success || !results.numPassedTests || results.numPendingTests ||
+      !['App.focus','BrowseShell','entryPolicy','globalInputPolicy','regionNavigation','focusPolicy','focusViewport','focusComponents','HomePage','App.playback'].every(name=>
+        results.testResults.some(r=>r.name.includes(name+'.test.') && r.status==='passed')))
+      throw Error('Missing Web focus unit evidence');
+    const generated=results.testResults.find(r=>r.name.endsWith('regionNavigation.test.ts')).assertionResults;
+    const seeds=generated.filter(r=>r.title.startsWith('all edges and walk seed ') && r.status==='passed').length;
+    if(seeds!==64) throw Error('Incomplete generated rail graph');
+    const handoffs=results.testResults.find(r=>r.name.endsWith('App.focus.test.tsx')).assertionResults;
+    if(!['refresh','removal','library-error','favorites','search'].every(name=>
+      handoffs.some(r=>r.title===name && r.status==='passed'))) throw Error('Missing route handoff regression');
+    const pure=results.testResults.filter(r=>/[/\\](?:focus|navigation)[/\\].+\.test\.ts$/.test(r.name))
+      .reduce((n,r)=>n+r.assertionResults.length,0);
+    return {status:'pass',passed:results.numPassedTests,seeds,pure,routeHandoffs:handoffs.length,environment:'simulated-layout'};
+  });
+  const validated=audit.status==='pass' && policy.status==='pass';
+  record('focus-logic',()=>({status:validated?'pass':'fail',environment:'logic',validated}));
+}
+
+export function runWeb(root,dir,outDir,record) {
+  const web=join(root,'src','NoiraPlayer.Web');
+  const run=(script,...args)=>command(web,process.execPath,['harness/'+script+'.mjs',...args],{timeout:210000});
+  const layout=record('auth-layout',()=>{
+    const result=JSON.parse(run('auth-layout',outDir,dir));
+    if(![960,1280,1920,3840].every(width=>[true,false].every(isXbox=>
+      result.results?.some(r=>r.ok && r.width===width && r.isXbox===isXbox)))) throw Error('Layout not verified');
+    return {...result,status:'pass'};
+  });
+  const browser=record('focus-paths',()=>JSON.parse(run('focus-regression',outDir,dir)));
+  const input=record('xbox-input',()=>{
+    const receipts=run('xbox-input',outDir,dir);
+    if(![960,1280,1920,3840].every(w=>receipts.includes('width: '+w)) ||
+      receipts.match(/status: 'passed'/g)?.length!==4) throw Error('Missing Xbox viewport evidence');
+    return {status:'pass',environment:'browser-simulated-host'};
+  });
+  const details=record('details-layout',()=>{
+    const receipts=run('details-layout',join(dir,'details'),'','',outDir);
+    if(!receipts.includes('launch:') || !receipts.includes('evidence:')) throw Error('Missing details evidence');
+    return {status:'pass'};
+  });
+  const results=[layout,browser,input,details];
+  record('focus-web',()=>({status:results.some(x=>x.status==='fail')?'fail':
+    results.every(x=>x.status==='pass')?'pass':'unverified',
+    environment:'browser',validated:browser.validated===true}));
+}
+
+export function runTransport(root,record) {
+  record('focus-native',()=>{
+    const log=command(root,'dotnet',['test','tests/NoiraPlayer.Core.Tests/NoiraPlayer.Core.Tests.csproj',
+      '--no-restore','--filter','FullyQualifiedName~PlaybackTransport|FullyQualifiedName~PlaybackMoreDrawer|FullyQualifiedName~ManualDirectStreamInputPolicy|FullyQualifiedName~PlaybackOverlay|FullyQualifiedName~Gamepad|FullyQualifiedName~InputRepeat|FullyQualifiedName~PlaybackSeekGesture',
+      '--logger','console;verbosity=normal'],{env:{...process.env,DOTNET_CLI_UI_LANGUAGE:'en-US',VSLANG:'1033'}});
+    const passed=Number(log.match(/Passed:\s*(\d+)/)?.[1]);
+    if(!passed || !['PlaybackTransportNavigationTests','PlaybackMoreDrawerFocusPolicyTests',
+      'PlaybackOverlayLayoutTests','GamepadInputNormalizerTests'].every(name=>log.includes(name))) throw Error('Missing native transport tests');
+    return {status:'pass',environment:'native-policy',validated:true,passed};
+  });
+}
+
+export function runPlayback({root,dir,layout,files,plan,record,localOnly,build}) {
+  function attempt(script,key,value,selection='') {
+    const id=randomUUID().replaceAll('-','');
+    let stdout;
+    try { stdout=command(root,process.execPath,['tools/harness/'+script+'.mjs',value],
+      {timeout:150000,env:{...process.env,NOIRA_ATTEMPT_ID:id,NOIRA_TARGET_ID:selection}}); }
+    catch(error) {
+      if(!error.stdout || error.status!==1) throw error;
+      const rejected=JSON.parse(error.stdout);
+      if(script==='remote'?!['unverified','fail'].includes(rejected.status):
+        rejected.diagnostic!=='fail' && rejected.selfCheck!==false) throw error;
+      stdout=error.stdout;
+    }
+    const report=JSON.parse(stdout);
+    if(report.run!==id) throw Error('Invalid run');
+    const raw=JSON.parse(readFileSync(join(dir,report.run+'.json')));
+    checkAttempt(raw,report,key,value,files);
+    if(selection && raw.selection!==selection) throw Error('Mismatched selection');
+    if(JSON.stringify(packageFiles(layout))!==JSON.stringify(files)) throw Error('Package changed mid-run');
+    return raw;
+  }
+  const ready=record('observer-build',()=>{
+    for (const args of [['build-observer'],['build-observer','pq'],['test-bridge']]) {
+      const [name,...rest]=args;
+      command(root,'cmd.exe',['/d','/c','tools\\harness\\'+name+'.cmd',...rest]);
+    }
+    return {status:'pass'};
+  });
+  if(ready.status!=='pass') return;
+  const deep=plan.level==='L3';
+  for(const scenario of ['navigation',...(deep?['freeze','mute','late']:[]),'normal',...(deep?['hdr']:[])]) {
+    record('fixture-'+scenario,()=>{
+      const raw=attempt('fixture','scenario',scenario);
+      const observed=assessDiagnostic(raw);
+      const negative=['freeze','mute','late'].includes(scenario);
+      const ok=negative ? raw.selfCheck===true : observed.diagnostic==='pass';
+      const pq=scenario==='hdr' ? hdrEvidence(raw.lines)&&assessHighlights(raw.observation).verified : undefined;
+      const returnKey=scenario==='navigation'?undefined:observed.stages.includes('return-focus') && observed.stages.includes('return-key');
+      return {status:!ok || pq===false?'fail':returnKey===false?'unverified':'pass',scenario,environment:'fixture',attempt:raw.run,returnKey,
+        injected:negative||scenario==='navigation',pq,external:observed.external,failure:observed.failure};
+    });
+  }
+  if(localOnly) return;
+  for(const category of ['sdr','hdr']) {
+    const name=category==='sdr'?'remote-base':'remote-hdr';
+    if(!plan.cases.includes(name)) continue;
+    record(name,()=>{
+      const path=join(root,'.private','harness',category+'-fixed.json');
+      if(!existsSync(path)) return {status:'unverified',reason:'not-configured'};
+      const target=JSON.parse(readFileSync(path));
+      const raw=attempt('remote','category',category,targetId(target));
+      const result=summarize(raw);
+      const verified=result.status==='pass';
+      const evidence={...result,attempt:result.run,environment:'remote-emby',actualPackage:true,
+        detailPath:verified,internal:verified,external:verified,
+        input:result.incomplete.includes('page-input')?'unverified':'page-handler'};
+      if(result.status==='pass') {
+        const profile=digest(JSON.stringify([hostname(),category,target.itemId,target.sourceId,result.stream,result.display]));
+        const sample={run:result.run,environment:evidence.environment,actualPackage:true,detailPath:true,
+          internal:true,external:true,build,normal:true,profile,revision:'remote-v1',values:{
+          gap:Math.max(...result.segments.map(s=>s.maxGapMs)),drops:Math.max(...result.segments.map(s=>s.drops))}};
+        evidence.performance=trackPerformance(dir,sample);
+        if(evidence.performance.status==='fail') evidence.status='fail';
+        if(['unverified','retest'].includes(evidence.performance.status)) evidence.status='unverified';
+      }
+      return evidence;
+    });
+  }
+}
+
+function trackPerformance(dir,sample) {
+  return recordSample(join(dir,'baselines'),sample,{revision:sample.revision,repeats:3,limits:continuityLimits});
+}

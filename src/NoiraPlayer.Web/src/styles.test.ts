@@ -72,8 +72,9 @@ describe('TV visual contracts', () => {
     expect(artworkFocus).toContain('filter: brightness(1.07);');
 
     expect(stylesSource).not.toContain('.media-card:focus .media-card__artwork::before');
-    const detailsFocus = readRule('.resume-actions button:focus,\n.auth-page button:focus');
-    expect(detailsFocus).toContain('background: var(--lit-fill);');
+    const detailsFocus = readRule('.app-root button[data-focus-surface="action"]:enabled:focus');
+    expect(detailsFocus).toContain('background: var(--pill-fill);');
+    expect(detailsFocus).toContain('box-shadow: var(--pill-shadow);');
     expect(detailsFocus).not.toMatch(/(?:transform|padding|margin|outline)\s*:/);
     expect(readRule('.details-options')).toContain('margin-top: var(--detail-info-gap);');
   });

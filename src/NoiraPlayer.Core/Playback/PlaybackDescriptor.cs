@@ -28,5 +28,6 @@ namespace NoiraPlayer.Core.Playback
         public long StartPositionTicks { get; }
         public int? AudioStreamIndex { get; }
         public int? SubtitleStreamIndex { get; }
+        public string? ExternalSubtitleText { get; init; }
     }
 }

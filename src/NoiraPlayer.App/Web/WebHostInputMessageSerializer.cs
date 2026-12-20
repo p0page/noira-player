@@ -28,6 +28,9 @@ namespace NoiraPlayer.App.Web
             InputCommand.Back => "back",
             InputCommand.Menu => "menu",
             InputCommand.View => "view",
+            InputCommand.Details => "details",
+            InputCommand.LeftShoulder => "leftShoulder",
+            InputCommand.RightShoulder => "rightShoulder",
             _ => throw new ArgumentOutOfRangeException(nameof(command)),
         };
 

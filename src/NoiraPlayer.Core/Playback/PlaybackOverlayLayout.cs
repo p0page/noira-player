@@ -8,6 +8,20 @@ public readonly record struct PlaybackOverlayLayout(
     double StripWidth, double CanvasWidth, double BottomInset, double DrawerWidth,
     bool Compact, bool Narrow)
 {
+    // Header, timeline and buttons are one fitted Viewbox. Reserve space for
+    // the launch form when present; drawer rows instead reveal inside a scroll host.
+    public double FittedHeight(double height, double launchHeight) =>
+        Math.Max(0, height - BottomInset - Math.Max(height * .05, launchHeight));
+
+    public static double DrawerOffset(double offset, double limit, double viewport,
+        double top, double bottom, double contextBottom)
+    {
+        if (viewport <= 0 || bottom <= top) return offset;
+        if (contextBottom - top <= viewport) bottom = Math.Max(bottom, contextBottom);
+        var delta = top < 0 || bottom - top > viewport ? top : Math.Max(0, bottom - viewport);
+        return Math.Clamp(offset + delta, 0, limit);
+    }
+
     public static PlaybackOverlayLayout Measure(double width, double height, bool xbox)
     {
         if (xbox)

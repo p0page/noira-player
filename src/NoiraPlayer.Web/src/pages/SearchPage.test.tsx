@@ -62,6 +62,21 @@ describe('SearchPage', () => {
     ).toBeTruthy();
   });
 
+  it('releases text input when focus moves to a result so Back reaches the route', async () => {
+    const onBack = vi.fn();
+    renderSearch({ searchItems: async () => [createItem()] }, undefined, onBack);
+    const input = await screen.findByRole('searchbox');
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.change(input, { target: { value: 'movie' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    const card = await screen.findByRole('button', { name: 'Open Anonymous search result' });
+    card.focus();
+    await waitFor(() => expect(input).toHaveProperty('readOnly', true));
+    fireEvent.keyDown(card, { key: 'Escape' });
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
   it('opens a result with its stable focus target', async () => {
     const item = createItem();
     const onOpenMedia = vi.fn();
@@ -141,6 +156,7 @@ function renderSearch(
   client: SearchPageClient,
   onOpenMedia: (item: MediaItem, origin: { scopeKey: string; focusKey: string }) => void =
     () => undefined,
+  onBack: () => void = () => undefined,
 ) {
   return render(
     <FocusProvider>
@@ -149,7 +165,7 @@ function renderSearch(
         onFavorites={() => undefined}
         onHome={() => undefined}
         onLogout={() => undefined}
-        onNavigateBack={() => undefined}
+        onNavigateBack={onBack}
         onNativeBack={() => undefined}
         onSearch={() => undefined}
         routeStack={[

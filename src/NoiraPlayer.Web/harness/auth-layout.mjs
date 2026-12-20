@@ -76,7 +76,7 @@ try {
         throw Error('Login artwork no longer matches the TV canvas at ' + width);
       }
     }
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 4; i++) {
       const field = fields.nth(i);
       if (isXbox) {
         await field.focus();
@@ -97,23 +97,34 @@ try {
       await serverInput.fill('192.168.1.10');
       await serverInput.press('Enter');
     }
-    const protocol = page.locator('.login-protocol');
-    await protocol.waitFor();
+    const https = page.getByRole('button', { name: 'HTTPS' });
+    const port = fields.nth(1);
+    await page.waitForFunction(() => document.querySelector('[name="port"]').placeholder === '8096');
     await sample('address');
     if (!isXbox) {
-      await protocol.click();
-      if (!(await protocol.innerText()).includes('8920')) throw Error('Protocol switch failed');
+      await https.click();
+      if (await port.inputValue() || await port.getAttribute('placeholder') !== '8920') throw Error('Protocol switch failed');
       await serverInput.press('Enter');
       await serverInput.fill('https://media.example.org:9443/emby');
       await serverInput.press('Enter');
-      if (await protocol.isEnabled() || !(await protocol.innerText()).includes('9443')) {
+      if (await serverInput.inputValue() !== 'media.example.org/emby' || await port.inputValue() !== '9443') {
         throw Error('Explicit URL was overridden');
       }
+      await port.click();
+      await port.fill('12345');
+      await port.press('Escape');
+      if (await port.inputValue() !== '9443') throw Error('Cancel should preserve the custom port');
+      await port.click();
+      await port.fill('');
+      await port.press('Enter');
+      if (await port.inputValue() || await port.getAttribute('placeholder') !== '443') throw Error('Default not restored');
     }
     const reference = samples[0].bounds[0];
-    const ok = samples.every(({ bounds }) => bounds.length === 3 &&
-      bounds.every(([x, w]) => (isXbox ? Math.abs(w / width - 499 / 1920) < .003 : w >= 255 && w <= 360) && x >= 0 && x + w <= width &&
-        Math.abs(x - reference[0]) <= 1 && Math.abs(w - reference[1]) <= 1));
+    const ok = samples.every(({ bounds }) => bounds.length === 4 &&
+      bounds.every(([x, w], i) => i === 1
+        ? w >= reference[1] * .35 && Math.abs(x + w - reference[0] - reference[1]) <= 1
+        : (isXbox ? Math.abs(w / width - 499 / 1920) < .003 : w >= 255 && w <= 360) && x >= 0 && x + w <= width &&
+          Math.abs(x - reference[0]) <= 1 && Math.abs(w - reference[1]) <= 1));
     results.push({ isXbox, width, ok, widths: samples.map(s => s.bounds[0][1]) });
     if (isXbox && width === 1920) await checkLoginMotion(page);
     await page.close();
@@ -159,6 +170,8 @@ async function checkLoginMotion(page) {
     });
   });
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.waitForFunction(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   if (await sky.evaluate(svg => svg.getAnimations({ subtree: true }).length)) {
     throw Error('Reduced motion must leave the login sky still');
   }

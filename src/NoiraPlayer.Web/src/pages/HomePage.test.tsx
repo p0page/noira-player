@@ -61,6 +61,36 @@ afterEach(() => {
 });
 
 describe('HomePage', () => {
+  it('binds pointer and secondary commands to the same rail member without another focus stop', async () => {
+    const open = vi.fn(), resume = vi.fn();
+    render(<FocusProvider>
+      <HomePage rows={[{ key: 'resume', kind: 'resume', title: 'Continue Watching',
+        items: ['a','b'].map(id => ({ id, name: id, type: 'Movie', artwork: {} })) }]}
+        onHome={vi.fn()} onLogout={vi.fn()} onOpenLibrary={vi.fn()} onOpenMedia={open} onResume={resume} />
+    </FocusProvider>);
+    const first = screen.getByRole('button', { name: '继续播放 a' });
+    const second = screen.getByRole('button', { name: '继续播放 b' });
+    const next = screen.getByRole('button', { name: '下一部' });
+    await waitFor(() => expect(document.activeElement).toBe(first));
+    expect(next.tabIndex).toBe(-1);
+    expect(fireEvent.mouseDown(next)).toBe(false);
+    fireEvent.click(next);
+    await waitFor(() => expect(document.activeElement).toBe(second));
+    expect(next).toHaveProperty('disabled', true);
+    fireEvent.keyDown(second, { key: 'i', repeat: true });
+    fireEvent.keyDown(second, { key: 'i', ctrlKey: true });
+    fireEvent.keyDown(second, { key: 'i' });
+    expect(second.matches('.media-card')).toBe(true);
+    expect(second.querySelector('button,[tabindex],[data-focus-key]')).toBeNull();
+    fireEvent.click(screen.getByTitle('查看详情 (I)'));
+    expect(open.mock.calls.map(([, origin]) => origin.focusKey)).toEqual([
+      'home-card:resume:media:b', 'home-card:resume:media:b',
+    ]);
+    expect(resume).not.toHaveBeenCalled();
+    fireEvent.click(second.querySelector('.resume-action')!);
+    expect(resume).toHaveBeenCalledTimes(1);
+  });
+
   it('gives default focus to the first card in the first non-empty row', async () => {
     render(
       <FocusProvider>

@@ -53,6 +53,9 @@ export type HostInputCommand =
   | 'moveLeft'
   | 'moveRight'
   | 'moveUp'
+  | 'details'
+  | 'leftShoulder'
+  | 'rightShoulder'
   | 'view';
 
 export type HostInputPhase = 'pressed' | 'released' | 'repeated';
@@ -307,7 +310,7 @@ function getBridgeState(webview: WebViewHost): BridgeState {
     if (response.ok) {
       pending.resolve(response.result);
     } else {
-      pending.reject(new Error(response.error.message));
+      pending.reject(Object.assign(new Error(response.error.message), { code: response.error.code }));
     }
   });
   bridgeStates.set(webview, state);
@@ -346,6 +349,9 @@ function isHostInputCommand(value: unknown): value is HostInputCommand {
     value === 'moveLeft' ||
     value === 'moveRight' ||
     value === 'moveUp' ||
+    value === 'details' ||
+    value === 'leftShoulder' ||
+    value === 'rightShoulder' ||
     value === 'view'
   );
 }

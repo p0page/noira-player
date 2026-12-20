@@ -32,6 +32,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         winrt::Windows::Foundation::IAsyncAction StopAsync();
         winrt::Windows::Foundation::IAsyncAction SwitchAudioStreamAsync(int32_t audioStreamIndex);
         winrt::Windows::Foundation::IAsyncAction SwitchSubtitleStreamAsync(int32_t subtitleStreamIndex);
+        winrt::Windows::Foundation::IAsyncAction SwitchExternalSubtitleAsync(int32_t index, winrt::hstring text);
         winrt::Windows::Foundation::IAsyncAction DisableSubtitlesAsync();
 
     private:

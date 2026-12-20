@@ -42,7 +42,7 @@ public sealed class UnifiedBuildEntryPointTests
         Assert.Contains("Invoke-CutoverCheck", script, StringComparison.Ordinal);
         Assert.Contains("'modern-cutover-debug-check'", script, StringComparison.Ordinal);
         Assert.Contains("'modern-cutover-release-check'", script, StringComparison.Ordinal);
-        Assert.Contains("'modern-cutover-playback-check'", script, StringComparison.Ordinal);
+        Assert.Contains("node $runner --full", script, StringComparison.Ordinal);
         Assert.DoesNotContain("'legacy-debug-build'", script, StringComparison.Ordinal);
         Assert.DoesNotContain("migrationCheckSucceeded = $true", script, StringComparison.Ordinal);
         Assert.Contains("AppxPackageSigningEnabled=false", script, StringComparison.Ordinal);
@@ -55,63 +55,43 @@ public sealed class UnifiedBuildEntryPointTests
 
         Assert.Contains("Read-MigrationChildReport", script, StringComparison.Ordinal);
         Assert.Contains("New-HomePageGateSummary", script, StringComparison.Ordinal);
-        Assert.Contains("New-PlaybackGateSummary", script, StringComparison.Ordinal);
         Assert.Contains("homePageEvidence", script, StringComparison.Ordinal);
-        Assert.Contains("playbackEvidence", script, StringComparison.Ordinal);
-        Assert.Contains("strictPlaybackQualityResult", script, StringComparison.Ordinal);
         Assert.Contains("semanticEvidenceStatus", script, StringComparison.Ordinal);
         Assert.Contains("interactiveRequestMaxAttempts", script, StringComparison.Ordinal);
         Assert.Contains("libraryPreviewMissingCount", script, StringComparison.Ordinal);
         Assert.Contains("previewEvidenceStatus", script, StringComparison.Ordinal);
-        Assert.Contains("qualityResult", script, StringComparison.Ordinal);
-        Assert.Contains("startupDurationMs", script, StringComparison.Ordinal);
-        Assert.Contains("plannedCaseCount", script, StringComparison.Ordinal);
-        Assert.Contains("analyzedReportCount", script, StringComparison.Ordinal);
-        Assert.Contains("failedChecks", script, StringComparison.Ordinal);
+        Assert.Contains("harness = $result", script, StringComparison.Ordinal);
+        Assert.Contains(@"artifacts\harness\$($result.run).json", script, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void Playback_Check_Can_Require_Strict_Playback_Quality_For_Switch_Readiness()
+    public void Playback_Check_Remains_A_Strict_Standalone_Diagnostic()
     {
         var script = ReadToolScript("Build-Noira.ps1");
-
         Assert.Contains("[switch]$RequirePlaybackQualityPass", script, StringComparison.Ordinal);
         Assert.Contains("'-RequireQualityPass'", script, StringComparison.Ordinal);
-        Assert.Contains("requirePlaybackQualityPass", script, StringComparison.Ordinal);
-        Assert.Contains("playbackQualityGatePolicy", script, StringComparison.Ordinal);
-        Assert.Contains("strict-pass-required", script, StringComparison.Ordinal);
-        Assert.DoesNotContain("evidence-only", script, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void Cutover_Check_Proves_Modern_Path_Without_Legacy_Safety_Net()
+    public void Cutover_Uses_One_Fail_Closed_Harness_After_Checking_Both_Builds()
     {
         var script = ReadToolScript("Build-Noira.ps1");
-
-        Assert.Contains("Invoke-CutoverCheck", script, StringComparison.Ordinal);
-        Assert.Contains("cutoverCheckSucceeded = $true", script, StringComparison.Ordinal);
-        Assert.Contains("legacyValidationIncluded = $false", script, StringComparison.Ordinal);
-        Assert.Contains("modernStandalone = $true", script, StringComparison.Ordinal);
-        Assert.Contains("playbackQualityGatePolicy = 'strict-pass-required'", script, StringComparison.Ordinal);
-
-        var cutoverSection = script.Substring(script.IndexOf("function Invoke-CutoverCheck", StringComparison.Ordinal));
-        cutoverSection = cutoverSection.Substring(0, cutoverSection.IndexOf("function Invoke-SolutionBuild", StringComparison.Ordinal));
-        Assert.DoesNotContain("'-Toolchain'", cutoverSection, StringComparison.Ordinal);
-        Assert.DoesNotContain("'Legacy'", cutoverSection, StringComparison.Ordinal);
-        Assert.Contains("Invoke-CutoverPlaybackCheck", cutoverSection, StringComparison.Ordinal);
-        Assert.Contains("'-RequirePlaybackQualityPass'", script, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void Cutover_Check_Retries_Strict_Playback_Smoke_For_Startup_Variance()
-    {
-        var script = ReadToolScript("Build-Noira.ps1");
-
-        Assert.Contains("$CutoverPlaybackQualityMaxAttempts = 3", script, StringComparison.Ordinal);
-        Assert.Contains("Invoke-CutoverPlaybackCheck", script, StringComparison.Ordinal);
-        Assert.Contains("playbackAttemptCount", script, StringComparison.Ordinal);
-        Assert.Contains("for ($attempt = 1; $attempt -le $CutoverPlaybackQualityMaxAttempts; $attempt++)", script, StringComparison.Ordinal);
-        Assert.Contains("Strict playback-quality cutover attempt", script, StringComparison.Ordinal);
+        var from = script.IndexOf("function Invoke-CutoverCheck", StringComparison.Ordinal);
+        var to = script.IndexOf("function Invoke-SolutionBuild", from, StringComparison.Ordinal);
+        var section = script.Substring(from, to - from);
+        Assert.DoesNotContain("'-Toolchain'", section, StringComparison.Ordinal);
+        Assert.DoesNotContain("'Legacy'", section, StringComparison.Ordinal);
+        Assert.DoesNotContain("Invoke-CutoverPlaybackCheck", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("'PlaybackCheck'", section, StringComparison.Ordinal);
+        Assert.DoesNotContain("CutoverPlaybackQualityMaxAttempts", script, StringComparison.Ordinal);
+        Assert.Contains(@"tools\harness\run.mjs", section, StringComparison.Ordinal);
+        Assert.Contains("$result.scope -ne 'application'", section, StringComparison.Ordinal);
+        Assert.Contains("$exitCode -eq 0 -and $result.acceptance -eq 'pass'", section, StringComparison.Ordinal);
+        Assert.Contains("cutoverCheckSucceeded = $ok", section, StringComparison.Ordinal);
+        Assert.Contains("if (!$ok) { throw", section, StringComparison.Ordinal);
+        var debug = section.IndexOf("$debugOutput =", StringComparison.Ordinal);
+        Assert.True(section.IndexOf("$releaseOutput =", StringComparison.Ordinal) < debug);
+        Assert.True(debug < section.IndexOf("node $runner --full", StringComparison.Ordinal));
     }
 
     private static string ReadToolScript(string fileName)

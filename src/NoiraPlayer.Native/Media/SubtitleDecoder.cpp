@@ -1,7 +1,10 @@
 ﻿#include "pch.h"
 #include "SubtitleDecoder.h"
 
+#include <algorithm>
+#include <limits>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -207,18 +210,27 @@ namespace
         return av_rescale_q(timestamp, stream->time_base, HundredNanosecondTimeBase);
     }
 
-    std::optional<winrt::NoiraPlayer::Native::implementation::DecodedSubtitleCue> TryCreateSubtitleCue(
+    winrt::NoiraPlayer::Native::implementation::DecodedSubtitleCue CreateSubtitleCue(
         AVPacket const* packet,
         AVSubtitle const& subtitle,
         AVStream const* stream,
-        AVCodecContext const* codecContext)
+        AVCodecContext const* codecContext,
+        int64_t originTicks)
     {
         using namespace winrt::NoiraPlayer::Native::implementation;
-        auto baseTicks = GetPacketBaseTicks(packet, subtitle, stream);
+        // Subtract the origin before clamping so a cue straddling zero keeps its actual end.
+        auto baseTicks = GetPacketBaseTicks(packet, subtitle, stream) - originTicks;
         auto startTicks = baseTicks + static_cast<int64_t>(subtitle.start_display_time) * TicksPerMillisecond;
         auto endTicks = baseTicks + static_cast<int64_t>(subtitle.end_display_time) * TicksPerMillisecond;
-        if (endTicks <= startTicks)
+        auto const openEnded = subtitle.end_display_time == UINT32_MAX;
+        if (openEnded && codecContext->codec_id == AV_CODEC_ID_HDMV_PGS_SUBTITLE)
         {
+            // PGS display sets stay visible until the next composition (including an empty one).
+            endTicks = (std::numeric_limits<int64_t>::max)();
+        }
+        else if (openEnded || endTicks <= startTicks)
+        {
+            endTicks = startTicks;
             if (packet->duration > 0)
             {
                 endTicks = baseTicks + av_rescale_q(packet->duration, stream->time_base, HundredNanosecondTimeBase);
@@ -231,7 +243,7 @@ namespace
         }
 
         DecodedSubtitleCue cue;
-        cue.StartTicks = startTicks;
+        cue.StartTicks = (std::max)(int64_t{0}, startTicks);
         cue.EndTicks = endTicks;
         if (auto text = TryCreateSubtitleText(subtitle))
         {
@@ -299,11 +311,6 @@ namespace
             }
         }
 
-        if (cue.Text.empty() && cue.BitmapRegions.empty())
-        {
-            return std::nullopt;
-        }
-
         return cue;
     }
 }
@@ -322,7 +329,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         auto subtitleStreamIndex = mediaSource.TryFindStream(
             AVMEDIA_TYPE_SUBTITLE,
             selectedSubtitleStreamIndex);
-        if (!subtitleStreamIndex)
+        if (subtitleStreamIndex != selectedSubtitleStreamIndex)
         {
             return;
         }
@@ -349,6 +356,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                 throw CreateFfmpegError("avcodec_parameters_to_context", result);
             }
 
+            codecContext->pkt_timebase = subtitleStream->time_base;
             result = avcodec_open2(codecContext, decoder, nullptr);
             if (result < 0)
             {
@@ -374,6 +382,52 @@ namespace winrt::NoiraPlayer::Native::implementation
 
         m_cues.clear();
         m_decodedCueCount = 0;
+        m_open = true;
+    }
+
+    void SubtitleDecoder::OpenExternal(int32_t index, winrt::hstring const& text)
+    {
+        Close();
+        // Emby converts supported sidecars to SRT. Times are relative to the media item.
+        auto parseTime = [](std::wstring const& value) -> int64_t
+        {
+            unsigned h{}, m{}, s{}, ms{};
+            if (swscanf_s(value.c_str(), L"%3u:%2u:%2u,%3u", &h, &m, &s, &ms) != 4 ||
+                m >= 60 || s >= 60 || ms >= 1000) return -1;
+            return ((h * 3600LL + m * 60LL + s) * 1000 + ms) * TicksPerMillisecond;
+        };
+        std::wistringstream input{std::wstring(text.c_str(), text.size())};
+        std::wstring line;
+        while (std::getline(input, line))
+        {
+            auto arrow = line.find(L"-->");
+            if (arrow == std::wstring::npos) continue;
+            DecodedSubtitleCue cue;
+            cue.StartTicks = parseTime(line.substr(0, arrow));
+            cue.EndTicks = parseTime(line.substr(arrow + 3));
+            if (cue.StartTicks < 0 || cue.EndTicks <= cue.StartTicks) continue;
+            while (std::getline(input, line))
+            {
+                if (!line.empty() && line.back() == L'\r') line.pop_back();
+                if (line.empty()) break;
+                if (!cue.Text.empty()) cue.Text += L'\n';
+                bool tag = false;
+                for (auto ch : line)
+                {
+                    if (ch == L'<') tag = true;
+                    if (!tag) cue.Text += ch;
+                    if (ch == L'>') tag = false;
+                }
+            }
+            if (!cue.Text.empty()) m_cues.push_back(std::move(cue));
+        }
+        if (m_cues.empty()) throw winrt::hresult_invalid_argument(L"Empty subtitle track.");
+        std::stable_sort(m_cues.begin(), m_cues.end(), [](auto const& a, auto const& b)
+        {
+            return a.StartTicks < b.StartTicks;
+        });
+        m_subtitleStreamIndex = index;
+        m_decodedCueCount = m_cues.size();
         m_open = true;
     }
 
@@ -404,7 +458,13 @@ namespace winrt::NoiraPlayer::Native::implementation
                 packet.get());
             if (result < 0)
             {
+                avsubtitle_free(&subtitle);
                 av_packet_unref(packet.get());
+                if (result != AVERROR(ENOMEM))
+                {
+                    ++packetsDecoded;
+                    continue;
+                }
                 throw CreateFfmpegError("avcodec_decode_subtitle2", result);
             }
 
@@ -412,13 +472,18 @@ namespace winrt::NoiraPlayer::Native::implementation
             {
                 try
                 {
-                    if (auto cue = TryCreateSubtitleCue(
-                        packet.get(),
-                        subtitle,
-                        subtitleStream,
-                        m_codecContext))
+                    auto cue = CreateSubtitleCue(packet.get(), subtitle, subtitleStream,
+                        m_codecContext, m_mediaSource->TimelineSnapshot(m_subtitleStreamIndex).ContainerStartTimeTicks);
+                    if (m_codecContext->codec_id == AV_CODEC_ID_HDMV_PGS_SUBTITLE && !m_cues.empty())
                     {
-                        m_cues.push_back(std::move(*cue));
+                        // Packets can be decoded ahead of the video. Close the previous set
+                        // at this packet's timestamp, never at the time we read the packet.
+                        auto& previous = m_cues.back();
+                        previous.EndTicks = (std::min)(previous.EndTicks, cue.StartTicks);
+                    }
+                    if (cue.EndTicks > cue.StartTicks && (!cue.Text.empty() || !cue.BitmapRegions.empty()))
+                    {
+                        m_cues.push_back(std::move(cue));
                         ++m_decodedCueCount;
                     }
                 }
@@ -444,30 +509,46 @@ namespace winrt::NoiraPlayer::Native::implementation
             throw winrt::hresult_invalid_argument(L"Subtitle position cannot be negative.");
         }
 
-        while (!m_cues.empty() && m_cues.front().EndTicks < positionTicks)
+        if (!m_open) return std::nullopt;
+        if (!m_mediaSource)
         {
-            m_cues.pop_front();
+            while (m_externalCursor < m_cues.size() && m_cues[m_externalCursor].EndTicks <= positionTicks)
+                ++m_externalCursor;
+        }
+        else
+        {
+            while (!m_cues.empty() && m_cues.front().EndTicks <= positionTicks)
+                m_cues.pop_front();
         }
 
-        for (auto const& cue : m_cues)
+        std::optional<DecodedSubtitleCue> active;
+        for (auto i = m_externalCursor; i < m_cues.size(); ++i)
         {
-            if (positionTicks >= cue.StartTicks && positionTicks <= cue.EndTicks)
+            auto const& cue = m_cues[i];
+            if (!m_mediaSource && cue.StartTicks > positionTicks) break;
+            if (cue.StartTicks > positionTicks || positionTicks >= cue.EndTicks)
             {
-                return cue;
+                continue;
             }
-
-            if (cue.StartTicks > positionTicks)
+            if (!active)
             {
-                break;
+                active = cue;
+                continue;
             }
+            // ASS and SRT can carry separate, overlapping signs and dialogue.
+            if (!active->Text.empty() && !cue.Text.empty()) active->Text += L'\n';
+            active->Text += cue.Text;
+            active->BitmapRegions.insert(active->BitmapRegions.end(), cue.BitmapRegions.begin(), cue.BitmapRegions.end());
+            active->StartTicks = (std::max)(active->StartTicks, cue.StartTicks);
+            active->EndTicks = (std::min)(active->EndTicks, cue.EndTicks);
         }
-
-        return std::nullopt;
+        return active;
     }
 
     void SubtitleDecoder::Flush()
     {
-        m_cues.clear();
+        m_externalCursor = 0;
+        if (m_mediaSource) m_cues.clear();
         if (m_codecContext != nullptr)
         {
             avcodec_flush_buffers(m_codecContext);
@@ -487,6 +568,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         }
 
         m_cues.clear();
+        m_externalCursor = 0;
         m_mediaSource = nullptr;
         m_subtitleStreamIndex = -1;
         m_open = false;

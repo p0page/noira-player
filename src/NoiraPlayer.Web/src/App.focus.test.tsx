@@ -1,0 +1,126 @@
+// @vitest-environment jsdom
+// No browser or layout. Exercise the real route stack and async effect wiring.
+import { setFocus } from '@noriginmedia/norigin-spatial-navigation';
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { App } from './App';
+import { FocusProvider } from './focus/FocusProvider';
+import { requestBridge } from './bridge';
+import { loadHomeCatalog, loadLibraryLatestCatalog } from './catalog/homeCatalog';
+import { createEmbyFetchTransport } from './transport';
+
+vi.mock('./bridge', async original => ({ ...await original<typeof import('./bridge')>(), requestBridge: vi.fn() }));
+vi.mock('./catalog/homeCatalog', () => ({ loadHomeCatalog: vi.fn(), loadLibraryLatestCatalog: vi.fn() }));
+vi.mock('./transport', () => ({ createEmbyFetchTransport: vi.fn() }));
+
+afterEach(async () => { cleanup(); await setFocus('unmounted-test-root'); vi.resetAllMocks(); });
+const target = (key: string) => document.querySelector<HTMLElement>('[data-focus-key="' + key + '"]');
+const active = (key: string) => waitFor(() => expect((document.activeElement as HTMLElement)?.dataset.focusKey).toBe(key));
+const resume = (n: number) => 'home-card:resume:media:id' + n;
+function press(key: string) {
+  fireEvent.keyDown(document.activeElement!, { key, keyCode: key === 'Escape' ? 27 : 0 });
+}
+async function open(key: string) {
+  await waitFor(() => expect(target(key)).toBeTruthy());
+  fireEvent.click(target(key)!);
+}
+
+function setup(failure = false) {
+  const movies = [0,1,2].map(n => ({ Id: 'id' + n, Name: 'Title ' + n, Type: 'Movie' }));
+  const catalog = (indices = [0,1,2]) => ({
+    failedKinds: [],
+    rows: [
+      { key: 'resume', kind: 'resume' as const, title: 'Resume', items: indices.map(n => ({
+        id: 'id' + n, name: 'Title ' + n, type: 'Movie', artwork: {},
+      })) },
+      { key: 'libraries', kind: 'libraries' as const, title: 'Libraries',
+        items: [{ id: 'movies', name: 'Movies', collectionType: 'movies' }] },
+    ],
+  });
+  vi.mocked(requestBridge).mockResolvedValueOnce({
+    session: { serverUrl: 'https://fixture.invalid', userId: 'me', accessToken: 'test', authorization: 'test' },
+  });
+  vi.mocked(loadHomeCatalog).mockResolvedValue(catalog());
+  vi.mocked(loadLibraryLatestCatalog).mockResolvedValue({ rows: [], failedRowKeys: [] });
+  vi.mocked(createEmbyFetchTransport).mockReturnValue(vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    const detail = movies.find(item => url.pathname.endsWith('/Items/' + item.Id));
+    if (failure && url.pathname.endsWith('/Items')) return new Response('{}', { status: 500 });
+    return Response.json(detail ?? { Items: movies, TotalRecordCount: movies.length });
+  }));
+  render(<FocusProvider><App /></FocusProvider>);
+  return catalog;
+}
+
+describe('route handoff without measured layout', () => {
+  it.each([
+    ['refresh', [0,1,2], 1], ['removal', [0,2], 2],
+  ] as const)('%s', async (_, indices, expected) => {
+    const catalog = setup();
+    await active(resume(0));
+    press('ArrowRight');
+    await active(resume(1));
+    press('ArrowUp');
+    await active('guide:home');
+    vi.mocked(loadHomeCatalog).mockResolvedValueOnce(catalog([...indices]));
+    await open('guide:home');
+    await active(resume(expected));
+  });
+
+  it('refresh does not steal a later guide selection', async () => {
+    const catalog = setup();
+    await active(resume(0));
+    press('ArrowUp');
+    await active('guide:home');
+    let finish!: (value: ReturnType<typeof catalog>) => void;
+    vi.mocked(loadHomeCatalog).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    await open('guide:home');
+    press('ArrowRight');
+    await active('guide:libraries');
+    await act(async () => finish(catalog([0,2])));
+    expect(target(resume(1))).toBeNull();
+    await active('guide:libraries');
+  });
+
+  it('returns to the next surviving section after an entire row disappears', async () => {
+    const catalog = setup();
+    await active(resume(0));
+    press('ArrowUp');
+    await active('guide:home');
+    vi.mocked(loadHomeCatalog).mockResolvedValueOnce(catalog([]));
+    await open('guide:home');
+    await active('home-card:libraries:library:movies');
+  });
+
+  it('library-error', async () => {
+    setup(true);
+    await active(resume(0));
+    await open('home-card:libraries:library:movies');
+    await active('library-retry:movies');
+  });
+
+  it.each(['favorites','search'])('%s', async tab => {
+    setup();
+    await active(resume(0));
+    await open('guide:' + tab);
+    if (tab === 'search') {
+      const input = await waitFor(() => {
+        const node = target('search-input');
+        if (!node) throw Error('no input');
+        return node;
+      });
+      fireEvent.click(input);
+      fireEvent.change(input, { target: { value: 'Title' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+    }
+    const prefix = tab === 'search' ? 'search-card:id' : 'favorite-card:id';
+    await waitFor(() => expect(target(prefix + 1)).toBeTruthy());
+    target(prefix + 1)!.focus();
+    await active(prefix + 1);
+    await open(prefix + 1);
+    await active('details-action:play');
+    press('Escape');
+    await active(prefix + 1);
+    if (tab === 'search') expect(target('search-input')).toHaveProperty('value', 'Title');
+  });
+});

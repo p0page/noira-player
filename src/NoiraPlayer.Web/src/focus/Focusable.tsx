@@ -11,6 +11,7 @@ import {
   useNoiraFocusScope,
 } from './FocusProvider';
 import type { NoiraFocusRegistry } from './FocusProvider';
+import { editorOwnsKey } from './entryPolicy';
 
 export type NoiraFocusDirection = 'down' | 'left' | 'right' | 'up';
 
@@ -30,8 +31,10 @@ type NativeButtonProps = Omit<
 export interface FocusableProps extends NativeButtonProps {
   children: ReactNode;
   className?: string;
+  focusSurface?: 'action' | 'artwork';
   focusKey: string;
   onSelect: () => void;
+  onDetails?: () => void;
 }
 
 interface NoiraFocusableOptions {
@@ -123,7 +126,9 @@ function FocusableButton({
   className,
   disabled,
   focusKey,
+  focusSurface = 'action',
   onEngineFocus,
+  onDetails,
   onSelect,
   owner,
   registry,
@@ -134,6 +139,7 @@ function FocusableButton({
   owner: object;
   registry: NoiraFocusRegistry;
 }) {
+  const policy = useFocusNavigationPolicy();
   const registration = useNoiraFocusable<HTMLButtonElement>({
     focusKey,
     focusable: !disabled,
@@ -141,30 +147,7 @@ function FocusableButton({
     onFocus: onEngineFocus,
   });
 
-  useEffect(() => {
-    if (disabled) {
-      return;
-    }
-
-    let cancelled = false;
-    queueMicrotask(() => {
-      const node = registration.ref.current;
-      if (
-        cancelled ||
-        !node ||
-        document.activeElement === node ||
-        !registry.canHandoffDomFocus(focusKey, owner)
-      ) {
-        return;
-      }
-
-      node.focus();
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [disabled, focusKey, owner, registration.ref, registry]);
+  useDomFocusHandoff(registration, registry, owner, disabled);
 
   return (
     <button
@@ -172,18 +155,117 @@ function FocusableButton({
       ref={registration.ref}
       className={className}
       data-focus-key={registration.focusKey}
+      data-focus-surface={focusSurface}
       disabled={disabled}
       type={type}
-      onClick={() => onSelect()}
+      onClick={event => {
+        if (policy.isPaused()) return;
+        if (onDetails && event.target instanceof Element && event.target.closest('[data-pointer-details]')) onDetails();
+        else onSelect();
+      }}
       onKeyDown={(event) => {
-        if (event.key === 'Enter') {
-          event.preventDefault();
-        }
+        if (event.defaultPrevented || event.nativeEvent.isComposing ||
+            event.altKey || event.ctrlKey || event.metaKey) return;
+        const action = event.key === 'Enter' ? onSelect : event.key.toLowerCase() === 'i' ? onDetails : undefined;
+        if (!action) return;
+        // The active DOM control owns the press. Do not also send it to the
+        // spatial engine or let the browser synthesize a second click.
+        event.preventDefault();
+        event.stopPropagation();
+        if (!disabled && !event.repeat && !policy.isPaused()) action();
       }}
     >
       {children}
     </button>
   );
+}
+
+// A remounted node can own the same key as its predecessor. In that case
+// the engine may not emit a second focus event. Respect pending restores.
+function useDomFocusHandoff(
+  { focusKey, ref }: NoiraFocusableRegistration<HTMLElement>,
+  registry: NoiraFocusRegistry,
+  owner: object,
+  disabled?: boolean,
+) {
+  useEffect(() => {
+    if (disabled) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      const node = ref.current;
+      if (!cancelled && node && document.activeElement !== node &&
+          registry.canHandoffDomFocus(focusKey, owner)) {
+        node.focus({ preventScroll: true });
+      }
+    });
+    return () => { cancelled = true; };
+  }, [disabled, focusKey, owner, ref, registry]);
+}
+
+// Render the input on the same commit as useFocusable. Registering a null ref
+// first leaves the navigation engine without a node when an editor opens early.
+export function useFocusableInput(focusKey: string, editor: {
+  engaged: boolean;
+  disabled?: boolean;
+  reserveVertical?: boolean;
+  onBegin: () => void;
+  onCommit: (value: string) => void;
+  onCancel?: () => void;
+}) {
+  const { disabled = false, engaged, onBegin, onCommit, onCancel, reserveVertical } = editor;
+  const policy = useFocusNavigationPolicy();
+  const registry = useNoiraFocusRegistry();
+  const scope = useNoiraFocusScope();
+  const owner = useRef({}).current;
+  const registration = useNoiraFocusable<HTMLInputElement>({
+    focusKey,
+    focusable: !disabled,
+    onFocus: () => policy.remember(scope.scopeKey, focusKey, scope.orderedKeys),
+  });
+
+  useLayoutEffect(() => {
+    const release = registry.claimFocusKey(focusKey, owner);
+    let unregister: () => void;
+    try {
+      unregister = scope.controller.registerChild(focusKey, !disabled);
+    } catch (error) {
+      release();
+      throw error;
+    }
+    return () => {
+      unregister();
+      release();
+    };
+  }, [focusKey, owner, registry, scope.controller]);
+
+  useLayoutEffect(() => {
+    scope.controller.setChildEnabled(focusKey, !disabled);
+  }, [disabled, focusKey, scope.controller]);
+
+  useDomFocusHandoff(registration, registry, owner, disabled);
+  return {
+    ...registration,
+    inputProps: {
+      readOnly: !engaged,
+      onClick: () => {
+        if (!disabled && !engaged && !policy.isPaused()) onBegin();
+      },
+      onKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+        if (editorOwnsKey(event.key, engaged, event.nativeEvent.isComposing, reserveVertical)) {
+          event.stopPropagation();
+          return;
+        }
+        const cancel = event.key === 'Escape' && engaged && onCancel;
+        if (!cancel && event.key !== 'Enter') return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (disabled || event.repeat || policy.isPaused()) return;
+        if (cancel) cancel();
+        else if (engaged) onCommit(event.currentTarget.value);
+        else onBegin();
+      },
+    },
+  };
 }
 
 export function useNoiraFocusable<Element extends HTMLElement>({

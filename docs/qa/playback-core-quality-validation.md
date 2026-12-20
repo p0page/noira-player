@@ -2,15 +2,26 @@
 
 [文档首页](../README.md) · [样本与模板](private/README.md) · [报告判读](software-playback-quality-metric-contract.md) · [Xbox 实机](../native-playback-smoke-tests.md)
 
-在仓库根目录打开 PowerShell。日常回归只需第一节。比较播放器改动时再准备样本、生成基线并验证两组报告。复核完整应用行为时使用 App 采集。
+在仓库根目录打开 PowerShell。整体验收只看[统一 Harness](../../tools/harness/README.md) 的本轮结果。本文后续的 CLI、旧报告比较和 App 专项采集只用于定位，不是另一条验收或自动更新基线的路径。
 
 ## 日常回归
 
 ```powershell
-.\tools\quality-run\run-playback-core-checks.ps1
+node tools/harness/run.mjs --plan
+node tools/harness/run.mjs
 ```
 
-检查退出状态和失败阶段。此检查覆盖播放相关的 Core 与 Native，范围应为 `playback-core`。若 App 变更检查阻断运行，核对本次计划的 `appDiffGuard.allowedPaths` 和实际改动。涉及宿主、页面或打包时还要运行[完整应用检查](../development-workflow.md)。
+关注 `acceptance`、`failed`、`incomplete` 和 `missing`。原生专项复现用 `--native`。只排查编译和内核测试时，仍可运行 `tools/quality-run/run-playback-core-checks.ps1`，其 appDiffGuard 不代表整包覆盖。
+
+## 能力归属与退役条件
+
+| 原能力 | 统一后的职责与不能替代的证据 |
+| --- | --- |
+| PlaybackQuality 原生快照、清单、严格校验 | 作为适配器保留。每轮隔离输出，核对 revision、用例、尝试、打开、解码样本、完成状态；缺文件负例只接受指定错误。合法报告不代表播放成功。 |
+| 规格、节奏、字幕、音视频、EOS、网络恢复、跳转 | 复用原生矩阵和故障服务。只证明相应内核场景；不能填充安装包长播、切轨、网络恢复或屏幕输出。UI 卡死、复杂字幕、CPU 分阶段耗时等独有诊断保留，未纳入自动验收的场景不计通过。 |
+| 真实 Emby、安装包操作、首帧 | 每个固定槽只播一次。同次采集内核快照、跳转首帧与落点、窗口画面和进程音频。仅直接调用方法的旧包没有页面输入回执，不能证明按键。 |
+| 独立视听采集、故障注入 | 编号帧与音调检查连续性和同步，导航失败、冻结、静音、延迟须分别被识别。自然静帧和静音存在歧义，缺失证据不归为正常，也不直接归因于播放器。 |
+| 选例、判定和基线 | CutoverCheck 不再单独重试旧 smoke；统一计划和总判定负责签收。历史阈值与 CLI 候选比较仅作诊断，不迁入基线。剔除重复实现前须有正负对照和调用方迁移证明。 |
 
 ## 准备样本
 

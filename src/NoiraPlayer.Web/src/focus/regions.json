@@ -1,0 +1,19 @@
+[
+  {"id":"auth-login","type":"form","viewport":"control","owner":"components/AuthViews","binding":"loginScopeKey","journey":"login","keys":"^auth:(server-url|https?|port|username|password|submit)$"},
+  {"id":"auth-status","type":"single","viewport":"control","owner":"components/AuthViews","binding":"retryScopeKey","journey":"bootstrap-error","keys":"^auth:retry$"},
+  {"id":"home-guide","type":"guide","viewport":"fixed","owner":"components/Guide","binding":"guideScopeKey","journey":"guide","keys":"^guide:(home|libraries|favorites|search|logout)$"},
+  {"id":"home-row:resume","type":"rail","viewport":"rail","owner":"components/MediaRow","binding":"scopeKey","journey":"resume","keys":"^home-card:resume:media:.+$","kind":"resume","slots":5},
+  {"id":"home-row:latest","type":"rail","viewport":"rail","owner":"components/MediaRow","binding":"scopeKey","journey":"rows","keys":"^home-card:latest:media:.+$","kind":"latest","slots":9},
+  {"id":"home-row:nextUp","type":"rail","viewport":"rail","owner":"components/MediaRow","binding":"scopeKey","journey":"short-row","keys":"^home-card:nextUp:media:.+$","kind":"nextUp"},
+  {"id":"home-row:libraries","type":"rail","viewport":"rail","owner":"components/MediaRow","binding":"scopeKey","journey":"library","keys":"^home-card:libraries:library:.+$","kind":"libraries"},
+  {"id":"home-row:latest%3A*","type":"rail","viewport":"rail","owner":"components/MediaRow","binding":"scopeKey","journey":"append","keys":"^home-card:latest%3A[^:]+:media:.+$","kind":"latest","slots":9},
+  {"id":"library-grid:*","type":"grid","viewport":"tile","owner":"pages/LibraryPage","binding":"scopeKey","journey":"library","keys":"^library-card:[^:]+:media:.+$","exits":{"up":["$guide"],"left":["$guide"],"down":["library-recovery:*"]}},
+  {"id":"library-recovery:*","type":"single","viewport":"control","owner":"pages/LibraryPage","binding":"recoveryScopeKey","journey":"library-error","keys":"^library-retry:.+$","exits":{"up":["library-grid:*","$guide"]}},
+  {"id":"favorites-results","type":"grid","viewport":"tile","owner":"pages/FavoritesPage","binding":"favoritesScopeKey","journey":"favorites","keys":"^favorite-card:.+$","exits":{"up":["$guide"],"left":["$guide"]}},
+  {"id":"favorites-recovery","type":"single","viewport":"control","owner":"pages/FavoritesPage","binding":"recoveryScopeKey","journey":"favorites-error","keys":"^favorites-retry$","exits":{"up":["$guide"]}},
+  {"id":"search-input-scope","type":"single","viewport":"control","owner":"pages/SearchPage","binding":"inputScopeKey","journey":"search","keys":"^search-input$","exits":{"up":["$guide"],"down":["search-results","search-recovery"]}},
+  {"id":"search-results","type":"grid","viewport":"tile","owner":"pages/SearchPage","binding":"resultsScopeKey","journey":"search","keys":"^search-card:.+$","exits":{"up":["search-input-scope"],"left":["$guide"]}},
+  {"id":"search-recovery","type":"single","viewport":"control","owner":"pages/SearchPage","binding":"retryScopeKey","journey":"search-error","keys":"^search-retry$","exits":{"up":["search-input-scope"]}},
+  {"id":"details-actions","type":"actions","viewport":"control","owner":"pages/DetailsPage","binding":"detailsActionsScopeKey","journey":"details","keys":"^details-action:(play|restart|favorite|played|chapters|source|audio|subtitle|info|back)$"},
+  {"id":"details-panel","type":"modal","viewport":"dialog","owner":"pages/DetailsPanel","binding":"request.target.scopeKey","journey":"dialog","keys":"^choice:(close|up|down|\\d+)$"}
+]

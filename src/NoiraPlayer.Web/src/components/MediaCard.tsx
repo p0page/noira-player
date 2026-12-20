@@ -11,6 +11,7 @@ export const initialGridArtworkPriorityCount = 10;
 export interface MediaCardProps {
   artworkPriority: ArtworkPriority;
   disabled?: boolean;
+  showResumeInfo?: boolean;
   focusKey: string;
   item: MediaCardItem;
   onResume?: () => void;
@@ -21,6 +22,7 @@ export interface MediaCardProps {
 export function MediaCard({
   artworkPriority,
   disabled,
+  showResumeInfo = true,
   focusKey,
   item,
   onResume,
@@ -71,13 +73,12 @@ export function MediaCard({
         </span>}
         {onResume && (
           <span className="resume-actions">
-            <Focusable className="resume-action" focusKey={focusKey} disabled={disabled}
-              aria-label={`继续播放 ${item.name}`} onSelect={onResume}>
-              <span className="play-orbit"><Play fill="currentColor" /></span>继续播放
-            </Focusable>
-            {variant === 'wide' && (
-              <Focusable className="resume-info" focusKey={focusKey + ':info'} disabled={disabled}
-                aria-label="查看详情" onSelect={onSelect}><Info /></Focusable>
+            <span className="orbit-action resume-action" aria-hidden="true">
+              <span className="play-orbit"><Play fill="currentColor" /></span>
+              继续播放
+            </span>
+            {showResumeInfo && variant === 'wide' && (
+              <span data-pointer-details className="resume-info" title="查看详情 (I)" aria-hidden="true"><Info /></span>
             )}
           </span>
         )}
@@ -85,24 +86,18 @@ export function MediaCard({
     </span>
   );
 
-  if (onResume) {
-    return (
-      <div className="media-card" data-card-variant={variant} data-item-id={item.id}
-        data-card-key={focusKey}>
-        {visual}
-      </div>
-    );
-  }
-
   return (
     <Focusable
-      aria-label={`Open ${item.name}`}
+      aria-keyshortcuts={onResume ? 'I' : undefined}
+      aria-label={onResume ? `继续播放 ${item.name}` : `Open ${item.name}`}
       className="media-card"
+      focusSurface="artwork"
       data-card-variant={variant}
       data-item-id={item.id}
       disabled={disabled}
       focusKey={focusKey}
-      onSelect={onSelect}
+      onSelect={onResume ?? onSelect}
+      onDetails={onResume ? onSelect : undefined}
     >
       {visual}
     </Focusable>

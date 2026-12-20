@@ -53,7 +53,8 @@ namespace NoiraPlayer.App.Navigation
             DateTimeOffset? qualityCommandReceivedAtUtc = null,
             string streamUrl = "",
             int? audioStreamIndex = null,
-            int? subtitleStreamIndex = null)
+            int? subtitleStreamIndex = null,
+            string subtitleLanguage = "")
         {
             ItemId = itemId ?? "";
             ItemName = itemName ?? "";
@@ -61,6 +62,7 @@ namespace NoiraPlayer.App.Navigation
             MediaSourceId = mediaSourceId ?? "";
             AudioStreamIndex = audioStreamIndex;
             SubtitleStreamIndex = subtitleStreamIndex;
+            SubtitleLanguage = subtitleLanguage;
             RuntimeTicks = runtimeTicks < 0 ? 0 : runtimeTicks;
             ForceSdrOutput = forceSdrOutput;
             DirectStreamUrl = string.IsNullOrWhiteSpace(streamUrl) ? "" : streamUrl.Trim();
@@ -98,6 +100,7 @@ namespace NoiraPlayer.App.Navigation
         public int? AudioStreamIndex { get; }
 
         public int? SubtitleStreamIndex { get; }
+        public string SubtitleLanguage { get; }
 
         public long RuntimeTicks { get; }
 

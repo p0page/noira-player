@@ -9,6 +9,7 @@ namespace NoiraPlayer.Core.Playback
         IPlaybackBackendDiagnostics,
         IPlaybackQualityMetricsProvider,
         IPlaybackQualityMetricsProviderIdentity,
+        IExternalSubtitlePlayback,
         IPlaybackStreamSwitchingBackend
     {
         private readonly INativePlaybackEngine _engine;
@@ -69,7 +70,7 @@ namespace NoiraPlayer.Core.Playback
                 descriptor.StartPositionTicks,
                 descriptor.AudioStreamIndex,
                 descriptor.SubtitleStreamIndex,
-                source.VideoFrameRate);
+                source.VideoFrameRate) { ExternalSubtitleText = descriptor.ExternalSubtitleText };
 
             return _engine.OpenAsync(request);
         }
@@ -98,6 +99,11 @@ namespace NoiraPlayer.Core.Playback
         {
             return _engine.SwitchAudioStreamAsync(audioStreamIndex);
         }
+
+        public Task SwitchExternalSubtitleAsync(int index, string text) =>
+            _engine is IExternalSubtitlePlayback external
+                ? external.SwitchExternalSubtitleAsync(index, text)
+                : throw new NotSupportedException("External subtitles are unavailable.");
 
         public Task SwitchSubtitleStreamAsync(int? subtitleStreamIndex)
         {

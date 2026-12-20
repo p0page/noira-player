@@ -18,6 +18,18 @@ public sealed class PlaybackOverlayLayoutTests
         Assert.InRange(layout.DrawerWidth / width, .34, .35);
         Assert.False(layout.Compact);
         Assert.Equal(1224, layout.CanvasWidth);
+        Assert.Equal(height * .95, layout.FittedHeight(height, 0) + layout.BottomInset, 4);
+        Assert.Equal(height - 150, layout.FittedHeight(height, 150) + layout.BottomInset, 4);
+    }
+
+    [Fact]
+    public void Drawer_Reveals_Entire_Row_And_Optional_Context_Without_Overscrolling()
+    {
+        Assert.Equal(90, PlaybackOverlayLayout.DrawerOffset(140, 300, 400, -50, 68, 68));
+        Assert.Equal(120, PlaybackOverlayLayout.DrawerOffset(0, 300, 400, 300, 418, 520));
+        Assert.Equal(18, PlaybackOverlayLayout.DrawerOffset(0, 300, 400, 300, 418, 900));
+        Assert.Equal(300, PlaybackOverlayLayout.DrawerOffset(290, 300, 400, 300, 418, 900));
+        Assert.Equal(120, PlaybackOverlayLayout.DrawerOffset(120, 300, 400, 180, 298, 400));
     }
 
     [Fact]

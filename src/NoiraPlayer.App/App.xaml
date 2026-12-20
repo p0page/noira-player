@@ -220,17 +220,23 @@
             <Thickness x:Key="TvLibraryOptionSheetMargin">0,96,0,0</Thickness>
             <Thickness x:Key="TvLibraryOptionSheetPadding">26</Thickness>
             <SolidColorBrush x:Key="PlaybackSurfaceBrush" Color="#F20B0B16" />
-            <SolidColorBrush x:Key="PlaybackDrawerFocusBrush" Color="#443D345F" />
             <SolidColorBrush x:Key="PlaybackFocusBrush" Color="#FAF9FF" />
             <LinearGradientBrush x:Key="PlaybackTimelineBrush" StartPoint="0,0" EndPoint="1,0">
                 <GradientStop Color="#936AF8" Offset="0" />
                 <GradientStop Color="#C7AEFF" Offset="1" />
             </LinearGradientBrush>
-            <LinearGradientBrush x:Key="PlaybackSelectedBrush" StartPoint="0,0" EndPoint="1,1">
-                <GradientStop Color="#684CA3" Offset="0" />
-                <GradientStop Color="#3A305F" Offset=".55" />
-                <GradientStop Color="#51437F" Offset="1" />
-            </LinearGradientBrush>
+            <!-- Generated from the Web action's CSS by npm run export:orbit. -->
+            <Style x:Key="OrbitLayer" TargetType="Image">
+                <Setter Property="Stretch" Value="Fill" />
+                <Setter Property="IsHitTestVisible" Value="False" />
+                <Setter Property="Margin" Value="-32" />
+                <Setter Property="AutomationProperties.AccessibilityView" Value="Raw" />
+            </Style>
+            <Style x:Key="OrbitFieldLayer" TargetType="Image" BasedOn="{StaticResource OrbitLayer}">
+                <Setter Property="Source" Value="ms-appx:///Assets/OrbitField.png" />
+                <Setter Property="NineGrid" Value="48,46,48,46" />
+                <Setter Property="Opacity" Value="0" />
+            </Style>
             <SolidColorBrush x:Key="PlaybackActionBrush" Color="#14FFFFFF" />
             <SolidColorBrush x:Key="PlaybackHoverLayer" Color="#16EFEDFF" />
             <SolidColorBrush x:Key="PlaybackSecondaryBrush" Color="#C8F5F4FF" />
@@ -518,13 +524,32 @@
                 <Setter Property="Foreground" Value="{StaticResource PlaybackFocusBrush}" />
                 <Setter Property="Background" Value="{StaticResource PlaybackActionBrush}" />
                 <Setter Property="BorderThickness" Value="0" />
-                <Setter Property="CornerRadius" Value="32" />
+                <Setter Property="CornerRadius" Value="35" />
                 <Setter Property="UseSystemFocusVisuals" Value="False" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="Button">
-                            <Grid x:Name="Face" Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}">
+                            <Grid x:Name="Face" Background="Transparent">
                                 <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="OrbitStates">
+                                        <VisualState x:Name="Rest" />
+                                        <VisualState x:Name="Disc">
+                                            <VisualState.Setters>
+                                                <Setter Target="DiscLayer.Opacity" Value="1" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pill">
+                                            <VisualState.Setters>
+                                                <Setter Target="PillLayer.Opacity" Value="1" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Primary">
+                                            <VisualState.Setters>
+                                                <Setter Target="PillLayer.Opacity" Value="1" />
+                                                <Setter Target="RingLayer.Opacity" Value="1" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
                                     <VisualStateGroup x:Name="CommonStates">
                                         <VisualStateGroup.Transitions>
                                             <VisualTransition GeneratedDuration="0:0:0.17">
@@ -551,14 +576,32 @@
                                         </VisualState>
                                     </VisualStateGroup>
                                 </VisualStateManager.VisualStateGroups>
+                                <Border Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}" />
                                 <Border x:Name="Hover" Background="{StaticResource PlaybackHoverLayer}" Opacity="0"
                                     CornerRadius="{TemplateBinding CornerRadius}" />
-                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                                <Viewbox x:Name="DiscLayer" Opacity="0" IsHitTestVisible="False">
+                                    <Grid Width="70" Height="70">
+                                        <Image Style="{StaticResource OrbitLayer}" Source="ms-appx:///Assets/OrbitDisc.png" />
+                                    </Grid>
+                                </Viewbox>
+                                <Image x:Name="PillLayer" Opacity="0" Style="{StaticResource OrbitLayer}"
+                                    Source="ms-appx:///Assets/OrbitPill.png" NineGrid="67,0,67,0" />
+                                <Image x:Name="RingLayer" Opacity="0" Style="{StaticResource OrbitLayer}"
+                                    Source="ms-appx:///Assets/OrbitRing.png" HorizontalAlignment="Left"
+                                    Width="108" Height="108" Margin="-19" />
+                                <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"
                                     Content="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}" />
                             </Grid>
                         </ControlTemplate>
                     </Setter.Value>
                 </Setter>
+            </Style>
+
+            <Style x:Key="OrbitPlaybackAction" TargetType="Button" BasedOn="{StaticResource TvPlaybackTransportButtonStyle}">
+                <Setter Property="MaxWidth" Value="218" />
+                <Setter Property="HorizontalContentAlignment" Value="Left" />
+                <Setter Property="FontWeight" Value="Normal" />
+                <Setter Property="FontSize" Value="26" />
             </Style>
 
             <Style x:Key="TvPlaybackMoreMenuButtonStyle" TargetType="Button">

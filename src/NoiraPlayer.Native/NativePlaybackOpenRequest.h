@@ -24,10 +24,13 @@ namespace winrt::NoiraPlayer::Native::implementation
         void SubtitleStreamIndex(int32_t value) noexcept;
         bool HasSubtitleStreamIndex() const noexcept;
         void HasSubtitleStreamIndex(bool value) noexcept;
+        winrt::hstring ExternalSubtitleText() const { return m_externalSubtitleText; }
+        void ExternalSubtitleText(winrt::hstring const& value) { m_externalSubtitleText = value; }
         double VideoFrameRate() const noexcept;
         void VideoFrameRate(double value) noexcept;
 
     private:
+        winrt::hstring m_externalSubtitleText;
         winrt::hstring m_itemId;
         winrt::hstring m_mediaSourceId;
         winrt::hstring m_directStreamUrl;

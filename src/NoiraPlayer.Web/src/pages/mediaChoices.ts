@@ -6,15 +6,45 @@ export interface TrackSelection {
   subtitle?: number;
 }
 
-export function resolveSelection(item: MediaItem, selection: TrackSelection) {
+function supportedSubtitle(track: MediaTrack) {
+  return track.kind === 'Subtitle' && (!track.external ||
+    (track.isText ?? /^(srt|subrip|ass|ssa|webvtt|vtt)$/i.test(track.codec ?? '')));
+}
+
+// Preview the same ordering as SubtitleSelection.Choose in the native player.
+function languageMatch(track: MediaTrack, language: string) {
+  const code = track.language?.trim().toLowerCase() ?? '';
+  const primary = (s: string) => s.toLowerCase().split(/[-_]/)[0];
+  const aliases: Record<string, string> = {
+    eng: 'en', jpn: 'ja', kor: 'ko', fra: 'fr', fre: 'fr', ger: 'de', deu: 'de',
+    spa: 'es', rus: 'ru', por: 'pt',
+  };
+  if (primary(language) !== 'zh') return Number((aliases[primary(code)] ?? primary(code)) === primary(language));
+  const description = code + ' ' + (track.title ?? '');
+  const simplified = /\b(chs|hans|gb2312|simplified)\b|简体|简中|简英|中简/i.test(description) || /[-_](cn|sg|hans)\b/.test(code);
+  const traditional = /\b(cht|hant|big5|traditional)\b|繁体|繁體|繁中|繁英|中繁/i.test(description) || /[-_](tw|hk|mo|hant)\b/.test(code);
+  if (/\b(hant|tw|hk|mo)\b/i.test(language) ? traditional : simplified) return 3;
+  if (simplified || traditional) return 1;
+  return /^(zh|chi|zho|cmn)$/.test(primary(code)) || /中文|中英|英中|汉语|漢語|\bchinese\b/i.test(description) ? 2 : 0;
+}
+
+export function resolveSelection(item: MediaItem, selection: TrackSelection,
+  language = globalThis.document?.documentElement.lang || 'zh-CN') {
   const versions = item.versions ?? [];
   const source = versions.find(v => v.id === (selection.sourceId ?? item.mediaSourceId)) ?? versions[0];
   const audio = source?.tracks.filter(track => track.kind === 'Audio') ?? [];
-  const subtitles = source?.tracks.filter(track => track.kind === 'Subtitle') ?? [];
+  const subtitles = source?.tracks.filter(supportedSubtitle) ?? [];
   const local = source && selection.sourceId === source.id ? selection : {};
   const selectedAudio = audio.find(t => t.index === (local.audio ?? source?.defaultAudio))
     ?? audio.find(t => t.isDefault) ?? audio[0];
-  const selectedSubtitle = subtitles.find(t => t.index === (local.subtitle ?? source?.defaultSubtitle));
+  const rank = (t: MediaTrack) => {
+    const match = languageMatch(t, language);
+    return Number(match > 0) * 32 + Number(!t.isForced) * 16 + match * 4 +
+      Number(t.index === source?.defaultSubtitle) * 2 + Number(!!t.isDefault);
+  };
+  const manualSubtitle = subtitles.find(t => t.index === local.subtitle);
+  const selectedSubtitle = selection.subtitle === -1 ? undefined :
+    manualSubtitle ?? [...subtitles].sort((a, b) => rank(b) - rank(a))[0];
   const runtime = source?.runtimeTicks || item.runtimeTicks;
 
   function playback(ticks = item.startPositionTicks) {
@@ -25,7 +55,8 @@ export function resolveSelection(item: MediaItem, selection: TrackSelection) {
       runtimeTicks: runtime,
       startPositionTicks: ticks ?? 0,
       audioStreamIndex: selectedAudio?.index,
-      subtitleStreamIndex: selectedSubtitle?.index ?? (subtitles.length ? -1 : undefined),
+      // Only pin manual choices. PlaybackInfo may contain tracks absent from item details.
+      subtitleStreamIndex: selection.subtitle === -1 ? -1 : manualSubtitle?.index,
     };
   }
   return { source, audio, subtitles, selectedAudio, selectedSubtitle, runtime, playback };

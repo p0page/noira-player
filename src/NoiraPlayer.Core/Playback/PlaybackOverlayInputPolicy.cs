@@ -5,7 +5,11 @@
         Accept,
         Cancel,
         More,
-        Pointer
+        Pointer,
+        Reveal,
+        ToggleControls,
+        SkipBack,
+        SkipForward
     }
 
     public enum PlaybackOverlayInputAction
@@ -18,7 +22,11 @@
         GoBack,
         ConfirmSeekPreview,
         CancelSeekPreview,
-        ActivateFocusedControl
+        ActivateFocusedControl,
+        ActivateDrawerControl,
+        TogglePlayback,
+        SkipBack,
+        SkipForward
     }
 
     public static class PlaybackOverlayInputPolicy
@@ -32,17 +40,33 @@
         {
             switch (shortcut)
             {
+                case PlaybackOverlayShortcut.ToggleControls:
+                    if (moreVisible) return PlaybackOverlayInputAction.CloseMore;
+                    return overlayVisible ? PlaybackOverlayInputAction.HideOverlay : PlaybackOverlayInputAction.ShowOverlay;
+
                 case PlaybackOverlayShortcut.Accept:
                     if (seekPreviewActive)
                     {
                         return PlaybackOverlayInputAction.ConfirmSeekPreview;
                     }
 
-                    return moreVisible || overlayVisible
+                    if (moreVisible) return PlaybackOverlayInputAction.ActivateDrawerControl;
+                    return overlayVisible
                         ? PlaybackOverlayInputAction.ActivateFocusedControl
-                        : PlaybackOverlayInputAction.ShowOverlay;
+                        : PlaybackOverlayInputAction.TogglePlayback;
+
+                case PlaybackOverlayShortcut.SkipBack:
+                case PlaybackOverlayShortcut.SkipForward:
+                    if (moreVisible || seekPreviewActive)
+                    {
+                        return PlaybackOverlayInputAction.None;
+                    }
+                    return shortcut == PlaybackOverlayShortcut.SkipBack
+                        ? PlaybackOverlayInputAction.SkipBack
+                        : PlaybackOverlayInputAction.SkipForward;
 
                 case PlaybackOverlayShortcut.Cancel:
+                    if (overlayVisible && !moreVisible) return PlaybackOverlayInputAction.HideOverlay;
                     if (seekPreviewActive)
                     {
                         return PlaybackOverlayInputAction.CancelSeekPreview;
@@ -53,16 +77,12 @@
                         return PlaybackOverlayInputAction.CloseMore;
                     }
 
-                    if (!overlayVisible)
-                    {
-                        return PlaybackOverlayInputAction.GoBack;
-                    }
-
-                    return PlaybackOverlayInputAction.HideOverlay;
+                    return PlaybackOverlayInputAction.GoBack;
 
                 case PlaybackOverlayShortcut.More:
                     return PlaybackOverlayInputAction.ShowMore;
 
+                case PlaybackOverlayShortcut.Reveal:
                 case PlaybackOverlayShortcut.Pointer:
                     return overlayVisible
                         ? PlaybackOverlayInputAction.None
@@ -72,6 +92,10 @@
                     return PlaybackOverlayInputAction.None;
             }
         }
+
+        // The native drop-down owns navigation, selection and dismissal until it closes.
+        public static bool CanHandlePageInput(bool moreVisible, bool comboBoxOpen) =>
+            !moreVisible || !comboBoxOpen;
 
         public static bool ShouldRouteFocusedControlInput(
             bool moreVisible,
@@ -123,12 +147,14 @@
             bool seekPreviewActive,
             bool manualDebugVisible,
             bool playbackOpeningOrBusy = false,
-            bool playbackNeedsAttention = false)
+            bool playbackNeedsAttention = false,
+            bool overlayVisible = true)
         {
             return moreVisible ||
                 seekPreviewActive ||
                 manualDebugVisible ||
-                playbackOpeningOrBusy ||
+                // A pending action can pin an existing strip, but must not reveal it.
+                (playbackOpeningOrBusy && overlayVisible) ||
                 playbackNeedsAttention;
         }
     }

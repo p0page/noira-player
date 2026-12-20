@@ -22,10 +22,26 @@ const item: MediaItem = {
 };
 
 describe('source-specific playback choices', () => {
-  it('uses real stream indices and keeps the server defaults', () => {
+  it('previews the default but lets fresh PlaybackInfo resolve automatic subtitles', () => {
+    expect(resolveSelection(item, {}).selectedSubtitle?.index).toBe(12);
     expect(resolveSelection(item, {}).playback()).toMatchObject({
-      mediaSourceId: 'full', startPositionTicks: 40, audioStreamIndex: 6, subtitleStreamIndex: 12,
+      mediaSourceId: 'full', startPositionTicks: 40, audioStreamIndex: 6, subtitleStreamIndex: undefined,
     });
+  });
+
+  it('previews the UI language, preferring full subtitles over forced and respecting manual tracks', () => {
+    const version: MediaVersion = { id: 'full', defaultSubtitle: 3, tracks: [
+      { index: 3, kind: 'Subtitle', language: 'eng' },
+      { index: 4, kind: 'Subtitle', language: 'chi', isForced: true },
+      { index: 5, kind: 'Subtitle', language: 'zh-TW' },
+      { index: 6, kind: 'Subtitle', language: 'und', title: '简英双语', external: true, codec: 'srt' },
+    ] };
+    const movie = { ...item, versions: [version] };
+    expect(resolveSelection(movie, {}).selectedSubtitle?.index).toBe(6);
+    expect(resolveSelection(movie, {}, 'zh-Hant').selectedSubtitle?.index).toBe(5);
+    expect(resolveSelection(movie, {}, 'en-US').selectedSubtitle?.index).toBe(3);
+    expect(resolveSelection(movie, { sourceId: 'full', subtitle: 3 }).playback().subtitleStreamIndex).toBe(3);
+    expect(resolveSelection(movie, { sourceId: 'old', subtitle: -1 }).playback().subtitleStreamIndex).toBe(-1);
   });
 
   it('keeps an explicit subtitle-off choice on restart', () => {

@@ -30,6 +30,7 @@
         Boolean HasAudioStreamIndex;
         Int32 SubtitleStreamIndex;
         Boolean HasSubtitleStreamIndex;
+        String ExternalSubtitleText;
         Double VideoFrameRate;
     }
 
@@ -323,6 +324,7 @@
         Windows.Foundation.IAsyncAction StopAsync();
         Windows.Foundation.IAsyncAction SwitchAudioStreamAsync(Int32 audioStreamIndex);
         Windows.Foundation.IAsyncAction SwitchSubtitleStreamAsync(Int32 subtitleStreamIndex);
+        Windows.Foundation.IAsyncAction SwitchExternalSubtitleAsync(Int32 index, String text);
         Windows.Foundation.IAsyncAction DisableSubtitlesAsync();
         void SetSubtitleBottomInset(Single fraction);
     }

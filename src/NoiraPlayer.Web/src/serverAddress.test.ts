@@ -1,5 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import { resolveServerAddress } from './serverAddress';
+import { connectionFields, resolveServerAddress } from './serverAddress';
+
+describe('optional port', () => {
+  it.each([
+    ['example.org', 443, 'https://example.org'],
+    ['nas', 8096, 'http://nas:8096'],
+    ['http://nas/path', 80, 'http://nas/path'],
+    ['https://nas/path', 443, 'https://nas/path'],
+    ['https://[::1]:9443/emby', 8920, 'https://[::1]:9443/emby'],
+    ['nas:8920', 8920, 'https://nas:8920'],
+  ] as const)('keeps the displayed default and submitted URL in sync for %s', (host, port, url) => {
+    const initial = connectionFields({ host, port: '' });
+    const committed = connectionFields(initial.normalized);
+    expect(committed.address?.url).toBe(url);
+    const cleared = connectionFields({ ...committed.normalized, port: '' });
+    expect(cleared.normalized.port).toBe('');
+    expect(cleared.defaultPort).toBe(port);
+    expect(cleared.address?.port).toBe(port);
+  });
+});
 
 describe('server address entry', () => {
   it.each([

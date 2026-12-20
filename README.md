@@ -18,18 +18,35 @@ Browse your personal media library on the TV, see which episode is next, and res
 You need an account on a reachable Emby-compatible server. Enter the server IP address or hostname, then sign in with your server credentials.
 
 - Private LAN addresses, single-label hosts, and names ending in `.local` or `.lan` default to HTTP on port 8096. Other domains default to HTTPS on port 443.
-- With the address field focused and the keyboard closed, press left or right to switch protocols, or click the protocol label. Switching a local address to HTTPS defaults to port 8920. Use unencrypted HTTP only on trusted networks.
-- You can specify a port (`nas:8097`) or paste a full URL (`https://media.example.org/emby`). Full URLs keep their scheme, port, and base path.
+- Leave **Port** empty to use the number shown as a placeholder. To change the protocol or port, move down from the address field or up from the username field. Use left and right to reach HTTP, HTTPS or Port and press A to select or edit. Switching a local address to HTTPS suggests 8920. Clearing a custom port restores the suggested value.
+- You can also enter a port with the host (`nas:8097`) or paste a URL (`https://media.example.org/emby`). A full URL without a port uses 80 for HTTP or 443 for HTTPS. Noira keeps the base path. Use HTTP only on trusted networks.
 
 Your server supplies the media, artwork, and available playback options.
 
 | In the library | Xbox controller | Keyboard |
 | --- | --- | --- |
 | Move focus | D-pad or left stick | Arrow keys |
+| Cycle through Home, Libraries and Favorites | LB / RB | Page Up / Page Down |
 | Select | A | Enter |
 | Go back | B | Esc |
 
-On **Continue Watching**, select the play button to resume immediately. Move right to the **ⓘ** button to choose a video version, switch audio tracks, select subtitles, or jump to a chapter when available. You can also search the library, save favorites, and mark titles as watched.
+On **Continue Watching**, move left or right by one title. Press **A** or **Enter** to resume. Press **X** on the controller, press **I** on the keyboard, or click **ⓘ** to choose a video version, switch audio tracks, select subtitles, or jump to a chapter when available. You can also search the library, save favorites, and mark titles as watched.
+
+With the playback controls hidden, use these shortcuts.
+
+| Playback action | Xbox controller | Keyboard |
+| --- | --- | --- |
+| Pause or resume | A | Space or Enter |
+| Skip back or forward 10 seconds | Tap D-pad left/right or LB / RB | Tap Left / Right |
+| Preview a time | Hold D-pad left/right or tilt the left stick horizontally | Hold Left / Right or press Shift + Left / Right |
+| Confirm or cancel preview | A / B | Enter / Esc |
+| Show controls | X or D-pad up/down | X or Up / Down |
+| Hide controls | B or X | Esc or X |
+| Open playback options | Menu | M |
+
+**With controls hidden**, skipping shows only a small progress bar. Hold to accelerate the preview and release to keep it at the selected time. Each new press starts with a two-second step. Press A or Enter to confirm the preview.
+
+**With controls visible**, use the D-pad, left stick or arrow keys to move between buttons. Press Up to focus the timeline, then Left or Right to adjust in five-second steps. Press A or Enter to seek immediately or wait 1.8 seconds for automatic confirmation. Down returns to the previous button and discards a pending edit. B or Esc hides the controls and cancels any pending edit. During normal playback the controls hide after five seconds of inactivity.
 
 ## Build and run on Windows
 
@@ -81,7 +98,7 @@ The [development workflow](docs/development-workflow.md) covers Native AOT publi
 <details>
 <summary>Local release checks</summary>
 
-The modern-only cutover gate (CutoverCheck) is the primary local readiness gate. It runs the first two checks and a strict playback check. Run individual checks as needed. These checks can register and launch the app and require a configured session and media samples. Publishing treats Native AOT/trimming warnings as blockers (IL2xxx and IL3xxx).
+Use `node tools/harness/run.mjs` for [unified acceptance](tools/harness/README.md). CutoverCheck checks Release then Debug and calls the same runner with `--full`. PlaybackCheck is a diagnostic only. These commands can register and launch the app and play pinned media on the configured session, updating progress. Publishing treats Native AOT/trimming warnings as blockers (IL2xxx and IL3xxx).
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Noira.ps1 -Target Check -Configuration Debug -Platform x64

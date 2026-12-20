@@ -18,9 +18,16 @@ export interface GlobalInputLayerState {
 export interface GlobalInputState {
   layers: GlobalInputLayerState;
   routeStack: readonly BrowseRoute[];
+  tabsDisabled?: boolean;
+  accountOpen?: boolean;
 }
 
+const browseTabs = ['home', 'libraries', 'favorites'] as const;
+export type BrowseTab = typeof browseTabs[number];
+
 export type GlobalInputDecision =
+  | { kind: 'closeAccount' }
+  | { kind: 'switchTab'; tab: BrowseTab }
   | { kind: 'closeLayer'; layer: GlobalInputLayerKind; restoreTarget: FocusTarget }
   | { kind: 'consume' }
   | { kind: 'navigate'; route: BrowseRoute; restoreTarget: FocusTarget }
@@ -42,6 +49,20 @@ export function createGlobalInputPolicy(): GlobalInputPolicy {
 
       if (input.phase !== 'pressed') {
         return { kind: 'consume' };
+      }
+
+      if (state.accountOpen) {
+        return input.command === 'leftShoulder' || input.command === 'rightShoulder'
+          ? { kind: 'consume' } : { kind: 'closeAccount' };
+      }
+      if (input.command === 'leftShoulder' || input.command === 'rightShoulder') {
+        const route = state.routeStack[state.routeStack.length - 1]?.kind;
+        const current = browseTabs.findIndex(tab => tab === (route === 'library' ? 'libraries' : route));
+        if (current < 0 || state.tabsDisabled || state.layers.modal || state.layers.overlay || state.layers.textInput) {
+          return { kind: 'consume' };
+        }
+        const step = input.command === 'leftShoulder' ? -1 : 1;
+        return { kind: 'switchTab', tab: browseTabs[(current + step + browseTabs.length) % browseTabs.length] };
       }
 
       if (input.command === 'menu' || input.command === 'view') {
@@ -72,6 +93,7 @@ export function createGlobalInputPolicy(): GlobalInputPolicy {
 function isSpatialCommand(command: HostInputEvent['command']): boolean {
   return (
     command === 'accept' ||
+    command === 'details' ||
     command === 'moveDown' ||
     command === 'moveLeft' ||
     command === 'moveRight' ||

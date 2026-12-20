@@ -6,9 +6,45 @@ namespace NoiraPlayer.Core.Tests.Playback;
 public sealed class PlaybackOverlayInputPolicyTests
 {
     [Theory]
-    [InlineData(PlaybackOverlayShortcut.Accept)]
+    [InlineData(PlaybackOverlayShortcut.ToggleControls, false, false, false, PlaybackOverlayInputAction.ShowOverlay)]
+    [InlineData(PlaybackOverlayShortcut.ToggleControls, true, false, false, PlaybackOverlayInputAction.HideOverlay)]
+    [InlineData(PlaybackOverlayShortcut.Cancel, true, false, false, PlaybackOverlayInputAction.HideOverlay)]
+    [InlineData(PlaybackOverlayShortcut.Cancel, true, true, false, PlaybackOverlayInputAction.HideOverlay)]
+    [InlineData(PlaybackOverlayShortcut.Cancel, true, false, true, PlaybackOverlayInputAction.CloseMore)]
+    [InlineData(PlaybackOverlayShortcut.Cancel, false, false, false, PlaybackOverlayInputAction.GoBack)]
+    public void X_Toggles_The_Strip_And_Back_Closes_One_Level_At_A_Time(
+        PlaybackOverlayShortcut shortcut, bool visible, bool preview, bool drawer, PlaybackOverlayInputAction expected)
+    {
+        Assert.Equal(expected, PlaybackOverlayInputPolicy.Decide(shortcut, preview, drawer, visible));
+    }
+
+    [Theory]
+    [InlineData(PlaybackOverlayShortcut.Accept, PlaybackOverlayInputAction.TogglePlayback)]
+    [InlineData(PlaybackOverlayShortcut.SkipBack, PlaybackOverlayInputAction.SkipBack)]
+    [InlineData(PlaybackOverlayShortcut.SkipForward, PlaybackOverlayInputAction.SkipForward)]
+    public void Hidden_Transport_Executes_Without_Revealing_Controls(
+        PlaybackOverlayShortcut key, PlaybackOverlayInputAction expected)
+    {
+        Assert.Equal(expected, PlaybackOverlayInputPolicy.Decide(key, false, false, false));
+        Assert.False(PlaybackOverlayInputPolicy.ShouldKeepOverlayPinned(false, false, false,
+            playbackOpeningOrBusy: true, overlayVisible: false));
+        Assert.True(PlaybackOverlayInputPolicy.ShouldKeepOverlayPinned(false, false, false,
+            playbackOpeningOrBusy: true, playbackNeedsAttention: true, overlayVisible: false));
+    }
+
+    [Theory]
+    [InlineData(PlaybackOverlayShortcut.SkipBack)]
+    [InlineData(PlaybackOverlayShortcut.SkipForward)]
+    public void Skip_Does_Not_Interrupt_Preview_Or_Drawer(PlaybackOverlayShortcut key)
+    {
+        Assert.Equal(PlaybackOverlayInputAction.None, PlaybackOverlayInputPolicy.Decide(key, true, false, true));
+        Assert.Equal(PlaybackOverlayInputAction.None, PlaybackOverlayInputPolicy.Decide(key, false, true, true));
+    }
+
+    [Theory]
+    [InlineData(PlaybackOverlayShortcut.Reveal)]
     [InlineData(PlaybackOverlayShortcut.Pointer)]
-    public void Accept_And_Pointer_Show_Overlay_When_Seek_Preview_Is_Not_Active(PlaybackOverlayShortcut shortcut)
+    public void Reveal_And_Pointer_Show_Overlay_When_Seek_Preview_Is_Not_Active(PlaybackOverlayShortcut shortcut)
     {
         var action = PlaybackOverlayInputPolicy.Decide(shortcut, seekPreviewActive: false, moreVisible: false, overlayVisible: false);
 
@@ -42,7 +78,15 @@ public sealed class PlaybackOverlayInputPolicyTests
     {
         var action = PlaybackOverlayInputPolicy.Decide(PlaybackOverlayShortcut.Accept, seekPreviewActive: false, moreVisible: true, overlayVisible: true);
 
-        Assert.Equal(PlaybackOverlayInputAction.ActivateFocusedControl, action);
+        Assert.Equal(PlaybackOverlayInputAction.ActivateDrawerControl, action);
+    }
+
+    [Fact]
+    public void Native_Option_List_Owns_Input_Until_It_Closes()
+    {
+        Assert.False(PlaybackOverlayInputPolicy.CanHandlePageInput(moreVisible: true, comboBoxOpen: true));
+        Assert.True(PlaybackOverlayInputPolicy.CanHandlePageInput(moreVisible: true, comboBoxOpen: false));
+        Assert.True(PlaybackOverlayInputPolicy.CanHandlePageInput(moreVisible: false, comboBoxOpen: false));
     }
 
     [Fact]

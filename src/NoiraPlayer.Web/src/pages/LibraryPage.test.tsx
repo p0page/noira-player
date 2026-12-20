@@ -610,12 +610,7 @@ describe('LibraryPage paging', () => {
     );
     const retry = screen.getByRole('button', { name: 'Retry loading library' });
     expect(retry.closest('[data-focus-scope]')).toBeTruthy();
-    const guideHome = within(
-      screen.getByRole('navigation', { name: 'Guide' }),
-    ).getByRole('button', { name: '首页' });
-    await waitFor(() =>
-      expect([guideHome, retry]).toContain(document.activeElement),
-    );
+    await waitFor(() => expect(document.activeElement).toBe(retry));
     expect(getItemsPage).toHaveBeenCalledTimes(1);
 
     fireEvent.click(retry);

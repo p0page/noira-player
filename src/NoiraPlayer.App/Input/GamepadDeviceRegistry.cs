@@ -189,6 +189,9 @@ namespace NoiraPlayer.App.Input
             reading.Buttons.HasFlag(GamepadButtons.Menu),
             reading.Buttons.HasFlag(GamepadButtons.View),
             reading.LeftThumbstickX,
-            reading.LeftThumbstickY);
+            reading.LeftThumbstickY,
+            reading.Buttons.HasFlag(GamepadButtons.X),
+            reading.Buttons.HasFlag(GamepadButtons.LeftShoulder),
+            reading.Buttons.HasFlag(GamepadButtons.RightShoulder));
     }
 }

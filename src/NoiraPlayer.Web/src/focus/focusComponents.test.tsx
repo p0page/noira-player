@@ -52,6 +52,27 @@ afterEach(() => {
 });
 
 describe('FocusProvider', () => {
+  it('keeps DOM and spatial focus on the same button outside BrowseShell', async () => {
+    const first = vi.fn();
+    const second = vi.fn();
+    render(
+      <FocusProvider>
+        <FocusScope scopeKey="tab-test" orderedKeys={['tab:first', 'tab:second']} defaultFocusKey="tab:first">
+          <Focusable focusKey="tab:first" onSelect={first}>First</Focusable>
+          <Focusable focusKey="tab:second" onSelect={second}>Second</Focusable>
+        </FocusScope>
+      </FocusProvider>,
+    );
+    await waitFor(() => expect(getCurrentFocusKey()).toBe('tab:first'));
+    const button = screen.getByRole('button', { name: 'Second' });
+    await act(async () => button.focus());
+    expect(getCurrentFocusKey()).toBe('tab:second');
+    fireEvent.keyDown(button, { key: 'Enter', keyCode: 13 });
+    fireEvent.keyUp(button, { key: 'Enter', keyCode: 13 });
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledTimes(1);
+  });
+
   it('owns one semantic host listener and one ready signal through StrictMode replay', () => {
     let messageHandler: ((event: { data: unknown }) => void) | undefined;
     const addEventListener = vi.fn(

@@ -11,13 +11,14 @@ import {
   loadLibraryLatestCatalog,
   type HomeCatalog,
   type HomeRow,
-  type HomeRowKind,
   type LibraryLatestCatalog,
 } from './catalog/homeCatalog';
+import { coreRowOrder } from './focus/regionNavigation';
 import { EmbyRequestError, EmbyWebClient } from './emby';
 import { BrowseShell, type BrowseShellProps } from './components/BrowseShell';
 import { LoadingSessionView, LoginView } from './components/AuthViews';
-import { firstHomeTarget } from './components/MediaRow';
+import { resolveSection, type ReturnIntent } from './focus/entryPolicy';
+import { firstHomeTarget, getHomeRowScopeKey } from './components/MediaRow';
 import { guideScopeKey } from './components/Guide';
 import { useFocusNavigationPolicy } from './focus/FocusProvider';
 import {
@@ -39,7 +40,7 @@ import {
 } from './pages/DetailsPage';
 import { LibraryPage } from './pages/LibraryPage';
 import { FavoritesPage } from './pages/FavoritesPage';
-import { SearchPage } from './pages/SearchPage';
+import { SearchPage, type SearchSnapshot } from './pages/SearchPage';
 import { createEmbyFetchTransport } from './transport';
 import type {
   BootstrapResult,
@@ -50,16 +51,10 @@ import type {
 
 type AuthState = 'loading' | 'login' | 'browse';
 
-const coreRowOrder: readonly { key: string; kind: HomeRowKind }[] = [
-  { key: 'resume', kind: 'resume' },
-  { key: 'latest', kind: 'latest' },
-  { key: 'nextUp', kind: 'nextUp' },
-  { key: 'libraries', kind: 'libraries' },
-];
-
 export function App() {
   const focusPolicy = useFocusNavigationPolicy();
   const [isXbox, setIsXbox] = useState(false);
+  const searchSnapshot = useRef<SearchSnapshot | undefined>(undefined);
   const [openSearchKeyboard, setOpenSearchKeyboard] = useState(false);
   const [authState, setAuthState] = useState<AuthState>('loading');
   const [client, setClient] = useState<EmbyWebClient | null>(null);
@@ -74,6 +69,7 @@ export function App() {
   const [detailsLayer, setDetailsLayer] = useState<BrowseShellProps['modalLayer']>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [credentialError, setCredentialError] = useState(false);
   const [loginErrorRequestId, setLoginErrorRequestId] = useState(0);
   const bootstrapStartedRef = useRef(false);
   const mountedRef = useRef(false);
@@ -86,6 +82,10 @@ export function App() {
     kind: 'home',
   };
   const guideActiveRoute = resolveGuideActiveRoute(routeStack);
+
+  useEffect(() => {
+    if (!routeStack.some(route => route.kind === 'search')) searchSnapshot.current = undefined;
+  }, [routeStack]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -183,8 +183,8 @@ export function App() {
     const serverUrl = String(data.get('serverUrl') || '').trim();
     const username = String(data.get('username') || '').trim();
     const password = String(data.get('password') || '');
-    if (!serverUrl || !username || !password) {
-      showLoginError('请填写服务器地址、用户名和密码。');
+    if (!serverUrl || !username) {
+      showLoginError('请填写服务器地址和用户名。');
       return;
     }
     if (!address) {
@@ -218,6 +218,7 @@ export function App() {
       await loadHome(nextClient, generation);
     } catch (cause) {
       if (isCurrentOperation(generation)) {
+        setCredentialError(loginErrorCode(cause) === 'login-credentials');
         showLoginError(describeLoginError(cause));
       }
     } finally {
@@ -232,7 +233,7 @@ export function App() {
     setLoginErrorRequestId((current) => current + 1);
   }
 
-  async function loadHome(nextClient: EmbyWebClient, generation: number) {
+  async function loadHome(nextClient: EmbyWebClient, generation: number, intent?: ReturnIntent) {
     const catalog = await loadHomeCatalog(nextClient);
     if (!isCurrentOperation(generation)) {
       return;
@@ -241,13 +242,15 @@ export function App() {
     const coreRows = resolveCoreRows(catalog, homeRowsRef.current);
     const retainedSupplementalRows = homeRowsRef.current.filter(isSupplementalRow);
     const initialRows = mergeRows(coreRows, retainedSupplementalRows);
+    const previousScopes = homeRowsRef.current.map(row => getHomeRowScopeKey(row.key));
+    const destinations = initialRows.map(firstHomeTarget).filter((t): t is FocusTarget => !!t);
+    const entry = intent?.current() ? resolveSection(intent.target, previousScopes, destinations)
+      : authState === 'login' ? destinations[0] : null;
     replaceHomeRows(initialRows);
     setRouteStack([{ kind: 'home' }]);
     setActiveLibrary(null);
     setSelectedItem(null);
-    // The login form already consumed the initial focus request.
-    const first = authState === 'login' ? firstHomeTarget(initialRows[0]) : null;
-    setRestoreRequest(first ? createFocusRestoreRequest(first) : null);
+    setRestoreRequest(entry ? createFocusRestoreRequest(entry) : null);
     setAuthState('browse');
     setError(describeCatalogFailures(catalog));
     setBusy(false);
@@ -272,7 +275,7 @@ export function App() {
     );
   }
 
-  async function reloadHome() {
+  async function reloadHome(intent: ReturnIntent) {
     if (logoutPendingRef.current) {
       return;
     }
@@ -285,7 +288,7 @@ export function App() {
     setBusy(true);
     setError('');
     try {
-      await loadHome(client, generation);
+      await loadHome(client, generation, intent);
     } catch (cause) {
       if (isCurrentOperation(generation)) {
         setError(describeError(cause));
@@ -338,7 +341,7 @@ export function App() {
     setRouteStack(nextStack);
   }
 
-  function openShellDestination(kind: 'search' | 'favorites' | 'libraries') {
+  function openShellDestination(kind: 'home' | 'search' | 'favorites' | 'libraries') {
     if (logoutPendingRef.current || !client) {
       return;
     }
@@ -347,13 +350,17 @@ export function App() {
       scopeKey: guideScopeKey,
       focusKey: `guide:${kind}`,
     };
-    const nextStack = pushRoute([{ kind: 'home' }], { kind, origin });
+    const nextStack: readonly BrowseRoute[] = kind === 'home'
+      ? [{ kind: 'home' }]
+      : pushRoute([{ kind: 'home' }], { kind, origin });
     beginOperation();
     setBusy(false);
     setError('');
     setActiveLibrary(null);
     setSelectedItem(null);
-    const first = kind === 'libraries' ? firstHomeTarget(homeRows.find(row => row.kind === 'libraries')) : null;
+    const first = kind === 'favorites' ? origin
+      : kind === 'home' ? firstHomeTarget(homeRows[0])
+      : kind === 'libraries' ? firstHomeTarget(homeRows.find(row => row.kind === 'libraries')) : null;
     setRestoreRequest(first ? createFocusRestoreRequest(first) : null);
     setRouteStack(nextStack);
   }
@@ -473,6 +480,7 @@ export function App() {
         startPositionTicks: item.startPositionTicks ?? 0,
         mediaSourceId: item.mediaSourceId ?? '',
         ...(item.audioStreamIndex != null && { audioStreamIndex: item.audioStreamIndex }),
+        subtitleLanguage: document.documentElement.lang || 'zh-CN',
         ...(item.subtitleStreamIndex != null && { subtitleStreamIndex: item.subtitleStreamIndex }),
         runtimeTicks: item.runtimeTicks ?? 0,
       });
@@ -557,6 +565,8 @@ export function App() {
   }
 
   function resetAuthenticatedState() {
+    searchSnapshot.current = undefined;
+    setOpenSearchKeyboard(false);
     playbackLaunchInFlightRef.current = false;
     playbackOriginRef.current = null;
     setClient(null);
@@ -589,6 +599,8 @@ export function App() {
           busy={busy}
           error={error}
           errorRequestId={loginErrorRequestId}
+          credentialError={credentialError}
+          onClearError={() => setError('')}
           nativeTextEntry={isXbox}
           onSubmit={login}
         />
@@ -603,13 +615,14 @@ export function App() {
           }
           guideOverlayOnly={currentRoute.kind === 'details'}
           modalLayer={detailsLayer}
+          onSwitchTab={openShellDestination}
           onLibraries={() => openShellDestination('libraries')}
           onFavorites={() => {
             if (currentRoute.kind !== 'favorites') {
               openShellDestination('favorites');
             }
           }}
-          onHome={() => void reloadHome()}
+          onHome={intent => void reloadHome(intent)}
           onLogout={() => void logout()}
           onNavigateBack={(target) => browseBack(target)}
           onNativeBack={() => void postNativeBack()}
@@ -625,6 +638,7 @@ export function App() {
           {currentRoute.kind === 'home' || currentRoute.kind === 'libraries' ? (
             <HomePage
               key={currentRoute.kind}
+              showResumeInfo={!isXbox}
               busy={busy}
               restoreRequest={restoreRequest}
               rows={currentRoute.kind === 'libraries'
@@ -649,6 +663,8 @@ export function App() {
 
           {currentRoute.kind === 'search' && client ? (
           <SearchPage
+            snapshot={searchSnapshot.current}
+            onLeave={state => { searchSnapshot.current = state; }}
             client={client}
             nativeTextEntry={isXbox}
             openKeyboard={openSearchKeyboard}
@@ -854,7 +870,17 @@ function describeError(cause: unknown): string {
   return '请求失败，请重试。';
 }
 
+function loginErrorCode(cause: unknown) {
+  return cause && typeof cause === 'object' && 'code' in cause ? cause.code : undefined;
+}
+
 function describeLoginError(cause: unknown): string {
+  switch (loginErrorCode(cause)) {
+    case 'login-credentials': return '登录被拒绝，请检查用户名、密码或账号权限。';
+    case 'login-connection': return '无法连接，请检查地址、协议和端口。';
+    case 'login-tls': return '安全连接失败，请检查 HTTPS 设置和服务器证书。';
+    case 'login-timeout': return '连接超时，请检查服务器地址后重试。';
+  }
   if (cause instanceof Error && /timed?\s*out/i.test(cause.message)) {
     return '连接超时，请检查服务器地址后重试。';
   }

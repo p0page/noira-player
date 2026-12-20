@@ -149,12 +149,26 @@ namespace winrt::NoiraPlayer::Native::implementation
             if (subtitleStreamIndex)
             {
                 AppendNativePlaybackDiagnostic(L"PlaybackGraph.Open SubtitleDecoder.Open begin");
-                m_subtitleDecoder.Open(m_mediaSource, *subtitleStreamIndex);
+                try
+                {
+                    if (request.ExternalSubtitleText.empty())
+                        m_subtitleDecoder.Open(m_mediaSource, *subtitleStreamIndex);
+                    else
+                    {
+                        m_subtitleDecoder.OpenExternal(*subtitleStreamIndex, request.ExternalSubtitleText);
+                        m_externalSubtitleText = request.ExternalSubtitleText;
+                    }
+                }
+                catch (winrt::hresult_error const&)
+                {
+                    m_subtitleDecoder.Close();
+                    AppendNativePlaybackDiagnostic(L"PlaybackGraph.Open subtitle unavailable");
+                }
                 AppendNativePlaybackDiagnostic(L"PlaybackGraph.Open SubtitleDecoder.Open end");
             }
 
             AppendNativePlaybackDiagnostic(L"PlaybackGraph.Open SubtitleRenderer.Open begin");
-            m_subtitleRenderer.Open(subtitleStreamIndex);
+            m_subtitleRenderer.Open(m_subtitleDecoder.SelectedStreamIndex());
             AppendNativePlaybackDiagnostic(L"PlaybackGraph.Open SubtitleRenderer.Open end");
             m_mediaSource.ConfigureSeekReplayCache(
                 request.EnableSeekPacketCache,
@@ -372,6 +386,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         m_positionTicks = positionTicks;
         m_positionSnapshotTicks.store(positionTicks, std::memory_order_relaxed);
         m_pendingVideoFrame.reset();
+        m_lastPresentedFrame.reset();
         ResetRuntimeStats(true);
         m_seekPresentationTracker.BeginSeek(m_renderedVideoFrameCount, lockStartedAt);
         ApplyFramePacingPolicyMetrics();
@@ -431,7 +446,9 @@ namespace winrt::NoiraPlayer::Native::implementation
         m_audioRenderer.Stop();
         m_subtitleRenderer.Disable();
         m_subtitleDecoder.Close();
+        m_externalSubtitleText.clear();
         m_audioDecoder.Close();
+        m_lastPresentedFrame.reset();
         m_videoDecoder.Close();
         m_videoRenderer.ClearToBlack();
         m_mediaSource.Close();
@@ -490,6 +507,8 @@ namespace winrt::NoiraPlayer::Native::implementation
         {
             auto const seekStartedAt = std::chrono::steady_clock::now();
             m_videoDecoder.Seek(m_positionTicks);
+            m_subtitleDecoder.Flush();
+            m_subtitleRenderer.ClearCue();
             SetVideoPrerollTarget(m_positionTicks);
             timing.SeekDurationMs =
                 std::chrono::duration<double, std::milli>(
@@ -524,7 +543,8 @@ namespace winrt::NoiraPlayer::Native::implementation
         return timing;
     }
 
-    PlaybackGraphSwitchTiming PlaybackGraph::SwitchSubtitleStream(std::optional<int32_t> subtitleStreamIndex)
+    PlaybackGraphSwitchTiming PlaybackGraph::SwitchSubtitleStream(std::optional<int32_t> subtitleStreamIndex,
+        winrt::hstring const& externalText)
     {
         auto const requestedAt = std::chrono::steady_clock::now();
         std::unique_lock lock(m_graphMutex);
@@ -538,13 +558,15 @@ namespace winrt::NoiraPlayer::Native::implementation
             throw winrt::hresult_error(E_FAIL, L"Playback is not open.");
         }
 
+        auto const previousSelection = m_subtitleRenderer.SelectedStreamIndex();
+        if (previousSelection == subtitleStreamIndex) return timing;
         auto restartVideoDecodeWorker = StopVideoDecodeWorkerForMutation();
         ScopeExit restartVideoDecodeWorkerOnExit([this, restartVideoDecodeWorker]()
         {
             RestartVideoDecodeWorkerAfterMutation(restartVideoDecodeWorker);
         });
 
-        auto previousSelection = m_subtitleRenderer.SelectedStreamIndex();
+        auto const previousText = m_externalSubtitleText;
         auto resumePositionTicks = m_positionTicks;
         auto useSwitchPacketCache = false;
         SubtitleSwitchOperations operations;
@@ -552,12 +574,22 @@ namespace winrt::NoiraPlayer::Native::implementation
         {
             auto const startedAt = std::chrono::steady_clock::now();
             m_subtitleDecoder.Close();
+            m_externalSubtitleText.clear();
             m_subtitleRenderer.Disable();
             timing.QuiesceDurationMs += std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - startedAt).count();
         };
-        operations.OpenDecoder = [this, resumePositionTicks, &timing, &useSwitchPacketCache](int32_t streamIndex)
+        operations.OpenDecoder = [this, resumePositionTicks, &timing, &useSwitchPacketCache,
+            subtitleStreamIndex, &externalText, &previousText](int32_t streamIndex)
         {
+            auto const& text = streamIndex == subtitleStreamIndex ? externalText : previousText;
+            if (!text.empty())
+            {
+                m_subtitleDecoder.OpenExternal(streamIndex, text);
+                m_externalSubtitleText = text;
+                useSwitchPacketCache = true; // Sidecars are already indexed and never require a video seek.
+                return;
+            }
             auto const startedAt = std::chrono::steady_clock::now();
             auto const packetCache = m_mediaSource.SwitchPacketCacheSnapshot(
                 streamIndex,
@@ -592,6 +624,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             ResetVideoClock();
             m_audioRenderer.Flush();
             m_videoDecoder.Seek(resumePositionTicks);
+            SetVideoPrerollTarget(resumePositionTicks);
             timing.SeekDurationMs += std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - startedAt).count();
         };
@@ -613,13 +646,9 @@ namespace winrt::NoiraPlayer::Native::implementation
             timing.QuiesceDurationMs += std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - startedAt).count();
         };
-        operations.SelectRenderer = [this, resumePositionTicks, &timing](int32_t streamIndex)
+        operations.SelectRenderer = [this, &timing](int32_t streamIndex)
         {
             auto const startedAt = std::chrono::steady_clock::now();
-            if (!m_switchPacketCacheEnabled)
-            {
-                SetVideoPrerollTarget(resumePositionTicks);
-            }
             m_subtitleRenderer.SwitchStream(streamIndex);
             timing.RendererOpenDurationMs += std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - startedAt).count();
@@ -630,6 +659,17 @@ namespace winrt::NoiraPlayer::Native::implementation
             subtitleStreamIndex,
             operations);
         m_stateChanged.notify_all();
+        if (m_paused)
+        {
+            if (m_subtitleDecoder.IsOpen() && !useSwitchPacketCache)
+            {
+                RenderNextFrame(true);
+            }
+            else
+            {
+                RedrawPausedFrame();
+            }
+        }
         if (result.Disposition == SubtitleSwitchDisposition::Completed)
         {
             auto const completedAt = std::chrono::steady_clock::now();
@@ -1343,6 +1383,8 @@ namespace winrt::NoiraPlayer::Native::implementation
                     seekPresentation.ActualPositionTicks.value_or(-1);
                 m_qualityMetrics.SeekRecoveryDurationMs =
                     seekPresentation.RecoveryDurationMs.value_or(-1.0);
+                // Keep the clean decoder frame, not the swap-chain image with subtitles baked in.
+                m_lastPresentedFrame = std::move(m_pendingVideoFrame);
             }
 
             m_pendingVideoFrame.reset();
@@ -1414,6 +1456,17 @@ namespace winrt::NoiraPlayer::Native::implementation
         return submittedFrames;
     }
 
+    void PlaybackGraph::RedrawPausedFrame()
+    {
+        if (!m_lastPresentedFrame) return;
+        auto const& frame = *m_lastPresentedFrame;
+        if (!m_videoDecoder.WaitForFrame(frame)) return;
+        auto const sample = m_videoRenderer.Render(frame, m_hdrOutputActive);
+        if (!m_videoDecoder.FinishReadingFrame(frame) || sample.Path == VideoRenderPath::None) return;
+        UpdateSubtitleCue();
+        m_deviceResources.Present();
+    }
+
     void PlaybackGraph::UpdateSubtitleCue()
     {
         m_subtitleDecoder.PumpQueuedPackets();
@@ -1429,7 +1482,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         }
         if (auto cue = m_subtitleDecoder.TryGetCueAt(m_positionTicks))
         {
-            m_subtitleRenderer.SetCue(*cue);
+            m_subtitleRenderer.SetCue(std::move(*cue));
         }
         else
         {

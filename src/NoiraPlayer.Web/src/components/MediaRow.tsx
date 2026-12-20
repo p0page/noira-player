@@ -1,5 +1,6 @@
+import { PointerShortcut } from '../focus/PointerShortcut';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { FocusScope } from '../focus/FocusScope';
 import type { HomeRow } from '../catalog/homeCatalog';
 import type { FocusTarget } from '../navigation/routes';
@@ -14,6 +15,7 @@ import {
 export interface MediaRowProps {
   defaultFocus?: boolean;
   disabled?: boolean;
+  showResumeInfo?: boolean;
   onOpenLibrary: (library: LibraryView, origin: FocusTarget) => void;
   onOpenMedia: (item: MediaItem, origin: FocusTarget) => void;
   onResume?: (item: MediaItem, origin: FocusTarget) => void;
@@ -34,6 +36,7 @@ interface CardEntry {
 export function MediaRow({
   defaultFocus = false,
   disabled,
+  showResumeInfo,
   onOpenLibrary,
   onOpenMedia,
   onResume,
@@ -44,7 +47,6 @@ export function MediaRow({
   rowIndex,
 }: MediaRowProps) {
   const [expanded, setExpanded] = useState<string>();
-  const firstVisible = useRef(0);
   const entries = createCardEntries(row);
   if (entries.length === 0) {
     return null;
@@ -63,7 +65,7 @@ export function MediaRow({
     <FocusScope
       className="media-row"
       defaultFocusKey={defaultFocus ? orderedKeys[0] : undefined}
-      orderedKeys={onResume ? orderedKeys.flatMap(key => [key, key + ':info']) : orderedKeys}
+      orderedKeys={orderedKeys}
       preferredFocusKey={preferredFocusKey}
       restoreFocusKey={restoreFocusKey}
       restoreRequestId={restoreRequestId}
@@ -73,43 +75,24 @@ export function MediaRow({
         onFocusCapture={event => {
           const card = event.target.closest<HTMLElement>('.media-card');
           if (!card) return;
-          const index = orderedKeys.indexOf(card.dataset.cardKey ?? card.dataset.focusKey ?? '');
+          const index = orderedKeys.indexOf(card.dataset.focusKey ?? '');
           if (index < 0) return;
           if (row.kind === 'resume') setExpanded(orderedKeys[index]);
-          const track = card.parentElement;
-          if (!track) return;
-          // Native focus scrolling centers offscreen children. Align on a complete
-          // poster pitch instead, independent of the expanding card's animation.
-          if (track.closest('[data-device="xbox"]') && (row.kind === 'resume' || row.kind === 'latest')) {
-            const count = row.kind === 'resume' ? 5 : 9;
-            const start = Math.min(index, Math.max(firstVisible.current, index - count + 1));
-            firstVisible.current = Math.min(start, Math.max(0, entries.length - count));
-            const pitch = row.kind === 'resume'
-              ? card.getBoundingClientRect().height * 2 / 3 : card.getBoundingClientRect().width;
-            const gap = parseFloat(getComputedStyle(track).columnGap);
-            track.scrollLeft = firstVisible.current * (pitch + gap);
-          }
-        }}
-        onTransitionEnd={event => {
-          if (event.propertyName === 'flex-basis' && event.target instanceof HTMLElement &&
-              event.target.contains(document.activeElement) && !event.target.closest('[data-device="xbox"]')) {
-            event.target.scrollIntoView?.({ inline: 'nearest', block: 'nearest' });
-          }
         }}>
         <div className="media-row__heading">
           <h2 id={headingId}>{title}</h2>
           {row.kind === 'resume' && entries.length > 1 && <>
             <span className="media-row__position"><b>{String(current + 1).padStart(2, '0')}</b> / {String(entries.length).padStart(2, '0')}</span>
-            {[-1, 1].map(step => (
-              <button key={step} tabIndex={-1} disabled={!orderedKeys[current + step]}
-                aria-label={step < 0 ? '上一部' : '下一部'}
-                onClick={event => {
-                  event.currentTarget.closest('section')?.querySelectorAll<HTMLButtonElement>('button.media-card, .resume-action')[current + step]?.focus();
-                }}>
-                {step < 0 ? <ChevronLeft /> : <ChevronRight />}
-              </button>
+            {(['previous', 'next'] as const).map(action => (
+              <PointerShortcut key={action} action={action} ownerKey={expandedKey}
+                label={action === 'previous' ? '上一部' : '下一部'}>
+                {action === 'previous' ? <ChevronLeft /> : <ChevronRight />}
+              </PointerShortcut>
             ))}
           </>}
+          {onResume && <span className="media-row__details-hint">
+            <kbd>X</kbd> 详情
+          </span>}
         </div>
         <div className="media-row__track">
           {entries.map(({ focusKey, item }, itemIndex) => (
@@ -121,6 +104,7 @@ export function MediaRow({
                   : 'deferred'
               }
               disabled={disabled}
+              showResumeInfo={showResumeInfo}
               focusKey={focusKey}
               item={item}
               onResume={onResume && !isLibraryView(item)

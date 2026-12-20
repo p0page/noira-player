@@ -13,6 +13,7 @@
         public string ColorPrimaries { get; set; } = "";
         public string ColorTransfer { get; set; } = "";
         public string ColorSpace { get; set; } = "";
+        public bool? IsTextSubtitleStream { get; set; }
         public bool IsExternal { get; set; }
         public bool? IsDefault { get; set; }
         public bool? IsForced { get; set; }

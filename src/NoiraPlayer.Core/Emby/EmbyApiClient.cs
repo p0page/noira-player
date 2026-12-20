@@ -500,6 +500,23 @@ namespace NoiraPlayer.Core.Emby
             return mediaSources.Select(source => MapMediaSource(session, itemId, dto.PlaySessionId, source)).ToList();
         }
 
+        public async Task<string> GetSubtitleTextAsync(EmbySession session, string itemId, string sourceId, int index)
+        {
+            if (index < 0) throw new ArgumentOutOfRangeException(nameof(index));
+            using var timeout = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var request = new HttpRequestMessage(HttpMethod.Get,
+                $"Videos/{EscapeUriComponent(itemId)}/{EscapeUriComponent(sourceId)}/Subtitles/{index}/Stream.srt");
+            EmbyAuthorization.Apply(request, _options, session);
+            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)
+                .ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            await response.Content.LoadIntoBufferAsync(4 * 1024 * 1024, timeout.Token).ConfigureAwait(false);
+            var text = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
+            if (!text.Contains("-->", StringComparison.Ordinal))
+                throw new System.IO.InvalidDataException("未获取到有效字幕。");
+            return text;
+        }
+
         public async Task ReportProgressAsync(EmbySession session, PlaybackProgressRequest progress)
         {
             if (progress == null)
@@ -909,6 +926,7 @@ namespace NoiraPlayer.Core.Emby
                 Bitrate = source.Bitrate,
                 RunTimeTicks = source.RunTimeTicks,
                 PlaySessionId = playSessionId,
+                DefaultSubtitleStreamIndex = source.DefaultSubtitleStreamIndex,
                 DirectStreamUrl = BuildDirectStreamUrl(session, itemId, playSessionId, source)
             };
 
@@ -930,7 +948,8 @@ namespace NoiraPlayer.Core.Emby
                     Language = stream.Language ?? "",
                     ChannelLayout = stream.ChannelLayout ?? "",
                     Channels = stream.Channels,
-                    DisplayTitle = stream.DisplayTitle ?? "",
+                    DisplayTitle = string.IsNullOrWhiteSpace(stream.DisplayTitle) ? stream.Title ?? "" : stream.DisplayTitle,
+                    IsTextSubtitleStream = stream.IsTextSubtitleStream,
                     VideoRange = stream.VideoRange ?? "",
                     ColorPrimaries = stream.ColorPrimaries ?? "",
                     ColorTransfer = stream.ColorTransfer ?? "",
@@ -1314,6 +1333,7 @@ namespace NoiraPlayer.Core.Emby
 
         private sealed class MediaSourceDto
         {
+            public int? DefaultSubtitleStreamIndex { get; set; }
             public string Id { get; set; } = "";
             public string Name { get; set; } = "";
             public string Container { get; set; } = "";
@@ -1328,6 +1348,8 @@ namespace NoiraPlayer.Core.Emby
 
         private sealed class MediaStreamDto
         {
+            public string? Title { get; set; }
+            public bool? IsTextSubtitleStream { get; set; }
             public int Index { get; set; }
             public string Type { get; set; } = "";
             public string Codec { get; set; } = "";

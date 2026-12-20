@@ -1,27 +1,21 @@
+import { useFormFocus } from '../focus/useFormFocus';
+import { loginFocusOrder, loginLanes } from '../focus/regionNavigation';
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
 import type {
   FormEvent,
   InputHTMLAttributes,
-  KeyboardEvent,
 } from 'react';
-import { setFocus } from '@noriginmedia/norigin-spatial-navigation';
-import { ArrowRight, LockKeyhole, Server, UserRound, type LucideIcon } from 'lucide-react';
-import type { HostInputEvent } from '../bridge';
+import { OrbitAction } from './OrbitAction';
+import { ArrowRight, Hash, LockKeyhole, Server, UserRound, type LucideIcon } from 'lucide-react';
 import { requestBridge } from '../bridge';
-import { resolveServerAddress, type ServerAddress, type ServerProtocol } from '../serverAddress';
-import { Focusable, useNoiraFocusable } from '../focus/Focusable';
-import {
-  useFocusNavigationPolicy,
-  useGlobalInputHandler,
-  useNoiraFocusRegistry,
-  useNoiraFocusScope,
-} from '../focus/FocusProvider';
+import { editorBounds } from '../editorBounds';
+import { connectionFields, type ConnectionDraft, type ServerAddress, type ServerProtocol } from '../serverAddress';
+import { Focusable, useFocusableInput } from '../focus/Focusable';
 import { FocusScope } from '../focus/FocusScope';
 import { LoginBrand } from './LoginBrand';
 
@@ -32,14 +26,10 @@ const serverUrlFocusKey = 'auth:server-url';
 const usernameFocusKey = 'auth:username';
 const passwordFocusKey = 'auth:password';
 const submitFocusKey = 'auth:submit';
-const loginFocusOrder = [
-  serverUrlFocusKey,
-  usernameFocusKey,
-  passwordFocusKey,
-  submitFocusKey,
-] as const;
+const portFocusKey = 'auth:port';
 const fieldByFocusKey = {
   [serverUrlFocusKey]: 'serverUrl',
+  [portFocusKey]: 'port',
   [usernameFocusKey]: 'username',
   [passwordFocusKey]: 'password',
 } as const;
@@ -107,6 +97,8 @@ export interface LoginViewProps {
   error: string;
   errorRequestId: number;
   nativeTextEntry?: boolean;
+  credentialError?: boolean;
+  onClearError?: () => void;
   onSubmit: (event: FormEvent<HTMLFormElement>, address: ServerAddress | null) => void;
 }
 
@@ -115,154 +107,132 @@ export function LoginView({
   error,
   errorRequestId,
   nativeTextEntry = false,
+  credentialError,
+  onClearError,
   onSubmit,
 }: LoginViewProps) {
   const formRef = useRef<HTMLFormElement>(null);
-  const recoveryFocusKeyRef = useRef<string>(serverUrlFocusKey);
-  const recoveryRequestIdRef = useRef(0);
   const [engagedFocusKey, setEngagedFocusKey] = useState<string | null>(null);
   const nativeEditorPending = useRef(false);
-  const [server, setServer] = useState('');
-  const [protocol, setProtocol] = useState<ServerProtocol>();
-  const address = resolveServerAddress(server, protocol);
-  const updateServer = useCallback((value: string) => {
-    setServer(value);
-    setProtocol(undefined);
-  }, []);
-
-  function switchProtocol() {
-    if (address && !address.explicit && !busy) {
-      setProtocol(address.protocol === 'https' ? 'http' : 'https');
-    }
-  }
+  const [draft, setDraft] = useState<ConnectionDraft>({ host: '', port: '' });
+  const fields = connectionFields(draft);
   const [editorError, setEditorError] = useState('');
-  const [recoveryRequest, setRecoveryRequest] = useState<{
-    focusKey: string;
-    requestId: number;
-  } | null>(null);
+  const beforeEdit = useRef<{ draft: ConnectionDraft; value: string } | null>(null);
 
-  useEffect(() => {
-    if (!error) {
-      setRecoveryRequest(null);
-      return;
+  const cancelEdit = useCallback(() => {
+    const snapshot = beforeEdit.current;
+    if (snapshot && document.activeElement instanceof HTMLInputElement) {
+      if (engagedFocusKey === serverUrlFocusKey || engagedFocusKey === portFocusKey) {
+        setDraft(snapshot.draft);
+      } else {
+        document.activeElement.value = snapshot.value;
+      }
     }
-
-    recoveryRequestIdRef.current += 1;
-    setRecoveryRequest({
-      focusKey: recoveryFocusKeyRef.current,
-      requestId: recoveryRequestIdRef.current,
-    });
-  }, [error, errorRequestId]);
-
-  const exitTextEntry = useCallback(() => {
-    if (!engagedFocusKey) {
-      return false;
-    }
-
-    const activeInput =
-      document.activeElement instanceof HTMLInputElement
-        ? document.activeElement
-        : null;
+    beforeEdit.current = null;
     setEngagedFocusKey(null);
-    activeInput?.blur();
-    queueMicrotask(() => activeInput?.focus());
-    return true;
   }, [engagedFocusKey]);
 
-  const editNativeField = useCallback(async (focusKey: LoginField) => {
+  const focus = useFormFocus({
+    root: formRef, scopeKey: loginScopeKey, defaultFocusKey: serverUrlFocusKey,
+    editing: !!engagedFocusKey, blocked: () => busy || nativeEditorPending.current, cancel: cancelEdit,
+    next: {
+      [serverUrlFocusKey]: usernameFocusKey, [portFocusKey]: usernameFocusKey,
+      [usernameFocusKey]: passwordFocusKey, [passwordFocusKey]: submitFocusKey,
+    },
+  });
+  const { recover } = focus;
+
+  function clearError() {
+    setEditorError('');
+    if (error) onClearError?.();
+  }
+
+  function chooseProtocol(protocol: ServerProtocol) {
+    if (busy || nativeEditorPending.current) return;
+    clearError();
+    if (protocol !== fields.protocol || !fields.normalized.protocol) {
+      setDraft({ ...fields.normalized, protocol, standardPort: false });
+    }
+  }
+
+  function finishField(key: LoginField, value: string) {
+    if (key === serverUrlFocusKey || key === portFocusKey) {
+      const next = connectionFields(key === serverUrlFocusKey
+        ? { ...draft, host: value } : { ...fields.normalized, port: value });
+      setDraft(next.normalized);
+      if (key === serverUrlFocusKey && !next.validHost) return '请填写有效的域名、IP 或完整网址。';
+      if (key === portFocusKey && !next.validPort) return '端口请留空或填写 1–65535。';
+    }
+    if (key === usernameFocusKey && !value.trim()) return '请填写用户名。';
+    return '';
+  }
+
+  useEffect(() => {
+    if (error) recover(credentialError ? passwordFocusKey : serverUrlFocusKey);
+  }, [error, errorRequestId, credentialError, recover]);
+
+  async function editNativeField(focusKey: LoginField) {
     const field = fieldByFocusKey[focusKey];
     const input = formRef.current?.elements.namedItem(field);
     if (busy || nativeEditorPending.current || !(input instanceof HTMLInputElement)) {
       return;
     }
     nativeEditorPending.current = true;
-    setEditorError('');
-    let restoreKey: string = focusKey;
+    clearError();
+    let accepted = false;
     try {
       const result = await requestBridge<{ value: string | null }>(
-        'auth.editField', { field, value: input.value }, { timeoutMs: 600_000 },
+        'auth.editField', { field, value: input.value, ...editorBounds(input) }, { timeoutMs: 600_000 },
       );
       if (input.isConnected && typeof result.value === 'string') {
-        if (field === 'serverUrl' && input.value !== result.value) updateServer(result.value);
-        input.value = result.value;
-        if (input.value) {
-          restoreKey = loginFocusOrder[loginFocusOrder.indexOf(focusKey) + 1];
-        }
+        if (field === 'username' || field === 'password') input.value = result.value;
+        const issue = finishField(focusKey, result.value);
+        if (issue) setEditorError(issue);
+        else accepted = true;
       }
     } catch {
       setEditorError('无法打开键盘，请按 A 重试。');
     } finally {
       nativeEditorPending.current = false;
       if (input.isConnected) {
-        await setFocus(restoreKey);
+        focus.finishEditor(focusKey, accepted);
       }
-    }
-  }, [busy, updateServer]);
-
-  const handleHostInput = useCallback(
-    (input: HostInputEvent): boolean => {
-      if (nativeEditorPending.current || busy) {
-        return true;
-      }
-      if (!engagedFocusKey) {
-        if (input.phase === 'pressed' && !formRef.current?.contains(document.activeElement)
-          && ['accept', 'moveUp', 'moveDown'].includes(input.command)) {
-          void setFocus(serverUrlFocusKey);
-          return true;
-        }
-        return false;
-      }
-
-      if (input.command === 'back' && input.phase === 'pressed') {
-        return exitTextEntry();
-      }
-
-      return true;
-    },
-    [busy, engagedFocusKey, exitTextEntry],
-  );
-  useGlobalInputHandler(handleHostInput);
-
-  // Physical keys and translated controller events follow the same tab order.
-  function handleNavigationKey(event: KeyboardEvent<HTMLFormElement>) {
-    if (engagedFocusKey || event.nativeEvent.isComposing || !(event.target instanceof HTMLElement)) {
-      return;
-    }
-    const key = event.target.dataset.focusKey;
-    const index = loginFocusOrder.findIndex((item) => item === key);
-    if (index < 0) return;
-    if (key === serverUrlFocusKey && address && !address.explicit &&
-        (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
-      event.preventDefault();
-      event.stopPropagation();
-      if (!event.repeat) switchProtocol();
-    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault();
-      event.stopPropagation();
-      const next = loginFocusOrder[index + (event.key === 'ArrowDown' ? 1 : -1)];
-      if (next && !busy && !nativeEditorPending.current) void setFocus(next);
-    } else if (event.key === 'Enter' && key === submitFocusKey) {
-      event.preventDefault();
-      event.stopPropagation();
-      if (!event.repeat) event.currentTarget.requestSubmit();
     }
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    if (busy || nativeEditorPending.current) {
-      event.preventDefault();
+    event.preventDefault();
+    if (busy || nativeEditorPending.current) return;
+    const data = new FormData(event.currentTarget);
+    const failed = !fields.validHost ? serverUrlFocusKey : !fields.validPort ? portFocusKey
+      : !String(data.get('username') ?? '').trim() ? usernameFocusKey : null;
+    if (failed) {
+      setEditorError(finishField(failed, String(data.get(fieldByFocusKey[failed]) ?? '')));
+      recover(failed);
       return;
     }
     setEditorError('');
-    const data = new FormData(event.currentTarget);
-    recoveryFocusKeyRef.current = !String(data.get('serverUrl') || '').trim()
-      ? serverUrlFocusKey
-      : !String(data.get('username') || '').trim()
-        ? usernameFocusKey
-        : !String(data.get('password') || '')
-          ? passwordFocusKey
-          : serverUrlFocusKey;
-    onSubmit(event, resolveServerAddress(String(data.get('serverUrl') || ''), protocol));
+    setDraft(fields.normalized);
+    onSubmit(event, fields.address);
+  }
+
+  function binding(key: LoginField) {
+    return {
+      name: fieldByFocusKey[key],
+      focusKey: key,
+      engaged: engagedFocusKey === key,
+      onOpenNativeEditor: nativeTextEntry ? () => void editNativeField(key) : undefined,
+      onEngagedChange: (engaged: boolean) => {
+        if (engaged && !beforeEdit.current) {
+          const input = formRef.current?.elements.namedItem(fieldByFocusKey[key]);
+          if (input instanceof HTMLInputElement) beforeEdit.current = { draft, value: input.value };
+        }
+        if (!engaged) beforeEdit.current = null;
+        setEngagedFocusKey(engaged ? key : null);
+      },
+      onCancel: cancelEdit,
+      onFinish: (value: string) => setEditorError(finishField(key, value)),
+    };
   }
 
   return (
@@ -270,90 +240,58 @@ export function LoginView({
       <LoginBrand />
       <FocusScope
         boundaryDirections={['left', 'right']}
-        defaultFocusKey={serverUrlFocusKey}
-        orderedKeys={loginFocusOrder}
-        restoreFocusKey={recoveryRequest?.focusKey}
-        restoreRequestId={recoveryRequest?.requestId}
+        {...focus.scopeProps}
         scopeKey={loginScopeKey}
+        lanes={loginLanes(fields.protocol)}
+        orderedKeys={loginFocusOrder}
       >
         <form
           ref={formRef}
           aria-busy={busy || undefined}
           className="login-form"
           noValidate
-          onKeyDownCapture={handleNavigationKey}
+          onChange={clearError}
           onSubmit={handleSubmit}
         >
           <h1>连接服务器</h1>
           <div className="login-server">
-            <AuthTextInput
-              autoComplete="url"
-              icon={Server}
-              engaged={engagedFocusKey === serverUrlFocusKey}
-              focusKey={serverUrlFocusKey}
-              label="服务器地址"
-              placeholder="输入 IP 或域名"
-              onChange={event => updateServer(event.currentTarget.value)}
-              spellCheck={false}
-              autoCapitalize="none"
-              name="serverUrl"
-              onOpenNativeEditor={nativeTextEntry ? () => void editNativeField(serverUrlFocusKey) : undefined}
-              onEngagedChange={(engaged) =>
-                setEngagedFocusKey(engaged ? serverUrlFocusKey : null)
-              }
-              required
-              type="text"
-              inputMode="url"
-            />
-            {address && (
-              <button className="login-protocol" type="button"
-                disabled={busy || address.explicit} tabIndex={-1}
-                aria-label={`${address.protocol.toUpperCase()} 端口 ${address.port}${address.explicit ? '' : '，切换协议'}`}
-                onClick={() => {
-                  switchProtocol();
-                  void setFocus(serverUrlFocusKey);
-                }}>
-                {!address.explicit && <span aria-hidden="true">↔ </span>}
-                {address.protocol.toUpperCase()} · {address.port}
-              </button>
-            )}
+            <AuthTextInput {...binding(serverUrlFocusKey)} autoComplete="url" icon={Server}
+              label="服务器地址" placeholder="192.168.1.10 或 media.example"
+              value={draft.host} aria-describedby="address-help"
+              onChange={event => setDraft({ ...draft, host: event.currentTarget.value })}
+              spellCheck={false} autoCapitalize="none" required inputMode="url" />
+            <p id="address-help">只需填写 IP 或域名，也可粘贴完整网址</p>
           </div>
-          <AuthTextInput
-            autoComplete="username"
-            icon={UserRound}
-            engaged={engagedFocusKey === usernameFocusKey}
-            focusKey={usernameFocusKey}
-            label="用户名"
-            name="username"
-            onOpenNativeEditor={nativeTextEntry ? () => void editNativeField(usernameFocusKey) : undefined}
-            onEngagedChange={(engaged) =>
-              setEngagedFocusKey(engaged ? usernameFocusKey : null)
-            }
-            required
-          />
-          <AuthTextInput
-            autoComplete="current-password"
-            icon={LockKeyhole}
-            engaged={engagedFocusKey === passwordFocusKey}
-            focusKey={passwordFocusKey}
-            label="密码"
-            name="password"
-            onOpenNativeEditor={nativeTextEntry ? () => void editNativeField(passwordFocusKey) : undefined}
-            onEngagedChange={(engaged) =>
-              setEngagedFocusKey(engaged ? passwordFocusKey : null)
-            }
-            required
-            type="password"
-          />
-          <Focusable
+          <div className="login-connection">
+            <div className="login-protocols" role="group" aria-label="连接协议">
+              <span>协议</span>
+              {(['http', 'https'] as const).map(protocol => (
+                <Focusable key={protocol} focusKey={'auth:' + protocol}
+                  className="login-protocol" disabled={busy}
+                  aria-pressed={fields.protocol === protocol}
+                  onSelect={() => chooseProtocol(protocol)}>
+                  {protocol.toUpperCase()}
+                </Focusable>
+              ))}
+            </div>
+            <AuthTextInput {...binding(portFocusKey)} icon={Hash} label="端口" optional
+              autoComplete="off" inputMode="numeric" placeholder={String(fields.defaultPort)}
+              value={fields.normalized.port}
+              onChange={event => setDraft({ ...fields.normalized, port: event.currentTarget.value })} />
+          </div>
+          <AuthTextInput {...binding(usernameFocusKey)} autoComplete="username"
+            icon={UserRound} label="用户名" placeholder="输入用户名" required />
+          <AuthTextInput {...binding(passwordFocusKey)} autoComplete="current-password"
+            icon={LockKeyhole} label="密码" placeholder="无密码可留空" type="password" />
+          <OrbitAction
+            icon={ArrowRight}
             className="login-form__submit"
             disabled={busy}
             focusKey={submitFocusKey}
             onSelect={() => formRef.current?.requestSubmit()}
           >
             {busy ? '正在登录…' : '登录 Emby'}
-            {!busy && <ArrowRight aria-hidden="true" />}
-          </Focusable>
+          </OrbitAction>
           <p
             className="login-form__status"
             role={editorError || error ? 'alert' : 'status'}
@@ -361,7 +299,7 @@ export function LoginView({
             {editorError || error || (!busy && (
               engagedFocusKey
                 ? <><kbd>Enter</kbd> 完成输入</>
-                : <><kbd>↑ ↓</kbd> 切换 <kbd>{nativeTextEntry ? 'A' : 'Enter'}</kbd> 确认</>
+                : <><kbd>↑ ↓ ← →</kbd> 移动 <kbd>{nativeTextEntry ? 'A' : 'Enter'}</kbd> 确认</>
             ))}
           </p>
         </form>
@@ -376,6 +314,7 @@ interface AuthTextInputProps
     | 'children'
     | 'className'
     | 'onBlur'
+    | 'onCancel'
     | 'onClick'
     | 'onKeyDown'
     | 'readOnly'
@@ -384,6 +323,9 @@ interface AuthTextInputProps
   engaged: boolean;
   focusKey: string;
   icon: LucideIcon;
+  optional?: boolean;
+  onFinish: (value: string) => void;
+  onCancel: () => void;
   label: string;
   onEngagedChange: (engaged: boolean) => void;
   onOpenNativeEditor?: () => void;
@@ -393,102 +335,28 @@ function AuthTextInput({
   engaged,
   focusKey,
   icon: Icon,
+  optional,
+  onFinish,
+  onCancel,
   label,
   onEngagedChange,
   onOpenNativeEditor,
   ...inputProps
 }: AuthTextInputProps) {
-  const policy = useFocusNavigationPolicy();
-  const registry = useNoiraFocusRegistry();
-  const scope = useNoiraFocusScope();
-  const ownerRef = useRef<object | null>(null);
-  if (ownerRef.current === null) {
-    ownerRef.current = {};
-  }
-  const owner = ownerRef.current;
-  const [ownershipReady, setOwnershipReady] = useState(false);
-  const registration = useNoiraFocusable<HTMLInputElement>({
-    focusKey,
-    onFocus: () => policy.remember(scope.scopeKey, focusKey, scope.orderedKeys),
+  const registration = useFocusableInput(focusKey, {
+    engaged, disabled: inputProps.disabled, reserveVertical: true,
+    onBegin: onOpenNativeEditor ?? (() => onEngagedChange(true)),
+    onCommit(value) {
+      onFinish(value);
+      onEngagedChange(false);
+    },
+    onCancel,
   });
 
-  useLayoutEffect(() => {
-    const releaseKey = registry.claimFocusKey(focusKey, owner);
-    let releaseChild: (() => void) | null = null;
-    try {
-      releaseChild = scope.controller.registerChild(focusKey, true);
-    } catch (error) {
-      releaseKey();
-      throw error;
-    }
-
-    setOwnershipReady(true);
-    return () => {
-      releaseChild?.();
-      releaseKey();
-    };
-  }, [focusKey, owner, registry, scope.controller]);
-
-  useEffect(() => {
-    if (!ownershipReady) {
-      return;
-    }
-
-    let cancelled = false;
-    queueMicrotask(() => {
-      const input = registration.ref.current;
-      if (
-        !cancelled &&
-        input &&
-        document.activeElement !== input &&
-        registry.canHandoffDomFocus(focusKey, owner)
-      ) {
-        input.focus();
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [focusKey, owner, ownershipReady, registration.ref, registry]);
-
-  function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.nativeEvent.isComposing) {
-      event.stopPropagation();
-      return;
-    }
-    if (event.key === 'Escape' && engaged) {
-      event.preventDefault();
-      event.stopPropagation();
-      const input = event.currentTarget;
-      onEngagedChange(false);
-      input.blur();
-      queueMicrotask(() => input.focus());
-      return;
-    }
-
-    if (engaged && event.key.startsWith('Arrow')) {
-      event.stopPropagation();
-      return;
-    }
-
-    if (event.key !== 'Enter') {
-      return;
-    }
-
-    event.preventDefault();
-    event.stopPropagation();
-    if (event.repeat) return;
-    if (onOpenNativeEditor) {
-      onOpenNativeEditor();
-    } else {
-      onEngagedChange(!engaged);
-    }
-  }
-
-  return ownershipReady ? (
+  return (
     <label className="login-field">
       <Icon aria-hidden="true" />
-      <span>{label}</span>
+      <span>{label}{optional && <small>（可选）</small>}</span>
       <input
         {...inputProps}
         ref={registration.ref}
@@ -496,15 +364,14 @@ function AuthTextInput({
         aria-required={inputProps.required || undefined}
         data-focus-key={registration.focusKey}
         data-text-engaged={engaged || undefined}
-        onBlur={() => {
+        onBlur={event => {
           if (engaged) {
+            onFinish(event.currentTarget.value);
             onEngagedChange(false);
           }
         }}
-        onClick={onOpenNativeEditor ?? (() => onEngagedChange(true))}
-        onKeyDown={handleKeyDown}
-        readOnly={!engaged}
+        {...registration.inputProps}
       />
     </label>
-  ) : null;
+  );
 }

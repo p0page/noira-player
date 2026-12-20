@@ -20,8 +20,14 @@ function isLocalHost(hostname: string) {
     (a === 172 && b >= 16 && b <= 31) || (a === 169 && b === 254);
 }
 
+function suggestedPort(protocol: ServerProtocol, local: boolean, standard = false) {
+  if (standard) return protocol === 'https' ? 443 : 80;
+  if (protocol === 'http') return 8096;
+  return local ? 8920 : 443;
+}
+
 // Resolve once before login. Never probe alternate ports with credentials.
-export function resolveServerAddress(input: string, override?: ServerProtocol): ServerAddress | null {
+function parseAddress(input: string, override?: ServerProtocol) {
   const value = input.trim();
   if (!value || /[\\?#\s]/.test(value)) return null;
   const scheme = /^(https?):\/\//i.exec(value);
@@ -44,12 +50,52 @@ export function resolveServerAddress(input: string, override?: ServerProtocol): 
     const local = isLocalHost(url.hostname);
     const protocol = (scheme?.[1].toLowerCase() as ServerProtocol | undefined) ?? override ??
       (local && port !== 443 && port !== 8920 ? 'http' : 'https');
-    const standard = protocol === 'https' ? 443 : 80;
-    const resolvedPort = port ?? (scheme ? standard : protocol === 'http' ? 8096 : local ? 8920 : 443);
+    const resolvedPort = port ?? suggestedPort(protocol, local, !!scheme);
     url.protocol = protocol + ':';
     url.port = String(resolvedPort);
-    return { url: url.href.replace(/\/+$/, ''), protocol, port: resolvedPort, explicit: !!scheme };
+    return {
+      address: { url: url.href.replace(/\/+$/, ''), protocol, port: resolvedPort, explicit: !!scheme },
+      host: url.hostname + url.pathname.replace(/\/+$/, ''),
+      portText,
+      local,
+    };
   } catch {
     return null;
   }
+}
+
+export function resolveServerAddress(input: string, override?: ServerProtocol): ServerAddress | null {
+  return parseAddress(input, override)?.address ?? null;
+}
+
+export interface ConnectionDraft {
+  host: string;
+  port: string;
+  protocol?: ServerProtocol;
+  standardPort?: boolean;
+}
+
+// Keep defaults out of the editable value. A pasted URL without a port uses
+// HTTP(S) semantics, even after we move its scheme into the protocol control.
+export function connectionFields(draft: ConnectionDraft) {
+  const parsed = parseAddress(draft.host, draft.protocol);
+  const protocol = parsed?.address.protocol ?? draft.protocol ?? 'https';
+  const explicit = parsed?.address.explicit;
+  const standardPort = explicit ? !parsed.portText : draft.standardPort;
+  const defaultPort = suggestedPort(protocol, !!parsed?.local, standardPort);
+  const port = parsed?.portText ?? (explicit ? '' : draft.port.trim());
+  const normalized = {
+    host: parsed?.host ?? draft.host,
+    port,
+    protocol: explicit || parsed?.portText ? protocol : draft.protocol,
+    standardPort,
+  };
+  const validPort = !port || (/^\d+$/.test(port) && Number(port) >= 1 && Number(port) <= 65535);
+  let address: ServerAddress | null = null;
+  if (parsed && validPort) {
+    const url = new URL(parsed.address.url);
+    url.port = port || String(defaultPort);
+    address = { ...parsed.address, url: url.href.replace(/\/+$/, ''), port: Number(port || defaultPort) };
+  }
+  return { normalized, defaultPort, protocol, validHost: !!parsed, validPort, address };
 }

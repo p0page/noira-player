@@ -1,13 +1,15 @@
 import {
   ArrowLeft, AudioLines, Captions, Check, ChevronDown, ChevronRight, Heart, Info,
-  ListVideo, Monitor, Play, RotateCcw, Star,
+  ListVideo, Monitor, RotateCcw, Star,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { type BrowseShellLayer, useBrowseShellContentRestoreRequest } from '../components/BrowseShell';
+import { type BrowseShellLayer } from '../components/BrowseShell';
+import { OrbitAction } from '../components/OrbitAction';
 import { ArtworkImage, artworkCandidates } from '../components/MediaCard';
 import { Focusable } from '../focus/Focusable';
 import { FocusScope } from '../focus/FocusScope';
-import { createFocusRestoreRequest, type FocusRestoreRequest } from '../navigation/focusRequests';
+import { restoreProps, useContentFocus } from '../focus/usePageFocus';
+import type { FocusRestoreRequest } from '../navigation/focusRequests';
 import type { MediaArtwork, MediaItem } from '../types';
 import { DetailsPanel, type PanelEntry } from './DetailsPanel';
 import {
@@ -52,13 +54,7 @@ export function DetailsPage({
   const [panel, setPanel] = useState<Panel | null>(null);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState('');
-  const shellRequest = useBrowseShellContentRestoreRequest();
-  const [restore, setRestore] = useState(restoreRequest);
-  useEffect(() => { if (restoreRequest) setRestore(restoreRequest); }, [restoreRequest]);
-  useEffect(() => {
-    if (shellRequest?.target.scopeKey === detailsActionsScopeKey) setRestore(shellRequest);
-  }, [shellRequest]);
-  const target = restore?.target.scopeKey === detailsActionsScopeKey ? restore.target.focusKey : undefined;
+  const { request, restoreFocus } = useContentFocus(restoreRequest);
 
   const { source, audio, subtitles, selectedAudio, selectedSubtitle, runtime, playback } =
     resolveSelection(item, selection);
@@ -100,7 +96,7 @@ export function DetailsPage({
   function close() {
     if (!panel) return;
     setPanel(null);
-    setRestore(createFocusRestoreRequest({ scopeKey: detailsActionsScopeKey, focusKey: actionKey(panel) }));
+    restoreFocus({ scopeKey: detailsActionsScopeKey, focusKey: actionKey(panel) });
   }
 
   async function update(field: 'favorite' | 'played') {
@@ -121,7 +117,7 @@ export function DetailsPage({
       case 'source':
         return versions.map((version, index) => ({
           ...describeVersion(version, index), selected: version.id === source?.id,
-          choose: () => { if (source !== version) setSelection({ sourceId: version.id }); },
+          choose: () => { if (source !== version) setSelection({ sourceId: version.id, subtitle: selection.subtitle === -1 ? -1 : undefined }); },
         }));
       case 'audio':
         return audio.map(track => ({
@@ -173,13 +169,13 @@ export function DetailsPage({
             已看 {minutes(position)} 分钟　/　剩余 {minutes(runtime - position)} 分钟
           </div>}
           <FocusScope scopeKey={detailsActionsScopeKey} orderedKeys={keys}
-            defaultFocusKey={detailsPlayFocusKey} restoreFocusKey={target} restoreRequestId={restore?.requestId}
+            defaultFocusKey={detailsPlayFocusKey} {...restoreProps(detailsActionsScopeKey, request)}
             boundaryDirections={['left', 'right', 'up', 'down']}>
             <div className="details-page__actions">
-              <Focusable className="details-page__play" focusKey={detailsPlayFocusKey}
+              <OrbitAction className="details-page__play" focusKey={detailsPlayFocusKey}
                 disabled={busy || item.unavailable} onSelect={() => onPlay(playback(resume ? position : 0))}>
-                <span className="play-orbit"><Play fill="currentColor" /></span>{item.unavailable ? '暂无片源' : resume ? '继续播放' : '播放'}
-              </Focusable>
+                {item.unavailable ? '暂无片源' : resume ? '继续播放' : '播放'}
+              </OrbitAction>
               {resume && <Focusable className="details-restart" focusKey={actionKey('restart')} aria-label="从头播放"
                 disabled={busy || item.unavailable} onSelect={() => onPlay(playback(0))}><RotateCcw /></Focusable>}
               {onUpdate && <>

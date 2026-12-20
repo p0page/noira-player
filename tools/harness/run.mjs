@@ -1,95 +1,99 @@
-import { execFileSync } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { select, gate } from './policy.mjs';
+import { digest, packageFiles, matchesWeb } from './identity.mjs';
+import { runNative } from './native.mjs';
+import { command, runFocusLogic, runWeb, runTransport, runPlayback } from './suites.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
 const dir=join(root,'artifacts','harness');
-const run=randomUUID();
+const run=randomUUID(), folder=join(dir,run);
 const flags=process.argv.slice(2);
-const exec=(bin,args,opts={})=>execFileSync(bin,args,{cwd:root,encoding:'utf8',timeout:90000,...opts}).trim();
-const changed = ['diff --name-only HEAD -z','ls-files --others --exclude-standard -z']
-  .flatMap(args=>exec('git',args.split(' ')).split('\0').filter(Boolean));
-const plan=select(changed);
-if (flags.includes('--plan')) {
-  console.log(JSON.stringify(plan)); process.exit(0);
+if(flags.some(x=>!['--focus-logic','--focus','--native','--full','--plan','--local-only'].includes(x)) ||
+    flags.filter(x=>['--focus-logic','--focus','--native','--full'].includes(x)).length>1) throw Error('Invalid harness arguments');
+const logic=flags.includes('--focus-logic'),focus=flags.includes('--focus'),native=flags.includes('--native');
+const git=(...args)=>command(root,'git',args);
+const head=git('rev-parse','HEAD');
+const paths=(verb,...args)=>git(verb,'-z',...args).split('\0').filter(Boolean);
+const dirty=[...paths('diff','--name-only','HEAD'),...paths('ls-files','--others','--exclude-standard')];
+const changed=dirty.length?dirty:paths('diff-tree','--root','--no-commit-id','--name-only','-r','HEAD');
+const plan=select(changed,{full:flags.includes('--full'),focus,logic,native});
+if(flags.includes('--plan')) {console.log(JSON.stringify(plan));process.exit(0);}
+mkdirSync(folder,{recursive:true});
+function sourceId(){
+  const roots=native ? ['src/NoiraPlayer.Native','src/NoiraPlayer.Core','tests/NoiraPlayer.Native.Tests',
+    'tools/quality-run','tools/NoiraPlayer.PlaybackQuality.*','tools/harness/native.mjs'] : ['src','tests','tools'];
+  const files=paths('ls-files','-co','--exclude-standard','--',...roots,'Directory.Build.props')
+    .filter(file=>!file.endsWith('.md'));
+  if(!files.includes('tools/harness/native.mjs') || !files.some(f=>f.startsWith('src/NoiraPlayer.Core/')) ||
+    files.some(f=>/[\r\n]/.test(f))) throw Error('Source inventory unavailable');
+  return digest(JSON.stringify([git('rev-parse','HEAD'),files.sort().map(f=>[f,existsSync(join(root,f))?digest(readFileSync(join(root,f))):null])]));
 }
-mkdirSync(dir,{recursive:true});
-const checks=[], evidence=[], remote=[];
-let stage='preflight', build='', failed=false;
-try {
-  const layout=exec('pwsh.exe',['-NoProfile','-Command','(Get-AppxPackage NoiraPlayer.App).InstallLocation']);
-  if (!layout) throw Error('Missing installed package');
-  build=createHash('sha256').update(readFileSync(join(layout,'NoiraPlayer.App.exe'))).digest('hex').toUpperCase();
-  stage='detector-tests';
-  exec(process.execPath,['--test','tools/harness/evaluate.test.mjs','tools/harness/policy.test.mjs','tools/harness/remote-evidence.test.mjs']);
-  stage='auth-layout';
+const source=sourceId(), checks=[];
+let build=source,layout,files;
+const record=(name,action)=>{
+  console.error('['+name+']');
+  let result;
+  try { result=action(); }
+  catch(error) {
+    result={status:'fail',exit:error.status??null,
+      reason:error.status==null?error.message.slice(0,240):'runner-error'};
+    if(/^(auth-layout|focus-|xbox-input|details-layout|detector-tests)/.test(name)){
+      writeFileSync(join(folder,name+'.log'),String(error.stdout??'')+String(error.stderr??error.stack));
+    }
+  }
+  const row={...result,case:name};
+  checks.push(row);
+  writeFileSync(join(folder,'progress.json'),JSON.stringify({run,source,checks},null,2));
+  return row;
+};
+if(!logic && !focus && !native) record('package',()=>{
+  layout=command(root,'pwsh.exe',['-NoProfile','-Command','(Get-AppxPackage NoiraPlayer.App).InstallLocation']);
+  if(!layout) throw Error('No installed package');
+  files=packageFiles(layout);
+  build=digest(JSON.stringify(files));
+  return {status:'pass',files};
+});
+record('detector-tests',()=>{
+  const specs=readdirSync(join(root,'tools/harness')).filter(f=>f.endsWith('.test.mjs'));
+  command(root,process.execPath,['--test',...specs.map(f=>'tools/harness/'+f)]);
+  return {status:'pass',specs};
+});
+if(plan.cases.includes('native-matrix')) record('native-matrix',()=>{
+  const revision=source+'-'+run;
+  const result=runNative(root,revision);
+  return {...result,revision,environment:'native-headless',validated:result.status==='pass'};
+});
+if(!native) {
+  runFocusLogic(root,folder,record);
+  runTransport(root,record);
+}
+if(!native && !logic) {
   const web=join(root,'src','NoiraPlayer.Web');
-  const layoutResult=JSON.parse(exec(process.execPath,['harness/auth-layout.mjs',join(layout,'WebCode'),join(dir,run)],{cwd:web}));
-  checks.push(layoutResult);
-  evidence.push({run,build,case:stage,status:'pass',evidence:true});
-  stage='observer-build';
-  exec('cmd.exe',['/d','/c','tools\\harness\\build-observer.cmd']);
-  exec('cmd.exe',['/d','/c','tools\\harness\\build-observer.cmd','pq']);
-  exec('cmd.exe',['/d','/c','tools\\harness\\test-bridge.cmd']);
-  const full=flags.includes('--full') || changed.some(p=>p.includes('harness/') || p.endsWith('HarnessSession.cs'));
-  const scenarios=full?['navigation','freeze','mute','late','normal']:['navigation','normal'];
-  if (full || plan.cases.includes('hdr')) scenarios.push('hdr');
-  for (const scenario of scenarios) {
-    stage=scenario;
-    let stdout;
-    try { stdout=exec(process.execPath,['tools/harness/fixture.mjs',scenario]); }
-    catch (err) {
-      failed=true;
-      if (!err.stdout) { checks.push({stage,status:'fail',exit:err.status??null}); continue; }
-      stdout=err.stdout;
-    }
-    const result=JSON.parse(stdout);
-    const raw=JSON.parse(readFileSync(join(dir,result.run+'.json')));
-    if (raw.hashes[0]!==build || raw.run!==result.run || raw.scenario!==scenario) throw Error('Stale evidence');
-    checks.push(result);
+  const outDir=join(folder,'web');
+  const bundle=record('web-build',()=>{
+    command(web,process.execPath,['node_modules/vite/bin/vite.js','build','--outDir',outDir]);
+    return {status:'pass'};
+  });
+  if(bundle.status==='pass') {
+    if(files) record('package-web-match',()=>matchesWeb(outDir,files)?{status:'pass'}:
+      {status:'unverified',reason:'installed WebCode differs from source bundle'});
+    if(plan.cases.includes('focus-web')) runWeb(root,folder,outDir,record);
   }
-} catch (err) {
-  failed=true;
-  checks.push({stage,status:'fail',exit:err.status??null});
-  if (err.stdout) {
-    try { checks.push(JSON.parse(err.stdout)); } catch { /* no unfiltered subprocess output */ }
-  }
+  if(files) runPlayback({root,dir,layout,files,plan,record,localOnly:flags.includes('--local-only'),build});
 }
-// A local regression must not prevent collection of independent remote evidence.
-// Never discover or rotate titles here. A fixed slot is provisioned explicitly.
-if (build && !flags.includes('--local-only') && (flags.includes('--full') || plan.cases.includes('remote-base'))) {
-  const slots=flags.includes('--full') || plan.cases.includes('hdr') ? ['sdr','hdr'] : ['sdr'];
-  for (const slot of slots) {
-    if (!existsSync(join(root,'.private','harness',slot+'-fixed.json'))) {
-      remote.push({category:slot,status:'unverified',reason:'not-configured'});
-      continue;
-    }
-    try {
-      let stdout;
-      try { stdout=exec(process.execPath,['tools/harness/remote.mjs',slot],{timeout:140000}); }
-      catch(err) { if (!err.stdout) throw err; stdout=err.stdout; }
-      const report=JSON.parse(stdout);
-      if (!/^[0-9a-f]{32}$/.test(report.run)) throw Error('Invalid run');
-      const raw=JSON.parse(readFileSync(join(dir,report.run+'.json')));
-      if(raw.hashes[0]!==build || raw.run!==report.run || raw.category!==slot) throw Error('Stale evidence');
-      remote.push(report);
-      if (report.status==='fail') failed=true;
-      if (slot==='sdr' && report.status==='pass') evidence.push({case:'remote-base',run,build,
-        status:'pass',environment:'remote-emby',actualPackage:true,detailPath:true,internal:true,external:true,evidence:report.run});
-    } catch {
-      remote.push({category:slot,status:'unverified',reason:'runner-error'});
-      failed=true;
-    }
-  }
-}
+record('source-consistency',()=>({status:sourceId()===source?'pass':'unverified'}));
+const evidence=checks.filter(c=>plan.cases.includes(c.case)).map(c=>({...c,run,build,evidence:c.attempt??c.folder??c.case}));
 const verdict=gate(plan,evidence,build,run);
-const result={run,build,plan,checks,diagnostic:failed?'fail':'pass',
-  acceptance:failed?'fail':verdict.status,missing:verdict.missing,
-  remote,
-  xbox:'unverified'};
+const failed=checks.filter(x=>x.status==='fail').map(x=>x.case);
+const incomplete=checks.filter(x=>x.status==='unverified').map(x=>x.case);
+const status=failed.length?'fail':incomplete.length?'unverified':verdict.status;
+const scope=logic?'focus-logic':focus?'focus':native?'native':'application';
+const result={run,scope,source,head,build,plan,checks,failed,incomplete,missing:verdict.missing,
+  status,diagnostic:failed.length?'fail':incomplete.length?'unverified':'pass',
+  acceptance:scope==='application'?status:'unverified',xbox:'unverified'};
 writeFileSync(join(dir,run+'.json'),JSON.stringify(result,null,2));
-console.log(JSON.stringify(result));
-process.exitCode=failed?1:result.acceptance==='pass'?0:2;
+console.log(JSON.stringify({...result,checks:undefined}));
+process.exitCode=status==='fail'?1:status==='pass'?0:2;

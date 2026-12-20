@@ -1,0 +1,107 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {assessNative} from './native.mjs';
+import {checkAttempt} from './identity.mjs';
+import {verifiedInputs,windowEvidence} from './remote-evidence.mjs';
+import {inspect,auditXaml,nativeRegions,projectedTarget} from '../../src/NoiraPlayer.Web/harness/focus-contract.mjs';
+import {scan} from '../../src/NoiraPlayer.Web/harness/focus-audit.mjs';
+
+test('a strict-valid native report cannot hide pre-open failure, missing samples or replay',()=>{
+  const caseId='local/example', revision='source-attempt';
+  const manifest={cases:[{caseId,executionRequirement:{scenario:'playback'}}]};
+  const validation={isValid:true,executionValid:true,structureValid:true,expectedCaseCount:1,
+    reportCount:1,matchedCaseCount:1,executionCoverage:{attemptedCaseCount:1}};
+  const assess=(change,sourceRevision=revision)=>assessNative(manifest,validation,[{caseMetadata:{caseId},
+    report:{runId:caseId,environment:{sourceRevision},result:'pass',execution:{runner:'native-headless',
+      evidenceLevel:'native-playback',attemptId:'a'.repeat(32),scenario:'playback',sourceOpenAttempted:true,
+      sourceOpened:true,nativeGraphOpened:true,playbackSampleObserved:true,status:'completed',...change}}}],revision);
+  assert.equal(assess({}).status,'pass');
+  for(const mutation of [{status:'failed'},{sourceOpened:false},{playbackSampleObserved:false},{attemptId:''}])
+    assert.equal(assess(mutation).status,'fail');
+  assert.equal(assess({},'old').status,'fail');
+});
+
+test('cannot splice the installed DLL, Web assets, scenario or run',()=>{
+  const files=[['app','a'],['dll','b'],['web','c']];
+  const row={run:'d'.repeat(32),category:'hdr',files};
+  const check=change=>checkAttempt({...row,...change},row,'category','hdr',files);
+  check({});
+  for(const change of [{files:files.slice(0,2)},{files:[files[0],files[2]]},{category:'sdr'},{run:'f'.repeat(32)}])
+    assert.throws(()=>check(change));
+});
+
+test('completed playback methods without exactly one input receipt per action are not input evidence',()=>{
+  const rows=['1 pause','2 page-input pause Space','3 paused','4 resume','5 page-input resume Space',
+    '6 seek','7 page-input seek Right','8 seek-complete'];
+  assert.ok(verifiedInputs(rows));
+  for(const row of rows) assert.ok(!verifiedInputs(rows.filter(r=>r!==row)));
+  assert.ok(!verifiedInputs([...rows,rows[6]]));
+  assert.ok(!verifiedInputs(rows.toSpliced(6,1,'7 page-input seek Left')));
+});
+
+test('prolonged natural stillness or silence cannot masquerade as continuous output',()=>{
+  const rows=['clock 0 0'];
+  for(let i=0;i<600;i++) rows.push('a '+i*100000+' '+(i<100?45:0)+' 480 0','v '+i*100000+' 333');
+  const evidence=windowEvidence(rows,0,6000);
+  assert.ok(evidence.maxQuietMs>3000 && evidence.maxStaticMs>2000 && evidence.audioGapMs<60);
+});
+
+test('new scopes, raw buttons, page navigation shortcuts and native controls require review',()=>{
+  for (const [file,source] of [
+    ['pages/HomePage', 'const v=<main onKeyDownCapture={handleCardKey}/>'],
+    ['components/MediaRow', 'track.scrollLeft = 12'],
+    ['pages/LibraryPage', 'card.scrollIntoView()'],
+    ['pages/SearchPage', 'const v=<input onKeyDown={handleKeyDown}/>'],
+    ['components/MediaCard', 'const v=<button className="resume-info" tabIndex={-1}/>'],
+    ['components/AuthViews', 'registry.requestMoveFocus(failed)'],
+    ['components/BrowseShell', "window.addEventListener('keydown', onPageKey)"],
+  ]) assert.ok(scan(file+'.tsx',source).issues.includes(file+':outside-focus-system'));
+  assert.ok(scan('pages/HomePage.tsx',"import { setFocus as bypass } from '@noriginmedia/norigin-spatial-navigation';")
+    .issues.includes('pages/HomePage:direct-spatial-import'));
+  for(const jsx of ['<button/>','<div role="button"/>','<FocusScope scopeKey={key} orderedKeys={keys}/>',
+    '<div onKeyDown={go}/>','<div data-focus-scope="local"/>'])
+    assert.ok(scan('components/Example.tsx','const v='+jsx).issues.length);
+  assert.ok(scan('components/Example.tsx',"if (e.key==='ArrowDown') node.focus()").issues.length);
+  const xaml=Object.values(nativeRegions).flat().map(name=>'<Button x:Name="'+name+'"/>').join('');
+  assert.deepEqual(auditXaml(xaml),[]);
+  assert.ok(auditXaml(xaml+'<Button/>').length);
+});
+
+test('a pointer shortcut requires a real same-scope owner and must not acquire tab or spatial focus',()=>{
+  const scope='favorites-results',key='favorite-card:a';
+  const state={active:key,lit:[key],visible:true,scopes:[scope],controls:[{scope,key}]};
+  const shortcut={scope,owner:key,command:'details',tabIndex:-1,registered:false};
+  assert.deepEqual(inspect({...state,shortcuts:[shortcut]},key),[]);
+  for(const invalid of [{owner:'missing'},{scope:'home-guide'},{tabIndex:0},{registered:true},{command:'other'}])
+    assert.ok(inspect({...state,shortcuts:[{...shortcut,...invalid}]},key).some(x=>x.startsWith('invalid-shortcut:')));
+});
+
+test('wrong card, occlusion, duplicate highlight, modal leak and a swallowed first key fail',()=>{
+  const scope='favorites-results',a='favorite-card:a',b='favorite-card:b';
+  const state={active:a,lit:[a],visible:true,scopes:[scope],controls:[a,b].map(key=>({scope,key}))};
+  assert.deepEqual(inspect(state,a),[]);
+  const clip={top:154,bottom:1026,left:0,right:1920,safeTop:154,safeHeight:872};
+  const viewport={clip,cardOwner:true,paint:{top:226,bottom:537,left:96,right:912},heading:160};
+  assert.deepEqual(inspect({...state,viewport},a),[]);
+  for(const [change,issue] of [[{cardOwner:false},'nested-card-focus'],[{heading:70},'clipped-heading'],
+    [{paint:{...viewport.paint,top:120}},'clipped-visual'],[{paint:{...viewport.paint,bottom:1030}},'clipped-visual']])
+    assert.ok(inspect({...state,viewport:{...viewport,...change}},a).includes(issue));
+  assert.ok(inspect(state,b).includes('wrong-target'));
+  for(const change of [{visible:false},{lit:[a,b]},{modal:false},{controls:[...state.controls,{key:'',scope}]}])
+    assert.ok(inspect({...state,...change},a).length);
+});
+
+test('painted rows catch skipped rails, wrong columns, stale reverse and reversed order',()=>{
+  const rows=['resume','latest','nextUp'].map((name,i)=>({
+    scope:'home-row:'+name,items:(i===2?[0]:[0,200,400]).map((x,j)=>({key:name+j,x})),
+  }));
+  rows[1].items[2].x=590;
+  const before={rows,scope:rows[0].scope,active:'resume2'};
+  assert.equal(projectedTarget([before],'ArrowDown'),'latest2');
+  assert.equal(projectedTarget([before],'ArrowRight'),'resume2');
+  const middle={rows,scope:rows[1].scope,active:'latest2',action:'ArrowDown'};
+  const end={rows,scope:rows[2].scope,active:'nextUp0',action:'ArrowDown'};
+  assert.equal(projectedTarget([middle,end],'ArrowUp'),'latest2');
+  assert.equal(projectedTarget([middle,{...end,action:'ArrowLeft'}],'ArrowUp'),'latest0');
+  assert.ok(inspect({rows:rows.reverse(),scopes:[],controls:[],lit:[]}).includes('wrong-rail-order'));
+});

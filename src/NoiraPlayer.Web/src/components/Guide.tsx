@@ -1,5 +1,6 @@
+import { restoreProps } from '../focus/usePageFocus';
 import { ChevronRight, LogOut, Search } from 'lucide-react';
-import type { FocusEvent, KeyboardEvent } from 'react';
+import type { FocusEvent } from 'react';
 import { Focusable } from '../focus/Focusable';
 import { FocusScope } from '../focus/FocusScope';
 import type { FocusRestoreRequest } from '../navigation/focusRequests';
@@ -24,8 +25,6 @@ export interface GuideProps {
   onHome: () => void;
   onLogout: () => void;
   onExpandedChange: (expanded: boolean) => void;
-  onExitToContent: () => boolean;
-  onKeyInteraction?: () => void;
   onSearch: () => void;
   restoreRequest?: FocusRestoreRequest | null;
 }
@@ -50,8 +49,6 @@ export function Guide({
   onHome,
   onLogout,
   onExpandedChange,
-  onExitToContent,
-  onKeyInteraction,
   onSearch,
   restoreRequest,
 }: GuideProps) {
@@ -64,20 +61,6 @@ export function Guide({
     }
   }
 
-  function handleKeyDown(event: KeyboardEvent<HTMLElement>) {
-    onKeyInteraction?.();
-    const exitsToContent = event.key === 'Escape' || event.key === 'ArrowDown';
-    if (!expanded || !exitsToContent) {
-      return;
-    }
-
-    const restored = onExitToContent();
-    if (restored || event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-    }
-  }
-
   return (
     <aside
       aria-expanded={expanded}
@@ -87,23 +70,13 @@ export function Guide({
       role="navigation"
       onBlurCapture={handleBlur}
       onFocusCapture={() => onExpandedChange(true)}
-      onKeyDownCapture={handleKeyDown}
     >
       <FocusScope
         boundaryDirections={['left', 'right', 'up']}
         className="guide__scope"
         defaultFocusKey={defaultFocus ? homeFocusKey : undefined}
         orderedKeys={orderedKeys}
-        restoreFocusKey={
-          restoreRequest?.target.scopeKey === guideScopeKey
-            ? restoreRequest.target.focusKey
-            : undefined
-        }
-        restoreRequestId={
-          restoreRequest?.target.scopeKey === guideScopeKey
-            ? restoreRequest.requestId
-            : undefined
-        }
+        {...restoreProps(guideScopeKey, restoreRequest)}
         scopeKey={guideScopeKey}
       >
         <div aria-hidden="true" className="guide__brand"><span className="launch-mark" />NOIRA</div>

@@ -80,7 +80,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         {
             m_lastRenderedPositionTicks = positionTicks;
             if (positionTicks >= m_textCueStartTicks &&
-                positionTicks <= m_textCueEndTicks)
+                positionTicks < m_textCueEndTicks)
             {
                 auto rendered = !m_textCue.empty() &&
                     m_deviceResources.DrawTextOverlay(m_textCue);

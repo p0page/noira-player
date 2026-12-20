@@ -1,0 +1,94 @@
+import { readFileSync, readdirSync } from 'node:fs';
+import { parseSync } from 'vite';
+import { auditXaml, regions } from './focus-contract.mjs';
+
+import declarations from '../src/focus/regions.json' with {type:'json'};
+
+const bindings={};
+for(const {owner,binding} of declarations){
+  const list=bindings[owner]??=[];
+  if(!list.includes(binding)) list.push(binding);
+}
+const pages=['Home','Details','Search','Favorites','Library'];
+const routes=['home','libraries','library','search','favorites','details'];
+// Count declarations, not data rows. Conditional actions must not disappear
+// behind a fixture which happens to omit their state.
+const registrations={
+  'components/AuthViews':4,'components/Guide':5,'components/MediaCard':1,'components/MediaRow':1,
+  'components/OrbitAction':1,'pages/LibraryPage':1,'pages/FavoritesPage':1,
+  'pages/SearchPage':2,'pages/DetailsPage':8,'pages/DetailsPanel':4,
+};
+export function scan(file,source){
+  const {program,errors}=parseSync(file,source);
+  if(errors.length) throw Error(file+': invalid TSX');
+  const name=file.replace(/\.tsx?$/,''), found=[], issues=[], local=[];
+  let controls=0;
+  const code=node=>source.slice(node.start,node.end);
+  function walk(node){
+    if(!node || typeof node!=='object') return;
+    if(node.type==='ImportDeclaration' && node.source.value.startsWith('@noriginmedia/')) issues.push('direct-spatial-import');
+    if(node.type==='JSXOpeningElement'){
+      const tag=code(node.name);
+      if(['Focusable','OrbitAction','input','PointerShortcut'].includes(tag)) controls++;
+      const attr=Object.fromEntries(node.attributes.filter(a=>a.name).map(a=>[code(a.name),a.value?code(a.value):'true']));
+      if(tag==='PointerShortcut' && (!attr.ownerKey || !attr.action)) issues.push('unbound-shortcut');
+      if(attr['data-pointer-command'] || attr['data-pointer-owner']) issues.push('manual-shortcut');
+      if(tag==='FocusScope'){
+        const key=attr.scopeKey?.slice(1,-1);
+        found.push(key);
+        if(!attr.orderedKeys || !regions.some(r=>r[1]===name)) issues.push('incomplete-scope:'+key);
+      }
+      if(['Focusable','OrbitAction'].includes(tag) && !attr.focusKey &&
+        !(name==='components/OrbitAction' && code(node).includes('{...props}'))) issues.push('missing-key');
+      if(/^(button|input|select|textarea|a|summary)$/.test(tag) || attr.tabIndex ||
+        attr.contentEditable || /button|link|menuitem|checkbox|slider/.test(attr.role) || attr['data-focus-key']){
+        const input=tag==='input' && attr['data-focus-key']==='{registration.focusKey}' &&
+          source.includes('useFocusableInput(') && code(node).includes('{...registration.inputProps}');
+        if(!input) local.push([tag,attr.className,attr.tabIndex,attr.key].join(':'));
+      }
+      if(attr['data-focus-scope']) issues.push('manual-scope');
+      for(const prop of ['onKeyDown','onKeyDownCapture','onArrowPress','onKeyUp','onKeyUpCapture'])
+        if(attr[prop]) local.push(prop+attr[prop]);
+    }
+    if(node.type==='CallExpression'){
+      const callee=code(node.callee);
+      if(/(?:^|\.)(?:scrollIntoView|scrollTo|scrollBy|focus|blur|setFocus|requestMoveFocus|requestInitialFocus|requestRestoreFocus|useFocusable|useNoiraFocusRegistry|useGlobalInputHandler|navigateByDirection)$/.test(callee) ||
+         (callee.endsWith('addEventListener') && /^key/.test(node.arguments[0]?.value)))
+        local.push(code(node).replace(/\s+/g,' '));
+    }
+    if(node.type==='Literal' && /^Arrow(Left|Right|Down|Up)$/.test(node.value)) local.push(node.value);
+    if(node.type==='AssignmentExpression' && /\.(scrollLeft|scrollTop)$/.test(code(node.left))) local.push(code(node.left));
+    if(node.type==='BinaryExpression' && code(node.left)==='currentRoute.kind' &&
+        !routes.includes(node.right.value)) issues.push('new-route:'+code(node.right));
+    for(const value of Object.values(node)) walk(value);
+  }
+  walk(program);
+  if(controls!==(registrations[name]??0)) issues.push('changed-control-inventory:'+controls);
+  if(name.endsWith('Page') && !pages.some(p=>name==='pages/'+p+'Page')) issues.push('unregistered-page');
+  const expected=[...(bindings[name]??[])];
+  for(const key of found){
+    const index=expected.indexOf(key);
+    if(index<0) issues.push('unmapped-scope:'+key); else expected.splice(index,1);
+  }
+  for(const key of expected) issues.push('missing-scope:'+key);
+  if(local.length) issues.push('outside-focus-system');
+  return {issues:issues.map(x=>name+':'+x),local};
+}
+export function audit(){
+  const src=new URL('../src/',import.meta.url);
+  const issues=auditXaml(readFileSync(new URL('../../NoiraPlayer.App/Views/PlaybackPage.xaml',import.meta.url),'utf8'));
+  for (const r of declarations) {
+    if (!['rail','tile','fixed','control','dialog'].includes(r.viewport)) issues.push('missing-viewport:'+r.id);
+  }
+  const debt={},owners=new Set([...Object.keys(bindings),...Object.keys(registrations),...pages.map(p=>'pages/'+p+'Page')]);
+  for(const relative of readdirSync(src,{recursive:true})){
+    const file=relative.replaceAll('\\','/');
+    if(!/\.tsx?$/.test(file) || file.startsWith('focus/') || /\.(test|spec|d)\.tsx?$/.test(file)) continue;
+    const result=scan(file,readFileSync(new URL(file,src),'utf8'));
+    owners.delete(file.replace(/\.tsx?$/,''));
+    issues.push(...result.issues);
+    if(result.local.length) debt[file]=result.local;
+  }
+  for(const owner of owners) issues.push('missing-owner:'+owner);
+  return {issues,debt,status:issues.length?'fail':'pass'};
+}

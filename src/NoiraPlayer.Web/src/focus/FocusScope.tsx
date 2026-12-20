@@ -1,4 +1,6 @@
-import { FocusContext } from '@noriginmedia/norigin-spatial-navigation';
+import { resolveMember } from './entryPolicy';
+import { actionLanes, exitTarget, gridLanes, isDirection, move, panelLanes, regionFor, type Crossing, type Lane } from './regionNavigation';
+import { FocusContext, getCurrentFocusKey, setFocus } from '@noriginmedia/norigin-spatial-navigation';
 import {
   useEffect,
   useLayoutEffect,
@@ -32,6 +34,7 @@ export interface FocusScopeProps {
   children: ReactNode;
   className?: string;
   defaultFocusKey?: string;
+  lanes?: readonly Lane[];
   orderedKeys: readonly string[];
   preferredFocusKey?: string;
   restoreFocusKey?: string;
@@ -45,6 +48,7 @@ export function FocusScope({
   children,
   className,
   defaultFocusKey,
+  lanes,
   orderedKeys,
   preferredFocusKey,
   restoreFocusKey,
@@ -108,14 +112,19 @@ export function FocusScope({
   }, [controller, owner, registry]);
 
   useEffect(() => {
-    if (enabledKeys.length === 0) {
+    // Children register in layout effects. A render can see the old subset of
+    // keys while a newly loaded row is committing. Never consume a one-shot
+    // request against that subset; the controller subscription will re-render.
+    const committed = controller.getEnabledKeys(orderedKeys);
+    if (!enabledKeys.length || enabledKeys.length !== committed.length ||
+        enabledKeys.some((key, index) => key !== committed[index])) {
       return;
     }
 
     if (restoreFocusKey !== undefined) {
-      const target = enabledKeys.includes(restoreFocusKey)
-        ? restoreFocusKey
-        : policy.resolve(mountedScopeKeyRef.current, enabledKeys);
+      const target = resolveMember(policy, {
+        scopeKey: mountedScopeKeyRef.current, focusKey: restoreFocusKey,
+      }, enabledKeys);
       initialRequestConsumedRef.current = true;
       if (target) {
         registry.requestRestoreFocus({
@@ -143,6 +152,8 @@ export function FocusScope({
       registry.requestInitialFocus(target);
     }
   }, [
+    controller,
+    orderedKeys,
     defaultFocusKey,
     enabledKeys,
     policy,
@@ -162,6 +173,7 @@ export function FocusScope({
     <FocusScopeRegistration
       boundaryDirections={boundaryDirections}
       className={className}
+      lanes={lanes}
       enabledKeys={enabledKeys}
       preferredEntryKey={preferredEntryKey}
       scopeKey={mountedScopeKeyRef.current}
@@ -176,6 +188,7 @@ function FocusScopeRegistration({
   boundaryDirections,
   children,
   className,
+  lanes,
   enabledKeys,
   preferredEntryKey,
   scopeKey,
@@ -184,11 +197,16 @@ function FocusScopeRegistration({
   boundaryDirections?: readonly FocusDirection[];
   children: ReactNode;
   className?: string;
+  lanes?: readonly Lane[];
   enabledKeys: readonly string[];
   preferredEntryKey: string | null;
   scopeKey: string;
   scopeState: NoiraFocusScopeState;
 }) {
+  const region = regionFor(scopeKey);
+  const previous = useRef<Crossing | undefined>(undefined);
+  const registry = useNoiraFocusRegistry();
+  const policy = useFocusNavigationPolicy();
   const registration = useNoiraFocusable<HTMLDivElement>({
     boundaryDirections,
     focusKey: scopeKey,
@@ -202,7 +220,53 @@ function FocusScopeRegistration({
         <div
           ref={registration.ref}
           className={className}
+          data-focus-region={region?.type}
+          data-focus-viewport={region?.viewport}
+          onKeyDown={event => {
+            const edge = previous.current;
+            previous.current = undefined;
+            if (!region || region.type === 'rail' ||
+                !isDirection(event.key) || event.defaultPrevented || policy.isPaused() ||
+                event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing ||
+                !(event.target instanceof HTMLElement)) return;
+            const key = event.target.dataset.focusKey;
+            if (!key || !enabledKeys.includes(key)) return;
+            const root = event.currentTarget;
+            const keys = scopeState.orderedKeys;
+            const layout = lanes?.map(lane => ({
+              ...lane, cells: lane.cells.filter(cell => enabledKeys.includes(cell.key)),
+            })) ?? scopeLanes(region.type, root, scopeKey, keys, enabledKeys);
+            if (!layout.length) return;
+            const result = move(layout, key, event.key, { previous: region.type === 'form' ? undefined : edge });
+            const target = result.target !== key ? result.target : exitTarget(scopeKey, event.key, id =>
+              id === '$guide'
+                ? root.closest('.tv-shell')?.querySelector<HTMLElement>('.guide:not([hidden]) [aria-current="page"]')?.dataset.focusKey
+                  ?? registry.resolveScope('home-guide')
+                : registry.resolveScope(id));
+            if (!target && region.type === 'guide' && event.key === 'ArrowDown') return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (target) {
+              previous.current = result.crossing;
+              registry.requestMoveFocus(target);
+            }
+          }}
+          onBlurCapture={event => {
+            if (!event.currentTarget.contains(event.relatedTarget)) previous.current = undefined;
+          }}
           data-focus-scope={registration.focusKey}
+          onFocusCapture={event => {
+            // Tab, pointer and native text-entry returns bypass directional navigation.
+            // Only the nearest owning scope may hand off to the spatial engine.
+            const node = event.target;
+            const key = node.dataset.focusKey;
+            if (previous.current?.to !== key) previous.current = undefined;
+            if (key && key !== getCurrentFocusKey() &&
+                node.closest('[data-focus-scope]') === event.currentTarget &&
+                !node.closest('[inert], [hidden]') && scopeState.controller.hasFocusKey(key)) {
+              void setFocus(key);
+            }
+          }}
         >
           {children}
         </div>
@@ -229,4 +293,23 @@ function resolvePreferredEntryKey(
     return defaultFocusKey;
   }
   return enabledKeys.length > 0 ? policy.resolve(scopeKey, enabledKeys) : null;
+}
+
+function scopeLanes(type: string, root: HTMLElement, id: string, keys: readonly string[], enabled: readonly string[]) {
+  if (type === 'modal') return panelLanes(enabled);
+  if (type === 'actions') {
+    const controls = Array.from(root.querySelectorAll<HTMLElement>('[data-focus-key]'))
+      .filter(node => enabled.includes(node.dataset.focusKey!))
+      .map(node => {
+        const rect = node.getBoundingClientRect();
+        return { key: node.dataset.focusKey!, x: rect.left + rect.width/2, y: rect.top + rect.height/2, height: rect.height };
+      });
+    return actionLanes(controls.filter(c => c.height > 0));
+  }
+  if (type === 'grid') {
+    const tracks = getComputedStyle(root).gridTemplateColumns;
+    if (!tracks || tracks === 'none') return [];
+    return gridLanes(id, keys, tracks.trim().split(/\s+/).length, enabled);
+  }
+  return gridLanes(id, keys, keys.length, enabled);
 }

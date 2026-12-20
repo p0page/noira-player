@@ -189,10 +189,6 @@ h2 {
   --detail-info-gap: 1.45em;
   --light: 1;
   /* Focus is anchored to the control, independent of pointer position. */
-  --lit-fill: #221a49;
-  --lit-shadow: inset 0 0 0 max(.5px, .052em) #a584ff13,
-    0 0 .46em rgb(91 50 226 / calc(.2 * var(--light))),
-    0 .12em .78em rgb(60 32 137 / calc(.13 * var(--light)));
   --orbit-ring: #9157ff;
   /* The pill, ring and glyphs emit at different radii. No inset rim on
      the capsule. Keep the outward falloff independent of ring brightness. */
@@ -436,25 +432,40 @@ html:has([data-device="xbox"] .guide:not([hidden])) {
 
 .login-form::-webkit-scrollbar { display: none; }
 
-.login-server { position: relative; min-width: 0; }
-.login-form .login-protocol {
-  position: absolute;
-  top: -.3em;
-  right: 0;
-  width: auto;
-  min-height: 2em;
-  margin: 0;
-  padding: 0 .15em;
-  gap: .45em;
-  font-size: .86em;
-  font-weight: 500;
-  letter-spacing: .025em;
-  font-variant-numeric: tabular-nums;
-  color: var(--violet-soft);
-  background: transparent;
-  box-shadow: none;
+.login-server { min-width: 0; }
+#address-help { margin: .35em 0 0; font-size: .82em; color: var(--auth-muted); }
+.login-connection {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: .8em;
 }
-.login-form .login-protocol:disabled { opacity: 1; cursor: default; }
+.login-protocols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: .38em .25em;
+}
+.login-protocols span { grid-column: 1 / -1; color: var(--auth-muted); font-size: .92em; }
+.login-field small { font-size: .92em; color: var(--auth-muted); }
+.login-form .login-protocol {
+  padding: 0 .2em;
+  gap: .3em;
+  margin: 0;
+  border-radius: .68em;
+  background: var(--auth-glass);
+  color: var(--auth-muted);
+  letter-spacing: .01em;
+}
+.login-form .login-protocol[aria-pressed="true"] {
+  background: var(--surface);
+  color: #e4dcff;
+}
+.login-form .login-protocol[aria-pressed="true"]::before {
+  content: "";
+  width: .4em;
+  height: .4em;
+  border-radius: 50%;
+  background: var(--violet-soft);
+}
 
 .login-field {
   position: relative;
@@ -496,7 +507,7 @@ html:has([data-device="xbox"] .guide:not([hidden])) {
 
 .login-field input::placeholder { color: #9a98af; }
 .login-field input:focus::placeholder { color: #c2bddc; font-weight: 400; }
-.login-field input[data-text-engaged]::placeholder { opacity: 0; }
+
 .auth-page button {
   display: flex;
   align-items: center;
@@ -512,18 +523,21 @@ html:has([data-device="xbox"] .guide:not([hidden])) {
 .status-view button { width: auto; min-width: 10em; }
 
 @media (hover: hover) {
-  [data-device="desktop"] .login-field:hover input, [data-device="desktop"] .auth-page button:hover { background-color: var(--detail-hover); }
+  [data-device="desktop"] .login-field:hover input:not(:focus), [data-device="desktop"] .auth-page button:hover:not(:focus) { background-color: var(--detail-hover); }
 }
 
 .login-field:focus-within { color: var(--detail-focus); }
 .login-field:focus-within svg { color: var(--violet-soft); }
-.login-field input:focus, .auth-page button:focus {
+.login-form input, .login-form button { transition: none; }
+.login-field:focus-within input {
+  outline: max(2px, .1em) solid var(--violet);
+  outline-offset: max(-3px, -.1em);
   color: var(--detail-focus);
-  background: var(--accent-surface);
-  box-shadow: inset 0 0 0 max(2px, .1em) var(--violet);
+  background: var(--pill-fill);
+  box-shadow: var(--pill-shadow);
 }
 .login-field input[data-text-engaged] {
-  box-shadow: inset 0 0 0 2px var(--detail-focus);
+  outline-color: var(--detail-focus);
 }
 
 .login-form__status {
@@ -531,8 +545,8 @@ html:has([data-device="xbox"] .guide:not([hidden])) {
   justify-content: center;
   align-items: center;
   gap: .5em;
-  margin: .6em 0 0;
-  min-height: 2.8em;
+  margin: .1em 0 0;
+  min-height: 2.5em;
   color: var(--auth-muted);
   font-size: .87em;
   text-align: center;
@@ -741,7 +755,6 @@ button .play-orbit svg {
   inset: auto 27% 0;
   height: max(2px, .14em);
   background: var(--violet);
-  box-shadow: 0 0 .5em #8359ff69;
   border-radius: inherit;
   transition: opacity var(--detail-ease);
 }
@@ -840,7 +853,8 @@ button .play-orbit svg {
 .search-page__input-wrap { border-radius: 2em; }
 .search-page__input-wrap:focus-within {
   border-color: var(--violet);
-  background: var(--accent-surface);
+  background: var(--pill-fill);
+  box-shadow: var(--pill-shadow);
   color: var(--focus);
 }
 
@@ -974,7 +988,7 @@ button .play-orbit svg {
   box-shadow: var(--surface-edge);
 }
 .media-row__heading button:disabled { opacity: .42; }
-[data-device="desktop"] .media-row__heading button:enabled:hover { background: var(--accent-surface); }
+[data-device="desktop"] .media-row__heading button:enabled:hover:not(:focus) { background: var(--accent-surface); }
 .media-row__heading svg { width: .88em; height: .88em; }
 .media-row__track {
   display: flex;
@@ -1107,10 +1121,35 @@ button .play-orbit svg {
   background: var(--violet-soft);
 }
 
-/* A remote must leave a readable focus even after motion has stopped. */
-[data-device="xbox"] :is(.media-row__track, .library-page__grid):focus-within
-  button.media-card:not(:focus) {
+/* Only the focused card is fully lit. The expanded slot keeps its width
+   when leaving the row. */
+[data-device="xbox"] :is(.home-page, .library-page__grid):focus-within
+  .media-card:not(:focus-within) {
   opacity: var(--poster-rest-opacity);
+}
+[data-device="xbox"] .home-page:focus-within
+  [data-kind="resume"]:not(:focus-within) .media-card {
+  opacity: .52;
+}
+.media-row__details-hint { display: none; }
+[data-device="xbox"] [data-kind="resume"] .media-row__heading button { display: none; }
+[data-device="xbox"] [data-kind="resume"]:focus-within .media-row__details-hint {
+  display: flex;
+  align-items: center;
+  gap: .5em;
+  margin-left: auto;
+  color: var(--text-muted);
+  font-size: .9em;
+}
+.media-row__details-hint kbd {
+  display: grid;
+  place-items: center;
+  width: 1.5em;
+  height: 1.5em;
+  border-radius: 50%;
+  color: var(--text);
+  background: #ffffff20;
+  font: 600 1em/1 "Segoe UI", sans-serif;
 }
 
 .media-card:focus { background: transparent; }
@@ -1150,7 +1189,7 @@ button .play-orbit svg {
 [data-kind="resume"] .media-card {
   min-width: 0;
   position: relative;
-  transition: flex-basis var(--resume-expand);
+  transition: flex-basis var(--resume-expand), opacity 120ms ease;
   --media-card-width: calc(var(--resume-height) * 2 / 3);
   --card-scale: 1;
   --card-lift: 0px;
@@ -1257,7 +1296,7 @@ button .play-orbit svg {
   align-items: center;
   gap: .62em;
 }
-.resume-actions button {
+.resume-actions > span {
   min-height: 0;
   padding: 0;
   border-radius: 4em;
@@ -1271,8 +1310,7 @@ button .play-orbit svg {
   aspect-ratio: 1;
 }
 .resume-info svg { width: 1.1em; height: 1.1em; }
-/* The rest of the expanded artwork opens details. Keep both measured
-   button rectangles distinct for directional navigation. */
+/* On desktop, artwork outside the play button also opens details. */
 .resume-info::before {
   content: "";
   position: absolute;
@@ -1408,9 +1446,10 @@ button .play-orbit svg {
 }
 
 @media (max-height: 600px) {
-  .login-form {
-    gap: var(--space-sm);
-  }
+  .login-form { gap: var(--space-sm); }
+  [data-device="desktop"] .login-form { gap: .32em; }
+  [data-device="desktop"] .login-field, [data-device="desktop"] .login-protocols { row-gap: .16em; }
+  [data-device="desktop"] .login-form h1, [data-device="desktop"] .login-form__submit { margin: 0; }
 
 }
 
@@ -1591,7 +1630,7 @@ button .play-orbit svg {
   box-shadow: var(--surface-edge);
 }
 
-.resume-actions .resume-action, .details-page .details-page__play {
+.app-root .orbit-action {
   display: inline-flex;
   align-items: center;
   gap: .65em;
@@ -1710,27 +1749,21 @@ button .play-orbit svg {
 
 .details-page__actions button[aria-pressed="true"] { color: var(--violet-soft); }
 
-:is(.details-page, .account-panel) button:focus,
-.guide .guide__scope button.guide__button:focus,
-.resume-actions button:focus,
-.auth-page button:focus {
-  background: var(--lit-fill);
+/* Shared action surface. Poster focus retains its lift and input fields
+   keep a caret/outline. Selected tabs and toggles are not keyboard focus. */
+.app-root .media-card:enabled:focus .resume-action,
+.app-root button[data-focus-surface="action"]:enabled:focus {
+  background: var(--pill-fill);
   color: white;
-  box-shadow: var(--lit-shadow);
-}
-:is(.resume-action, .details-page__play, .guide__button--logout:has(.account-orbit)):focus {
-  --lit-fill: var(--pill-fill);
-  --lit-shadow: var(--pill-shadow);
+  box-shadow: var(--pill-shadow);
   text-shadow: 0 0 .14em rgb(227 223 255 / calc(.3 * var(--glyph-bloom))),
     0 0 .5em rgb(151 120 255 / calc(.75 * var(--glyph-bloom)));
 }
-.resume-actions .resume-info:focus {
-  color: white;
-  background: #49358a;
-  box-shadow: var(--orbit-shadow);
+.app-root button[data-focus-surface="action"]:focus > svg {
+  filter: drop-shadow(0 0 .24em rgb(157 115 255 / var(--glyph-bloom)));
 }
 @media (forced-colors: active) {
-  .resume-actions button:focus { outline: 2px solid Highlight; }
+  .media-card:focus .resume-action { outline: 2px solid Highlight; }
 }
 @media (max-width: 700px) {
   .details-options:has(> :nth-child(4)) { grid-template-columns: 1fr 1fr; grid-auto-flow: row; }

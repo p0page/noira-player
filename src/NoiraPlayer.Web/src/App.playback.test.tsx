@@ -156,6 +156,7 @@ describe('App native playback handoff', () => {
       {
         itemId: 'playback-details-item-anonymous',
         itemName: 'Playback details result anonymous',
+        subtitleLanguage: 'zh-CN',
         startPositionTicks: 1800000000,
         mediaSourceId: 'media-source-anonymous',
         runtimeTicks: 72000000000,

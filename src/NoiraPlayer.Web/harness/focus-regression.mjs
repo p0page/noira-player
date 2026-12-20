@@ -1,0 +1,233 @@
+import { chromium } from 'playwright-core';
+import { preview } from 'vite';
+import { join } from 'node:path';
+import { writeFileSync } from 'node:fs';
+import { collectFocus, inspect, regions, region, coverage, projectedTarget } from './focus-contract.mjs';
+
+const resume=i=>'home-card:resume:media:id'+i;
+const latest=i=>'home-card:latest:media:id'+i;
+const grid=i=>'library-card:movies:media:id'+i;
+const library='home-card:libraries:library:movies';
+const up=['ArrowUp','guide:home'], right=['ArrowRight',resume(1)];
+const search=[up,['ArrowRight','guide:libraries'],['ArrowRight','guide:favorites'],['ArrowRight','guide:search']];
+const tab=['rightShoulder',library], play='details-action:play';
+// An independent path oracle. Every pair specifies exactly ONE input and its destination.
+// Never use click(), focus() or the app's own "nearest" function to obtain an expected key.
+const paths={
+  login:[['start','auth:server-url'],['ArrowDown','auth:https'],['ArrowLeft','auth:http'],
+    ['ArrowRight','auth:https'],['ArrowRight','auth:port'],['ArrowDown','auth:username'],
+    ['ArrowDown','auth:password'],['ArrowDown','auth:submit'],['ArrowDown','auth:submit'],['ArrowUp','auth:password']],
+  'bootstrap-error':[['start','auth:retry'],['ArrowUp','auth:retry'],['Enter',resume(0)]],
+  guide:[right,up,['ArrowRight','guide:libraries'],['ArrowDown',resume(1)]],
+  'guide-back':[right,up,['ArrowRight','guide:libraries'],['Escape',resume(1)],['ArrowLeft',resume(0)]],
+  'login-recovery':[['start','auth:server-url'],['ArrowDown','auth:https'],['ArrowDown','auth:username'],
+    ['ArrowDown','auth:password'],['ArrowDown','auth:submit'],['Enter','auth:server-url'],['ArrowDown','auth:https']],
+  resume:[['ArrowLeft',resume(0)],...Array.from({length:12},(_,i)=>['ArrowRight',resume(i+1)]),
+    ['ArrowRight',resume(12)],['ArrowLeft',resume(11)]],
+  rows:[right,['ArrowDown',latest(3)],['ArrowUp',resume(1)]],
+  'viewport-tall':[['ArrowDown'],['ArrowDown'],['ArrowUp'],['ArrowUp',resume(0)]],
+  'viewport-offset':[['ArrowDown'],['ArrowUp',resume(0)]],
+  'viewport-resize':[right,['ArrowDown'],['resize',latest(3)],['ArrowUp',resume(1)]],
+  'empty-row':[right,['ArrowDown','home-card:nextUp:media:id0'],['ArrowUp',resume(1)]],
+  refresh:[right,up,['Enter',resume(1)],['ArrowRight',resume(2)]],
+  removal:[right,up,['Enter',resume(2)],['ArrowLeft',resume(0)]],
+  'play-return':[right,['play-return',resume(1)],['ArrowRight',resume(2)]],
+  'short-row':[right,['ArrowDown',latest(3)],['ArrowDown','home-card:nextUp:media:id0'],['ArrowUp',latest(3)]],
+  append:[right,['append',resume(1)],['ArrowLeft',resume(0)]],
+  // The library tile spans two posters. Break its exact center tie in reading order.
+  'last-row':[right,['ArrowDown',latest(3)],['ArrowDown','home-card:nextUp:media:id0'],
+    ['ArrowDown',library],['ArrowDown','home-card:latest%3Amovies:media:id0'],['ArrowUp',library]],
+  library:[tab,['Enter',grid(0)],['ArrowRight',grid(1)],['ArrowDown',grid(10)],
+    ['Enter',play],['Escape',grid(10)],['ArrowRight',grid(11)]],
+  'library-error':[tab,['Enter','library-retry:movies'],['Enter',grid(0)]],
+  favorites:[tab,['rightShoulder','favorite-card:id0'],['ArrowRight','favorite-card:id1'],
+    ['Enter',play],['Escape','favorite-card:id1'],['ArrowLeft','favorite-card:id0']],
+  'favorites-error':[tab,['rightShoulder','favorites-retry'],['Enter','favorite-card:id0']],
+  search:[...search,['Enter','search-input'],['ArrowDown','search-card:id0'],['ArrowRight','search-card:id1'],
+    ['Enter',play],['Escape','search-card:id1'],['ArrowLeft','search-card:id0']],
+  'search-error':[...search,['Enter','search-input'],['ArrowDown','search-retry'],['ArrowUp','search-input']],
+  details:[right,['details',play],['Escape',resume(1)],['ArrowRight',resume(2)]],
+  'scrolled-return':[...Array.from({length:8},(_,i)=>['ArrowRight',resume(i+1)]),
+    ['ArrowLeft',resume(7)],['ArrowLeft',resume(6)],['details',play],['Escape',resume(6)],['ArrowRight',resume(7)]],
+  'details-controls':[right,['details',play],['ArrowRight','details-action:favorite'],
+    ['ArrowRight','details-action:played'],['ArrowDown','details-action:info'],
+    ['Enter','choice:close'],['Escape','details-action:info']],
+  'details-back':[['details',play],['ArrowUp','details-action:back'],['Enter',resume(0)]],
+  tracks:[['details',play],['ArrowDown','details-action:source'],['Enter','choice:0'],
+    ['ArrowDown','choice:1'],['Enter','details-action:source'],['ArrowRight','details-action:audio'],
+    ['Enter','choice:0'],['Escape','details-action:audio'],['ArrowRight','details-action:subtitle'],
+    ['Enter','choice:1'],['Escape','details-action:subtitle'],['ArrowRight','details-action:info']],
+  chapters:[['details',play],['ArrowRight','details-action:restart'],['ArrowRight','details-action:favorite'],
+    ['ArrowRight','details-action:played'],['ArrowRight','details-action:chapters'],['Enter','choice:0'],
+    ['ArrowDown','choice:1'],['Escape','details-action:chapters']],
+  'long-info':[['details',play],['ArrowDown','details-action:info'],['Enter','choice:close'],
+    ['ArrowLeft','choice:down'],['ArrowLeft','choice:up'],['ArrowRight','choice:down'],
+    ['Escape','details-action:info']],
+  dialog:[...search,['ArrowRight','guide:logout'],['Enter','choice:0'],['rightShoulder','choice:0'],
+    ['Escape','guide:logout'],['ArrowLeft','guide:search']],
+};
+async function mount(page,id){
+  await page.addInitScript(id=>{
+    const host=new EventTarget();
+    let booted=false;
+    host.postMessage=({id:request,type,payload})=>{
+      if(!request) return;
+      if(type==='playback.nativePlayItem') window.playedItem=payload.itemId;
+      const session=id.startsWith('login')?null:{serverUrl:'https://media.test',userId:'me',userName:'me',
+        accessToken:'fixture',authorization:'fixture'};
+      const ok=!(id==='bootstrap-error' && type==='auth.bootstrap' && !booted);
+      if(type==='auth.bootstrap') booted=true;
+      const result=type==='auth.bootstrap'?{session,isXbox:true}:type==='search.editQuery'?{value:'movie'}:{};
+      setTimeout(()=>host.dispatchEvent(new MessageEvent('message',{data:{
+        id:request,ok,result,error:ok?undefined:{code:'test',message:'test'},
+      }})),type==='search.editQuery'?100:0);
+    };
+    window.chrome.webview=host;
+  },id);
+  const movies=Array.from({length:13},(_,i)=>({Name:'Movie '+i,Id:'id'+i,Type:'Movie'}));
+  const pending=Promise.withResolvers();
+  let loads=0,failed=false;
+  const opened=[];
+  await page.route('https://media.test/**',async route=>{
+    const url=new URL(route.request().url()),path=url.pathname;
+    const headers={'Access-Control-Allow-Origin':'*'};
+    if(path.includes('/Images/')) return route.fulfill({headers,contentType:'image/svg+xml',
+      body:'<svg xmlns="http://www.w3.org/2000/svg" width="200" height="300"/>'});
+    if(id==='append' && path.endsWith('/Latest') && url.searchParams.has('ParentId')) await pending.promise;
+    const error=!failed && path.endsWith('/Items') && ['library-error','favorites-error','search-error'].includes(id);
+    if(error) failed=true;
+    const item=movies.find(m=>path.endsWith('/Items/'+m.Id));
+    if(item) opened.push(item.Id);
+    if(path.endsWith('/Resume') && ++loads>1 && id==='removal') movies.splice(1,1);
+    if(item && id==='tracks') item.MediaSources=[0,1].map(i=>({Id:'source'+i,Name:'Version '+i,
+      Container:'mkv',DefaultSubtitleStreamIndex:3,MediaStreams:[
+        {Type:'Video',Index:0,Codec:'h264',Height:1080},{Type:'Audio',Index:1,Language:'eng',IsDefault:true},
+        {Type:'Audio',Index:2,Language:'zho'},{Type:'Subtitle',Index:3,Language:'chs',Codec:'srt'}]}));
+    if(item && id==='chapters') Object.assign(item,{RunTimeTicks:36000000000,UserData:{PlaybackPositionTicks:1200000000},
+      Chapters:Array.from({length:20},(_,i)=>({Name:'Chapter '+i,StartPositionTicks:i*1000000000}))});
+    if(item && id==='long-info') item.Overview='Long text to exercise the dialog scroll actions. '.repeat(100);
+    const json=item ??
+      (path.endsWith('/Resume')?{Items:movies.map(m=>({...m,ImageTags:{Primary:'cover'},
+        RunTimeTicks:36000000000,UserData:{PlaybackPositionTicks:1200000000}}))}
+      :path.endsWith('/Views')?{Items:[{Id:'movies',Name:'Movies',CollectionType:'movies'}]}
+      :path.endsWith('/Latest')?(id==='empty-row'?[]:movies):path.endsWith('/NextUp')?{Items:movies.slice(0,1)}
+      :{Items:path.endsWith('/Items')?movies:[],TotalRecordCount:movies.length});
+    return route.fulfill({headers,status:error?500:200,json});
+  });
+  return {append:pending.resolve,opened,loads:()=>loads};
+}
+
+const [, ,outDir,dir]=process.argv;
+const server=await preview({build:{outDir},preview:{host:'127.0.0.1',port:0}});
+const cases=[];
+let browser;
+async function exercise([id,steps]){
+  const page=await browser.newPage({viewport:{width:1920,height:id==='viewport-tall'?1280:1080}});
+  page.setDefaultTimeout(3000);
+  const errors=[],trace=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  let append,sequence=0;
+  try{
+    const fixture=await mount(page,id);
+    append=fixture.append;
+    await page.goto(server.resolvedUrls.local[0]);
+    const path=steps[0][0]==='start'?steps:[['start',resume(0)],...steps];
+    for(const [action,fixed] of path){
+      const projected=projectedTarget(trace,action);
+      const expected=fixed??projected;
+      if(!expected) throw Error('no independent target for '+action);
+      const origin=trace.at(-1)?.active;
+      if(id==='viewport-offset' && action==='ArrowUp'){
+        await page.evaluate(()=>window.scrollTo(0,240));
+        if(await page.evaluate(()=>scrollY)!==240) errors.push('offset-not-exercised');
+      }
+      if(action==='resize'){
+        await page.setViewportSize({width:1280,height:640});
+      } else if(action==='play-return'){
+        await page.keyboard.press('Enter');
+        await page.waitForFunction(()=>window.playedItem);
+        if(await page.evaluate(()=>window.playedItem)!=='id1') errors.push('wrong-playback-item');
+        await page.evaluate(()=>window.chrome.webview.dispatchEvent(new MessageEvent('message',
+          {data:{type:'host.lifecycle',event:'playback-returned'}})));
+      } else if(action==='append'){
+        if(await page.locator('[data-focus-scope="home-row:latest%3Amovies"]').count()) errors.push('row-not-delayed');
+        append();
+        await page.locator('[data-focus-scope="home-row:latest%3Amovies"]').waitFor();
+      } else if(action==='start') {
+        await page.waitForFunction(()=>document.activeElement?.dataset.focusKey);
+      } else if(/^(Arrow|Enter|Escape)/.test(action)) await page.keyboard.press(action);
+      else for(const phase of ['pressed','released']) await page.evaluate(data=>
+        window.chrome.webview.dispatchEvent(new MessageEvent('message',{data})),
+        {type:'host.input',version:1,sequence:++sequence,command:action,phase,source:'gamepad',timestamp:Date.now()});
+      if(action==='Enter' && origin==='guide:search') await page.locator(id==='search'?'[data-search-results]':'[data-focus-key="search-retry"]').waitFor();
+      if(action==='Enter' && origin==='auth:retry'){
+        // Like initial bootstrap, the new shell mounts after async catalog requests.
+        // Start the settle interval on mount, not while the retry is still loading.
+        await page.locator('.tv-shell').waitFor();
+      }
+      await page.waitForTimeout(410);
+      let snapshot=await page.evaluate(collectFocus);
+      // On first paint allow the entrance transition to finish before testing
+      // visibility. Never retry a directional action or change its expected key.
+      if(action==='start' && !snapshot.visible){
+        await page.waitForTimeout(450);
+        snapshot=await page.evaluate(collectFocus);
+      }
+      const issues=inspect(snapshot,expected);
+      if(projected && snapshot.active!==projected) issues.push('geometry-mismatch');
+      if(id==='scrolled-return' && action==='Escape'){
+        const prior=trace.at(-2);
+        if(!(prior.scrollLeft>0) || !Number.isFinite(snapshot.scrollLeft) ||
+          Math.abs(prior.scrollLeft-snapshot.scrollLeft)>1) issues.push('lost-scroll-position');
+      }
+      if(id==='generated-grid' && action==='Enter'){
+        if(snapshot.grid.length<2 || snapshot.grid[0].items.length<=snapshot.grid.at(-1).items.length)
+          throw Error('missing short grid row');
+        for(let i=1;i<snapshot.grid[0].items.length;i++) path.push(['ArrowRight']);
+        path.push(['ArrowRight'],['ArrowDown'],['ArrowUp'],['ArrowLeft']);
+      }
+      if(id==='generated-rails' && action==='start'){
+        const count=snapshot.rows.length;
+        if(count<2) throw Error('missing rails');
+        for(let i=0;i<count;i++) path.push(['ArrowDown']);
+        for(let i=1;i<count;i++) path.push(['ArrowUp']);
+      }
+      if(action==='Enter' && origin==='guide:home' && fixture.loads()<2) issues.push('no-refresh');
+      if(expected===play && (origin?.split(':').at(-1)!==fixture.opened.at(-1) ||
+        await page.locator('#details-title').textContent()!=='Movie '+fixture.opened.at(-1)?.slice(2))) issues.push('wrong-details-item');
+      if(snapshot.active!==expected){
+        await page.waitForTimeout(700);
+        snapshot.afterSettle=(await page.evaluate(collectFocus)).active;
+      }
+      trace.push({action,expected,projected,opened:fixture.opened.at(-1),...snapshot,issues});
+      if(issues.length) errors.push(...issues);
+      if(snapshot.active!==expected) break;
+    }
+  } catch(e){errors.push(e.message.slice(0,250));}
+  finally{
+    append?.();
+    if(errors.length) await page.screenshot({path:join(dir,id+'.png')});
+    await page.close();
+  }
+  cases.push({id,errors:[...new Set(errors)],trace});
+}
+try{
+  browser=await chromium.launch(process.env.NOIRA_CHROMIUM?{executablePath:process.env.NOIRA_CHROMIUM}:{channel:'msedge'});
+  const queue=Object.entries({...paths,'generated-rails':[['start',resume(0)]],
+    'generated-grid':[tab,['Enter',grid(0)]]});
+  await Promise.all(Array.from({length:3},async()=>{while(queue.length) await exercise(queue.shift());}));
+} finally {await browser?.close();await server.close();}
+const missing=regions.filter(([name,,id])=>!cases.find(c=>c.id===id)?.trace.some(step=>
+  step.issues.length===0 && (region(step.scope)?.[0]===name ||
+    (step.action==='append' && step.scopes.some(key=>region(key)?.[0]===name))))).map(([name])=>name);
+const roles=coverage(cases);
+const failures=cases.filter(c=>c.errors.length).map(({id,errors,trace})=>{
+  const {action,expected,active}=trace.find(t=>t.issues.length)??{};
+  return {id,errors,action,expected,active};
+});
+const projections=cases.flatMap(c=>c.trace).filter(t=>t.projected).length;
+if(!projections) missing.push('rail-geometry');
+const status=failures.length?'fail':missing.length || roles.unreached.length || roles.noExit.length?'unverified':'pass';
+writeFileSync(join(dir,'focus.json'),JSON.stringify({status,missing,roles,cases},null,2));
+console.log(JSON.stringify({status,validated:status==='pass',missing,roles,failures,projections,paths:cases.length,
+  steps:cases.reduce((n,c)=>n+c.trace.length,0)}));

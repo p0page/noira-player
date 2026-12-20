@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "export:orbit": "node harness/orbit-surfaces.mjs",
     "test:details": "node harness/details-layout.mjs",
     "test:layout": "node harness/auth-layout.mjs",
     "test:xbox-input": "node harness/xbox-input.mjs",

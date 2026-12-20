@@ -12,11 +12,13 @@ using NoiraPlayer.Core.Storage;
 
 namespace NoiraPlayer.App.Web
 {
+    internal readonly record struct EditorBounds(double X, double Y, double Width, double Height, string Placeholder);
+
     internal sealed class NoiraWebBridge
     {
         private readonly ISessionStore _sessionStore;
         private readonly EmbyMetadataTransport _metadataTransport;
-        internal Func<string, string, Task<string?>>? EditTextField { get; set; }
+        internal Func<string, string, EditorBounds, Task<string?>>? EditTextField { get; set; }
 
         public NoiraWebBridge()
             : this(new ApplicationDataSessionStore(), EmbyMetadataTransport.CreateDefault())
@@ -72,7 +74,10 @@ namespace NoiraPlayer.App.Web
                             return Result(Error(id, "editor-unavailable", "The text editor is unavailable."));
                         var field = ReadString(root, "type") == "search.editQuery"
                             ? "search" : ReadPayloadString(root, "field", "");
-                        var value = await EditTextField(field, ReadPayloadString(root, "value", ""));
+                        double Fraction(string key) => Math.Clamp(ReadPayloadLong(root, key, 0), 0, 10000) / 10000d;
+                        var bounds = new EditorBounds(Fraction("x"), Fraction("y"), Fraction("width"),
+                            Fraction("height"), ReadPayloadString(root, "placeholder", ""));
+                        var value = await EditTextField(field, ReadPayloadString(root, "value", ""), bounds);
                         return Result(Ok(id, "{\"value\":" + (value == null ? "null" : Quote(value)) + "}"));
 
                     case "auth.logout":
@@ -129,7 +134,7 @@ namespace NoiraPlayer.App.Web
 
             if (!await login.ConnectAsync())
             {
-                return Result(Error(id, "login-failed", login.Status));
+                return Result(Error(id, login.ErrorCode, login.Status));
             }
 
             var session = await _sessionStore.LoadAsync();
@@ -196,10 +201,10 @@ namespace NoiraPlayer.App.Web
             return Result(Ok(id, result));
         }
 
-        private static int? ReadStreamIndex(JsonElement root, string name)
+        private static int? ReadStreamIndex(JsonElement root, string name, bool allowOff = false)
         {
-            var index = ReadPayloadLong(root, name, -1);
-            return index >= 0 && index <= int.MaxValue ? (int?)index : null;
+            var index = ReadPayloadLong(root, name, -2);
+            return index >= (allowOff ? -1 : 0) && index <= int.MaxValue ? (int?)index : null;
         }
 
         private static NoiraWebBridgeResult CreatePlaybackResult(string id, JsonElement root)
@@ -217,7 +222,8 @@ namespace NoiraPlayer.App.Web
                 ReadPayloadString(root, "mediaSourceId", ""),
                 ReadPayloadLong(root, "runtimeTicks", 0),
                 audioStreamIndex: ReadStreamIndex(root, "audioStreamIndex"),
-                subtitleStreamIndex: ReadStreamIndex(root, "subtitleStreamIndex"));
+                subtitleStreamIndex: ReadStreamIndex(root, "subtitleStreamIndex", allowOff: true),
+                subtitleLanguage: ReadPayloadString(root, "subtitleLanguage", ""));
             return new NoiraWebBridgeResult(
                 Ok(id, "{\"started\":true,\"surface\":\"native\"}"),
                 request,

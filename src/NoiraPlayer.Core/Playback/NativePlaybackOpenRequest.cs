@@ -54,6 +54,7 @@ namespace NoiraPlayer.Core.Playback
         public int? AudioStreamIndex { get; }
 
         public int? SubtitleStreamIndex { get; }
+        public string? ExternalSubtitleText { get; init; }
 
         public double VideoFrameRate { get; }
     }

@@ -33,12 +33,45 @@ public sealed class InputRepeatStateTests
         var buttons = InputButtonState.Accept |
             InputButtonState.Back |
             InputButtonState.Menu |
-            InputButtonState.View;
+            InputButtonState.View |
+            InputButtonState.Details;
 
-        Assert.Equal(4, state.Update(buttons, 0).Count);
+        Assert.Equal(5, state.Update(buttons, 0).Count);
         Assert.Empty(state.Update(buttons, 2000));
         Assert.All(state.Update(InputButtonState.None, 2001), transition =>
             Assert.Equal(InputPhase.Released, transition.Phase));
+    }
+
+    [Theory]
+    [InlineData(true, InputCommand.LeftShoulder)]
+    [InlineData(false, InputCommand.RightShoulder)]
+    public void Shoulder_Triggers_Once_Per_Press(bool left, InputCommand command)
+    {
+        var buttons = GamepadInputNormalizer.Normalize(default(GamepadPhysicalState) with
+        {
+            LeftShoulder = left,
+            RightShoulder = !left
+        });
+        var state = new InputRepeatState();
+        Assert.Equal(new InputTransition(command, InputPhase.Pressed, InputControlKind.Button),
+            Assert.Single(state.Update(buttons, 0)));
+        Assert.Empty(state.Update(buttons, 1500));
+        Assert.Equal(InputPhase.Released, Assert.Single(state.Update(InputButtonState.None, 1600)).Phase);
+    }
+
+    [Fact]
+    public void X_Opens_Details_Once_Without_Masking_Direction()
+    {
+        var physical = default(GamepadPhysicalState) with { DPadRight = true, Details = true };
+        var buttons = GamepadInputNormalizer.Normalize(physical);
+        var state = new InputRepeatState();
+        Assert.Equal(
+            [
+                new InputTransition(InputCommand.MoveRight, InputPhase.Pressed, InputControlKind.DPad),
+                new InputTransition(InputCommand.Details, InputPhase.Pressed, InputControlKind.Button)
+            ],
+            state.Update(buttons, 0));
+        Assert.Equal(InputCommand.MoveRight, Assert.Single(state.Update(buttons, 500)).Command);
     }
 
     [Fact]

@@ -18,10 +18,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\Register-NoiraModernUw
 | 目标 | 覆盖范围 |
 | --- | --- |
 | `Check` | 按配置检查构建、Native AOT 发布、注册与启动。发布时处理 IL2xxx、IL3xxx 警告 |
-| `PlaybackCheck` | 完整应用的播放质量检查，需要可用会话与样本 |
-| `CutoverCheck` | 合并前组合检查，覆盖 Debug、Release 和严格播放验证 |
+| `PlaybackCheck` | 单一播放专项诊断，需要可用会话与样本，不能签收整包 |
+| `CutoverCheck` | 先检查 Release，再检查并保留 Debug 包，调用统一 Harness 深测一次 |
 
-The modern-only cutover gate (`CutoverCheck`) is the primary local readiness gate.
+日常验收只用 `node tools/harness/run.mjs`（`--plan` 预览，`--full` 强制深测）。合并前 CutoverCheck 复用同一判定，不另做选片和重试。先确认可用的开发包与固定测试片单；默认会真实播放并产生进度。见[统一入口与证据边界](../tools/harness/README.md)、[UI 变更完成条件](qa/design-conformance-checklist.md#ui-变更完成条件)。
 
 按需要选一条执行。桌面检查通过后，仍需单独核对 [Xbox 显示与播放](native-playback-smoke-tests.md)。
 

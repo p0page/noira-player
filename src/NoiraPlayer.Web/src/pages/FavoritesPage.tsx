@@ -3,7 +3,7 @@ import {
   initialGridArtworkPriorityCount,
   MediaCard,
 } from '../components/MediaCard';
-import { useBrowseShellContentRestoreRequest } from '../components/BrowseShell';
+import { restoreProps, usePageFocus, useEntryIntent } from '../focus/usePageFocus';
 import { Focusable } from '../focus/Focusable';
 import { FocusScope } from '../focus/FocusScope';
 import type { FocusTarget } from '../navigation/routes';
@@ -25,14 +25,22 @@ const recoveryScopeKey = 'favorites-recovery';
 const retryFocusKey = 'favorites-retry';
 
 export function FavoritesPage({ client, onOpenMedia }: FavoritesPageProps) {
-  const restoreRequest = useBrowseShellContentRestoreRequest();
+  const { begin, superseded } = useEntryIntent();
   const [items, setItems] = useState<MediaItem[]>([]);
   const [status, setStatus] = useState<FavoritesStatus>('loading');
   const requestIdRef = useRef(0);
   const entries = useMemo(() => createEntries(items), [items]);
   const orderedKeys = entries.map(({ focusKey }) => focusKey);
 
+  const restoreRequest = usePageFocus({
+    superseded: superseded(),
+    pending: status === 'loading',
+    first: orderedKeys.length ? { scopeKey: favoritesScopeKey, focusKey: orderedKeys[0] } : null,
+    recovery: status === 'error' ? { scopeKey: recoveryScopeKey, focusKey: retryFocusKey } : null,
+  });
+
   const loadFavorites = useCallback(async () => {
+    begin();
     const requestId = requestIdRef.current + 1;
     requestIdRef.current = requestId;
     setStatus('loading');
@@ -52,7 +60,7 @@ export function FavoritesPage({ client, onOpenMedia }: FavoritesPageProps) {
       setItems([]);
       setStatus('error');
     }
-  }, [client]);
+  }, [client, begin]);
 
   useEffect(() => {
     void loadFavorites();
@@ -77,16 +85,7 @@ export function FavoritesPage({ client, onOpenMedia }: FavoritesPageProps) {
             className="library-page__grid favorites-page__grid"
             defaultFocusKey={orderedKeys[0]}
             orderedKeys={orderedKeys}
-            restoreFocusKey={
-              restoreRequest?.target.scopeKey === favoritesScopeKey
-                ? restoreRequest.target.focusKey
-                : undefined
-            }
-            restoreRequestId={
-              restoreRequest?.target.scopeKey === favoritesScopeKey
-                ? restoreRequest.requestId
-                : undefined
-            }
+            {...restoreProps(favoritesScopeKey, restoreRequest)}
             scopeKey={favoritesScopeKey}
           >
             {entries.map(({ focusKey, item }, index) => (
@@ -128,6 +127,7 @@ export function FavoritesPage({ client, onOpenMedia }: FavoritesPageProps) {
           <FocusScope
             className="library-page__recovery-scope"
             defaultFocusKey={retryFocusKey}
+            {...restoreProps(recoveryScopeKey, restoreRequest)}
             orderedKeys={[retryFocusKey]}
             scopeKey={recoveryScopeKey}
           >

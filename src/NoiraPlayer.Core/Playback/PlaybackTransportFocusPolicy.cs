@@ -14,7 +14,8 @@ namespace NoiraPlayer.Core.Playback
         Stop,
         Source,
         Audio,
-        Subtitles
+        Subtitles,
+        Timeline
     }
 
     public enum PlaybackTransportFocusDirection
@@ -77,6 +78,7 @@ namespace NoiraPlayer.Core.Playback
                 sourceEnabled,
                 audioEnabled,
                 subtitlesEnabled);
+            if (current == PlaybackTransportFocusTarget.Timeline) return current;
             var currentIndex = targets.IndexOf(current);
             if (currentIndex < 0)
             {

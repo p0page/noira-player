@@ -67,6 +67,8 @@ interface SourceDto {
     Width?: number;
     Height?: number;
     IsExternal?: boolean;
+    IsForced?: boolean;
+    IsTextSubtitleStream?: boolean;
     IsDefault?: boolean;
   }[];
 }
@@ -84,7 +86,7 @@ function mapVersions(sources: SourceDto[]): MediaVersion[] {
         index, kind, title: stream.DisplayTitle || stream.Title,
         language: stream.Language, codec: stream.Codec, channels: stream.Channels,
         width: stream.Width, height: stream.Height, external: stream.IsExternal,
-        isDefault: stream.IsDefault,
+        isDefault: stream.IsDefault, isForced: stream.IsForced, isText: stream.IsTextSubtitleStream,
       });
     }
     versions.set(source.Id, {

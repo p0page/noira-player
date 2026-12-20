@@ -5,21 +5,28 @@ Windows SDK and MSVC x64. Use an interactive Windows desktop with process
 loopback support (build 20348+). Build and register the Debug NativeAOT
 application with the existing UWP scripts first. The harness refuses a warm
 Noira process. Do not interrupt a user's active session. Keep the window
-visible and at a fixed size. A short test tone is audible.
+visible and at a fixed size. A short test tone is audible. Install Web dependencies
+in `src/NoiraPlayer.Web` and restore the Core test project first. Keep one runner
+active. Default and full runs **play pinned SDR and HDR media and update progress**.
 
 | Command | Scope |
 | --- | --- |
 | `node tools/harness/run.mjs --plan` | List coverage from tracked and untracked changes, without opening the app. |
-| `node tools/harness/run.mjs --full` | Check the installed Web bundle, compile the observer, run negative controls and a clean synthetic playback. |
+| `node tools/harness/run.mjs` | Select L1–L3, run the checks below and report mandatory gaps. Unknown impact selects L3 with `uncertain:true`. |
+| `node tools/harness/run.mjs --focus-logic` | F0/F1 only: audit, generated rail and grid graphs, guide and form movement, restore policies, components and native policy. No browser, package or playback. |
+| `node tools/harness/run.mjs --focus` | No registration. Audit Web scopes and playback XAML, run Web unit cases, real browser paths, layout, simulated gamepad and native policy checks. |
+| `node tools/harness/run.mjs --native` | Run the isolated PlaybackQuality matrix, with strict report validation **and** per-case outcomes. No package activation. |
+| `node tools/harness/run.mjs --full` | L3 including both scopes, installed package, injected faults, SDR/HDR controls and pinned real attempts. Also used by CutoverCheck. |
 | `node tools/harness/fixture.mjs normal` | Rerun one synthetic scenario after building the observer. Alternatives: navigation, freeze, mute, late. |
-| `node --test tools/harness/evaluate.test.mjs tools/harness/policy.test.mjs` | Check detectors, coverage, evidence identity, failure policy and baseline decisions without opening Noira. |
+| `node --test tools/harness/*.test.mjs` | Check detectors, coverage, evidence identity, failure policy and baseline decisions without opening Noira. |
 | `node tools/harness/discover.mjs` | Explicit, one-time, read-only real catalog query. No streams or watch updates. Stops if a local selection already exists. |
 | `node tools/harness/discover.mjs hdr 40` | Query one page of unplayed movies, at the supplied offset. Hints only; inspect actual decoder evidence before accepting a title. |
 | `node tools/harness/remote.mjs hdr` | Exercise the pinned real HDR version via search → card → details → native playback → pause/resume → +10 s seek → back. Also supports the pinned `sdr` and optional `dv` slots. |
 | `node tools/harness/fixture.mjs hdr` | Run the numbered PQ/BT.2020 10-bit HEVC fixture and check the DXGI pipeline as well as the external markers. |
 
 The aggregate command returns **2** for incomplete acceptance, **1** on
-diagnostic failure, and reserves **0** for full acceptance. Single-scenario
+diagnostic failure, and **0** only when the requested scope passes. Inspect
+`acceptance` for the whole app: `--focus-logic`, `--focus` and `--native` cannot approve it. Single-scenario
 exit 0 means only that the diagnostic or negative control behaved as expected.
 Never convert it into release approval. Check the top-level JSON first, then
 inspect individual run IDs in `artifacts/harness`. A navigation error before
@@ -28,12 +35,29 @@ after the native bridge because ExecuteScriptAsync returns asynchronously.
 
 ## Evidence boundary
 
-- Playwright serves the installed assets locally with signed-out auth bootstrap.
-  It checks geometry in Edge, not credentials, the software keyboard, or Xbox.
+- Playwright serves a fresh isolated source build in Edge. The installed package
+  is fingerprinted separately (EXE, native DLL and every WebCode file). A Web
+  mismatch or source changes while running prevent acceptance. Package matching
+  alone does not establish a native build's source provenance.
+- See the [focus maintenance contract](../../docs/qa/design-conformance-checklist.md).
+  Application runs always include F0/F1. Web, app, input, harness, unknown
+  changes and full runs also select F2. Skipping F2 does not skip required
+  playback checks. The browser independently predicts rail and grid destinations from
+  pre-input rectangles and keeps exact product journeys as separate assertions.
+  The focus-policy receipt reports pure TypeScript tests separately from
+  no-layout App route handoffs (jsdom); both are included in the Web total.
+  A pass requires the historical refresh, removal, retry, favorites and search
+  regressions. Native checks include transport, drawer and manual entry policy.
+  Inspect `<run>/focus.json` and failed-path screenshots for each exact input,
+  expected/actual key, active scope, visibility, highlighter and modal containment.
+  Layout probes using pointer setup are not directional evidence. Native policy
+  tests do not observe the running XAML controls. No Xbox device is implied.
 - Synthetic Debug activation uses an in-memory dummy session with a loopback-only HTTP
   fixture. A fixed DOM driver clicks the actual card and details button;
   it does not simulate pointer coordinates or test gamepad routing.
-  Return uses the native frame stack and checks the restored Web focus.
+  Return uses the native frame stack, checks restored Web focus, then sends
+  one Right press/release through the host input adapter. It expects Restart
+  when offered, otherwise Favorite. This does not validate a physical controller.
 - The native counters and out-of-process Windows Graphics Capture / WASAPI
   observer are separate. The observer cross-checks two inverse rows of a generated
   640×360 30 fps Gray-code clip and a 997 Hz tone with a short quiet interval
@@ -63,6 +87,18 @@ after the native bridge because ExecuteScriptAsync returns asynchronously.
   yield unverified results. HDR requires PQ/BT.2020 source, active HDR, a
   10-bit PQ swap chain and validated PQ video processor conversion at every
   sample. Dolby Vision with an HDR10 base is **not** native DV rendering.
-- Local Emby, deep interactions, calibrated
-  baseline persistence, and Xbox still need integration. The current runner
-  reports these cases missing, even when all diagnostic checks passed.
+- Remote pause/resume and seek require page-level input receipts, in addition
+  to progress, landing, first presentation and independent output. This exercises
+  the page handler, not the OS keyboard pump. Old direct calls are insufficient.
+  A selector or launch failure before playback supplies no HDR/SDR quality verdict.
+- For valid remote runs the gap/drop policy persists three distinct comparable
+  attempts per package, machine, slot, stream, display and policy revision in
+  `artifacts/harness/baselines`. Only a stable initial sample set or unambiguously
+  better set can promote. Minor regressions warn; a major outlier requires a
+  repeat and two confirm failure. Absolute failures cannot be promoted. These
+  are diagnostic limits, not a calibration for all media or a release baseline.
+- Local Emby Server, packaged long-play, network faults, track changes, full
+  device navigation and Xbox remain uncovered. No substitute is accepted:
+  the loopback fixture is not Emby Server, scripted methods cannot prove input,
+  and headless scenarios cannot prove compositor output. See the
+  [capability inventory](../../docs/qa/playback-core-quality-validation.md).

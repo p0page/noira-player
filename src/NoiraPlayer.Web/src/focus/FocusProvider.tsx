@@ -1,3 +1,4 @@
+import { installFocusViewport } from './focusViewport';
 import {
   GetBoundingClientRectAdapter,
   doesFocusableExist,
@@ -73,6 +74,8 @@ export interface NoiraFocusRegistry {
   hasValidCurrentTarget(): boolean;
   registerScope(controller: NoiraFocusScopeController): () => void;
   requestInitialFocus(focusKey: string): void;
+  resolveScope(scopeKey: string): string | null;
+  requestMoveFocus(targetFocusKey: string): void;
   requestRestoreFocus(request: NoiraFocusRestoreRequest): void;
 }
 
@@ -98,6 +101,7 @@ export function FocusProvider({ children, policy }: FocusProviderProps) {
   }
 
   const focusPolicy = policy ?? defaultPolicyRef.current;
+  useLayoutEffect(() => installFocusViewport(focusPolicy), [focusPolicy]);
   const registryRef = useRef<NoiraFocusRegistryImpl | null>(null);
   if (registryRef.current === null) {
     registryRef.current = new NoiraFocusRegistryImpl(focusPolicy);
@@ -133,8 +137,32 @@ export function FocusProvider({ children, policy }: FocusProviderProps) {
           resumeSpatialNavigation();
         }
       });
+      // A native editor or playback handoff can leave <body> active. Either
+      // WebView's key or host.input can arrive first. Recover after deduplication
+      // so the first direction also goes through the current card's handlers.
+      const recoverCard = () => {
+        if (document.activeElement !== document.body || focusPolicy.isPaused()) return;
+        const card = document.querySelector<HTMLButtonElement>(
+          '.tv-shell button.media-card[data-focused="true"]',
+        );
+        if (!card || card.disabled || card.dataset.focusKey !== getCurrentFocusKey()) return;
+        card.focus({ preventScroll: true });
+        return card;
+      };
+      const recoverKeyboardTarget = (event: KeyboardEvent) => {
+        if (event.target !== document.body || event.defaultPrevented || event.isComposing ||
+            event.altKey || event.ctrlKey || event.metaKey ||
+            !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter', 'i', 'I'].includes(event.key)) return;
+        const card = recoverCard();
+        if (!card) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        card.dispatchEvent(new KeyboardEvent('keydown', {
+          key: event.key, code: event.code, repeat: event.repeat, bubbles: true, cancelable: true,
+        }));
+      };
       const unsubscribeDedupeCapture = installHostInputDedupeCapture(
-        inputDeduperRef.current!,
+        inputDeduperRef.current!, recoverKeyboardTarget,
       );
       const unsubscribeInput = subscribeHostInput((input) => {
         if (inputDeduperRef.current?.shouldSuppressHostInput(input)) {
@@ -146,6 +174,7 @@ export function FocusProvider({ children, policy }: FocusProviderProps) {
           return;
         }
 
+        if (input.phase === 'pressed') recoverCard();
         dispatchHostInput(input);
       });
       const unsubscribeLifecycle = subscribeHostLifecycle((event) => {
@@ -481,6 +510,20 @@ class NoiraFocusRegistryImpl implements NoiraFocusRegistry {
       return;
     }
 
+    this.queueExplicitFocus(targetFocusKey);
+  }
+
+  resolveScope(scopeKey: string): string | null {
+    const registration = this.scopes.get(scopeKey);
+    return registration ? this.resolveScopeTarget(registration.controller) : null;
+  }
+
+  requestMoveFocus(targetFocusKey: string): void {
+    if (this.policy.isPaused() || !this.isEnabledTarget(targetFocusKey)) return;
+    this.queueExplicitFocus(targetFocusKey);
+  }
+
+  private queueExplicitFocus(targetFocusKey: string): void {
     this.explicitRequestVersion += 1;
     const operation = ++this.focusOperation;
     this.pendingExplicitFocusKey = targetFocusKey;
@@ -690,6 +733,7 @@ function ensureSpatialNavigationInitialized(): void {
 
   init({
     shouldFocusDOMNode: true,
+    domNodeFocusOptions: { preventScroll: true },
     layoutAdapter: GetBoundingClientRectAdapter,
     // InputRepeatState and the DOM capture handle holds. Separate taps must survive.
     throttle: 0,

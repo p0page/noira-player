@@ -12,6 +12,9 @@ public enum InputCommand
     Back,
     Menu,
     View,
+    Details,
+    LeftShoulder,
+    RightShoulder,
 }
 
 public enum InputPhase
@@ -72,4 +75,7 @@ public enum InputButtonState
     ThumbstickDown = 1 << 9,
     ThumbstickLeft = 1 << 10,
     ThumbstickRight = 1 << 11,
+    Details = 1 << 12,
+    LeftShoulder = 1 << 13,
+    RightShoulder = 1 << 14,
 }

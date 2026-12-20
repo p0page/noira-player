@@ -4,8 +4,10 @@ import {existsSync,readFileSync,writeFileSync,rmSync,mkdirSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
 import {summarize} from './remote-evidence.mjs';
+import {targetId} from './identity.mjs';
 
-const run = randomUUID().replaceAll('-','');
+const run = process.env.NOIRA_ATTEMPT_ID ?? randomUUID().replaceAll('-','');
+if(!/^[a-f0-9]{32}$/.test(run)) throw Error('Invalid attempt');
 const local = path => fileURLToPath(new URL(path,import.meta.url));
 const script = (name,...args) => execFileSync('pwsh.exe',['-NoProfile','-File',local(name),'-Run',run,...args],{encoding:'utf8'});
 const category = process.argv[2];
@@ -21,6 +23,8 @@ if (!existsSync(fixed)) {
 const out = local('../../artifacts/harness/');
 mkdirSync(out,{recursive:true});
 const target = JSON.parse(readFileSync(fixed,'utf8'));
+const selection=targetId(target);
+if(process.env.NOIRA_TARGET_ID && process.env.NOIRA_TARGET_ID!==selection) throw Error('Pinned selection changed');
 const receipt = fixed+'.receipt.json';
 if (existsSync(receipt)) {
   const prior = JSON.parse(readFileSync(receipt,'utf8'));
@@ -48,7 +52,7 @@ try {
   rmSync(trace.replace(/\.log$/,'.target.json'),{force:true});
   if (lines[0]?.endsWith(' cold-start')) script('StopFixture.ps1','-ProcessId',String(app.pid),'-Started',app.started);
 }
-const evidence = {run,category,...app,lines,observation:await capture};
+const evidence = {run,category,selection,...app,lines,observation:await capture};
 writeFileSync(out+run+'.json',JSON.stringify(evidence));
 const report = summarize(evidence);
 if (lines.at(-1)?.endsWith(' returned')) {

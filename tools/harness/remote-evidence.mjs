@@ -1,3 +1,5 @@
+export const continuityLimits={gap:{max:160,noise:10,major:40},drops:{max:2,noise:0,major:1}};
+
 export function hdrEvidence(lines) {
   const streams = lines.filter(l=>l.includes(' stream '));
   const displays = lines.filter(l=>l.includes(' display '));
@@ -9,7 +11,7 @@ export function hdrEvidence(lines) {
   return pq && output;
 }
 
-function windowEvidence(data, start, end) {
+export function windowEvidence(data, start, end) {
   const [,qpc,utc] = (data[0]??'').split(' ').map(Number);
   const audio=[], video=[], changes=[];
   for (const line of data.slice(1)) {
@@ -24,7 +26,20 @@ function windowEvidence(data, start, end) {
   }
   const gap = rows => Math.round([...rows,[end]].reduce((max,[t],i)=>Math.max(max,t-(rows[i-1]?.[0]??start)),0));
   return {windowMs:end-start, changes:changes.length, maxStaticMs:gap(changes), videoGapMs:gap(video),
-    audioGapMs:gap(audio), audibleMs:audio.filter(([,n])=>n>4).length*10};
+    audioGapMs:gap(audio),maxQuietMs:gap(audio.filter(([,n])=>n>4)),
+    audibleMs:audio.filter(([,n])=>n>4).length*10};
+}
+
+export function verifiedInputs(lines) {
+  const inputs=lines.map(line=>line.split(' ')).filter(row=>row[1]==='page-input');
+  return inputs.length===3 && [['pause','Space','paused'],['resume','Space','seek'],['seek','Right','seek-complete']]
+    .every(([action,key,end],i)=>{
+      const [time,,cmd,button]=inputs[i];
+      const index=name=>lines.findIndex(l=>l.split(' ')[1]===name);
+      const pos=lines.indexOf(inputs[i].join(' '));
+      return cmd===action && key===button && Number.isFinite(+time) && index(action)>=0 &&
+        index(action)<pos && pos<index(end);
+    });
 }
 
 export function summarize({run,category,lines,observation}) {
@@ -33,13 +48,15 @@ export function summarize({run,category,lines,observation}) {
   const time = name => Number(stage(name)?.[0]);
   const quality = rows.filter(r=>r[1]==='quality');
   const issues=[], incomplete=[];
+  if(!verifiedInputs(lines)) incomplete.push('page-input');
   const failed = rows.find(r=>r[1]?.endsWith('-failed') || r[1]==='missing-control');
   if (failed || quality.some(r=>r.at(-1)==='Failed')) issues.push(failed?.[1]??'playback-failed');
-  for (const s of ['web-ready','search','card-click','play-click','bridge','navigated','pause','paused','resume','seek','seek-complete','returned'])
+  for (const s of ['cold-start','web-ready','search-entry','search','card-click','play-click','bridge','navigated','pause','paused','resume','seek','seek-complete','return-focus','return-key','returned'])
     if (!stage(s)) incomplete.push(s);
-  if (category==='hdr' && !hdrEvidence(lines)) issues.push('missing-HDR10-pipeline');
-  if (category==='sdr' && (!stage('stream')?.includes('range=Sdr') ||
-      !stage('display')?.includes('swap=RGB_FULL_G22_NONE_P709'))) issues.push('missing-SDR-pipeline');
+  if (!stage('stream') || !stage('display')) incomplete.push('pipeline-not-observed');
+  else if (category==='hdr' && !hdrEvidence(lines)) issues.push('missing-HDR10-pipeline');
+  else if (category==='sdr' && (!stage('stream').includes('range=Sdr') ||
+      !stage('display').includes('swap=RGB_FULL_G22_NONE_P709'))) issues.push('missing-SDR-pipeline');
   if (category==='dv' && !stage('stream')?.includes('dv=True')) incomplete.push('no-DV-stream');
   if (observation.error) incomplete.push('observer');
   const paused = Number(stage('paused')?.[2]), resumed=Number(stage('resume')?.[2]);
@@ -68,10 +85,12 @@ export function summarize({run,category,lines,observation}) {
         q.some(r=>r.length!==12 || r.slice(2,-1).some(v=>!Number.isFinite(+v))) ||
         maxGapMs<=0 || drops<0) incomplete.push(name+'-invalid-metrics');
     if (elapsed<(name==='play'?30000:9000) || ext.videoGapMs>250 || ext.audioGapMs>60 ||
-        ext.changes<elapsed/200 || ext.audibleMs<300 || ext.maxStaticMs>2000) incomplete.push(name+'-output');
+        ext.changes<elapsed/200 || ext.audibleMs<300 || ext.maxStaticMs>2000 ||
+        ext.maxQuietMs>3000) incomplete.push(name+'-output');
     if (Math.abs(advanceMs-elapsed)>400 || Number(m.at(-1)[3])<=Number(m[0][3]) || frames<elapsed/100 ||
         m.some((r,i)=>i>0 && (+r[2]<=+m[i-1][2] || +r[4]<=+m[i-1][4])) ||
-        drops>2 || maxGapMs>160 || q.some(r=>r.at(-1)!=='Playing')) issues.push(name+'-continuity');
+        drops>continuityLimits.drops.max || maxGapMs>continuityLimits.gap.max ||
+        q.some(r=>r.at(-1)!=='Playing')) issues.push(name+'-continuity');
     if (name==='seek' && (!Number.isFinite(Number(stage('seek')?.[2])) ||
         Math.abs(q[0][2]-stage('seek')[2]-100000000)>20000000)) issues.push('seek-target');
     segments.push({name,advanceMs,frames,drops,maxGapMs,p99Ms:Number(q.at(-1)[8]),...ext});

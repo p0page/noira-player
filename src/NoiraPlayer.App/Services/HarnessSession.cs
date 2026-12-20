@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using NoiraPlayer.App.Storage;
 using Microsoft.Web.WebView2.Core;
 using NoiraPlayer.Core.Emby;
+using NoiraPlayer.Core.Input;
 using Windows.Storage;
 
 namespace NoiraPlayer.App.Services
@@ -196,12 +197,14 @@ namespace NoiraPlayer.App.Services
                 Mark("web-ready");
                 if (Remote)
                 {
-                    if (!await WaitForScriptAsync(core, "const b=document.querySelector('.guide__button[aria-label=Search]:enabled');if(!b)return false;b.click();return true;") ||
-                        !await WaitForScriptAsync(core, "const b=document.querySelector('.search-page__input');if(!b)return false;b.focus();if(b.readOnly){b.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));return false;}Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(b,\"" +
+                    if (!await WaitForScriptAsync(core, "const b=document.querySelector('[data-focus-key=\"guide:search\"]:enabled');if(!b)return false;b.click();return true;"))
+                    { Mark("search-entry-failed"); return; }
+                    Mark("search-entry");
+                    if (!await WaitForScriptAsync(core, "const b=document.querySelector('[data-focus-key=\"search-input\"]');if(!b)return false;b.focus();if(b.readOnly){b.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));return false;}Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(b,\"" +
                             JsonEncodedText.Encode(_title) + "\");b.dispatchEvent(new Event('input',{bubbles:true}));return true;"))
                     { Mark("search-failed"); return; }
                     await Task.Delay(150);
-                    await core.ExecuteScriptAsync("document.querySelector('.search-page__input').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))");
+                    await core.ExecuteScriptAsync("document.querySelector('[data-focus-key=\"search-input\"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))");
                     Mark("search");
                 }
                 var card = Remote ? ".media-card[data-item-id=\"" + Item + "\"]" : ".media-card[data-item-id=fixture]";
@@ -234,7 +237,7 @@ namespace NoiraPlayer.App.Services
             return false;
         }
 
-        public static async Task CheckReturnAsync(CoreWebView2 core)
+        public static async Task CheckReturnAsync(CoreWebView2 core, Action<InputEnvelope> postInput)
         {
             if (!Active) return;
             try
@@ -242,8 +245,23 @@ namespace NoiraPlayer.App.Services
                 for (var i = 0; i < 20; i++)
                 {
                     await Task.Delay(100);
-                    if (await core.ExecuteScriptAsync("document.activeElement?.matches('.details-page__play:enabled')") == "true")
+                    if (await core.ExecuteScriptAsync("document.activeElement?.matches('.details-page__play:enabled[data-focused=true]')") == "true")
                     {
+                        Mark("return-focus");
+                        // A resumed title has Restart between Play and Favorite.
+                        var restart = await core.ExecuteScriptAsync("!!document.querySelector('.details-restart:enabled')") == "true";
+                        var expected = restart ? "details-action:restart" : "details-action:favorite";
+                        var now = Environment.TickCount64;
+                        postInput(new InputEnvelope(now, InputCommand.MoveRight, InputPhase.Pressed, InputDeviceKind.Gamepad, now));
+                        postInput(new InputEnvelope(now + 1, InputCommand.MoveRight, InputPhase.Released, InputDeviceKind.Gamepad, now));
+                        await Task.Delay(400);
+                        var ok = await core.ExecuteScriptAsync(
+                            "(() => {const a=document.activeElement,r=a.getBoundingClientRect();" +
+                            "return a.dataset.focusKey==='" + expected + "' && a.dataset.focused==='true' &&" +
+                            "document.querySelectorAll('[data-focus-key][data-focused=true]').length===1 &&" +
+                            "a.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));})()");
+                        if (ok != "true") { Mark("return-key-failed"); return; }
+                        Mark("return-key " + expected);
                         Mark("returned");
                         return;
                     }

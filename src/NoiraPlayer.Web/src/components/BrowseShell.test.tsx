@@ -20,6 +20,16 @@ afterEach(() => {
 });
 
 describe('BrowseShell', () => {
+  it('routes Page keys from body once and leaves modified or composing keys to the browser', () => {
+    const onSwitchTab = vi.fn();
+    renderShell({ onSwitchTab });
+    expect(fireEvent.keyDown(document.body, { key: 'PageDown' })).toBe(false);
+    expect(fireEvent.keyDown(document.body, { key: 'PageDown', repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(document.body, { key: 'PageDown', altKey: true })).toBe(true);
+    expect(fireEvent.keyDown(document.body, { key: 'PageUp', isComposing: true })).toBe(true);
+    expect(onSwitchTab.mock.calls).toEqual([['libraries']]);
+  });
+
   it('keeps an overlay-only Guide out of the focus graph until Menu opens it', async () => {
     let messageHandler: ((event: { data: unknown }) => void) | undefined;
     installWebView((handler) => {

@@ -16,6 +16,9 @@ using Windows.UI.ViewManagement;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Controls;
 using Windows.UI.Xaml.Navigation;
+using Windows.UI.Xaml.Input;
+using Windows.UI.Xaml.Media;
+using VirtualKey = Windows.System.VirtualKey;
 
 namespace NoiraPlayer.App
 {
@@ -43,7 +46,7 @@ namespace NoiraPlayer.App
         private bool _webViewInitialized;
         private bool _webInputReady;
         private bool _homeNavigationRequested;
-        private bool _textEditorOpen;
+        private TaskCompletionSource<string?>? _activeEdit;
 
         public MainPage()
         {
@@ -179,13 +182,24 @@ namespace NoiraPlayer.App
         private void PostBrowseInput(InputEnvelope input)
         {
             var core = ShellWebView.CoreWebView2;
-            if (!_webInputReady || _textEditorOpen || core == null)
+            if (_activeEdit != null)
+            {
+                if (input.Command == InputCommand.Back && input.Phase == InputPhase.Pressed)
+                    _activeEdit.TrySetResult(null);
+                return;
+            }
+            if (!_webInputReady || core == null)
             {
                 return;
             }
 
             try
             {
+                // The system keyboard can release focus after the inline editor
+                // has already closed. Restore WebView focus before moving a card.
+                if (input.Phase == InputPhase.Pressed && ShellWebView.FocusState == FocusState.Unfocused &&
+                    ReferenceEquals(Frame?.Content, this) && !_playbackNavigationPending)
+                    ShellWebView.Focus(FocusState.Programmatic);
                 core.PostWebMessageAsJson(WebHostInputMessageSerializer.Serialize(input));
             }
             catch (Exception error)
@@ -197,9 +211,9 @@ namespace NoiraPlayer.App
             }
         }
 
-        private async Task<string?> EditTextFieldAsync(string field, string value)
+        private async Task<string?> EditTextFieldAsync(string field, string value, EditorBounds bounds)
         {
-            if (_textEditorOpen || !ReferenceEquals(Frame?.Content, this))
+            if (_activeEdit != null || bounds.Width <= 0 || bounds.Height <= 0 || !ReferenceEquals(Frame?.Content, this))
             {
                 return null;
             }
@@ -207,6 +221,7 @@ namespace NoiraPlayer.App
             var title = field switch
             {
                 "serverUrl" => "服务器地址",
+                "port" => "端口",
                 "username" => "用户名",
                 "password" => "密码",
                 "search" => "搜索影片或剧集",
@@ -218,53 +233,137 @@ namespace NoiraPlayer.App
             var text = password == null
                 ? new TextBox { Text = value, IsSpellCheckEnabled = false, IsTextPredictionEnabled = false }
                 : null;
-            if (field == "serverUrl" && text != null)
+            if (text != null)
             {
-                text.PlaceholderText = "输入 IP 或域名，例如 192.168.1.10";
+                text.PlaceholderText = bounds.Placeholder;
+                if (field == "port" || field == "serverUrl")
+                {
+                    var scope = new InputScope();
+                    scope.Names.Add(new InputScopeName
+                    {
+                        NameValue = field == "port" ? InputScopeNameValue.Number : InputScopeNameValue.Url
+                    });
+                    text.InputScope = scope;
+                }
             }
+            if (password != null) password.PlaceholderText = bounds.Placeholder;
+
+            // Use a real XAML text target for the system keyboard at the exact
+            // location of the WebView input. No second form or confirmation.
             Control editor = (Control?)password ?? text!;
             Windows.UI.Xaml.Automation.AutomationProperties.SetName(editor, title);
-            var dialog = new ContentDialog
+            editor.RequestedTheme = ElementTheme.Dark;
+            editor.HorizontalAlignment = HorizontalAlignment.Left;
+            editor.VerticalAlignment = VerticalAlignment.Top;
+            editor.Margin = new Thickness(bounds.X * ShellWebView.ActualWidth, bounds.Y * ShellWebView.ActualHeight, 0, 0);
+            editor.MinWidth = editor.MinHeight = 0;
+            editor.Width = bounds.Width * ShellWebView.ActualWidth;
+            editor.Height = bounds.Height * ShellWebView.ActualHeight;
+            editor.FontSize = editor.Height / 2.85;
+            editor.Padding = new Thickness(editor.FontSize * .7, 0, editor.FontSize * .4, 0);
+            editor.CornerRadius = new CornerRadius(editor.Height * .23);
+            editor.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 28, 25, 47));
+            editor.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 165, 142, 255));
+
+            var done = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var pane = InputPane.GetForCurrentView();
+            void Commit() => done.TrySetResult(password?.Password ?? text?.Text);
+            void OnKey(object sender, KeyRoutedEventArgs args)
             {
-                XamlRoot = XamlRoot,
-                Title = title,
-                Content = editor,
-                DefaultButton = ContentDialogButton.Primary,
-                RequestedTheme = ElementTheme.Dark,
-                Background = (Windows.UI.Xaml.Media.Brush)Application.Current.Resources["PlaybackSurfaceBrush"],
-                CornerRadius = new CornerRadius(20),
-                PrimaryButtonText = field == "search" ? "搜索" : "完成",
-                CloseButtonText = "取消"
-            };
-            dialog.Opened += (_, _) =>
+                if (args.Key == VirtualKey.Enter)
+                {
+                    args.Handled = true;
+                    if (!args.KeyStatus.WasKeyDown) Commit();
+                }
+                else if (args.Key is VirtualKey.Escape or VirtualKey.GamepadB or VirtualKey.GoBack)
+                {
+                    args.Handled = true;
+                    done.TrySetResult(null);
+                }
+            }
+            // Move the WebView and its native editor as one surface without
+            // resizing the viewport or reflowing the TV layout behind the keyboard.
+            var originalMargin = ShellRoot.Margin;
+            bool adjusted = false;
+            void OnShowing(InputPane sender, InputPaneVisibilityEventArgs args)
             {
-                editor.Focus(FocusState.Programmatic);
+                var keyboard = args.OccludedRect;
+                var origin = TransformToVisual(null).TransformPoint(new Windows.Foundation.Point(0, 0));
+                var left = origin.X + editor.Margin.Left;
+                ShellRoot.Margin = originalMargin;
+                adjusted = false;
+                if (keyboard.Height <= 0 || keyboard.Top <= 0 || keyboard.Right <= left ||
+                    keyboard.Left >= left + editor.Width) return;
+
+                var lift = InputPaneLayout.GetLift(ActualHeight, editor.Margin.Top, editor.Height, keyboard.Top - origin.Y);
+                if (!lift.HasValue) return;
+                ShellRoot.Margin = new Thickness(originalMargin.Left, originalMargin.Top - lift.Value,
+                    originalMargin.Right, originalMargin.Bottom + lift.Value);
+                args.EnsuredFocusedElementInView = true;
+                adjusted = true;
+            }
+            async void OnHiding(InputPane sender, InputPaneVisibilityEventArgs args)
+            {
+                if (adjusted)
+                {
+                    ShellRoot.Margin = originalMargin;
+                    args.EnsuredFocusedElementInView = true;
+                }
+                // Give the cancel key priority over the keyboard dismissal.
+                await Dispatcher.RunAsync(CoreDispatcherPriority.Low, () => Commit());
+            }
+            void OnLostFocus(object sender, RoutedEventArgs args) => done.TrySetResult(null);
+
+            _activeEdit = done;
+            try
+            {
+                editor.PreviewKeyDown += OnKey;
+                pane.Showing += OnShowing;
+                pane.Hiding += OnHiding;
+                ShellRoot.Children.Add(editor);
+                ShellRoot.UpdateLayout();
+                if (!editor.Focus(FocusState.Programmatic))
+                    throw new InvalidOperationException("Could not focus the inline editor.");
+                editor.LostFocus += OnLostFocus;
+                if (text != null) text.SelectionStart = text.Text.Length;
                 try
                 {
-                    InputPane.GetForCurrentView()?.TryShow();
+                    // This editor is only registered on Windows.Xbox. A visible
+                    // system keyboard need not report an occluded rectangle.
+                    if (!pane.Visible && !pane.TryShow())
+                    {
+                        await Dispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
+                        {
+                            if (!done.Task.IsCompleted && !pane.Visible) pane.Visible = true;
+                        });
+                    }
                 }
                 catch (Exception ex)
                 {
-                    // Leave the native field accessible for manual activation.
                     InputDiagnosticsLog.Write("text keyboard request failed " + ex.GetType().Name);
                 }
-            };
-
-            _textEditorOpen = true;
-            try
-            {
-                var result = await dialog.ShowAsync();
-                return result == ContentDialogResult.Primary ? password?.Password ?? text?.Text : null;
+                return await done.Task;
             }
             finally
             {
-                // A or B may still be held when the native dialog closes.
-                ((App)Application.Current).InputRouter.ResetInputState();
-                _textEditorOpen = false;
-                if (ReferenceEquals(Frame?.Content, this))
+                pane.Showing -= OnShowing;
+                pane.Hiding -= OnHiding;
+                ShellRoot.Margin = originalMargin;
+                editor.PreviewKeyDown -= OnKey;
+                editor.LostFocus -= OnLostFocus;
+                try
                 {
-                    ShellWebView.Focus(FocusState.Programmatic);
+                    pane.TryHide();
                 }
+                catch (Exception ex)
+                {
+                    InputDiagnosticsLog.Write("text keyboard dismissal failed " + ex.GetType().Name);
+                }
+                ShellRoot.Children.Remove(editor);
+                ((App)Application.Current).InputRouter.ResetInputState();
+                _activeEdit = null;
+                if (ReferenceEquals(Frame?.Content, this) && _webInputReady)
+                    ShellWebView.Focus(FocusState.Programmatic);
             }
         }
 
@@ -278,6 +377,7 @@ namespace NoiraPlayer.App
 
         private void MarkWebInputNotReady()
         {
+            _activeEdit?.TrySetResult(null);
             _webInputReady = false;
             ((App)Application.Current).InputRouter.ResetInputState();
         }
@@ -484,7 +584,7 @@ namespace NoiraPlayer.App
                         _playbackTeardownCompleted = false;
                         ShellWebView.Focus(FocusState.Programmatic);
 #if DEBUG
-                        _ = HarnessSession.CheckReturnAsync(core);
+                        _ = HarnessSession.CheckReturnAsync(core, PostBrowseInput);
 #endif
                         return;
                     }

@@ -11,6 +11,20 @@ namespace NoiraPlayer.Core.Tests.Emby;
 public sealed class EmbyPlaybackInfoTests
 {
     [Fact]
+    public async Task External_Subtitles_Use_Authenticated_Srt_For_The_Selected_Version()
+    {
+        var handler = new TestHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("1\n00:00:01,000 --> 00:00:02,000\n你好")
+        });
+        using var http = new HttpClient(handler);
+        var text = await CreateClient(http).GetSubtitleTextAsync(Session(), "movie", "cut 2", 9);
+        Assert.Contains("你好", text);
+        Assert.Equal("/Videos/movie/cut%202/Subtitles/9/Stream.srt", handler.LastRequest!.RequestUri!.AbsolutePath);
+        Assert.Equal("token-123", handler.LastRequest.EmbyToken);
+    }
+
+    [Fact]
     public async Task GetPlaybackInfoAsync_Does_Not_Let_Mjpeg_Attachment_Replace_Primary_Video()
     {
         var handler = new TestHttpMessageHandler(_ => TestHttpMessageHandler.Json(
@@ -66,6 +80,7 @@ public sealed class EmbyPlaybackInfoTests
                 {
                   "Id": "source-4k",
                   "Name": "4K HDR",
+                  "DefaultSubtitleStreamIndex": 2,
                   "Container": "mkv",
                   "Bitrate": 76000000,
                   "RunTimeTicks": 70200000000,
@@ -102,6 +117,7 @@ public sealed class EmbyPlaybackInfoTests
                       "Codec": "ass",
                       "Language": "chi",
                       "IsExternal": true,
+                      "IsTextSubtitleStream": true,
                       "IsDefault": false,
                       "IsForced": true,
                       "DisplayTitle": "Chinese ASS"
@@ -140,6 +156,8 @@ public sealed class EmbyPlaybackInfoTests
         Assert.True(audio.IsDefault);
         Assert.False(audio.IsForced);
         var subtitle = source.SubtitleStreams.Single();
+        Assert.Equal(2, source.DefaultSubtitleStreamIndex);
+        Assert.True(subtitle.IsTextSubtitleStream);
         Assert.True(subtitle.IsExternal);
         Assert.False(subtitle.IsDefault);
         Assert.True(subtitle.IsForced);

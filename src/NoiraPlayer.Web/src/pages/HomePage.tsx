@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
-import type { FocusEvent } from 'react';
+import { restoreProps, useContentFocus } from '../focus/usePageFocus';
+import { useMemo } from 'react';
+import { useRailNavigation } from '../focus/useRailNavigation';
 import type { HomeRow } from '../catalog/homeCatalog';
-import { useBrowseShellContentRestoreRequest } from '../components/BrowseShell';
 import {
   getHomeRowScopeKey,
   MediaRow,
@@ -13,6 +13,7 @@ import type { LibraryView, MediaItem } from '../types';
 
 export interface HomePageProps {
   busy?: boolean;
+  showResumeInfo?: boolean;
   onOpenLibrary: (library: LibraryView, origin: FocusTarget) => void;
   onOpenMedia: (item: MediaItem, origin: FocusTarget) => void;
   onResume?: (item: MediaItem, origin: FocusTarget) => void;
@@ -22,42 +23,22 @@ export interface HomePageProps {
 
 export function HomePage({
   busy = false,
+  showResumeInfo,
   onOpenLibrary,
   onOpenMedia,
   onResume,
   restoreRequest,
   rows,
 }: HomePageProps) {
-  const shellRestoreRequest = useBrowseShellContentRestoreRequest();
-  const effectiveRestoreRequest = shellRestoreRequest ?? restoreRequest;
+  const navigation = useRailNavigation();
+  const { request: effectiveRestoreRequest } = useContentFocus(restoreRequest);
   const visibleRows = useMemo(() => getVisibleRows(rows), [rows]);
-  const [preferredRowTargets, setPreferredRowTargets] = useState<
-    Readonly<Record<string, string>>
-  >({});
-
-  function handleContentFocus(event: FocusEvent<HTMLElement>) {
-    if (!(event.target instanceof HTMLElement)) {
-      return;
-    }
-
-    const focusKey = event.target.dataset.focusKey;
-    const scope = event.target.closest<HTMLElement>('[data-focus-scope]');
-    const scopeKey = scope?.dataset.focusScope;
-    if (!focusKey || !scopeKey || scopeKey === 'home-guide') {
-      return;
-    }
-
-    const card = event.target.closest<HTMLElement>('.media-card');
-    if (card) {
-      setPreferredRowTargets(resolveNearestRowTargets(card));
-    }
-  }
 
   return (
     <main
       aria-busy={busy || undefined}
       className="home-page"
-      onFocusCapture={handleContentFocus}
+      {...navigation.rootProps}
     >
         <header className="home-page__header">
           <h1 className="home-page__title">Home</h1>
@@ -71,19 +52,13 @@ export function HomePage({
                 key={row.key}
                 defaultFocus={index === 0}
                 onOpenLibrary={onOpenLibrary}
-                onOpenMedia={onOpenMedia}
+                onOpenMedia={(item, origin) => {
+                  if (!busy) onOpenMedia(item, origin);
+                }}
+                showResumeInfo={showResumeInfo}
                 onResume={row.kind === 'resume' ? onResume : undefined}
-                preferredFocusKey={preferredRowTargets[scopeKey]}
-                restoreFocusKey={
-                  effectiveRestoreRequest?.target.scopeKey === scopeKey
-                    ? effectiveRestoreRequest.target.focusKey
-                    : undefined
-                }
-                restoreRequestId={
-                  effectiveRestoreRequest?.target.scopeKey === scopeKey
-                    ? effectiveRestoreRequest.requestId
-                    : undefined
-                }
+                preferredFocusKey={navigation.preferredRowTargets[scopeKey]}
+                {...restoreProps(scopeKey, effectiveRestoreRequest)}
                 row={row}
                 rowIndex={index}
               />
@@ -98,46 +73,6 @@ export function HomePage({
         ) : null}
     </main>
   );
-}
-
-function resolveNearestRowTargets(origin: HTMLElement): Readonly<Record<string, string>> {
-  const originRect = origin.getBoundingClientRect();
-  const originCenterX = originRect.left + originRect.width / 2;
-  const targets: Record<string, string> = {};
-
-  for (const scope of document.querySelectorAll<HTMLElement>(
-    '[data-focus-scope^="home-row:"]',
-  )) {
-    const scopeKey = scope.dataset.focusScope;
-    if (!scopeKey) {
-      continue;
-    }
-
-    let nearestKey: string | undefined;
-    let nearestDistance = Number.POSITIVE_INFINITY;
-    for (const candidate of scope.querySelectorAll<HTMLElement>(
-      '.media-card',
-    )) {
-      const candidateKey = candidate.dataset.cardKey ?? candidate.dataset.focusKey;
-      if (!candidateKey) {
-        continue;
-      }
-
-      const candidateRect = candidate.getBoundingClientRect();
-      const candidateCenterX = candidateRect.left + candidateRect.width / 2;
-      const distance = Math.abs(candidateCenterX - originCenterX);
-      if (distance < nearestDistance) {
-        nearestDistance = distance;
-        nearestKey = candidateKey;
-      }
-    }
-
-    if (nearestKey) {
-      targets[scopeKey] = nearestKey;
-    }
-  }
-
-  return targets;
 }
 
 function getVisibleRows(rows: readonly HomeRow[]): HomeRow[] {

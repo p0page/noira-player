@@ -4,17 +4,13 @@ import {
   initialGridArtworkPriorityCount,
   MediaCard,
 } from '../components/MediaCard';
-import {
-  useBrowseShellContentRestoreRequest,
-  useBrowseShellGuideInteractionVersion,
-} from '../components/BrowseShell';
+import { useBrowseFocusOwner } from '../focus/browseOwner';
 import { EmbyRequestError, type EmbyWebClient } from '../emby';
 import { Focusable } from '../focus/Focusable';
+import { pendingMember } from '../focus/entryPolicy';
+import { restoreProps, usePageFocus, useEntryIntent } from '../focus/usePageFocus';
 import { FocusScope } from '../focus/FocusScope';
-import {
-  createFocusRestoreRequest,
-  type FocusRestoreRequest,
-} from '../navigation/focusRequests';
+import type { FocusRestoreRequest } from '../navigation/focusRequests';
 import type { FocusTarget } from '../navigation/routes';
 import type { ItemPage, LibraryView, MediaItem } from '../types';
 
@@ -36,7 +32,6 @@ interface LibraryLoadContext {
   exhausted: boolean;
   failedStart: number | null;
   identity: string;
-  guideInteractionVersion: number;
   inFlightStart: number | null;
   libraryId: string;
   nextStart: number;
@@ -46,11 +41,6 @@ interface LibraryLoadContext {
 interface LibraryEntry {
   focusKey: string;
   item: MediaItem;
-}
-
-interface ExternalRestoreCompletion {
-  committedItemCount: number;
-  requestId: string;
 }
 
 type LoadStatus = 'error' | 'loading' | 'ready';
@@ -65,32 +55,18 @@ export function LibraryPage({
   onOpenMedia,
   restoreRequest: externalRestoreRequest,
 }: LibraryPageProps) {
-  const guideInteractionVersion = useBrowseShellGuideInteractionVersion();
-  const shellRestoreRequest = useBrowseShellContentRestoreRequest();
-  const guideInteractionVersionRef = useRef(guideInteractionVersion);
-  guideInteractionVersionRef.current = guideInteractionVersion;
+  const { restoreFocus } = useBrowseFocusOwner();
+  const { begin, superseded: interrupted } = useEntryIntent();
   const identity = createLibraryIdentity(library);
   const [renderedIdentity, setRenderedIdentity] = useState('');
   const [items, setItems] = useState<MediaItem[]>([]);
   const [loadStatus, setLoadStatus] = useState<LoadStatus>('loading');
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadError, setLoadError] = useState('');
-  const [externalRestoreCompletion, setExternalRestoreCompletion] =
-    useState<ExternalRestoreCompletion | null>(null);
-  const [releasedExternalRestoreRequestId, setReleasedExternalRestoreRequestId] =
-    useState<string | null>(null);
-  const [
-    cancelledExternalRestoreRequestId,
-    setCancelledExternalRestoreRequestId,
-  ] = useState<string | null>(null);
+  const [exhausted, setExhausted] = useState(false);
   const [returnTarget, setReturnTarget] = useState<FocusTarget | null>(null);
-  const [guideRestoreRequest, setGuideRestoreRequest] =
-    useState<FocusRestoreRequest | null>(null);
-  const [initialRestoreRequest, setInitialRestoreRequest] =
-    useState<FocusRestoreRequest | null>(null);
   const contextRef = useRef<LibraryLoadContext | null>(null);
   const itemsRef = useRef<readonly MediaItem[]>([]);
-  const cancelledExternalRestoreRequestIdRef = useRef<string | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
   const visibleItems = renderedIdentity === identity ? items : [];
   const entries = useMemo(
@@ -101,41 +77,17 @@ export function LibraryPage({
   const recoveryScopeKey = getLibraryRecoveryScopeKey(library.id);
   const retryFocusKey = getLibraryRetryFocusKey(library.id);
   const orderedKeys = entries.map(({ focusKey }) => focusKey);
-  const externalRestoreIsReleased =
-    externalRestoreRequest !== null &&
-    externalRestoreRequest !== undefined &&
-    releasedExternalRestoreRequestId === externalRestoreRequest.requestId;
-  const externalRestoreIsCancelled =
-    externalRestoreRequest !== null &&
-    externalRestoreRequest !== undefined &&
-    cancelledExternalRestoreRequestId === externalRestoreRequest.requestId;
-  const defersExternalRestore =
-    externalRestoreRequest?.target.scopeKey === scopeKey &&
-    !externalRestoreIsReleased &&
-    !externalRestoreIsCancelled;
-  const restoreRequest =
-    guideRestoreRequest ??
-    shellRestoreRequest ??
-    (externalRestoreIsCancelled
-      ? initialRestoreRequest
-      : defersExternalRestore
-      ? null
-      : externalRestoreRequest ?? initialRestoreRequest);
+  const superseded = interrupted();
+  const awaitingMember = pendingMember(externalRestoreRequest?.target, scopeKey, orderedKeys, exhausted, superseded);
   const currentLoadSettled =
     renderedIdentity === identity && loadStatus !== 'loading';
-
-  useEffect(() => {
-    if (
-      externalRestoreRequest &&
-      cancelledExternalRestoreRequestIdRef.current !==
-        externalRestoreRequest.requestId &&
-      externalRestoreCompletion?.requestId ===
-        externalRestoreRequest.requestId &&
-      entries.length >= externalRestoreCompletion.committedItemCount
-    ) {
-      setReleasedExternalRestoreRequestId(externalRestoreRequest.requestId);
-    }
-  }, [entries.length, externalRestoreCompletion, externalRestoreRequest]);
+  const restoreRequest = usePageFocus({
+    route: externalRestoreRequest,
+    pending: !currentLoadSettled || (awaitingMember && orderedKeys.length > 0),
+    superseded,
+    first: orderedKeys.length ? { scopeKey, focusKey: orderedKeys[0] } : null,
+    recovery: loadError ? { scopeKey: recoveryScopeKey, focusKey: retryFocusKey } : null,
+  });
 
   useEffect(() => {
     const previous = contextRef.current;
@@ -151,7 +103,6 @@ export function LibraryPage({
           collectionType: library.collectionType,
           exhausted: false,
           failedStart: null,
-          guideInteractionVersion,
           identity,
           inFlightStart: null,
           libraryId: library.id,
@@ -163,20 +114,16 @@ export function LibraryPage({
       if (previous) {
         previous.active = false;
       }
+      begin();
       contextRef.current = context;
       itemsRef.current = [];
-      cancelledExternalRestoreRequestIdRef.current = null;
       setRenderedIdentity(identity);
       setItems([]);
       setLoadStatus('loading');
       setLoadingMore(false);
       setLoadError('');
-      setExternalRestoreCompletion(null);
-      setReleasedExternalRestoreRequestId(null);
-      setCancelledExternalRestoreRequestId(null);
+      setExhausted(false);
       setReturnTarget(null);
-      setGuideRestoreRequest(null);
-      setInitialRestoreRequest(null);
     }
 
     context.active = true;
@@ -188,7 +135,7 @@ export function LibraryPage({
     return () => {
       context.active = false;
     };
-  }, [client, identity, library.collectionType, library.id]);
+  }, [begin, client, identity, library.collectionType, library.id]);
 
   async function requestPage(
     context: LibraryLoadContext,
@@ -243,66 +190,11 @@ export function LibraryPage({
       setLoadStatus('ready');
       setLoadError('');
 
-      const pendingExternalRestoreRequest = externalRestoreRequest;
-      const guideWasUsed =
-        guideInteractionVersionRef.current !== context.guideInteractionVersion;
-      if (guideWasUsed) {
-        if (pendingExternalRestoreRequest) {
-          cancelledExternalRestoreRequestIdRef.current =
-            pendingExternalRestoreRequest.requestId;
-          setCancelledExternalRestoreRequestId(
-            pendingExternalRestoreRequest.requestId,
-          );
-        }
-      }
-      const externalTargetFound = pendingExternalRestoreRequest
-        ? mergedItems.some(
-            ({ id }) =>
-              getLibraryGridFocusKey(context.libraryId, id) ===
-              pendingExternalRestoreRequest.target.focusKey,
-          )
-        : false;
-      if (
-        pendingExternalRestoreRequest &&
-        cancelledExternalRestoreRequestIdRef.current !==
-          pendingExternalRestoreRequest.requestId &&
-        externalRestoreTargetsContext(context) &&
-        (externalTargetFound || context.exhausted)
-      ) {
-        setExternalRestoreCompletion({
-          committedItemCount: mergedItems.length,
-          requestId: pendingExternalRestoreRequest.requestId,
-        });
-      }
-
-      const searchesForExternalTarget = isSearchingForExternalTarget(
-        context,
-        mergedItems,
-      );
-      const cancelledExternalSearch =
-        cancelledExternalRestoreRequestIdRef.current ===
-        externalRestoreRequest?.requestId;
-      if (
-        previousItems.length === 0 &&
-        mergedItems.length > 0 &&
-        !guideWasUsed &&
-        !externalRestoreTargetsContext(context)
-      ) {
-        setInitialRestoreRequest(
-          createFocusRestoreRequest({
-            scopeKey: getLibraryGridScopeKey(context.libraryId),
-            focusKey: getLibraryGridFocusKey(
-              context.libraryId,
-              mergedItems[0].id,
-            ),
-          }),
-        );
-      }
-
-      continueWithoutFocus =
-        !context.exhausted &&
-        (searchesForExternalTarget ||
-          (addedItemCount === 0 && !cancelledExternalSearch));
+      setExhausted(context.exhausted);
+      const cancelled = interrupted();
+      const keys = mergedItems.map(item => getLibraryGridFocusKey(context.libraryId, item.id));
+      continueWithoutFocus = !cancelled && !context.exhausted &&
+        (addedItemCount === 0 || pendingMember(externalRestoreRequest?.target, scopeKey, keys, context.exhausted, cancelled));
     } catch (cause) {
       if (!isCurrentContext(context)) {
         return;
@@ -341,38 +233,6 @@ export function LibraryPage({
     return context.active && contextRef.current === context;
   }
 
-  function externalRestoreTargetsContext(
-    context: LibraryLoadContext,
-  ): boolean {
-    return (
-      externalRestoreRequest?.target.scopeKey ===
-      getLibraryGridScopeKey(context.libraryId)
-    );
-  }
-
-  function isSearchingForExternalTarget(
-    context: LibraryLoadContext,
-    availableItems: readonly MediaItem[],
-  ): boolean {
-    if (
-      !externalRestoreTargetsContext(context) ||
-      context.exhausted ||
-      cancelledExternalRestoreRequestIdRef.current ===
-        externalRestoreRequest?.requestId
-    ) {
-      return false;
-    }
-
-    const targetFocusKey = externalRestoreRequest?.target.focusKey;
-    return (
-      targetFocusKey !== undefined &&
-      !availableItems.some(
-        ({ id }) =>
-          getLibraryGridFocusKey(context.libraryId, id) === targetFocusKey,
-      )
-    );
-  }
-
   function requestNextPage() {
     const context = contextRef.current;
     if (
@@ -400,7 +260,9 @@ export function LibraryPage({
     const failedStart = context.failedStart;
     context.failedStart = null;
     if (failedStart > 0 && returnTarget) {
-      setGuideRestoreRequest(createFocusRestoreRequest(returnTarget));
+      restoreFocus(returnTarget);
+    } else {
+      begin();
     }
     setLoadError('');
     void requestPage(context, failedStart);
@@ -425,7 +287,6 @@ export function LibraryPage({
         ? current
         : target,
     );
-    card.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
 
     const grid = gridRef.current;
     if (
@@ -454,16 +315,7 @@ export function LibraryPage({
               className="library-page__grid"
               defaultFocusKey={orderedKeys[0]}
               orderedKeys={orderedKeys}
-              restoreFocusKey={
-                restoreRequest?.target.scopeKey === scopeKey
-                  ? restoreRequest.target.focusKey
-                  : undefined
-              }
-              restoreRequestId={
-                restoreRequest?.target.scopeKey === scopeKey
-                  ? restoreRequest.requestId
-                  : undefined
-              }
+              {...restoreProps(scopeKey, restoreRequest)}
               scopeKey={scopeKey}
             >
               {entries.map(({ focusKey, item }, index) => (
@@ -504,6 +356,7 @@ export function LibraryPage({
             <FocusScope
               className="library-page__recovery-scope"
               defaultFocusKey={retryFocusKey}
+              {...restoreProps(recoveryScopeKey, restoreRequest)}
               orderedKeys={[retryFocusKey]}
               scopeKey={recoveryScopeKey}
             >

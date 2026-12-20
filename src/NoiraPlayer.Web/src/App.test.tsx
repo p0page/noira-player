@@ -118,11 +118,13 @@ describe('App authentication surfaces', () => {
 
     const submit = screen.getByRole('button', { name: '登录 Emby' });
     await waitFor(() => expect(document.activeElement).toBe(server));
-    for (const next of [fields[1], fields[2], submit]) {
+    const port = screen.getByRole('textbox', { name: '端口' });
+    const protocol = screen.getByRole('button', { name: 'HTTPS' });
+    for (const next of [protocol, fields[1], fields[2], submit]) {
       press('moveDown');
       await waitFor(() => expect(document.activeElement).toBe(next));
     }
-    for (const previous of [fields[2], fields[1], server]) {
+    for (const previous of [fields[2], fields[1], port, server]) {
       press('moveUp');
       await waitFor(() => expect(document.activeElement).toBe(previous));
     }
@@ -134,6 +136,8 @@ describe('App authentication surfaces', () => {
       if (index === 0) {
         await waitFor(() => expect(document.activeElement).toBe(fields[1]));
         press('moveUp');
+        await waitFor(() => expect(document.activeElement).toBe(port));
+        press('moveUp');
         await waitFor(() => expect(document.activeElement).toBe(server));
         press('accept');
         press('moveDown');
@@ -142,6 +146,8 @@ describe('App authentication surfaces', () => {
         await act(async () => canceled.resolve({ value: null }));
         expect(document.activeElement).toBe(server);
         expect(fields[0].value).toBe(value);
+        press('moveDown');
+        await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { pressed: true })));
         press('moveDown');
       }
     }
@@ -187,7 +193,7 @@ describe('App authentication surfaces', () => {
     fireEvent.click(submit);
 
     expect((await screen.findByRole('alert')).textContent).toBe(
-      '请填写服务器地址、用户名和密码。',
+      '请填写有效的域名、IP 或完整网址。',
     );
     expect(requestBridge).toHaveBeenCalledTimes(1);
     expect(requestBridge).toHaveBeenCalledWith('auth.bootstrap');
@@ -215,13 +221,42 @@ describe('App authentication surfaces', () => {
     await waitFor(() => expect(document.activeElement).toBe(server));
 
     fireEvent.change(server, { target: { value: 'nas' } });
-    fireEvent.click(screen.getByRole('button', { name: /HTTP 端口 8096/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'HTTPS' }));
     fireEvent.click(submit);
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('登录失败'));
     expect(requestBridge).toHaveBeenCalledWith('auth.login', expect.objectContaining({
       serverUrl: 'https://nas:8920',
     }), { timeoutMs: 45000 });
     expect(requestBridge).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the default port empty, validates custom ports, and returns credential errors to password', async () => {
+    vi.mocked(requestBridge).mockResolvedValueOnce({ session: null })
+      .mockRejectedValueOnce(Object.assign(new Error('401'), { code: 'login-credentials' }));
+    render(<FocusProvider><App /></FocusProvider>);
+    const server = await screen.findByLabelText('服务器地址');
+    const port = screen.getByLabelText('端口') as HTMLInputElement;
+    const password = screen.getByLabelText('密码');
+    const submit = screen.getByRole('button', { name: '登录 Emby' });
+    expect([port.value, port.placeholder]).toEqual(['', '443']);
+    fireEvent.change(server, { target: { value: 'nas' } });
+    expect([port.value, port.placeholder]).toEqual(['', '8096']);
+    fireEvent.change(screen.getByLabelText('用户名'), { target: { value: 'viewer' } });
+    fireEvent.change(port, { target: { value: '65536' } });
+    fireEvent.click(submit);
+    await waitFor(() => expect(document.activeElement).toBe(port));
+    expect(requestBridge).toHaveBeenCalledTimes(1);
+    fireEvent.change(port, { target: { value: '9443' } });
+    fireEvent.click(screen.getByRole('button', { name: 'HTTPS' }));
+    fireEvent.change(server, { target: { value: 'nas2' } });
+    fireEvent.click(submit);
+    expect(requestBridge).toHaveBeenCalledWith('auth.login', {
+      serverUrl: 'https://nas2:9443', username: 'viewer', password: '',
+    }, { timeoutMs: 45000 });
+    await waitFor(() => expect(document.activeElement).toBe(password));
+    expect(screen.getByRole('alert').textContent).toContain('登录被拒绝');
+    fireEvent.change(password, { target: { value: 'updated' } });
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('shows a couch-safe bootstrap error and gives Retry default focus', async () => {

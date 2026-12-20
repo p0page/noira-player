@@ -26,7 +26,9 @@ $exe = Join-Path $package.InstallLocation 'NoiraPlayer.App.exe'
 $bundle = Join-Path $package.InstallLocation 'WebCode'
 $files = @($exe, (Join-Path $package.InstallLocation 'NoiraPlayer.Native.dll')) +
     @(Get-ChildItem $bundle -File -Recurse | Sort-Object FullName | ForEach-Object FullName)
-$hashes = @(Get-FileHash -LiteralPath $files | ForEach-Object Hash)
+$fingerprints = @(Get-FileHash -LiteralPath $files | ForEach-Object {
+    ,@([IO.Path]::GetRelativePath($package.InstallLocation, $_.Path).Replace('\','/'), $_.Hash)
+})
 $id = $Run.ToString('N')
 if ($Mode -eq 'remote') {
     $destination = Join-Path $env:LOCALAPPDATA "Packages\$($package.PackageFamilyName)\LocalState\fixture-$id.target.json"
@@ -34,6 +36,6 @@ if ($Mode -eq 'remote') {
 }
 $processId = [Launcher]::Start("$($package.PackageFamilyName)!App", "noira-fixture:${id}:${Port}:$Mode")
 @{ pid = $processId; started = (Get-Process -Id $processId).StartTime.ToFileTimeUtc().ToString()
-   hashes = $hashes; version = $package.Version.ToString()
+   files = $fingerprints; version = $package.Version.ToString()
    trace = Join-Path $env:LOCALAPPDATA "Packages\$($package.PackageFamilyName)\LocalState\fixture-$id.log" } |
     ConvertTo-Json -Compress

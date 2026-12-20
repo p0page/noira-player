@@ -1,17 +1,15 @@
+import { BrowseShellContext, useBrowseFocusOwner } from '../focus/browseOwner';
+import { createInteractionClock, type ReturnIntent } from '../focus/entryPolicy';
 import {
-  createContext,
   useCallback,
-  useContext,
   useEffect,
   useRef,
   useState,
 } from 'react';
-import type { FocusEvent, KeyboardEvent, ReactNode } from 'react';
-import { doesFocusableExist, getCurrentFocusKey, setFocus } from '@noriginmedia/norigin-spatial-navigation';
+import type { FocusEvent, ReactNode } from 'react';
 import { DetailsPanel } from '../pages/DetailsPanel';
-import type { HostInputEvent } from '../bridge';
-import { useGlobalInputHandler } from '../focus/FocusProvider';
-import { createGlobalInputPolicy } from '../focus/globalInputPolicy';
+import { isTextInput, useBrowseInput } from '../focus/useBrowseInput';
+import type { BrowseTab } from '../focus/globalInputPolicy';
 import {
   createFocusRestoreRequest,
   type FocusRestoreRequest,
@@ -28,23 +26,11 @@ export interface BrowseShellLayer {
   returnTarget: FocusTarget;
 }
 
-interface BrowseShellState {
-  contentRestoreRequest: FocusRestoreRequest | null;
-  engageTextInput: (
-    inputTarget: FocusTarget,
-    onExit: () => void,
-  ) => void;
-  guideInteractionVersion: number;
-  releaseTextInput: (inputTarget: FocusTarget) => void;
-}
-
 interface TextInputEngagement {
   inputTarget: FocusTarget;
   onExit: () => void;
   returnTarget: FocusTarget;
 }
-
-const BrowseShellContext = createContext<BrowseShellState | null>(null);
 
 export interface BrowseShellProps {
   userName?: string;
@@ -54,9 +40,10 @@ export interface BrowseShellProps {
   guideHidden?: boolean;
   guideOverlayOnly?: boolean;
   modalLayer?: BrowseShellLayer;
+  onSwitchTab?: (tab: BrowseTab) => void;
   onLibraries?: () => void;
   onFavorites: () => void;
-  onHome: () => void;
+  onHome: (intent: ReturnIntent) => void;
   onLogout: () => void;
   onNavigateBack: (restoreTarget: FocusTarget) => void;
   onNativeBack: () => void;
@@ -74,6 +61,7 @@ export function BrowseShell({
   guideHidden,
   guideOverlayOnly,
   modalLayer,
+  onSwitchTab,
   onLibraries,
   onFavorites,
   onHome,
@@ -85,14 +73,16 @@ export function BrowseShell({
   restoreRequest,
   routeStack,
 }: BrowseShellProps) {
-  const policyRef = useRef(createGlobalInputPolicy());
+  const clock = useRef(createInteractionClock()).current;
   const contentTargetRef = useRef<FocusTarget | null>(null);
   const guideReturnTargetRef = useRef<FocusTarget | null>(null);
   const textInputOriginRef = useRef<FocusTarget | null>(null);
   const [guideExpanded, setGuideExpanded] = useState(false);
-  const [guideInteractionVersion, setGuideInteractionVersion] = useState(0);
-  const [contentRestoreRequest, setContentRestoreRequest] =
-    useState<FocusRestoreRequest | null>(null);
+  const [localRequest, setLocalRequest] = useState<{
+    route: readonly BrowseRoute[]; parent?: FocusRestoreRequest | null; request: FocusRestoreRequest;
+  } | null>(null);
+  const contentRestoreRequest = localRequest?.route === routeStack && localRequest.parent === restoreRequest
+    ? localRequest.request : null;
   const [guideRestoreRequest, setGuideRestoreRequest] =
     useState<FocusRestoreRequest | null>(null);
   const [textInputEngagement, setTextInputEngagement] =
@@ -119,9 +109,9 @@ export function BrowseShell({
     if (target.scopeKey === 'home-guide') {
       setGuideRestoreRequest(request);
     } else {
-      setContentRestoreRequest(request);
+      setLocalRequest({ route: routeStack, parent: restoreRequest, request });
     }
-  }, []);
+  }, [routeStack, restoreRequest]);
 
   const engageTextInput = useCallback(
     (inputTarget: FocusTarget, onExit: () => void) => {
@@ -162,19 +152,8 @@ export function BrowseShell({
 
   useEffect(() => {
     guideReturnTargetRef.current = null;
-    setContentRestoreRequest(null);
+    setLocalRequest(null);
   }, [routeStack]);
-
-  const closeGuide = useCallback(() => {
-    const returnTarget = guideReturnTargetRef.current ?? contentTargetRef.current;
-    setGuideExpanded(false);
-    setGuideRestoreRequest(null);
-    if (returnTarget && doesFocusableExist(returnTarget.focusKey)) {
-      restoreFocus(returnTarget);
-      return true;
-    }
-    return false;
-  }, [restoreFocus]);
 
   const closeActiveLayer = useCallback(
     (layer: 'guide' | 'modal' | 'overlay' | 'textInput') => {
@@ -192,18 +171,11 @@ export function BrowseShell({
         case 'textInput':
           textInputEngagement?.onExit();
           setTextInputEngagement(null);
-          if (isTextInput(document.activeElement)) {
-            document.activeElement.blur();
-          }
           break;
       }
     },
     [modalLayer, overlayLayer, textInputEngagement],
   );
-
-  const markGuideInteraction = useCallback(() => {
-    setGuideInteractionVersion((current) => current + 1);
-  }, []);
 
   const [accountOpen, setAccountOpen] = useState(false);
   const closeAccount = useCallback(() => {
@@ -212,84 +184,46 @@ export function BrowseShell({
     restoreFocus({ scopeKey: 'home-guide', focusKey: 'guide:logout' });
   }, [restoreFocus]);
 
-  const handleInput = useCallback(
-    (input: HostInputEvent): boolean => {
-      if (accountOpen && ['back', 'menu', 'view'].includes(input.command)) {
-        if (input.phase === 'pressed') closeAccount();
-        return true;
-      }
-      if (
-        input.phase === 'pressed' &&
-        (input.command === 'menu' || input.command === 'view')
-      ) {
-        markGuideInteraction();
-      }
-      const activeElement = document.activeElement;
-      const guideHasFocus =
-        activeElement instanceof HTMLElement &&
-        activeElement.closest('.guide') !== null;
-      const decision = policyRef.current.decide(input, {
+  const inputProps = useBrowseInput({
+    interact: clock.advance,
+    state: () => {
+      const returnTarget = guideReturnTargetRef.current ?? contentTargetRef.current;
+      return {
+        routeStack,
+        accountOpen,
+        tabsDisabled: !onSwitchTab || guideHidden || isTextInput(document.activeElement),
         layers: {
-          guide: (guideExpanded || guideHasFocus) && guideReturnTargetRef.current
-            ? { returnTarget: guideReturnTargetRef.current }
-            : undefined,
+          guide: guideExpanded && returnTarget ? { returnTarget } : undefined,
           modal: modalLayer,
           overlay: overlayLayer,
-          textInput: textInputEngagement
-            ? { returnTarget: textInputEngagement.returnTarget }
-            : undefined,
+          textInput: textInputEngagement ?? undefined,
         },
-        routeStack,
-      });
-
+      };
+    },
+    apply(decision) {
       switch (decision.kind) {
-        case 'spatial':
-          return false;
-        case 'consume':
-          return true;
+        case 'closeAccount':
+          return closeAccount();
+        case 'switchTab':
+          setGuideExpanded(false);
+          setGuideRestoreRequest(null);
+          return onSwitchTab?.(decision.tab);
         case 'openGuide':
-          if (!guideHidden) {
-            openGuide();
-          }
-          return true;
+          if (!guideHidden) openGuide();
+          return;
         case 'navigate':
-          onNavigateBack(decision.restoreTarget);
-          return true;
+          return onNavigateBack(decision.restoreTarget);
         case 'nativeBack':
-          onNativeBack();
-          return true;
+          return onNativeBack();
         case 'closeLayer':
           closeActiveLayer(decision.layer);
-          restoreFocus(decision.restoreTarget);
-          return true;
+          return restoreFocus(decision.restoreTarget);
       }
     },
-    [
-      accountOpen,
-      closeAccount,
-      closeActiveLayer,
-      guideExpanded,
-      guideHidden,
-      markGuideInteraction,
-      modalLayer,
-      onNavigateBack,
-      onNativeBack,
-      openGuide,
-      overlayLayer,
-      restoreFocus,
-      routeStack,
-      textInputEngagement,
-    ],
-  );
-  useGlobalInputHandler(handleInput);
+  });
 
   function handleFocus(event: FocusEvent<HTMLElement>) {
-    // Keep Tab, clicks and gamepad Accept on the same control.
-    if (event.target instanceof HTMLButtonElement) {
-      const key = event.target.dataset.focusKey;
-      if (key && key !== getCurrentFocusKey()) void setFocus(key);
-    }
-    if (!(event.target instanceof HTMLElement) || event.target.closest('.guide, .account-panel')) {
+    if (!(event.target instanceof HTMLElement) || event.target.closest('.guide, [role=dialog]')) {
       return;
     }
 
@@ -309,33 +243,11 @@ export function BrowseShell({
     }
   }
 
-  function handleKeyDown(event: KeyboardEvent<HTMLElement>) {
-    if (
-      event.defaultPrevented ||
-      event.key !== 'Escape' ||
-      (event.target instanceof HTMLElement && event.target.closest('.guide'))
-    ) {
-      return;
-    }
-
-    event.preventDefault();
-    event.stopPropagation();
-    handleInput({
-      type: 'host.input',
-      version: 1,
-      sequence: 0,
-      command: 'back',
-      phase: 'pressed',
-      source: 'keyboard',
-      timestamp: 0,
-    });
-  }
-
   return (
     <div
       className="tv-shell"
+      {...inputProps}
       onFocusCapture={handleFocus}
-      onKeyDownCapture={handleKeyDown}
     >
       <div className="browse-content" inert={accountOpen}>
         <Guide
@@ -351,26 +263,17 @@ export function BrowseShell({
             }
             setGuideExpanded(expanded);
           }}
-          onExitToContent={closeGuide}
           onLibraries={onLibraries}
-          onFavorites={() => {
-            markGuideInteraction();
-            onFavorites();
-          }}
+          onFavorites={onFavorites}
           onHome={() => {
-            markGuideInteraction();
-            onHome();
+            const here = routeStack.at(-1)?.kind === 'home';
+            onHome(clock.capture(here ? guideReturnTargetRef.current ?? contentTargetRef.current : null));
           }}
-          onKeyInteraction={markGuideInteraction}
           onLogout={() => {
-            markGuideInteraction();
             if (userName) setAccountOpen(true);
             else onLogout();
           }}
-          onSearch={() => {
-            markGuideInteraction();
-            onSearch();
-          }}
+          onSearch={onSearch}
           restoreRequest={
             guideRestoreRequest ??
             (restoreRequest?.target.scopeKey === 'home-guide'
@@ -381,8 +284,10 @@ export function BrowseShell({
         <BrowseShellContext.Provider
           value={{
             contentRestoreRequest,
+            routeRequest: restoreRequest?.target.scopeKey === 'home-guide' ? null : restoreRequest ?? null,
             engageTextInput,
-            guideInteractionVersion,
+            clock,
+            restoreFocus,
             releaseTextInput,
           }}
         >
@@ -397,42 +302,13 @@ export function BrowseShell({
   );
 }
 
-export function useBrowseShellGuideInteractionVersion(): number {
-  const state = useContext(BrowseShellContext);
-  if (!state) {
-    throw new Error('Browse content must be rendered inside BrowseShell.');
-  }
-  return state.guideInteractionVersion;
+export function useBrowseShellContentRestoreRequest() {
+  return useBrowseFocusOwner().contentRestoreRequest;
 }
 
-export function useBrowseShellContentRestoreRequest(): FocusRestoreRequest | null {
-  const state = useContext(BrowseShellContext);
-  if (!state) {
-    throw new Error('Browse content must be rendered inside BrowseShell.');
-  }
-  return state.contentRestoreRequest;
-}
-
-export function useBrowseShellTextInputEngagement(): Pick<
-  BrowseShellState,
-  'engageTextInput' | 'releaseTextInput'
-> {
-  const state = useContext(BrowseShellContext);
-  if (!state) {
-    throw new Error('Browse content must be rendered inside BrowseShell.');
-  }
-  return {
-    engageTextInput: state.engageTextInput,
-    releaseTextInput: state.releaseTextInput,
-  };
-}
-
-function isTextInput(target: Element | null): target is HTMLElement {
-  return (
-    target instanceof HTMLInputElement ||
-    target instanceof HTMLTextAreaElement ||
-    (target instanceof HTMLElement && target.isContentEditable)
-  );
+export function useBrowseShellTextInputEngagement() {
+  const { engageTextInput, releaseTextInput } = useBrowseFocusOwner();
+  return { engageTextInput, releaseTextInput };
 }
 
 function readFocusTarget(candidate: Element | null): FocusTarget | null {

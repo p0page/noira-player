@@ -26,8 +26,8 @@ public sealed class ModernDevelopmentWorkflowDocTests
         Assert.Contains("tools\\Build-Noira.ps1 -Target PlaybackCheck -Configuration Debug -Platform x64", readme, StringComparison.Ordinal);
         Assert.DoesNotContain("tools\\Build-Noira.ps1 -Target MigrationCheck", readme, StringComparison.Ordinal);
         Assert.Contains("tools\\Build-Noira.ps1 -Target CutoverCheck -Platform x64", readme, StringComparison.Ordinal);
-        Assert.Contains("primary local readiness gate", readme, StringComparison.Ordinal);
-        Assert.Contains("modern-only cutover gate", readme, StringComparison.Ordinal);
+        Assert.Contains("node tools/harness/run.mjs", readme, StringComparison.Ordinal);
+        Assert.Contains("PlaybackCheck is a diagnostic only", readme, StringComparison.Ordinal);
         Assert.DoesNotContain("archival reference", readme, StringComparison.Ordinal);
         Assert.DoesNotContain("Register-NoiraLooseApp", readme, StringComparison.Ordinal);
         Assert.DoesNotContain("tools\\Build-Noira.ps1 -Toolchain Legacy", readme, StringComparison.Ordinal);
@@ -46,8 +46,9 @@ public sealed class ModernDevelopmentWorkflowDocTests
         Assert.Contains("tools\\Build-Noira.ps1 -Target PlaybackCheck -Configuration Debug -Platform x64", workflow, StringComparison.Ordinal);
         Assert.DoesNotContain("tools\\Build-Noira.ps1 -Target MigrationCheck", workflow, StringComparison.Ordinal);
         Assert.Contains("tools\\Build-Noira.ps1 -Target CutoverCheck -Platform x64", workflow, StringComparison.Ordinal);
-        Assert.Contains("primary local readiness gate", workflow, StringComparison.Ordinal);
-        Assert.Contains("modern-only cutover gate", workflow, StringComparison.Ordinal);
+        Assert.Contains("node tools/harness/run.mjs", workflow, StringComparison.Ordinal);
+        Assert.Contains("qa/design-conformance-checklist.md#ui-变更完成条件", workflow, StringComparison.Ordinal);
+        Assert.Contains("CutoverCheck 复用同一判定", workflow, StringComparison.Ordinal);
         Assert.DoesNotContain("archival reference", workflow, StringComparison.Ordinal);
         Assert.DoesNotContain("Register-NoiraLooseApp", workflow, StringComparison.Ordinal);
         Assert.DoesNotContain("tools\\Build-Noira.ps1 -Toolchain Legacy", workflow, StringComparison.Ordinal);

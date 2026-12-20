@@ -2,6 +2,7 @@ import type { HostInputEvent } from '../bridge';
 
 const domKeyByCommand = {
   accept: 'Enter',
+  details: 'i',
   moveDown: 'ArrowDown',
   moveLeft: 'ArrowLeft',
   moveRight: 'ArrowRight',
@@ -10,6 +11,8 @@ const domKeyByCommand = {
 
 const dedupeKeysByCommand = {
   accept: ['Enter'],
+  leftShoulder: ['PageUp'],
+  rightShoulder: ['PageDown'],
   back: ['Escape', 'BrowserBack', 'GoBack'],
   moveDown: ['ArrowDown'],
   moveLeft: ['ArrowLeft'],
@@ -158,11 +161,13 @@ export class HostInputKeyDeduper {
 
 export function installHostInputDedupeCapture(
   deduper: HostInputKeyDeduper,
+  onKeyDown?: (event: KeyboardEvent) => void,
 ): () => void {
   const handleKeyboardEvent = (event: KeyboardEvent) => {
     if (event.type === 'keydown' && directionKeys.has(event.key) &&
         event.target instanceof HTMLInputElement && !event.target.readOnly) return;
     if (!deduper.shouldSuppressNativeEvent(event)) {
+      if (event.type === 'keydown') onKeyDown?.(event);
       return;
     }
 

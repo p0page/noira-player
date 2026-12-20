@@ -13,13 +13,19 @@ namespace NoiraPlayer.Core.Playback
         private string _currentItemId = "";
         private int? _audioStreamIndex;
         private int? _subtitleStreamIndex;
+        private int _subtitleLoadGeneration;
+        private bool _subtitlesDisabled;
+        private string _subtitleLanguage = SubtitleSelection.UiLanguage;
+        private readonly Func<string, string, int, Task<string>>? _loadSubtitle;
         private bool _backendStartInProgress;
         private bool _terminalStateDuringBackendStart;
         private bool _backendCommandInProgress;
         private bool _terminalStateDuringBackendCommand;
 
-        public PlaybackOrchestrator(IPlaybackBackend backend)
+        public PlaybackOrchestrator(IPlaybackBackend backend,
+            Func<string, string, int, Task<string>>? loadSubtitle = null)
         {
+            _loadSubtitle = loadSubtitle;
             _backend = backend ?? throw new ArgumentNullException(nameof(backend));
             _backend.StateChanged += Backend_OnStateChanged;
         }
@@ -43,7 +49,8 @@ namespace NoiraPlayer.Core.Playback
             long resumeTicks,
             string preferredMediaSourceId = "",
             int? audioStreamIndex = null,
-            int? subtitleStreamIndex = null)
+            int? subtitleStreamIndex = null,
+            string subtitleLanguage = SubtitleSelection.UiLanguage)
         {
             if (itemId == null)
             {
@@ -73,14 +80,19 @@ namespace NoiraPlayer.Core.Playback
                 sameVersion && index >= 0 && selected.Streams.Any(s => s.Kind == kind && s.Index == index)
                     ? index : null;
 
+            // null means automatic. Only an explicit -1 should suppress subtitles across versions.
+            _subtitleLanguage = string.IsNullOrWhiteSpace(subtitleLanguage) ? SubtitleSelection.UiLanguage : subtitleLanguage;
+            var subtitle = subtitleStreamIndex == -1 ? null :
+                Available(subtitleStreamIndex, EmbyStreamKind.Subtitle) ?? SubtitleSelection.Choose(selected, _subtitleLanguage);
             await StartBackendAsync(
                 selected,
                 resumeTicks,
                 itemId,
                 sources,
                 Available(audioStreamIndex, EmbyStreamKind.Audio),
-                Available(subtitleStreamIndex, EmbyStreamKind.Subtitle),
+                subtitle,
                 restoreOnFailure: false).ConfigureAwait(false);
+            _subtitlesDisabled = subtitleStreamIndex == -1;
         }
 
         private static EmbyMediaSource SelectInitialMediaSource(
@@ -123,7 +135,7 @@ namespace NoiraPlayer.Core.Playback
                 _currentItemId,
                 _availableSources,
                 null,
-                null,
+                _subtitlesDisabled ? null : SubtitleSelection.Choose(source, _subtitleLanguage),
                 restoreOnFailure: true).ConfigureAwait(false);
         }
 
@@ -154,6 +166,7 @@ namespace NoiraPlayer.Core.Playback
             if (_backend is IPlaybackStreamSwitchingBackend streamSwitchingBackend)
             {
                 await SwitchSubtitleStreamInPlaceAsync(streamSwitchingBackend, subtitleStreamIndex).ConfigureAwait(false);
+                _subtitlesDisabled = !subtitleStreamIndex.HasValue;
                 return;
             }
 
@@ -165,6 +178,7 @@ namespace NoiraPlayer.Core.Playback
                 _audioStreamIndex,
                 subtitleStreamIndex,
                 restoreOnFailure: true).ConfigureAwait(false);
+            _subtitlesDisabled = !subtitleStreamIndex.HasValue;
         }
 
         public async Task PauseAsync()
@@ -226,6 +240,7 @@ namespace NoiraPlayer.Core.Playback
 
         public async Task StopAsync()
         {
+            System.Threading.Interlocked.Increment(ref _subtitleLoadGeneration);
             await _backend.StopAsync().ConfigureAwait(false);
             SetState(PlaybackState.Stopped);
             ClearPlaybackContext();
@@ -263,7 +278,14 @@ namespace NoiraPlayer.Core.Playback
             _terminalStateDuringBackendCommand = false;
             try
             {
-                await streamSwitchingBackend.SwitchSubtitleStreamAsync(subtitleStreamIndex).ConfigureAwait(false);
+                var generation = System.Threading.Interlocked.Increment(ref _subtitleLoadGeneration);
+                var text = await LoadExternalAsync(_currentItemId, CurrentMediaSource!, subtitleStreamIndex).ConfigureAwait(false);
+                if (generation != System.Threading.Volatile.Read(ref _subtitleLoadGeneration) || _terminalStateDuringBackendCommand)
+                    return;
+                if (text != null)
+                    await ((IExternalSubtitlePlayback)_backend).SwitchExternalSubtitleAsync(subtitleStreamIndex!.Value, text).ConfigureAwait(false);
+                else
+                    await streamSwitchingBackend.SwitchSubtitleStreamAsync(subtitleStreamIndex).ConfigureAwait(false);
             }
             finally
             {
@@ -279,6 +301,16 @@ namespace NoiraPlayer.Core.Playback
             UpdateCurrentDescriptor(_audioStreamIndex, subtitleStreamIndex);
         }
 
+        private async Task<string?> LoadExternalAsync(string item, EmbyMediaSource source, int? index)
+        {
+            if (index == null) return null;
+            var track = source.SubtitleStreams.First(s => s.Index == index);
+            if (!track.IsExternal) return null;
+            if (_loadSubtitle == null || _backend is not IExternalSubtitlePlayback || !SubtitleSelection.IsSupported(track))
+                throw new NotSupportedException("不支持此外挂字幕格式。");
+            return await _loadSubtitle(item, source.Id, index.Value).ConfigureAwait(false);
+        }
+
         private async Task StartBackendAsync(
             EmbyMediaSource source,
             long startPositionTicks,
@@ -288,13 +320,27 @@ namespace NoiraPlayer.Core.Playback
             int? subtitleStreamIndex,
             bool restoreOnFailure)
         {
+            var generation = System.Threading.Interlocked.Increment(ref _subtitleLoadGeneration);
+            string? externalText = null;
+            try
+            {
+                externalText = await LoadExternalAsync(itemId, source, subtitleStreamIndex).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or OperationCanceledException
+                or System.IO.IOException or System.IO.InvalidDataException or NotSupportedException or InvalidOperationException)
+            {
+                // A sidecar download must never prevent video startup.
+                subtitleStreamIndex = SubtitleSelection.Choose(source, _subtitleLanguage, embeddedOnly: true);
+            }
+            // The user may have backed out or launched another item during the download.
+            if (generation != System.Threading.Volatile.Read(ref _subtitleLoadGeneration)) return;
             var descriptor = new PlaybackDescriptor(
                 itemId,
                 source,
                 availableSources,
                 startPositionTicks,
                 audioStreamIndex,
-                subtitleStreamIndex);
+                subtitleStreamIndex) { ExternalSubtitleText = externalText };
             var previousState = State;
 
             SetState(PlaybackState.Opening);
@@ -332,6 +378,13 @@ namespace NoiraPlayer.Core.Playback
                 return;
             }
 
+            // A stale Emby index or an unsupported decoder can leave video playing without captions.
+            if (subtitleStreamIndex.HasValue && _backend is PlaybackQuality.IPlaybackQualityMetricsProvider provider &&
+                provider.TryGetQualityMetrics(out var metrics) && metrics.SelectedSubtitleStreamIndex < 0)
+            {
+                subtitleStreamIndex = null;
+                descriptor = new PlaybackDescriptor(itemId, source, availableSources, startPositionTicks, audioStreamIndex);
+            }
             _currentItemId = itemId;
             _availableSources = availableSources;
             _audioStreamIndex = audioStreamIndex;

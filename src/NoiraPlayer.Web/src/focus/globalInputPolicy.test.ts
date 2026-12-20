@@ -20,6 +20,33 @@ const searchRoute = {
 } as const;
 
 describe('GlobalInputPolicy', () => {
+  it('keeps the account panel above the Guide and blocks tab changes while unavailable', () => {
+    const decide = createGlobalInputPolicy().decide;
+    const base = state([homeRoute], { guide: { returnTarget: targets.guide } });
+    const account = { ...base, accountOpen: true };
+    expect(decide(input('back'), account)).toEqual({ kind: 'closeAccount' });
+    expect(decide(input('menu', 'repeated'), account)).toEqual({ kind: 'consume' });
+    expect(decide(input('leftShoulder'), account)).toEqual({ kind: 'consume' });
+    expect(decide(input('leftShoulder'), { ...base, tabsDisabled: true })).toEqual({ kind: 'consume' });
+  });
+
+  it('cycles the main tabs once per press and leaves other input contexts intact', () => {
+    const decide = createGlobalInputPolicy().decide;
+    expect(decide(input('leftShoulder'), state([homeRoute]))).toEqual({ kind: 'switchTab', tab: 'favorites' });
+    expect(decide(input('rightShoulder'), state([homeRoute]))).toEqual({ kind: 'switchTab', tab: 'libraries' });
+    for (const phase of ['repeated', 'released'] as const) {
+      expect(decide(input('rightShoulder', phase), state([homeRoute]))).toEqual({ kind: 'consume' });
+    }
+    for (const layer of ['modal', 'overlay', 'textInput'] as const) {
+      expect(decide(input('leftShoulder'), state([homeRoute], { [layer]: { returnTarget: targets[layer] } })))
+        .toEqual({ kind: 'consume' });
+    }
+    expect(decide(input('rightShoulder'), state([homeRoute, searchRoute]))).toEqual({ kind: 'consume' });
+    expect(decide(input('rightShoulder'), state([homeRoute, {
+      kind: 'details', itemId: 'test', origin: targets.guide,
+    }]))).toEqual({ kind: 'consume' });
+  });
+
   it.each([
     ['moveUp', 'pressed'],
     ['moveDown', 'repeated'],

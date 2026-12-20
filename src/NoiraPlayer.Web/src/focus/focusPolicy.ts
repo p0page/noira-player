@@ -20,6 +20,7 @@ export type BackDecision =
 
 export interface FocusNavigationPolicy {
   remember(scopeKey: string, focusKey: string, orderedKeys: readonly string[]): void;
+  visibleStart(scopeKey: string, index: number, length: number, capacity: number): number;
   clear(): void;
   resolve(scopeKey: string, availableKeys: readonly string[]): string | null;
   resolveInitial(availableKeys: readonly string[], defaultKey?: string): string | null;
@@ -41,6 +42,7 @@ interface FocusSnapshot {
 type PauseListener = (paused: boolean) => void;
 
 class InMemoryFocusNavigationPolicy implements FocusNavigationPolicy {
+  private readonly viewportStarts = new Map<string, number>();
   private readonly snapshots = new Map<string, FocusSnapshot>();
   private readonly pauseListeners = new Set<PauseListener>();
   private paused = false;
@@ -62,7 +64,16 @@ class InMemoryFocusNavigationPolicy implements FocusNavigationPolicy {
     });
   }
 
+  // Retain a logical slot, not a pixel offset tied to one display width.
+  visibleStart(scopeKey: string, index: number, length: number, capacity: number) {
+    const previous = this.viewportStarts.get(scopeKey) ?? 0;
+    const start = Math.min(index, Math.max(previous, index - capacity + 1), Math.max(0, length - capacity));
+    this.viewportStarts.set(scopeKey, start);
+    return start;
+  }
+
   clear(): void {
+    this.viewportStarts.clear();
     this.snapshots.clear();
   }
 

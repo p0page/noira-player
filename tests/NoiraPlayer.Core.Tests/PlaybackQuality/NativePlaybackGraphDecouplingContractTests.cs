@@ -16,7 +16,7 @@ public sealed class NativePlaybackGraphDecouplingContractTests
 
         Assert.Contains("SUBTITLE_BITMAP", decoderSource, StringComparison.Ordinal);
         Assert.Contains("TryConvertIndexedSubtitleBitmap", decoderSource, StringComparison.Ordinal);
-        Assert.Contains("SetCue(*cue)", graphSource, StringComparison.Ordinal);
+        Assert.Contains("SetCue(std::move(*cue))", graphSource, StringComparison.Ordinal);
         Assert.Contains("DrawSubtitleBitmapOverlay", rendererSource, StringComparison.Ordinal);
     }
 

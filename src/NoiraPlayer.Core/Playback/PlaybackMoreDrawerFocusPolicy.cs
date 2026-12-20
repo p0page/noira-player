@@ -20,6 +20,18 @@ namespace NoiraPlayer.Core.Playback
 
     public static class PlaybackMoreDrawerFocusPolicy
     {
+        public static (PlaybackMoreDrawerFocusTarget Target, bool Activate) Entry(
+            PlaybackTransportFocusTarget? origin, bool sourceEnabled, bool audioEnabled, bool subtitlesEnabled)
+        {
+            return origin switch
+            {
+                PlaybackTransportFocusTarget.Source when sourceEnabled => (PlaybackMoreDrawerFocusTarget.Source, true),
+                PlaybackTransportFocusTarget.Audio when audioEnabled => (PlaybackMoreDrawerFocusTarget.Audio, true),
+                PlaybackTransportFocusTarget.Subtitles when subtitlesEnabled => (PlaybackMoreDrawerFocusTarget.Subtitles, true),
+                _ => (GetDefaultTarget(sourceEnabled, audioEnabled, subtitlesEnabled), false)
+            };
+        }
+
         public static PlaybackMoreDrawerFocusTarget GetDefaultTarget(
             bool sourceEnabled,
             bool audioEnabled,

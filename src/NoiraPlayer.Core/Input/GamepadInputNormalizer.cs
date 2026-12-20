@@ -12,7 +12,10 @@ public readonly record struct GamepadPhysicalState(
     bool Menu,
     bool View,
     double LeftThumbstickX,
-    double LeftThumbstickY);
+    double LeftThumbstickY,
+    bool Details = false,
+    bool LeftShoulder = false,
+    bool RightShoulder = false);
 
 public static class GamepadInputNormalizer
 {
@@ -39,6 +42,21 @@ public static class GamepadInputNormalizer
         if (state.View)
         {
             result |= InputButtonState.View;
+        }
+
+        if (state.Details)
+        {
+            result |= InputButtonState.Details;
+        }
+
+        if (state.LeftShoulder)
+        {
+            result |= InputButtonState.LeftShoulder;
+        }
+
+        if (state.RightShoulder)
+        {
+            result |= InputButtonState.RightShoulder;
         }
 
         if (state.DPadUp || state.DPadDown || state.DPadLeft || state.DPadRight)
@@ -88,7 +106,11 @@ public static class GamepadInputNormalizer
 
 public sealed class GamepadInputNormalizerState
 {
-    public const double ThumbstickReleaseThreshold = 0.45;
+    public const double ThumbstickReleaseThreshold = 0.50;
+    private const double NeutralThreshold = 0.25;
+    private const double AxisMargin = 0.15;
+    private InputButtonState _pending;
+    private bool _released;
 
     private const InputButtonState DirectionMask =
         InputButtonState.MoveUp |
@@ -109,6 +131,8 @@ public sealed class GamepadInputNormalizerState
         var dpad = normalized & DirectionMask;
         if (dpad != InputButtonState.None)
         {
+            _pending = _thumbstickDirection = InputButtonState.None;
+            _released = false;
             // Rocking across a D-pad corner must not navigate two axes on one poll.
             // Retain the current direction until it is lifted.
             if ((dpad & _dpadDirection) == InputButtonState.None)
@@ -122,29 +146,47 @@ public sealed class GamepadInputNormalizerState
         _dpadDirection = InputButtonState.None;
 
         var actions = normalized & ~ThumbstickMask;
-        if (
-            _thumbstickDirection != InputButtonState.None &&
-            IsDirectionStillHeld(_thumbstickDirection, state))
+        var candidate = normalized & ThumbstickMask;
+        var x = Math.Abs(state.LeftThumbstickX);
+        var y = Math.Abs(state.LeftThumbstickY);
+        if (Math.Max(x, y) <= NeutralThreshold)
         {
-            return actions | _thumbstickDirection;
+            _pending = _thumbstickDirection = InputButtonState.None;
+            _released = false;
+            return actions;
         }
 
-        _thumbstickDirection = normalized & ThumbstickMask;
-        return actions | _thumbstickDirection;
+        // End repeats early on return. Crossing the activation threshold again
+        // is not another press until neutral, or a deliberate change of axis.
+        var ambiguous = Math.Abs(x - y) < AxisMargin;
+        if (_thumbstickDirection != InputButtonState.None)
+        {
+            if (Projection(_thumbstickDirection, state) < ThumbstickReleaseThreshold)
+                _released = true;
+            if (candidate == InputButtonState.None || candidate == _thumbstickDirection || ambiguous)
+                return _released ? actions : actions | _thumbstickDirection;
+        }
+
+        // One sample of a near-diagonal can precede a clean cardinal push.
+        // A steady diagonal still resolves, with the same tie break as Normalize.
+        if (ambiguous && candidate != _pending)
+        {
+            _pending = candidate;
+            return actions;
+        }
+
+        _pending = InputButtonState.None;
+        _released = false;
+        _thumbstickDirection = candidate;
+        return actions | candidate;
     }
 
-    private static bool IsDirectionStillHeld(
-        InputButtonState direction,
-        GamepadPhysicalState state) => direction switch
-        {
-            InputButtonState.ThumbstickLeft =>
-                state.LeftThumbstickX <= -ThumbstickReleaseThreshold,
-            InputButtonState.ThumbstickRight =>
-                state.LeftThumbstickX >= ThumbstickReleaseThreshold,
-            InputButtonState.ThumbstickUp =>
-                state.LeftThumbstickY >= ThumbstickReleaseThreshold,
-            InputButtonState.ThumbstickDown =>
-                state.LeftThumbstickY <= -ThumbstickReleaseThreshold,
-            _ => false,
-        };
+    private static double Projection(InputButtonState direction, GamepadPhysicalState state) => direction switch
+    {
+        InputButtonState.ThumbstickLeft => -state.LeftThumbstickX,
+        InputButtonState.ThumbstickRight => state.LeftThumbstickX,
+        InputButtonState.ThumbstickDown => -state.LeftThumbstickY,
+        InputButtonState.ThumbstickUp => state.LeftThumbstickY,
+        _ => 0,
+    };
 }

@@ -18,6 +18,9 @@ public sealed class InputRepeatState
         InputCommand.Back,
         InputCommand.Menu,
         InputCommand.View,
+        InputCommand.Details,
+        InputCommand.LeftShoulder,
+        InputCommand.RightShoulder,
     ];
 
     private readonly HashSet<InputCommand> _held = [];
@@ -161,6 +164,9 @@ public sealed class InputRepeatState
             InputCommand.Back => InputButtonState.Back,
             InputCommand.Menu => InputButtonState.Menu,
             InputCommand.View => InputButtonState.View,
+            InputCommand.Details => InputButtonState.Details,
+            InputCommand.LeftShoulder => InputButtonState.LeftShoulder,
+            InputCommand.RightShoulder => InputButtonState.RightShoulder,
             _ => InputButtonState.None,
         };
         control = InputControlKind.Button;

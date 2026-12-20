@@ -51,6 +51,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         double VideoFrameRate{0.0};
         bool EnableSwitchPacketCache{true};
         bool EnableSeekPacketCache{true};
+        winrt::hstring ExternalSubtitleText;
     };
 
     struct HdrOutputDecision
@@ -114,7 +115,8 @@ namespace winrt::NoiraPlayer::Native::implementation
         void Seek(int64_t positionTicks);
         void Stop() noexcept;
         PlaybackGraphSwitchTiming SwitchAudioStream(int32_t audioStreamIndex);
-        PlaybackGraphSwitchTiming SwitchSubtitleStream(std::optional<int32_t> subtitleStreamIndex);
+        PlaybackGraphSwitchTiming SwitchSubtitleStream(std::optional<int32_t> subtitleStreamIndex,
+            winrt::hstring const& externalText = {});
         int64_t CurrentPositionTicks() const noexcept;
         int64_t DurationTicks() const noexcept;
         uint64_t SubtitleCueRenderCount() const noexcept;
@@ -140,6 +142,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         bool RenderNextFrame(bool synchronousPreroll = false);
         uint32_t DecodeNextAudioFrame();
         void UpdateSubtitleCue();
+        void RedrawPausedFrame();
         void ResetRuntimeStats(bool preserveOpenTiming = false) noexcept;
         void ResetVideoClock() noexcept;
         void ResetAudioAheadWait() noexcept;
@@ -162,9 +165,11 @@ namespace winrt::NoiraPlayer::Native::implementation
         AudioDecoder m_audioDecoder;
         VideoRenderer m_videoRenderer;
         AudioRenderer m_audioRenderer;
+        winrt::hstring m_externalSubtitleText;
         SubtitleDecoder m_subtitleDecoder;
         SubtitleRenderer m_subtitleRenderer;
         std::optional<DecodedVideoFrame> m_pendingVideoFrame;
+        std::optional<DecodedVideoFrame> m_lastPresentedFrame;
         winrt::hstring m_url;
         int64_t m_positionTicks{0};
         std::atomic<int64_t> m_positionSnapshotTicks{0};

@@ -10,9 +10,9 @@ public sealed class PlaybackOrchestratorTests
 {
     [Theory]
     [InlineData("version", 5, 12, 5, 12)]
-    [InlineData("version", 12, 5, null, null)]
+    [InlineData("version", 12, 5, null, 12)]
     [InlineData("version", 5, -1, 5, null)]
-    [InlineData("missing", 5, 12, null, null)]
+    [InlineData("missing", 5, 12, null, 12)]
     public async Task Launch_Only_Uses_Tracks_From_The_Requested_Version(
         string requested, int audio, int subtitle, int? expectedAudio, int? expectedSubtitle)
     {
@@ -23,6 +23,84 @@ public sealed class PlaybackOrchestratorTests
         Assert.Equal(expectedAudio, backend.LastDescriptor!.AudioStreamIndex);
         Assert.Equal(expectedSubtitle, backend.LastDescriptor.SubtitleStreamIndex);
     }
+
+    [Fact]
+    public async Task Resume_Prefers_Full_Chinese_Then_Honours_Manual_Choice()
+    {
+        var source = Source("v", Caption(2, "eng"), Caption(3, "zh-TW"), Caption(4, "chi"),
+            Caption(5, "und", "简英双语"), Caption(6, "zh-Hans", forced: true));
+        source.DefaultSubtitleStreamIndex = 2;
+        Assert.Equal(3, SubtitleSelection.Choose(source, "zh-Hant"));
+        Assert.Equal(2, SubtitleSelection.Choose(source, "en-US"));
+        var player = new PlaybackOrchestrator(new RecordingPlaybackBackend());
+        await player.StartAsync("item", new[] { source }, 12500000);
+        Assert.Equal(5, player.CreateSessionRequest().SubtitleStreamIndex);
+        await player.StartAsync("item", new[] { source }, 0, subtitleLanguage: "zh-Hant");
+        Assert.Equal(3, player.CreateSessionRequest().SubtitleStreamIndex);
+        await player.StartAsync("item", new[] { source }, 0, "v", subtitleStreamIndex: 2);
+        Assert.Equal(2, player.CreateSessionRequest().SubtitleStreamIndex);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Off_Survives_Version_Change_But_Not_A_New_Launch(bool offAtStart)
+    {
+        var sources = new[] { Source("a", Caption(7, "zho")), Source("b", Caption(8, "jpn")) };
+        var player = new PlaybackOrchestrator(new RecordingStreamSwitchingPlaybackBackend());
+        await player.StartAsync("item", sources, 0, subtitleStreamIndex: offAtStart ? -1 : null);
+        if (!offAtStart) await player.SwitchSubtitleStreamAsync(null);
+        await player.SwitchMediaSourceAsync("b");
+        Assert.Null(player.CurrentDescriptor!.SubtitleStreamIndex);
+        await player.StartAsync("next", sources, 0, "b");
+        Assert.Equal(8, player.CurrentDescriptor!.SubtitleStreamIndex);
+    }
+
+    [Fact]
+    public async Task External_Text_Uses_Source_Id_And_Falls_Back_Only_On_Startup()
+    {
+        var sidecar = Caption(9, "chs");
+        sidecar.IsExternal = true;
+        sidecar.Codec = "srt";
+        var source = Source("v", Caption(2, "eng"), sidecar);
+        var unavailable = false;
+        var backend = new RecordingStreamSwitchingPlaybackBackend();
+        var player = new PlaybackOrchestrator(backend, (item, version, index) =>
+        {
+            Assert.Equal(("movie", "v", 9), (item, version, index));
+            if (unavailable) throw new System.Net.Http.HttpRequestException();
+            return Task.FromResult("00:00:01,000 --> 00:00:02,000\nHello");
+        });
+        await player.StartAsync("movie", new[] { source }, 0);
+        Assert.Equal(9, player.CurrentDescriptor!.SubtitleStreamIndex);
+        Assert.Contains("Hello", player.CurrentDescriptor.ExternalSubtitleText);
+        unavailable = true;
+        await player.StartAsync("movie", new[] { source }, 0);
+        Assert.Equal(2, player.CurrentDescriptor!.SubtitleStreamIndex);
+        await Assert.ThrowsAsync<System.Net.Http.HttpRequestException>(() => player.SwitchSubtitleStreamAsync(9));
+        Assert.Equal(2, player.CurrentDescriptor!.SubtitleStreamIndex);
+        Assert.Equal(PlaybackState.Playing, player.State);
+    }
+
+    [Fact]
+    public async Task Leaving_During_A_Sidecar_Download_Does_Not_Start_Playback_Later()
+    {
+        var sidecar = Caption(3, "chi");
+        sidecar.IsExternal = true;
+        sidecar.IsTextSubtitleStream = true;
+        var backend = new RecordingStreamSwitchingPlaybackBackend();
+        var pending = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var player = new PlaybackOrchestrator(backend, (_, _, _) => pending.Task);
+        var start = player.StartAsync("movie", new[] { Source("v", sidecar) }, 0);
+        await player.StopAsync();
+        pending.SetResult("00:00:01,000 --> 00:00:02,000\nHello");
+        await start;
+        Assert.Equal(0, backend.StartCount);
+        Assert.Equal(PlaybackState.Stopped, player.State);
+    }
+
+    private static EmbyMediaStream Caption(int index, string language, string title = "", bool forced = false) =>
+        new() { Index = index, Kind = EmbyStreamKind.Subtitle, Language = language, DisplayTitle = title, IsForced = forced };
 
     [Fact]
     public async Task CurrentDurationTicks_Prefers_Native_Observed_Duration()
@@ -212,7 +290,7 @@ public sealed class PlaybackOrchestratorTests
 
         Assert.Same(secondSource, backend.LastDescriptor!.MediaSource);
         Assert.Null(backend.LastDescriptor.AudioStreamIndex);
-        Assert.Null(backend.LastDescriptor.SubtitleStreamIndex);
+        Assert.Equal(4, backend.LastDescriptor.SubtitleStreamIndex);
     }
 
     [Fact]
@@ -629,8 +707,9 @@ public sealed class PlaybackOrchestratorTests
         }
     }
 
-    private sealed class RecordingStreamSwitchingPlaybackBackend : IPlaybackBackend, IPlaybackStreamSwitchingBackend
+    private sealed class RecordingStreamSwitchingPlaybackBackend : IPlaybackBackend, IPlaybackStreamSwitchingBackend, IExternalSubtitlePlayback
     {
+        public Task SwitchExternalSubtitleAsync(int index, string text) => SwitchSubtitleStreamAsync(index);
         public PlaybackDescriptor? LastDescriptor { get; private set; }
         public long CurrentPositionTicks { get; set; }
         public long DurationTicks { get; set; }

@@ -76,6 +76,8 @@ namespace NoiraPlayer.App.ViewModels
             private set { SetProperty(ref _isBusy, value); }
         }
 
+        public string ErrorCode { get; private set; } = "login-failed";
+
         public async Task<bool> ConnectAsync()
         {
             if (IsBusy)
@@ -83,6 +85,7 @@ namespace NoiraPlayer.App.ViewModels
                 return false;
             }
 
+            ErrorCode = "login-failed";
             var serverUrl = NormalizeServerUrl(ServerUrl);
             if (serverUrl == "")
             {
@@ -93,12 +96,6 @@ namespace NoiraPlayer.App.ViewModels
             if (string.IsNullOrWhiteSpace(UserName))
             {
                 Status = "Enter your Emby username.";
-                return false;
-            }
-
-            if (string.IsNullOrWhiteSpace(Password))
-            {
-                Status = "Enter your Emby password.";
                 return false;
             }
 
@@ -124,13 +121,23 @@ namespace NoiraPlayer.App.ViewModels
                 Status = "Enter a valid Emby server URL.";
                 return false;
             }
-            catch (HttpRequestException)
+            catch (HttpRequestException ex)
             {
+                ErrorCode = ex.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden
+                    ? "login-credentials"
+                    : ex.HttpRequestError == HttpRequestError.SecureConnectionError ? "login-tls" : "login-connection";
                 Status = "Unable to connect. Check the server URL and credentials.";
+                return false;
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                ErrorCode = "login-connection";
+                Status = "Invalid server response.";
                 return false;
             }
             catch (TaskCanceledException)
             {
+                ErrorCode = "login-timeout";
                 Status = "Connection timed out.";
                 return false;
             }

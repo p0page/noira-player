@@ -1,3 +1,5 @@
+import { pageDialog } from '../focus/focusViewport';
+import { panelEntry } from '../focus/regionNavigation';
 import { ArrowDown, ArrowUp, Check, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Focusable } from '../focus/Focusable';
@@ -33,15 +35,11 @@ export function DetailsPanel({ title, entries, children, close }: Props) {
     return () => observer.disconnect();
   }, [entries.length, children]);
 
-  function scroll(direction: number) {
-    const node = panel.current;
-    if (node) node.scrollBy({ top: direction * node.clientHeight * .65 });
-  }
 
   const keys = entries.map((_, index) => `choice:${index}`);
   const [request] = useState(() => createFocusRestoreRequest({
     scopeKey: 'details-panel',
-    focusKey: keys[entries.findIndex(entry => entry.selected)] ?? keys[0] ?? 'choice:close',
+    focusKey: panelEntry(entries.findIndex(entry => entry.selected), keys),
   }));
 
   useEffect(() => {
@@ -65,8 +63,8 @@ export function DetailsPanel({ title, entries, children, close }: Props) {
           <header>
             <h2>{title}</h2>
             {overflow && <>
-              <Focusable focusKey="choice:up" onSelect={() => scroll(-1)} aria-label="向上翻页"><ArrowUp /></Focusable>
-              <Focusable focusKey="choice:down" onSelect={() => scroll(1)} aria-label="向下翻页"><ArrowDown /></Focusable>
+              <Focusable focusKey="choice:up" onSelect={() => pageDialog(panel.current, -1)} aria-label="向上翻页"><ArrowUp /></Focusable>
+              <Focusable focusKey="choice:down" onSelect={() => pageDialog(panel.current, 1)} aria-label="向下翻页"><ArrowDown /></Focusable>
             </>}
             <Focusable focusKey="choice:close" onSelect={close} aria-label="关闭"><X /></Focusable>
           </header>
