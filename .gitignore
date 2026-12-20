@@ -1,11 +1,26 @@
+# Local worktrees, assistant settings and scratch material
 .worktrees
-.worktrees/
+.agent/
+.agents/
+.codex/
+.codex-remote-attachments/
+.research/
+.superpowers/
+docs/superpowers/
+.private/
+
+# Build and diagnostic output
 .vs/
 bin/
 obj/
 packages/
 TestResults/
 artifacts/
+*.log
+*.binlog
+*.trx
+*.dmp
+*.etl
 *.user
 *.suo
 *.userosscache
@@ -24,11 +39,9 @@ ARM64/
 *_i.c
 *_p.c
 dlldata.c
-.research/
-.superpowers/
-.private/
 
 # Local-only playback QA credentials, manifests, and captured private reports.
+docs/qa/baselines/
 docs/qa/private/*
 !docs/qa/private/README.md
 !docs/qa/private/*.template.json
@@ -40,6 +53,7 @@ tools/quality-run/private/
 .env
 .env.*
 !.env.example
-.codex-remote-attachments/
+
+# Web dependencies and output
 src/NoiraPlayer.Web/node_modules/
 src/NoiraPlayer.Web/dist/

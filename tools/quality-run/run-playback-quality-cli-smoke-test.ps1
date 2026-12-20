@@ -1,5 +1,11 @@
 $ErrorActionPreference = 'Stop'
 
+# Keep UTC timestamps unchanged when the smoke fixtures round-trip through JSON.
+if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')) {
+    $PSDefaultParameterValues = @{} + $PSDefaultParameterValues
+    $PSDefaultParameterValues['ConvertFrom-Json:DateKind'] = 'String'
+}
+
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $cliDll = Join-Path $repoRoot 'tools\NoiraPlayer.PlaybackQuality.Cli\bin\Debug\net10.0\NoiraPlayer.PlaybackQuality.Cli.dll'
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('playback-quality-cli-' + [Guid]::NewGuid().ToString('N'))
@@ -315,8 +321,8 @@ try {
     $coreProbeAnalysisPath = Join-Path $tempRoot 'core-probe-analysis.json'
     $coreProbeCandidateEvaluationPath = Join-Path $tempRoot 'core-probe-candidate-evaluation.json'
     $coreProbeCandidateEvaluationComparisonsDir = Join-Path $tempRoot 'core-probe-candidate-evaluation-comparisons'
-    $archivedCoreProbeManifestPath = Join-Path $tempRoot 'archived-core-probe-reference-manifest.json'
-    $archivedCoreProbeReportsDir = Join-Path $repoRoot 'docs\qa\baselines\v0.1-core-probe\reports'
+    $candidateProbeManifestPath = Join-Path $tempRoot 'candidate-probe-reference-manifest.json'
+    $candidateProbeReportsDir = Join-Path $tempRoot 'candidate-probe-reports'
     $nativeHarnessManifestPath = Join-Path $tempRoot 'native-harness-reference-manifest.json'
     $nativeHarnessDir = Join-Path $tempRoot 'native-harness-report-set'
     $nativeHarnessSummaryPath = Join-Path $tempRoot 'native-harness-summary.json'
@@ -1438,41 +1444,54 @@ try {
         throw 'Expected core-probe analyze-report-set summary to mark playback evidence as orchestration-only.'
     }
 
-    $archivedCoreProbeManifest = Get-Content -Raw -LiteralPath $exampleManifestPath | ConvertFrom-Json
-    $archivedCoreProbeManifest.cases = @($archivedCoreProbeManifest.cases | Where-Object {
+    $candidateProbeManifest = Get-Content -Raw -LiteralPath $exampleManifestPath | ConvertFrom-Json
+    $candidateProbeManifest.cases = @($candidateProbeManifest.cases | Where-Object {
         $_.caseId -ne 'w3c/ui-freeze-regression-sintel'
     })
-    $archivedCoreProbeManifest.cases[0].purpose = @(
-        @($archivedCoreProbeManifest.cases[0].purpose) +
+    $candidateProbeManifest.cases[0].purpose = @(
+        @($candidateProbeManifest.cases[0].purpose) +
         @('sdr-smoke', 'cadence-23.976', 'frame-pacing', 'av-sync', 'buffering', 'tracks', 'subtitles', 'end-of-stream') |
             Select-Object -Unique
     )
-    $archivedCoreProbeManifest.cases[0].executionRequirement = [pscustomobject]@{
+    $candidateProbeManifest.cases[0].executionRequirement = [pscustomobject]@{
         minimumEvidenceLevel = 'native-playback'
         scenario = 'end-of-stream'
     }
-    $archivedTimelineCase = @($archivedCoreProbeManifest.cases | Where-Object {
+    $probeTimelineCase = @($candidateProbeManifest.cases | Where-Object {
         @($_.purpose) -contains 'timeline'
     })[0]
-    $archivedTimelineCase.executionRequirement = [pscustomobject]@{
+    $probeTimelineCase.executionRequirement = [pscustomobject]@{
         minimumEvidenceLevel = 'native-playback'
         scenario = 'timeline'
     }
-    $archivedTimelineCase.category = 'challenge'
-    $archivedErrorCase = @($archivedCoreProbeManifest.cases | Where-Object {
+    $probeTimelineCase.category = 'challenge'
+    $probeErrorCase = @($candidateProbeManifest.cases | Where-Object {
         @($_.purpose) -contains 'error-handling'
     })[0]
-    $archivedErrorCase.category = 'challenge'
-    $archivedCoreProbeManifest | ConvertTo-Json -Depth 100 |
-        Set-Content -LiteralPath $archivedCoreProbeManifestPath -Encoding UTF8
+    $probeErrorCase.category = 'challenge'
+    $candidateProbeManifest | ConvertTo-Json -Depth 100 |
+        Set-Content -LiteralPath $candidateProbeManifestPath -Encoding UTF8
 
     Push-Location $repoRoot
     try {
+        # Generate a complete probe set so a missing file cannot mask the evidence-level rejection.
+        dotnet $cliDll `
+            materialize-evaluator-self-test-report-set `
+            --manifest $candidateProbeManifestPath `
+            --reports-dir $candidateProbeReportsDir `
+            --source-revision smoke-core-probe-revision `
+            --player-core-version smoke-core `
+            --build-configuration Debug `
+            --output (Join-Path $tempRoot 'candidate-probe-summary.json')
+        if ($LASTEXITCODE -ne 0) {
+            throw 'Failed to generate the candidate evaluation probe reports.'
+        }
+
         dotnet $cliDll `
             evaluate-candidate `
-            --manifest $archivedCoreProbeManifestPath `
-            --baseline-dir $archivedCoreProbeReportsDir `
-            --candidate-dir $archivedCoreProbeReportsDir `
+            --manifest $candidateProbeManifestPath `
+            --baseline-dir $candidateProbeReportsDir `
+            --candidate-dir $candidateProbeReportsDir `
             --match-by run-id `
             --comparisons-dir $coreProbeCandidateEvaluationComparisonsDir `
             --output $coreProbeCandidateEvaluationPath

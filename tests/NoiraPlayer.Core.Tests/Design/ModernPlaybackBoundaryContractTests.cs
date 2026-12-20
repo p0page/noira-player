@@ -7,53 +7,17 @@ namespace NoiraPlayer.Core.Tests.Design;
 public sealed class ModernPlaybackBoundaryContractTests
 {
     [Fact]
-    public void Modernization_Docs_Define_Playback_Strategy_Boundary()
+    public void Development_Workflow_Separates_Toolchain_And_Playback_Changes()
     {
-        var spec = ReadRepositoryFile(
-            "docs",
-            "superpowers",
-            "specs",
-            "2026-07-09-dotnet-modernization-design.md");
-        var plan = ReadRepositoryFile(
-            "docs",
-            "superpowers",
-            "plans",
-            "2026-07-09-dotnet-modernization.md");
+        var workflow = ReadRepositoryFile("docs", "development-workflow.md");
+        Assert.Contains("## 定位播放回归", workflow, StringComparison.Ordinal);
 
-        Assert.Contains(
-            "Problem Boundary Between .NET Modernization And Playback Strategy",
-            spec,
-            StringComparison.Ordinal);
-        Assert.Contains("Modernization-owned:", spec, StringComparison.Ordinal);
-        Assert.Contains("Playback-worktree-owned:", spec, StringComparison.Ordinal);
-        Assert.Contains(
-            "Do not change source selection, transcode/direct-stream policy, decoder retry, starvation, or frame pacing in this branch.",
-            spec,
-            StringComparison.Ordinal);
-        Assert.Contains(
-            "Every playback failure must be classified as host/toolchain, validation harness, native diagnostic, or playback strategy before the branch advances.",
-            spec,
-            StringComparison.Ordinal);
-        Assert.Contains(
-            "Regression Attribution Matrix",
-            spec,
-            StringComparison.Ordinal);
-        Assert.Contains(
-            "same media, same playback code, different toolchain",
-            spec,
-            StringComparison.Ordinal);
-        Assert.Contains(
-            "same toolchain, same media, different playback strategy",
-            spec,
-            StringComparison.Ordinal);
-        Assert.Contains(
-            "Modernization branch must not carry the behavioral fix.",
-            spec,
-            StringComparison.Ordinal);
-        Assert.Contains(
-            "Step 20: Lock the playback-strategy boundary for modernization",
-            plan,
-            StringComparison.Ordinal);
+        Assert.Contains("宿主与工具链、评测工具、原生诊断、播放策略", workflow, StringComparison.Ordinal);
+        Assert.Contains("同一媒体、同一播放代码，只换工具链", workflow, StringComparison.Ordinal);
+        Assert.Contains("同一工具链、同一媒体，只换播放策略", workflow, StringComparison.Ordinal);
+        Assert.Contains("工具链变更只处理构建、宿主接入和诊断", workflow, StringComparison.Ordinal);
+        Assert.Contains("选源、转码与直连策略、解码重试、缓冲饥饿和帧节奏的行为修复应独立提交", workflow, StringComparison.Ordinal);
+        Assert.Contains("qa/playback-core-quality-validation.md#比较候选版本", workflow, StringComparison.Ordinal);
     }
 
     [Fact]

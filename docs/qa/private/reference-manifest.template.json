@@ -10,7 +10,7 @@
       "itemId": "REPLACE_WITH_SDR_ITEM_ID",
       "mediaSourceId": "REPLACE_WITH_SDR_MEDIA_SOURCE_ID",
       "tier": 1,
-      "executionRequirement": { "minimumEvidenceLevel": "native-playback", "scenario": "playback" },
+      "executionRequirement": { "minimumEvidenceLevel": "native-playback", "scenario": "end-of-stream" },
       "purpose": [
         "sdr-smoke",
         "av-sync",
