@@ -1,3 +1,6 @@
+import { BrowseCache } from './catalog/browseCache';
+import { EmbyRequestError } from './embyError';
+export { EmbyRequestError } from './embyError';
 import type {
   ItemPage,
   LatestItemsOptions,
@@ -137,17 +140,6 @@ interface EmbyItemDto {
   ParentThumbImageTag?: string;
 }
 
-export class EmbyRequestError extends Error {
-  constructor(
-    public readonly status: number,
-    message: string,
-    public readonly serverError = '',
-  ) {
-    super(message);
-    this.name = 'EmbyRequestError';
-  }
-}
-
 export class EmbyProtocolError extends Error {
   constructor(message: string) {
     super(message);
@@ -156,6 +148,7 @@ export class EmbyProtocolError extends Error {
 }
 
 export class EmbyWebClient {
+  readonly browse = new BrowseCache();
   private readonly serverUrl: string;
   private readonly fetcher: FetchLike;
 
@@ -168,6 +161,13 @@ export class EmbyWebClient {
   }
 
   get userName() { return this.session.userName; }
+
+  get loginHint() {
+    // Never copy the session or its credentials into a login form.
+    const url = new URL(this.serverUrl);
+    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) return undefined;
+    return { serverUrl: this.serverUrl, userName: this.userName };
+  }
 
   async getViews(): Promise<LibraryView[]> {
     const query = new URLSearchParams({
@@ -253,7 +253,7 @@ export class EmbyWebClient {
       SortOrder: 'Ascending',
       StartIndex: String(normalizedStartIndex),
       Limit: String(normalizeLimit(limit, 50)),
-      Fields: itemFields,
+      Fields: options.episodeIndex ? 'SeriesName,IndexNumber,ParentIndexNumber,RunTimeTicks,UserData' : itemFields,
     });
     if (parentId.trim()) {
       query.set('ParentId', parentId.trim());
@@ -270,7 +270,10 @@ export class EmbyWebClient {
     if (strategy.isFolder !== undefined) {
       query.set('IsFolder', strategy.isFolder ? 'true' : 'false');
     }
-    this.addImageQueryParameters(query);
+    if (options.episodeIndex) {
+      query.set('EnableImages', 'false');
+      query.set('EnableUserData', 'true');
+    } else this.addImageQueryParameters(query);
     const response = await this.getJson<EmbyItemsResponse>(
       `Users/${encodeURIComponent(this.session.userId)}/Items?${query}`,
     );
@@ -354,11 +357,10 @@ export class EmbyWebClient {
     const query = new URLSearchParams({
       maxWidth: String(maxWidth),
       quality: '90',
-      api_key: this.session.accessToken,
+      ...(this.session.nativeTransport ? {} : { api_key: this.session.accessToken ?? '' }),
     });
-    return this.createUrl(
-      `Items/${encodeURIComponent(itemId)}/Images/${encodeURIComponent(imageType)}?${query}`,
-    );
+    const path = `Items/${encodeURIComponent(itemId)}/Images/${encodeURIComponent(imageType)}?${query}`;
+    return this.session.nativeTransport ? 'https://art.noira.local/' + path : this.createUrl(path);
   }
 
   private addImageQueryParameters(query: URLSearchParams): void {
@@ -372,8 +374,10 @@ export class EmbyWebClient {
       method: 'GET',
       headers: {
         Accept: 'application/json',
-        Authorization: this.session.authorization,
-        'X-Emby-Token': this.session.accessToken,
+        ...(this.session.nativeTransport ? {} : {
+          Authorization: this.session.authorization ?? '',
+          'X-Emby-Token': this.session.accessToken ?? '',
+        }),
       },
     });
 
@@ -425,7 +429,7 @@ export class EmbyWebClient {
       ),
     };
 
-    return {
+    return this.browse.withRecentStop({
       id,
       name: item.Name || id || 'Untitled',
       type: item.Type ?? 'Video',
@@ -433,6 +437,9 @@ export class EmbyWebClient {
       productionYear: item.ProductionYear,
       runtimeTicks: item.RunTimeTicks,
       seriesName: item.SeriesName,
+      seriesId: item.SeriesId,
+      seasonId: item.SeasonId,
+      played: item.UserData?.Played,
       indexNumber: item.IndexNumber,
       parentIndexNumber: item.ParentIndexNumber,
       overview: item.Overview,
@@ -441,7 +448,7 @@ export class EmbyWebClient {
       artwork,
       // Temporary App.tsx compatibility; Task 8 reads artwork.primary.
       imageUrl: artwork.primary,
-    };
+    });
   }
 
   private createArtworkUrl(

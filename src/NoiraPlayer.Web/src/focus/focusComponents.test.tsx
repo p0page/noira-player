@@ -229,7 +229,7 @@ describe('FocusProvider', () => {
 
     act(() => {
       messageHandler?.({
-        data: { type: 'host.lifecycle', event: 'playback-returned' },
+        data: { type: 'host.lifecycle', event: 'playback-returned', returnId: 73 },
       });
     });
 
@@ -238,6 +238,7 @@ describe('FocusProvider', () => {
     expect(postMessage).toHaveBeenCalledTimes(2);
     expect(postMessage).toHaveBeenLastCalledWith({
       type: 'host.ready',
+      returnId: 73,
       inputVersion: 1,
       viewportWidth: window.innerWidth,
       viewportHeight: window.innerHeight,

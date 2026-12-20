@@ -21,5 +21,10 @@
                    HorizontalAlignment="Center" VerticalAlignment="Center"
                    AutomationProperties.AccessibilityView="Raw" />
         </Grid>
+        <StackPanel x:Name="RecoveryPanel" Background="#10161C" Padding="32" Spacing="20"
+                    Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center">
+            <TextBlock x:Name="RecoveryText" Foreground="#EEF3F6" TextWrapping="Wrap" MaxWidth="560" FontSize="24" />
+            <Button x:Name="RetryShell" HorizontalAlignment="Center" Click="RetryShell_OnClick" />
+        </StackPanel>
     </Grid>
 </Page>

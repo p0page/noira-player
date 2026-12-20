@@ -1,3 +1,5 @@
+import { validEngineEvidence } from './store-engine.mjs';
+import { validListing } from './store-listing.mjs';
 // Deterministic selection; never let the model decide whether a missing case counts.
 export function select(paths,{full=false,focus=false,logic=false,native=false}={}) {
   if(native) return {level:'native',cases:['native-matrix'],uncertain:false};
@@ -41,7 +43,24 @@ export function gate(plan, reports, build, run) {
     else if (name==='remote-base' && r?.status==='unavailable' && r.attempted && r.independentOutage && !r.clientError)
       exceptions.push(name);
     else if (r?.status!=='pass' || !r.evidence || r.injected) missing.push(name);
-    else if (name==='native-matrix') {
+    else if (name==='store-package') {
+      if(r.environment!=='unsigned-msix' || r.receipt?.sha256!==build || r.receipt.status!=='local-package-only' ||
+         !/^[A-F0-9]{64}$/.test(r.receipt.dependencyInventorySha256) ||
+         !Number.isInteger(r.dependencies) || r.dependencies<14 ||
+         !Number.isInteger(r.verifiedFiles) || r.verifiedFiles<34) missing.push(name);
+    } else if(name==='store-listing') {
+      if(!validListing(r,build)) missing.push(name);
+    } else if(name==='session-isolation') {
+      if(r.environment!=='release-fake-vault' || !Number.isInteger(r.passed) || r.passed<9) missing.push(name);
+    } else if(name==='store-engine') {
+      if(!validEngineEvidence(r,build)) missing.push(name);
+    } else if(name==='store-upstream-inputs') {
+      if(r.msix!==build || r.scope!=='upstream-inputs-only' || !/^[A-F0-9]{64}$/.test(r.sha256) ||
+        !/^[A-F0-9]{64}$/.test(r.bundleSha256) || r.sources!==11 || r.binaries!==7 || r.licenses!==8) missing.push(name);
+    } else if(name==='media-transport') {
+      if(r.environment!=='native-loopback' || r.untrustedCa!=='80072f0d' ||
+         [r.ranges,r.boundedSegments,r.interruptedRead,r.versionChangeRejected].some(x=>x!==true)) missing.push(name);
+    } else if (name==='native-matrix') {
       if (r.environment!=='native-headless' || !r.validated) missing.push(name);
     } else if (name==='focus-logic') {
       if(!r.validated || r.environment!=='logic') missing.push(name);

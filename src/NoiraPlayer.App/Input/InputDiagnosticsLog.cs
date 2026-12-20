@@ -9,6 +9,7 @@ namespace NoiraPlayer.App.Input
     {
         private const string FileName = "input-diagnostics.log";
 
+        [System.Diagnostics.Conditional("DEBUG")]
         public static void Write(string message)
         {
             try

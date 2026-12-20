@@ -1,3 +1,4 @@
+import { t, bilingual } from '../i18n';
 import type { MediaItem, MediaTrack, MediaVersion } from '../types';
 
 export interface TrackSelection {
@@ -66,18 +67,18 @@ export function joinFacts(...parts: (string | undefined | false)[]) {
   return parts.filter(Boolean).join(' · ');
 }
 
-const languages: Record<string, string> = {
-  chi: '中文', zho: '中文', zh: '中文', chs: '简体中文', cht: '繁体中文',
-  eng: '英语', en: '英语', jpn: '日语', ja: '日语', kor: '韩语', ko: '韩语',
-  fre: '法语', fra: '法语', spa: '西班牙语', deu: '德语', ger: '德语',
-};
+function languages(): Record<string, string> { return {
+  chi: t('中文'), zho: t('中文'), zh: t('中文'), chs: t('简体中文'), cht: t('繁体中文'),
+  eng: t('英语'), en: t('英语'), jpn: t('日语'), ja: t('日语'), kor: t('韩语'), ko: t('韩语'),
+  fre: t('法语'), fra: t('法语'), spa: t('西班牙语'), deu: t('德语'), ger: t('德语'),
+}; }
 
 export function describeTrack(track: MediaTrack) {
   const code = track.language?.toLowerCase();
-  const language = code && code !== 'und' ? languages[code] ?? track.language : undefined;
-  const format = joinFacts(track.external && '外挂', track.codec?.toUpperCase(),
-    track.channels ? `${track.channels} 声道` : undefined);
-  const title = language || track.title || `轨道 ${track.index}`;
+  const language = code && code !== 'und' ? languages()[code] ?? track.language : undefined;
+  const format = joinFacts(track.external && t('外挂'), track.codec?.toUpperCase(),
+    track.channels ? bilingual(`${track.channels} 声道`, `${track.channels} channels`) : undefined);
+  const title = language || track.title || bilingual(`轨道 ${track.index}`, `Track ${track.index}`);
   const detail = track.title !== title && track.title ? track.title : format;
   return { title, detail };
 }
@@ -85,7 +86,7 @@ export function describeTrack(track: MediaTrack) {
 export function describeVersion(source: MediaVersion, index: number) {
   const video = source.tracks.find(track => track.kind === 'Video');
   const dimensions = video?.height ? `${video.height}p` : undefined;
-  const title = source.name || dimensions || `版本 ${index + 1}`;
+  const title = source.name || dimensions || bilingual(`版本 ${index + 1}`, `Version ${index + 1}`);
   const detail = joinFacts(dimensions && !title.includes(dimensions) && dimensions,
     video?.codec?.toUpperCase(), source.container?.toUpperCase(),
     source.size ? `${(source.size / 1e9).toFixed(1)} GB` : undefined);

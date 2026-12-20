@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { setFocus } from '@noriginmedia/norigin-spatial-navigation';
 import { useEffect, useMemo, useState } from 'react';
 import type { ComponentProps } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -13,8 +14,11 @@ import {
   useBrowseShellTextInputEngagement,
 } from './BrowseShell';
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  // This is a process-global spatial engine; an owner left by one shell
+  // must not attach to a matching key in the next isolated test.
+  await setFocus('unmounted-test-root');
   Reflect.deleteProperty(window, 'chrome');
   vi.restoreAllMocks();
 });
@@ -37,18 +41,21 @@ describe('BrowseShell', () => {
     });
 
     renderShell({ guideOverlayOnly: true });
-    expect(screen.queryByRole('navigation', { name: 'Guide' })).toBeNull();
+    expect(screen.queryByRole('navigation', { name: '主导航' })).toBeNull();
     const content = screen.getByRole('button', { name: 'Content target' });
     await waitFor(() => expect(document.activeElement).toBe(content));
 
     messageHandler?.({ data: input(1, 'menu') });
 
-    const guide = await screen.findByRole('navigation', { name: 'Guide' });
+    const guide = await screen.findByRole('navigation', { name: '主导航' });
     expect(guide.getAttribute('aria-expanded')).toBe('true');
+    await waitFor(() => expect(document.activeElement).toBe(
+      screen.getByRole('button', { name: '首页' }),
+    ));
 
     messageHandler?.({ data: input(2, 'menu') });
     await waitFor(() => {
-      expect(screen.queryByRole('navigation', { name: 'Guide' })).toBeNull();
+      expect(screen.queryByRole('navigation', { name: '主导航' })).toBeNull();
       expect(document.activeElement).toBe(content);
     });
   });
@@ -75,7 +82,7 @@ describe('BrowseShell', () => {
     await waitFor(() => expect(document.activeElement).toBe(content));
 
     messageHandler?.({ data: input(1, 'menu') });
-    const guide = screen.getByRole('navigation', { name: 'Guide' });
+    const guide = screen.getByRole('navigation', { name: '主导航' });
     await waitFor(() => {
       expect(guide.getAttribute('aria-expanded')).toBe('true');
       expect(document.activeElement).toBe(
@@ -88,7 +95,7 @@ describe('BrowseShell', () => {
       expect(guide.getAttribute('aria-expanded')).toBe('false');
       expect(document.activeElement).toBe(content);
     });
-    expect(screen.getAllByRole('navigation', { name: 'Guide' })).toHaveLength(1);
+    expect(screen.getAllByRole('navigation', { name: '主导航' })).toHaveLength(1);
   });
 
   it('routes Back before native Back and preserves the route origin', async () => {
@@ -216,7 +223,7 @@ describe('BrowseShell', () => {
     messageHandler?.({ data: input(1, 'menu') });
     await waitFor(() => {
       expect(
-        screen.getByRole('navigation', { name: 'Guide' }).getAttribute(
+        screen.getByRole('navigation', { name: '主导航' }).getAttribute(
           'aria-expanded',
         ),
       ).toBe('true');

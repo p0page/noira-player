@@ -46,7 +46,7 @@ try {
     await delay(250);
     if (!existsSync(trace)) continue;
     lines = readFileSync(trace,'utf8').trim().split(/\r?\n/);
-    if (lines.some(l=>/ (returned|[\w-]+-failed|missing-control)\b/.test(l))) break;
+    if (lines.some(l=>/ (returned|[\w-]+-failed|missing-control|system-suspending)\b/.test(l))) break;
   }
 } finally {
   rmSync(trace.replace(/\.log$/,'.target.json'),{force:true});

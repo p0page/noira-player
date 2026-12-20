@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  afterPlayback,
+  resumeCards,
   loadHomeCatalog,
   loadLibraryLatestCatalog,
   loadLibraryLatestRows,
 } from './homeCatalog';
 import type { HomeCatalogClient } from './homeCatalog';
+import { EmbyRequestError } from '../emby';
 import type { LatestItemsOptions, LibraryView, MediaItem } from '../types';
 
 const latestItemTypeCases = [
@@ -18,6 +21,41 @@ const latestItemTypeCases = [
 ] as const;
 
 describe('loadHomeCatalog', () => {
+  it('keeps one slot per show in server order, without grouping by title or exposing prior episode tracks', () => {
+    const day = { id:'ep1', type:'Episode', name:'Day', seriesName:'North', seriesId:'show',
+      artwork:{}, audioStreamIndex:3, mediaSourceId:'day-source' };
+    const night = { id:'ep2', type:'Episode', name:'Night', seriesName:'North', seriesId:'show', artwork:{} };
+    const other = { ...day, seriesId:'other', id:'ep3' };
+    const unknown = { ...day, seriesId:undefined, id:'ep4' };
+    const movie = { id:'show', type:'Movie', name:'North', artwork:{} };
+    const items = resumeCards([movie,day,night,other,unknown]);
+    expect(items).toEqual([movie,day,other,unknown]);
+    const updated = afterPlayback([{kind:'resume', key:'resume', title:'Continue Watching', items}],night,42);
+    expect(updated[0].items).toEqual([movie,{...night,startPositionTicks:42},other,unknown]);
+    expect(afterPlayback(updated,night,0)[0].items).toEqual([movie,other,unknown]);
+    const created = afterPlayback([],night,42);
+    expect(created[0].items).toEqual([{...night,startPositionTicks:42}]);
+    expect(afterPlayback(created,night,0)).toEqual([]);
+  });
+  it('retains only transient failures for cache fallback, not explicit access denials', async () => {
+    const client: HomeCatalogClient = {
+      getViews: async () => { throw new EmbyRequestError(403, 'private'); },
+      getResumeItems: async () => { throw new TypeError('offline'); },
+      getNextUpItems: async () => [],
+      getLatestItems: async options => {
+        if (!options?.parentId) return [];
+        throw new EmbyRequestError(options.parentId === 'hidden' ? 403 : 503, 'private');
+      },
+    };
+    expect(await loadHomeCatalog(client)).toEqual({
+      rows: [], failedKinds: ['resume'], deniedKinds: ['libraries'],
+    });
+    const libraries = ['hidden','offline'].map(id => ({ id, name: id, collectionType: 'movies' }));
+    expect(await loadLibraryLatestCatalog(client, libraries)).toEqual({
+      rows: [], failedRowKeys: ['latest:offline'],
+    });
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
   });

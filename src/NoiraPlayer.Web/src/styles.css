@@ -878,6 +878,15 @@ button .play-orbit svg {
   color: var(--text);
 }
 
+/* The native keyboard edits the same field. Don't hide the focus surface. */
+input[data-native-editing],
+input[data-native-editing]::placeholder {
+  -webkit-text-fill-color: transparent;
+  caret-color: transparent !important;
+  text-shadow: none;
+}
+input[data-native-editing]::placeholder { opacity: 0; }
+
 .library-page__grid-shell {
   width: 100%;
   min-width: 0;

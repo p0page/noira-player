@@ -125,7 +125,7 @@ describe('HomePage', () => {
     );
 
     const firstCard = screen.getByRole('button', {
-      name: 'Open First visible item anonymous',
+      name: '打开 First visible item anonymous',
     });
 
     await waitFor(() => {
@@ -146,9 +146,9 @@ describe('HomePage', () => {
       </FocusProvider>,
     );
 
-    const heading = screen.getByRole('heading', { name: 'Home', level: 1 });
+    const heading = screen.getByRole('heading', { name: '首页', level: 1 });
     expect(heading.classList.contains('home-page__title')).toBe(true);
-    expect(homePageSource).toContain('<h1 className="home-page__title">Home</h1>');
+    expect(homePageSource).toContain('<h1 className="home-page__title">{t(\'首页\')}</h1>');
   });
 
   it('keeps title and metadata below artwork while resume progress stays inside it', () => {
@@ -181,14 +181,14 @@ describe('HomePage', () => {
       </FocusProvider>,
     );
 
-    const card = screen.getByRole('button', { name: 'Open Resume item anonymous' });
+    const card = screen.getByRole('button', { name: '打开 Resume item anonymous' });
     const artwork = card.querySelector<HTMLElement>('[data-media-artwork]');
     const title = within(card).getByText('Resume item anonymous');
     const metadata = within(card).getByText(/2031/);
     if (!artwork) {
       throw new Error('Media artwork was not rendered.');
     }
-    const progress = within(artwork).getByRole('progressbar');
+    const progress = within(artwork).getByRole('progressbar', { name: 'Resume item anonymous 的播放进度' });
 
     expect(artwork.contains(title)).toBe(false);
     expect(artwork.contains(metadata)).toBe(false);
@@ -226,7 +226,7 @@ describe('HomePage', () => {
       </FocusProvider>,
     );
 
-    const card = screen.getByRole('button', { name: 'Open Image item anonymous' });
+    const card = screen.getByRole('button', { name: '打开 Image item anonymous' });
     const firstImage = card.querySelector('img');
     expect(firstImage?.getAttribute('src')).toBe('/anonymous-one.jpg');
     fireEvent.error(firstImage as HTMLImageElement);
@@ -261,7 +261,7 @@ describe('HomePage', () => {
 
     expect(
       screen
-        .getByRole('button', { name: 'Open Image item anonymous' })
+        .getByRole('button', { name: '打开 Image item anonymous' })
         .querySelector('img')
         ?.getAttribute('src'),
     ).toBe('/anonymous-two.jpg');
@@ -365,12 +365,12 @@ describe('HomePage', () => {
     );
 
     const mediaCard = screen.getByRole('button', {
-      name: 'Open Original media anonymous',
+      name: '打开 Original media anonymous',
     });
     const libraryCard = screen.getByRole('button', {
-      name: 'Open Original library anonymous',
+      name: '打开 Original library anonymous',
     });
-    const guide = screen.getByRole('navigation', { name: 'Guide' });
+    const guide = screen.getByRole('navigation', { name: '主导航' });
     expect(within(guide).getAllByRole('button').map((button) => button.getAttribute('aria-label')))
       .toEqual(['首页', '收藏', '搜索', '退出登录']);
     expect(within(guide).queryByRole('button', {
@@ -435,7 +435,7 @@ describe('HomePage', () => {
       </FocusProvider>,
     );
 
-    const coreCard = screen.getByRole('button', { name: 'Open Core item anonymous' });
+    const coreCard = screen.getByRole('button', { name: '打开 Core item anonymous' });
     const coreFocusKey = coreCard.getAttribute('data-focus-key');
     expect(coreFocusKey).toContain('core-row-anonymous');
 
@@ -482,10 +482,10 @@ describe('HomePage', () => {
     );
 
     const supplementalCard = screen.getByRole('button', {
-      name: 'Open Supplemental item anonymous',
+      name: '打开 Supplemental item anonymous',
     });
 
-    expect(screen.getByRole('button', { name: 'Open Core item anonymous' })).toBe(coreCard);
+    expect(screen.getByRole('button', { name: '打开 Core item anonymous' })).toBe(coreCard);
     expect(document.activeElement).toBe(coreCard);
     expect(supplementalCard.getAttribute('data-focus-key')).toContain(
       'supplemental-row-anonymous',
@@ -530,10 +530,10 @@ describe('HomePage', () => {
     );
 
     const firstRow = Array.from({ length: 3 }, (_, index) =>
-      screen.getByRole('button', { name: `Open Column one ${index} anonymous` }),
+      screen.getByRole('button', { name: `打开 Column one ${index} anonymous` }),
     );
     const secondRow = Array.from({ length: 3 }, (_, index) =>
-      screen.getByRole('button', { name: `Open Column two ${index} anonymous` }),
+      screen.getByRole('button', { name: `打开 Column two ${index} anonymous` }),
     );
     mockRect(getScopeElement('home-row:column-row-one-anonymous'), 128, 0, 760, 170);
     mockRect(getScopeElement('home-row:column-row-two-anonymous'), 128, 220, 760, 170);
@@ -581,10 +581,10 @@ describe('HomePage', () => {
       </FocusProvider>,
     );
 
-    const card = screen.getByRole('button', { name: 'Open Geometry item anonymous' });
+    const card = screen.getByRole('button', { name: '打开 Geometry item anonymous' });
     const home = screen.getByRole('button', { name: '首页' });
     const logout = screen.getByRole('button', { name: '退出登录' });
-    const guide = screen.getByRole('navigation', { name: 'Guide' });
+    const guide = screen.getByRole('navigation', { name: '主导航' });
     const guideScope = getScopeElement('home-guide');
     const rowScope = getScopeElement('home-row:geometry-row-anonymous');
 
@@ -667,7 +667,7 @@ describe('HomePage', () => {
       </FocusProvider>,
     );
 
-    const firstCard = screen.getByRole('button', { name: 'Open Remount item anonymous' });
+    const firstCard = screen.getByRole('button', { name: '打开 Remount item anonymous' });
     const firstHome = screen.getByRole('button', { name: '首页' });
     const firstLogout = screen.getByRole('button', { name: '退出登录' });
     mockRect(getScopeElement('home-guide'), 0, 0, 800, 64);
@@ -716,7 +716,7 @@ describe('HomePage', () => {
     );
 
     const remountedCard = screen.getByRole('button', {
-      name: 'Open Remount item anonymous',
+      name: '打开 Remount item anonymous',
     });
     const remountedHome = screen.getByRole('button', { name: '首页' });
     const remountedLogout = screen.getByRole('button', { name: '退出登录' });
@@ -795,7 +795,7 @@ describe('HomePage', () => {
     );
 
     const card = await screen.findByRole('button', {
-      name: 'Open External B anonymous',
+      name: '打开 External B anonymous',
     });
     await waitFor(() => expect(document.activeElement).toBe(card));
 
@@ -898,7 +898,7 @@ describe('HomePage', () => {
     );
 
     const home = screen.getByRole('button', { name: '首页' });
-    const guide = screen.getByRole('navigation', { name: 'Guide' });
+    const guide = screen.getByRole('navigation', { name: '主导航' });
 
     expect(home.getAttribute('aria-current')).toBe('page');
     expect(document.activeElement).not.toBe(home);
@@ -907,8 +907,8 @@ describe('HomePage', () => {
     fireEvent.click(home);
     fireEvent.click(screen.getByRole('button', { name: '搜索' }));
     fireEvent.click(screen.getByRole('button', { name: '收藏' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Open Library item anonymous' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Open Media item anonymous' }));
+    fireEvent.click(screen.getByRole('button', { name: '打开 Library item anonymous' }));
+    fireEvent.click(screen.getByRole('button', { name: '打开 Media item anonymous' }));
     fireEvent.click(screen.getByRole('button', { name: '退出登录' }));
 
     expect(onHome).toHaveBeenCalledTimes(1);
@@ -973,7 +973,7 @@ describe('HomePage', () => {
     );
 
     fireEvent.click(
-      screen.getByRole('button', { name: 'Open Guide origin library anonymous' }),
+      screen.getByRole('button', { name: '打开 Guide origin library anonymous' }),
     );
 
     expect(onOpenLibrary).toHaveBeenCalledWith(

@@ -1,0 +1,84 @@
+[
+  {
+    "path": ".",
+    "repo": "ffmpeginteropx/FFmpegInteropX",
+    "commit": "f083465e666b8c70cacd24669b645118e8f0fe46",
+    "tarSha256": "11abc8000f32aae556908cca84901124f259a04224d96ca3b730281ca7318737"
+  },
+  {
+    "path": "Libs/PkgConfigFake",
+    "repo": "ffmpeginteropx/PkgConfigFake",
+    "commit": "d254be13c9e9fee3b4a0756c07e48cab6a3cc961",
+    "tarSha256": "9190a0b91cbb458099ac4fa0f7fba829b87203c5e5d6dbffce7347de0eb29c63"
+  },
+  {
+    "path": "Libs/bzip2",
+    "repo": "ffmpeginteropx/bzip2",
+    "commit": "8d1ad89f6cc129685bb9ea43e38cc25c97b9d2b4",
+    "tarSha256": "8cce225623877277a934633d7b07894d288857c9fe1f95d902415239fab57b09",
+    "license": "LICENSE",
+    "notice": "bzip2.txt"
+  },
+  {
+    "path": "Libs/dav1d",
+    "repo": "videolan/dav1d",
+    "commit": "99172b11470776177939c3d2bc366fe8d904eab7",
+    "tarSha256": "46051a0540d71dfbb22d97dfe28079532c822c87aa5b11b20104347b70637a43",
+    "license": "COPYING",
+    "notice": "dav1d.txt"
+  },
+  {
+    "path": "Libs/ffmpeg",
+    "repo": "FFmpeg/FFmpeg",
+    "commit": "38b88335f99e76ed89ff3c93f877fdefce736c13",
+    "tarSha256": "7415e112e3e4ea817f189ff928d0a849317aabe58e6d097f414d8278e0726731",
+    "license": "COPYING.LGPLv2.1",
+    "notice": "ffmpeg.txt"
+  },
+  {
+    "path": "Libs/gas-preprocessor",
+    "repo": "FFmpeg/gas-preprocessor",
+    "commit": "9309c67acb535ca6248f092e96131d8eb07eefc1",
+    "tarSha256": "93d60a34e705b7dbeda1285afd229df02a77e05ba5a1c9c401989d0ac337e0ca"
+  },
+  {
+    "path": "Libs/libiconv",
+    "repo": "ffmpeginteropx/libiconv",
+    "commit": "d601c3e8e69db72980edd4794e90177f0a74f86d",
+    "tarSha256": "db7d0855bc44f79ed3bc4b13ea181f2160836c0015895f47c46f0a81d7959ce5",
+    "license": "COPYING.LIB",
+    "notice": "iconv.txt"
+  },
+  {
+    "path": "Libs/liblzma",
+    "repo": "ffmpeginteropx/liblzma",
+    "commit": "76a4518a3b74da3a9e424d4d925c1738a7eefe46",
+    "tarSha256": "dc95516b87f6d55d0372f043e67dd5ce0159b160baebb93b4b094466df00fd19",
+    "license": "COPYING.LGPLv2.1",
+    "notice": "liblzma.txt"
+  },
+  {
+    "path": "Libs/libxml2",
+    "repo": "ffmpeginteropx/libxml2",
+    "commit": "b885bd9c38318ccc969a79416a71cc8430d8bf19",
+    "tarSha256": "1c00786aef05c8c77a2bda177cc3b99d166fd25e737eff79a397cbd7a2d2fdbd",
+    "license": "Copyright",
+    "notice": "libxml2.txt"
+  },
+  {
+    "path": "Libs/openssl",
+    "repo": "openssl/openssl",
+    "commit": "ad4910fad22d57c6d685b0ca83bdb7b2bf69d8fd",
+    "tarSha256": "b876fbd9a0b2f2423136060e1cf79d1259f5502929ece3eb6b59149427679a8c",
+    "license": "LICENSE.txt",
+    "notice": "openssl.txt"
+  },
+  {
+    "path": "Libs/zlib",
+    "repo": "ffmpeginteropx/zlib",
+    "commit": "8b861857759df1d1eafff995682b95e57657ed05",
+    "tarSha256": "bf81338dade2c073a7de312473ecdcb70c76c6a89f8f1eb448b512b91218d726",
+    "license": "README",
+    "notice": "zlib.txt"
+  }
+]

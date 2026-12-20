@@ -1,3 +1,5 @@
+import { t, bilingual } from '../i18n';
+import { requestBridge } from '../bridge';
 import { spatialOwner, useOwnerChange } from '../focus/spatialOwner';
 import { useGridRowFeedback } from './useGridRowFeedback';
 import { BrowseShellContext, useBrowseFocusOwner } from '../focus/browseOwner';
@@ -185,11 +187,16 @@ export function BrowseShell({
   );
 
   const [accountOpen, setAccountOpen] = useState(false);
+  const [about, setAbout] = useState(false);
+  const [languageError, setLanguageError] = useState(false);
+  const aboutTitle = bilingual('隐私与许可', 'Privacy and licenses');
   const closeAccount = useCallback(() => {
+    if (about) { setAbout(false); return; }
+    setLanguageError(false);
     setAccountOpen(false);
     setGuideExpanded(true);
     restoreFocus({ scopeKey: 'home-guide', focusKey: 'guide:logout' });
-  }, [restoreFocus]);
+  }, [restoreFocus, about]);
 
   const inputProps = useBrowseInput({
     interact: clock.advance,
@@ -201,7 +208,9 @@ export function BrowseShell({
         awaitingTabEntry: tabPreview === activeRoute.kind,
         tabsDisabled: !onSwitchTab || guideHidden || isTextInput(spatialOwner()),
         layers: {
-          guide: guideExpanded && returnTarget && spatialOwner()?.closest('[data-focus-region="guide"]')
+          // Owner commits synchronously. React may still be rendering the new
+          // highlight when a quick Back immediately follows Up.
+          guide: returnTarget && spatialOwner()?.closest('[data-focus-region="guide"]')
             ? { returnTarget } : undefined,
           modal: modalLayer,
           overlay: overlayLayer,
@@ -302,8 +311,28 @@ export function BrowseShell({
         </BrowseShellContext.Provider>
       </div>
       {accountOpen && <div className="account-panel">
-        <DetailsPanel title={userName || '我的账户'} close={closeAccount}
-          entries={[{ title: '退出登录', choose: onLogout }]} />
+        <DetailsPanel key={about ? 'about' : 'account'}
+          title={about ? aboutTitle : userName || t('我的账户')} close={closeAccount}
+          entries={about ? [] : [
+            { title: t('退出登录'), choose: onLogout },
+            { title: bilingual('语言 · English', 'Language · 简体中文'), keepOpen: true, choose: () => {
+              void requestBridge('settings.language', { language: bilingual('en-US', 'zh-CN') })
+                .then(() => window.location.reload()).catch(() => setLanguageError(true));
+            } },
+            { title: aboutTitle, keepOpen: true, choose: () => setAbout(true) },
+          ]}>
+          {languageError && !about && <p role="alert">{bilingual('未能切换语言，请重试。', 'Could not change language. Try again.')}</p>}
+          {about && <>
+            <h3>Noira</h3>
+            <p>{bilingual('登录信息、搜索、收藏和播放进度会发送至你选择的 Emby 服务器。请只连接你信任的服务器。',
+              'Sign-in information, searches, favorites and playback progress go to your chosen Emby server. Only connect to a server you trust.')}</p>
+            <p>{bilingual('本机保存语言、服务器和账户信息。访问令牌由 Windows 凭据保管库保存。退出登录可清除本机登录信息，不会删除服务器上的播放记录。',
+              'Language, server and account details are stored locally. Windows Credential Locker stores your access token. Signing out clears the saved sign-in, not your history on the server.')}</p>
+            <h3>FFmpeg</h3>
+            <p>{bilingual('本应用使用 LGPL 2.1 或更高版本许可的 FFmpeg 库。第三方许可文件位于安装包的 Licenses 目录。',
+              'This app uses FFmpeg libraries licensed under LGPL 2.1 or later. See Licenses in the app package for third-party notices.')}</p>
+          </>}
+        </DetailsPanel>
       </div>}
     </div>
   );

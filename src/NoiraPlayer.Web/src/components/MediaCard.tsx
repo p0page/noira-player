@@ -1,7 +1,9 @@
+import { t, bilingual } from '../i18n';
 import { ImageOff, Info, Play } from 'lucide-react';
 import { useState } from 'react';
 import type { LibraryView, MediaItem } from '../types';
 import { Focusable } from '../focus/Focusable';
+import { episodeCaption, playbackTitle } from '../episodes';
 
 export type MediaCardItem = MediaItem | LibraryView;
 export type MediaCardVariant = 'poster' | 'wide';
@@ -30,6 +32,9 @@ export function MediaCard({
   variant,
 }: MediaCardProps) {
   const images = artworkCandidates(item, variant);
+  const episode = !isLibraryView(item) && item.type === 'Episode' ? item : undefined;
+  const title = episode?.seriesName || item.name;
+  const label = episode ? playbackTitle(episode) : title;
   const caption = !isLibraryView(item) && !item.seriesName && item.genres?.length
     ? [item.productionYear, item.genres.slice(0, variant === 'wide' ? 2 : 1).join(' / ')].filter(Boolean)
         .join(variant === 'wide' ? '　·　' : ' · ')
@@ -55,7 +60,7 @@ export function MediaCard({
           <span
             className="media-card__progress"
             role="progressbar"
-            aria-label={`${item.name} progress`}
+            aria-label={bilingual(`${label} 的播放进度`, `${label} progress`)}
             aria-valuemax={100}
             aria-valuemin={0}
             aria-valuenow={progress}
@@ -65,20 +70,20 @@ export function MediaCard({
         ) : null}
       </span>
       <span className="media-card__copy" data-focus-bounds data-focus-expanded-width={variant === 'wide' || undefined}>
-        <span className="media-card__title">{item.name}</span>
-        <span className="media-card__metadata">{caption}</span>
+        <span className="media-card__title">{title}</span>
+        <span className="media-card__metadata">{episode?.seriesName ? episodeCaption(episode) : caption}</span>
         {remaining > 0 && <span className="media-card__remaining">
           {variant === 'wide' && <span className="resume-meter" aria-hidden="true"><span style={{ width: `${progress}%` }} /></span>}
-          剩余 {remaining} 分钟
+          {bilingual(`剩余 ${remaining} 分钟`, `${remaining} min left`)}
         </span>}
         {onResume && (
           <span className="resume-actions">
             <span className="orbit-action resume-action" aria-hidden="true">
               <span className="play-orbit"><Play fill="currentColor" /></span>
-              继续播放
+              {t('继续播放')}
             </span>
             {showResumeInfo && variant === 'wide' && (
-              <span data-pointer-details className="resume-info" title="查看详情 (I)" aria-hidden="true"><Info /></span>
+              <span data-pointer-details className="resume-info" title={t('查看详情 (I)')} aria-hidden="true"><Info /></span>
             )}
           </span>
         )}
@@ -89,7 +94,9 @@ export function MediaCard({
   return (
     <Focusable
       aria-keyshortcuts={onResume ? 'I' : undefined}
-      aria-label={onResume ? `继续播放 ${item.name}` : `Open ${item.name}`}
+      aria-label={onResume
+        ? bilingual(`继续播放 ${label}`, `Resume ${label}`)
+        : bilingual(`打开 ${label}`, `Open ${label}`)}
       className="media-card"
       data-card-variant={variant}
       data-item-id={item.id}
@@ -153,7 +160,7 @@ export function artworkCandidates(item: MediaCardItem, variant: MediaCardVariant
 
 function formatMetadata(item: MediaCardItem): string {
   if (isLibraryView(item)) {
-    return '媒体库';
+    return t('媒体库');
   }
 
   const metadata: string[] = [];
@@ -171,7 +178,7 @@ function formatMetadata(item: MediaCardItem): string {
   }
 
   if (metadata.length === 0) {
-    const types: Record<string, string> = { Movie: '电影', Episode: '单集', Series: '剧集', Video: '视频' };
+    const types: Record<string, string> = { Movie: t('电影'), Episode: t('单集'), Series: t('剧集'), Video: t('视频') };
     metadata.push(types[item.type] ?? item.type);
   }
 

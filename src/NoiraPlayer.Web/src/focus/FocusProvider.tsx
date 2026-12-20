@@ -179,7 +179,7 @@ export function FocusProvider({ children, policy }: FocusProviderProps) {
         if (event.event === 'playback-returned') {
           inputDeduperRef.current?.clear();
           focusPolicy.resume();
-          postHostReady(true);
+          postHostReady(true, event.returnId);
         }
       });
       postHostReady();

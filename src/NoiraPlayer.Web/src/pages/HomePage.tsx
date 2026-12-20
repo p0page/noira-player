@@ -1,3 +1,4 @@
+import { t, bilingual } from '../i18n';
 import { restoreProps, useContentFocus } from '../focus/usePageFocus';
 import { useMemo } from 'react';
 import { useRailNavigation } from '../focus/useRailNavigation';
@@ -41,7 +42,7 @@ export function HomePage({
       {...navigation.rootProps}
     >
         <header className="home-page__header">
-          <h1 className="home-page__title">Home</h1>
+          <h1 className="home-page__title">{t('首页')}</h1>
         </header>
 
         <div className="home-page__rows">
@@ -68,7 +69,7 @@ export function HomePage({
 
         {visibleRows.length === 0 ? (
           <p className="home-page__empty" role="status">
-            No media available.
+            {bilingual('暂无可用媒体。', 'No media available.')}
           </p>
         ) : null}
     </main>

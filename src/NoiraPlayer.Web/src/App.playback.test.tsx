@@ -98,6 +98,109 @@ afterEach(() => {
 });
 
 describe('App native playback handoff', () => {
+  it('finishes loading episode choices across a quick play and return on the same details page', async () => {
+    vi.mocked(requestBridge).mockResolvedValueOnce(bootstrapResult()).mockResolvedValue({started:true});
+    let finish!: (r: Response) => void;
+    const pending = new Promise<Response>(resolve => { finish = resolve; });
+    const episode = { Id:'playback-details-item-anonymous', Name:'Day', Type:'Episode',
+      SeriesId:'show', SeriesName:'North', ParentIndexNumber:1, IndexNumber:1 };
+    vi.mocked(createEmbyFetchTransport).mockReturnValue(async input => {
+      const url = new URL(String(input));
+      return url.searchParams.get('ParentId') === 'show' ? pending : Response.json(episode);
+    });
+    render(<FocusProvider><App /></FocusProvider>);
+    fireEvent.click(await screen.findByRole('button', {name:'打开 Playback details item anonymous'}));
+    fireEvent.click(await screen.findByRole('button', {name:'播放'}));
+    expect(screen.queryByText('选集')).toBeNull();
+    await act(async () => {
+      for(const listener of lifecycleListeners)
+        listener({type:'host.lifecycle', event:'playback-returned', itemId:episode.Id, positionTicks:9000000000});
+      finish(Response.json({Items:[episode,{...episode, Id:'ep2', Name:'Night', IndexNumber:2}],TotalRecordCount:2}));
+    });
+    fireEvent.click(await screen.findByText('选集'));
+    await screen.findByText('S1 E2 · Night');
+    expect(screen.getByText('S1 E1 · Day',{selector:'.details-choice span'}).textContent).toContain('继续播放');
+  });
+
+  it('keeps the show focused but resumes the last played episode even before Emby catches up', async () => {
+    vi.mocked(requestBridge).mockResolvedValueOnce(bootstrapResult()).mockResolvedValue({ started: true });
+    const episodes = ['Day', 'Night'].map((Name, i) => ({
+      Id: 'ep'+i, Type: 'Episode', Name, SeriesName: 'North', SeriesId: 'show',
+      ParentIndexNumber: i+1, SeasonId: 'season'+i, IndexNumber: 1,
+      RunTimeTicks: 36000000000, UserData: { PlaybackPositionTicks: 0 },
+    }));
+    vi.mocked(loadHomeCatalog).mockResolvedValue({ failedKinds: [], rows: [{
+      key: 'resume', kind: 'resume', title: 'Continue Watching',
+      items: [{ id:'ep0', name:'Day', type:'Episode', seriesId:'show', seriesName:'North',
+        indexNumber:1, parentIndexNumber:1, artwork:{}, startPositionTicks:1000000000 }],
+    }]});
+    vi.mocked(createEmbyFetchTransport).mockReturnValue(async input => {
+      const path = new URL(String(input)).pathname;
+      return Response.json(episodes.find(e => path.endsWith('/Items/'+e.Id)) ??
+        { Items:episodes, TotalRecordCount:episodes.length });
+    });
+    render(<FocusProvider><App /></FocusProvider>);
+    const old = await screen.findByRole('button', {name:'继续播放 North · S1 E1 · Day'});
+    const focus = old.dataset.focusKey;
+    const details = (card: HTMLElement) => fireEvent.click(card.querySelector('[data-pointer-details]')!);
+    details(old);
+    fireEvent.click(await screen.findByText('选集'));
+    fireEvent.click(await screen.findByText('切换季'));
+    fireEvent.click(await screen.findByText('第 2 季'));
+    fireEvent.click(await screen.findByText('S2 E1 · Night'));
+    await screen.findByText('S2 E1 · Night', {selector:'.details-original'});
+    fireEvent.click(await screen.findByRole('button', {name:'播放'}));
+    await waitFor(() => expect(requestBridge).toHaveBeenCalledWith('playback.nativePlayItem',
+      expect.objectContaining({itemId:'ep1', startPositionTicks:0})));
+    act(() => {
+      for(const listener of lifecycleListeners)
+        listener({ type:'host.lifecycle', event:'playback-returned', itemId:'ep1', positionTicks:9000000000 });
+    });
+    await screen.findByRole('button', {name:'继续播放'});
+    fireEvent.keyDown(document.activeElement!, {key:'Escape', keyCode:27});
+    const current = await screen.findByRole('button', {name:'继续播放 North · S2 E1 · Night'});
+    expect(current.dataset.focusKey).toBe(focus);
+    await waitFor(() => expect(document.activeElement).toBe(current));
+    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('25');
+    details(current);
+    fireEvent.click(await screen.findByRole('button', {name:'继续播放'}));
+    expect(requestBridge).toHaveBeenLastCalledWith('playback.nativePlayItem',
+      expect.objectContaining({itemId:'ep1', startPositionTicks:9000000000}));
+    expect(loadHomeCatalog).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps bootstrapping when reactivated before auth returns', async () => {
+    let finish!: (result: unknown) => void;
+    vi.mocked(requestBridge).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    render(<FocusProvider><App /></FocusProvider>);
+    act(() => {
+      for (const listener of [...lifecycleListeners]) {
+        listener({ type:'host.lifecycle', event:'activated-home' });
+      }
+    });
+    await act(async () => finish(bootstrapResult()));
+    expect(loadHomeCatalog).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', {name:'打开 Playback details item anonymous'})).toBeTruthy();
+  });
+
+  it('does not resurrect the account when reactivated during logout', async () => {
+    let finish!: (result: unknown) => void;
+    vi.mocked(requestBridge).mockResolvedValueOnce(bootstrapResult())
+      .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    render(<FocusProvider><App /></FocusProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: /^账户 ·/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '退出登录' }));
+    expect(requestBridge).toHaveBeenLastCalledWith('auth.logout');
+    act(() => {
+      for (const listener of [...lifecycleListeners]) {
+        listener({ type:'host.lifecycle', event:'activated-home' });
+      }
+    });
+    await act(async () => finish({}));
+    expect(screen.getByRole('textbox', { name: '服务器地址' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^账户 ·/ })).toBeNull();
+  });
+
   it('returns an already-running Details route to Home when the host is launched again', async () => {
     vi.mocked(requestBridge).mockResolvedValueOnce(bootstrapResult());
 
@@ -107,7 +210,7 @@ describe('App native playback handoff', () => {
       </FocusProvider>,
     );
     const card = await screen.findByRole('button', {
-      name: 'Open Playback details item anonymous',
+      name: '打开 Playback details item anonymous',
     });
     fireEvent.click(card);
     await screen.findByRole('button', { name: '继续播放' });
@@ -120,7 +223,7 @@ describe('App native playback handoff', () => {
 
     expect(screen.queryByRole('button', { name: '继续播放' })).toBeNull();
     const restoredCard = screen.getByRole('button', {
-      name: 'Open Playback details item anonymous',
+      name: '打开 Playback details item anonymous',
     });
     await waitFor(() => expect(document.activeElement).toBe(restoredCard));
   });
@@ -142,12 +245,17 @@ describe('App native playback handoff', () => {
     );
     fireEvent.click(
       await screen.findByRole('button', {
-        name: 'Open Playback details item anonymous',
+        name: '打开 Playback details item anonymous',
       }),
     );
     const resume = await screen.findByRole('button', { name: '继续播放' });
     fireEvent.click(resume);
     fireEvent.click(resume);
+    act(() => {
+      for (const listener of [...lifecycleListeners]) {
+        listener({ type:'host.lifecycle', event:'activated-home' });
+      }
+    });
 
     expect(policy.isPaused()).toBe(true);
     expect(vi.mocked(requestBridge)).toHaveBeenCalledTimes(2);
@@ -174,7 +282,8 @@ describe('App native playback handoff', () => {
     outside.focus();
     act(() => {
       for (const listener of [...lifecycleListeners]) {
-        listener({ type: 'host.lifecycle', event: 'playback-returned' });
+        listener({ type: 'host.lifecycle', event: 'playback-returned',
+          itemId: 'playback-details-item-anonymous', positionTicks: 2200000000 });
       }
     });
 
@@ -183,6 +292,7 @@ describe('App native playback handoff', () => {
     vi.mocked(requestBridge).mockReturnValueOnce(new Promise(() => undefined));
     fireEvent.click(resume);
     expect(vi.mocked(requestBridge)).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(requestBridge).mock.calls[2][1]).toMatchObject({ startPositionTicks: 2200000000 });
     outside.remove();
   });
 
@@ -199,7 +309,7 @@ describe('App native playback handoff', () => {
     );
     fireEvent.click(
       await screen.findByRole('button', {
-        name: 'Open Playback details item anonymous',
+        name: '打开 Playback details item anonymous',
       }),
     );
     const resume = await screen.findByRole('button', { name: '继续播放' });

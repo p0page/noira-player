@@ -593,7 +593,7 @@ public sealed class EmbyPlaybackInfoTests
     }
 
     [Fact]
-    public async Task GetPlaybackInfoAsync_Preserves_Absolute_DirectStreamUrl_And_Appends_Api_Key_When_Requested()
+    public async Task GetPlaybackInfoAsync_Does_Not_Send_Emby_Credentials_To_Another_Origin()
     {
         var handler = new TestHttpMessageHandler(_ => TestHttpMessageHandler.Json(
             HttpStatusCode.OK,
@@ -618,12 +618,12 @@ public sealed class EmbyPlaybackInfoTests
 
         var source = Assert.Single(sources);
         Assert.Equal(
-            "https://cdn.emby.example/streams/movie-1?existing=1&api_key=token%2B123%2Fabc",
+            "https://cdn.emby.example/streams/movie-1?existing=1",
             source.DirectStreamUrl);
     }
 
     [Fact]
-    public async Task GetPlaybackInfoAsync_Preserves_Encoded_DirectStreamUrl_When_Appending_Api_Key()
+    public async Task GetPlaybackInfoAsync_Preserves_Encoded_Signed_Cdn_Url_Without_Emby_Key()
     {
         var handler = new TestHttpMessageHandler(_ => TestHttpMessageHandler.Json(
             HttpStatusCode.OK,
@@ -648,8 +648,23 @@ public sealed class EmbyPlaybackInfoTests
 
         var source = Assert.Single(sources);
         Assert.Equal(
-            "https://cdn.emby.example/streams/movie%2Fpart.mkv?signature=a%2Fb%2Bc&name=space%20value&api_key=token%2B123%2Fabc",
+            "https://cdn.emby.example/streams/movie%2Fpart.mkv?signature=a%2Fb%2Bc&name=space%20value",
             source.DirectStreamUrl);
+    }
+
+    [Theory]
+    [InlineData("http://emby.local/video")]
+    [InlineData("https://someone@emby.local/video")]
+    [InlineData("file:///video")]
+    public async Task Rejects_Unsafe_Media_Addresses(string address)
+    {
+        var handler = new TestHttpMessageHandler(_ => TestHttpMessageHandler.Json(
+            HttpStatusCode.OK, $$"""
+            {"MediaSources":[{"Id":"source-1","DirectStreamUrl":"{{address}}"}]}
+            """));
+        using var http = new HttpClient(handler);
+        await Assert.ThrowsAsync<System.InvalidOperationException>(() =>
+            CreateClient(http).GetPlaybackInfoAsync(Session(serverUrl: "https://emby.local"), "movie-1"));
     }
 
     [Fact]

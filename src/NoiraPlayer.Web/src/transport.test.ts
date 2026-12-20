@@ -11,6 +11,27 @@ const session: SessionBootstrap = {
 };
 
 describe('createEmbyFetchTransport', () => {
+  it('maps only missing native sessions to 401, without a network fallback', async () => {
+    const directFetch = vi.fn();
+    const bridgeRequest = vi.fn()
+      .mockRejectedValueOnce(Object.assign(new Error(), { code: 'not-authenticated' }))
+      .mockRejectedValueOnce(Object.assign(new Error(), { code: 'bridge-failed' }));
+    const fetch = createEmbyFetchTransport({ ...session, nativeTransport: true }, { directFetch, bridgeRequest });
+    const url = session.serverUrl + '/Users/user-1/Views';
+    expect((await fetch(url)).status).toBe(401);
+    await expect(fetch(url)).rejects.toMatchObject({ code: 'bridge-failed' });
+    expect(directFetch).not.toHaveBeenCalled();
+  });
+
+  it('never attempts a browser request for a native session', async () => {
+    const directFetch = vi.fn();
+    const bridgeRequest = vi.fn(async () => ({ status: 200, statusText: 'OK', body: '{}' }));
+    const fetch = createEmbyFetchTransport({ ...session, nativeTransport: true }, { directFetch, bridgeRequest });
+    await fetch(session.serverUrl + '/Users/user-1/Items');
+    expect(directFetch).not.toHaveBeenCalled();
+    expect(bridgeRequest).toHaveBeenCalledWith('emby.get', { path: 'Users/user-1/Items' });
+  });
+
   it('keeps using browser fetch while the Emby server supports it', async () => {
     const directResponse = jsonResponse({ Items: [] });
     const directFetch = vi.fn(async () => directResponse);

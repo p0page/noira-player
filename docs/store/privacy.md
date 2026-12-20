@@ -1,0 +1,24 @@
+# Noira 隐私说明 / Privacy notice
+
+> 审核草稿，发布前填写真实运营者、联系地址和生效日期，并在公开 HTTPS 页面提供中英文版本。
+> Draft: supply the publisher, privacy contact and effective date before publication.
+
+## 简体中文
+
+Noira 是一个连接你指定的 Emby 服务器的播放器，不提供媒体库。登录时，应用将账号、密码和客户端信息发送到该服务器以取得会话。浏览和播放时，它会按需发送搜索词、媒体与用户标识、设备与应用信息、选用的音轨和字幕、播放状态及进度，以读取内容、同步收藏及续播。服务器可看到你的网络地址。仅连接你信任的服务器；其运营者决定服务端数据的保存时间和其他用途。
+
+应用在本机保存语言选择、服务器地址、用户名和用户标识，使用 Windows 凭据保管库保存访问令牌，不将密码作为登录设置保存。为加快页面切换，Noira 在本次登录期间将媒体列表和封面临时保存在内存中，退出登录会清空这些缓存。系统凭据保管库和 WebView 可能按平台设置同步凭据或缓存数据。Noira 不提供自己的广告或用户画像服务。系统诊断与商店服务由平台提供方管理。
+
+选择账户中的“退出登录”可清除应用保存的本次登录信息，语言偏好会保留。这不会删除服务器上的账号、观看记录或撤销其他设备的会话。若需撤销令牌、访问或删除服务器记录，请使用服务器提供的账户控制或联系服务器运营者。若对应用处理信息有疑问，请联系本页列出的发行者。
+
+应用会在本机生成设备标识供 Emby 识别客户端，另用一个安装标识在凭据保管库中区分本机的登录。后者不发送给服务器。退出登录不会重置这些标识。如果应用提示清除失败，请重试，并在需要时联系服务器运营者撤销令牌。
+
+## English
+
+Noira connects to the Emby server you choose. It does not supply a media library. To sign in, Noira sends your username, password and client information to that server for a session. Browsing and playback send search terms, user and media identifiers, device and app information, track and subtitle choices, playback state and position as needed to fetch media and sync favorites and progress. The server can see your network address. Only connect to a server you trust. Its operator controls retention and further use of server records.
+
+Noira stores the language preference, server address, username and user ID locally and keeps the access token in Windows Credential Locker. It does not save your password as a login setting. To speed up tab switching, Noira temporarily keeps media lists and artwork in memory for the current session. Signing out clears these caches. System credential and WebView services may sync credentials or cache data according to platform settings. Noira does not run its own advertising or profiling service. The platform provider manages system diagnostics and Store services.
+
+Choose Sign out under your account to remove the saved sign-in from Noira. This keeps the language preference and does not delete your account or viewing history on the server or end sessions on other devices. Use server account controls or contact the server operator to revoke tokens or access or delete server records. For app privacy questions, contact the publisher listed on this page.
+
+The app generates a device ID so Emby can identify this client. A separate installation ID distinguishes this device’s sign-in in Credential Locker and is not sent to Emby. Signing out does not reset these IDs. If Noira reports that it could not clear the sign-in, retry and contact the server operator to revoke the token if necessary.

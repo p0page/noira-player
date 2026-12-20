@@ -8,6 +8,8 @@ namespace NoiraPlayer.Core.PlaybackQuality
         public const string StageName = "native.open";
         public const string BuiltinProvider = "ffmpeg-builtin";
         public const string InstrumentedProvider = "instrumented-ffmpeg-avio";
+        public const string WindowsHttpsProvider = "windows-https-avio";
+        public const string WindowsLoopbackProvider = "windows-loopback-avio";
         public const string UnavailableStatus = "unavailable";
         public const string MeasuredStatus = "measured";
 
@@ -159,7 +161,9 @@ namespace NoiraPlayer.Core.PlaybackQuality
         public static bool IsKnownProvider(string provider)
         {
             return string.Equals(provider, BuiltinProvider, StringComparison.Ordinal) ||
-                string.Equals(provider, InstrumentedProvider, StringComparison.Ordinal);
+                string.Equals(provider, InstrumentedProvider, StringComparison.Ordinal) ||
+                string.Equals(provider, WindowsHttpsProvider, StringComparison.Ordinal) ||
+                string.Equals(provider, WindowsLoopbackProvider, StringComparison.Ordinal);
         }
 
         public static bool IsKnownStatus(string status)

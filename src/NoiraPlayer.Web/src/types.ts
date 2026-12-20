@@ -2,11 +2,14 @@ export interface SessionBootstrap {
   serverUrl: string;
   userId: string;
   userName: string;
-  accessToken: string;
-  authorization: string;
+  nativeTransport?: boolean;
+  accessToken?: string;
+  authorization?: string;
 }
 
 export interface BootstrapResult {
+  requireHttps?: boolean;
+  language?: 'zh-CN' | 'en-US';
   isXbox?: boolean;
   session: SessionBootstrap | null;
 }
@@ -73,6 +76,8 @@ export interface MediaItem {
   type: string;
   productionYear?: number;
   seriesName?: string;
+  seriesId?: string;
+  seasonId?: string;
   indexNumber?: number;
   parentIndexNumber?: number;
   overview?: string;
@@ -91,6 +96,7 @@ export interface ItemPage {
 }
 
 export interface LibraryItemsOptions {
+  episodeIndex?: boolean;
   collectionType?: string;
   filters?: string;
   includeItemTypes?: string;

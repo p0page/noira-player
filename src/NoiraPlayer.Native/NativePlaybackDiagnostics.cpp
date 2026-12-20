@@ -8,6 +8,7 @@
 
 namespace winrt::NoiraPlayer::Native::implementation
 {
+#if defined(_DEBUG)
     namespace
     {
         std::wstring TimestampPrefix()
@@ -30,8 +31,11 @@ namespace winrt::NoiraPlayer::Native::implementation
         }
     }
 
+#endif
+
     void AppendNativePlaybackDiagnostic(std::wstring_view message) noexcept
     {
+#if defined(_DEBUG)
         try
         {
             auto folder = winrt::Windows::Storage::ApplicationData::Current().LocalFolder();
@@ -56,5 +60,8 @@ namespace winrt::NoiraPlayer::Native::implementation
         catch (...)
         {
         }
+#else
+        (void)message;
+#endif
     }
 }

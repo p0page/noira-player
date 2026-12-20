@@ -13,6 +13,21 @@ afterEach(() => {
 });
 
 describe('host input adapter', () => {
+  it('pairs a completed platform tap with its late stick message, then accepts the next flick', () => {
+    let now = 0;
+    const deduper = new HostInputKeyDeduper(() => now);
+    const platform = { isTrusted:true, key:'ArrowRight', type:'keydown' };
+    const push = { ...createInput('moveRight','pressed','gamepad'), control:'stick' as const };
+    expect(deduper.shouldSuppressNativeEvent(platform)).toBe(false);
+    now = 60;
+    expect(deduper.shouldSuppressNativeEvent({...platform, type:'keyup'})).toBe(false);
+    now = 110;
+    expect(deduper.shouldSuppressHostInput(push)).toBe(true);
+    deduper.shouldSuppressHostInput({...push, phase:'released'});
+    now = 130;
+    expect(deduper.shouldSuppressHostInput(push)).toBe(false);
+  });
+
   it('dispatches a bubbling keyboard event from the active element', () => {
     const button = document.createElement('button');
     document.body.append(button);
@@ -229,6 +244,21 @@ describe('host input adapter', () => {
     deduper.shouldSuppressNativeEvent({ ...down, type: 'keyup' });
     expect(deduper.shouldSuppressNativeEvent(down)).toBe(false);
     deduper.clear();
+    expect(deduper.shouldSuppressNativeEvent(down)).toBe(false);
+  });
+
+  it('ignores a late stick echo after release without suppressing a second real flick', () => {
+    let now = 0;
+    const deduper = new HostInputKeyDeduper(() => now);
+    const push = { ...createInput('moveRight', 'pressed', 'gamepad'), control: 'stick' as const };
+    deduper.rememberHostInput(push);
+    now = 60;
+    deduper.rememberHostInput({ ...push, phase: 'released' });
+    now = 150;
+    const down = { type: 'keydown', key: 'ArrowRight', isTrusted: true };
+    expect(deduper.shouldSuppressNativeEvent(down)).toBe(true);
+    expect(deduper.shouldSuppressHostInput(push)).toBe(false);
+    now = 181;
     expect(deduper.shouldSuppressNativeEvent(down)).toBe(false);
   });
 

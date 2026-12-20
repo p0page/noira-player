@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$outputDirectory = 'C:\tmp\noiraplayer-http-media-input'
+$outputDirectory = Join-Path $repoRoot ('artifacts\harness\media-' + [guid]::NewGuid().ToString('N'))
 $outputExecutable = Join-Path $outputDirectory 'HttpMediaInputTests.exe'
 
 function Resolve-VcVars64Path {
@@ -111,6 +111,9 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw "HttpMediaInputTests execution failed with exit code $LASTEXITCODE."
     }
+    & node tools/harness/media-ranges.mjs $outputExecutable
+    if ($LASTEXITCODE) { throw 'Media range tests failed' }
+    & "$repoRoot/tools/harness/Test-MediaTrust.ps1" -Executable $outputExecutable
 }
 finally {
     Pop-Location

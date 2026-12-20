@@ -23,12 +23,20 @@ export function assessNative(manifest, validation, reports, revision) {
       /^[a-f0-9]{32}$/.test(e.attemptId) && !attempts.has(e.attemptId) && e.sourceOpenAttempted===true;
     ids.add(caseId);
     attempts.add(e?.attemptId);
-    const ok=valid && (negative
+    const windows=caseId==='local/windows-demux-read-error-recovery-after-pause';
+    const recovery=r?.readRecovery;
+    const provider=r?.buffers?.playbackTransportProvider;
+    const recovered=provider==='windows-loopback-avio' &&
+      r?.buffers?.playbackTransportCallEvidenceStatus==='available' &&
+      [recovery?.readErrorCount,recovery?.readRetryCount,recovery?.readRecoveryCount]
+        .every(n=>Number.isInteger(n) && n>0) && recovery.readRetryCount<=10 && recovery.fatalReadErrorCode===0;
+    const ok=valid && (!windows || recovered) && (negative
       ? r.result==='error' && e.status==='failed' && e.sourceOpened===false &&
         r.error?.code==='source.open.missing-file' && r.error.operation==='open'
       : r.result==='pass' && e.status==='completed' && e.sourceOpened===true &&
         e.nativeGraphOpened===true && e.playbackSampleObserved===true);
-    cases.push({caseId,scenario:e?.scenario,attempt:e?.attemptId,result:r?.result,negative,ok});
+    cases.push({caseId,scenario:e?.scenario,attempt:e?.attemptId,result:r?.result,negative,ok,
+      ...(windows?{provider,recovery}:{})});
     if(!ok) issues.push(caseId+(!valid?':identity':':outcome'));
   }
   return {status:issues.length?'fail':'pass',issues,cases};
@@ -48,5 +56,9 @@ export function runNative(root,revision) {
     return read('native-materialized/'+caseId+'.json');
   });
   const result=assessNative(manifest,read('native-validation.json'),reports,revision);
+  if(!result.cases.some(x=>x.caseId==='local/windows-demux-read-error-recovery-after-pause')) {
+    result.issues.push('missing-windows-recovery');
+    result.status='fail';
+  }
   return {folder,...result};
 }

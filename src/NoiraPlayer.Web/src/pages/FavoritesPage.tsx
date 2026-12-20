@@ -1,3 +1,5 @@
+import { t, bilingual } from '../i18n';
+import { accessDenied } from '../embyError';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   initialGridArtworkPriorityCount,
@@ -8,8 +10,10 @@ import { Focusable } from '../focus/Focusable';
 import { FocusScope } from '../focus/FocusScope';
 import type { FocusTarget } from '../navigation/routes';
 import type { MediaItem } from '../types';
+import type { BrowseCache } from '../catalog/browseCache';
 
 export interface FavoritesPageClient {
+  browse?: BrowseCache;
   getFavoriteItems(): Promise<readonly MediaItem[]>;
 }
 
@@ -18,7 +22,7 @@ export interface FavoritesPageProps {
   onOpenMedia: (item: MediaItem, origin: FocusTarget) => void;
 }
 
-type FavoritesStatus = 'error' | 'loading' | 'ready';
+type FavoritesStatus = 'error' | 'denied' | 'loading' | 'ready';
 
 const favoritesScopeKey = 'favorites-results';
 const recoveryScopeKey = 'favorites-recovery';
@@ -26,8 +30,8 @@ const retryFocusKey = 'favorites-retry';
 
 export function FavoritesPage({ client, onOpenMedia }: FavoritesPageProps) {
   const { begin, superseded } = useEntryIntent();
-  const [items, setItems] = useState<MediaItem[]>([]);
-  const [status, setStatus] = useState<FavoritesStatus>('loading');
+  const [items, setItems] = useState(() => normalizeItems(client.browse?.favoriteItems ?? []));
+  const [status, setStatus] = useState<FavoritesStatus>(client.browse?.favoriteItems ? 'ready' : 'loading');
   const requestIdRef = useRef(0);
   const entries = useMemo(() => createEntries(items), [items]);
   const orderedKeys = entries.map(({ focusKey }) => focusKey);
@@ -36,38 +40,43 @@ export function FavoritesPage({ client, onOpenMedia }: FavoritesPageProps) {
     superseded: superseded(),
     pending: status === 'loading',
     first: orderedKeys.length ? { scopeKey: favoritesScopeKey, focusKey: orderedKeys[0] } : null,
-    recovery: status === 'error' ? { scopeKey: recoveryScopeKey, focusKey: retryFocusKey } : null,
+    recovery: status === 'error' || status === 'denied' ? { scopeKey: recoveryScopeKey, focusKey: retryFocusKey } : null,
   });
 
   const loadFavorites = useCallback(async () => {
     begin();
     const requestId = requestIdRef.current + 1;
     requestIdRef.current = requestId;
-    setStatus('loading');
+    const cached = client.browse?.favoriteItems;
+    if (!cached) setStatus('loading');
     try {
-      const result = await client.getFavoriteItems();
+      const result = await (client.browse
+        ? client.browse.loadFavorites(() => client.getFavoriteItems())
+        : client.getFavoriteItems());
       if (requestIdRef.current !== requestId) {
         return;
       }
 
       setItems(normalizeItems(result));
       setStatus('ready');
-    } catch {
+    } catch (cause) {
       if (requestIdRef.current !== requestId) {
         return;
       }
 
+      const denied = accessDenied(cause);
+      if (cached && !denied) return;
       setItems([]);
-      setStatus('error');
+      setStatus(denied ? 'denied' : 'error');
     }
   }, [client, begin]);
 
   useEffect(() => {
-    void loadFavorites();
+    if (!client.browse?.favoritesFresh) void loadFavorites();
     return () => {
       requestIdRef.current += 1;
     };
-  }, [loadFavorites]);
+  }, [client, loadFavorites]);
 
   return (
     <main
@@ -75,7 +84,7 @@ export function FavoritesPage({ client, onOpenMedia }: FavoritesPageProps) {
       aria-busy={status === 'loading' || undefined}
     >
       <header className="library-page__header">
-        <h1>收藏</h1>
+        <h1>{t('收藏')}</h1>
       </header>
 
       {entries.length > 0 ? (
@@ -111,18 +120,18 @@ export function FavoritesPage({ client, onOpenMedia }: FavoritesPageProps) {
 
       {status === 'loading' ? (
         <p className="library-page__status" role="status">
-          正在加载收藏…
+          {t('正在加载收藏…')}
         </p>
       ) : null}
       {status === 'ready' && entries.length === 0 ? (
         <p className="library-page__status" role="status">
-          还没有收藏。
+          {t('还没有收藏。')}
         </p>
       ) : null}
-      {status === 'error' ? (
+      {status === 'error' || status === 'denied' ? (
         <div className="library-page__recovery">
           <p className="library-page__status" role="alert">
-            暂时无法加载收藏。
+            {status === 'denied' ? t('服务器拒绝访问，请检查账户权限。') : t('暂时无法加载收藏。')}
           </p>
           <FocusScope
             className="library-page__recovery-scope"
@@ -132,12 +141,12 @@ export function FavoritesPage({ client, onOpenMedia }: FavoritesPageProps) {
             scopeKey={recoveryScopeKey}
           >
             <Focusable
-              aria-label="Retry favorites"
+              aria-label={bilingual('重试加载收藏', 'Retry favorites')}
               className="library-page__retry"
               focusKey={retryFocusKey}
               onSelect={() => void loadFavorites()}
             >
-              Retry
+              {bilingual('重试', 'Retry')}
             </Focusable>
           </FocusScope>
         </div>

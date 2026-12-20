@@ -113,7 +113,6 @@ describe('LibraryPage paging', () => {
             scopeKey: 'home-row:page-zero-anonymous',
             focusKey: 'home-card:page-zero-anonymous',
           }}
-          onAuthenticationRequired={() => undefined}
           onBack={() => undefined}
           onLogout={() => undefined}
           onOpenLibrary={() => undefined}
@@ -122,7 +121,7 @@ describe('LibraryPage paging', () => {
       </FocusProvider>,
     );
 
-    await screen.findByRole('button', { name: 'Open Page zero item anonymous' });
+    await screen.findByRole('button', { name: '打开 Page zero item anonymous' });
 
     expect(getItemsPage).toHaveBeenCalledTimes(1);
     expect(getItemsPage).toHaveBeenCalledWith(
@@ -132,7 +131,7 @@ describe('LibraryPage paging', () => {
       { collectionType: 'movies' },
     );
     const guideButtons = within(
-      screen.getByRole('navigation', { name: 'Guide' }),
+      screen.getByRole('navigation', { name: '主导航' }),
     ).getAllByRole('button');
     expect(guideButtons).toHaveLength(4);
     expect(guideButtons.some((button) => button.hasAttribute('aria-current'))).toBe(false);
@@ -197,7 +196,6 @@ describe('LibraryPage paging', () => {
             scopeKey: 'home-row:append-anonymous',
             focusKey: 'home-card:append-anonymous',
           }}
-          onAuthenticationRequired={() => undefined}
           onBack={() => undefined}
           onLogout={() => undefined}
           onOpenLibrary={() => undefined}
@@ -207,10 +205,10 @@ describe('LibraryPage paging', () => {
     );
 
     const firstCard = await screen.findByRole('button', {
-      name: 'Open Preserved A anonymous',
+      name: '打开 Preserved A anonymous',
     });
     const focusedCard = screen.getByRole('button', {
-      name: 'Open Preserved B anonymous',
+      name: '打开 Preserved B anonymous',
     });
     await waitFor(() => expect(getItemsPage).toHaveBeenCalledTimes(2));
     expect(getItemsPage.mock.calls[1]?.[1]).toBe(4);
@@ -244,13 +242,13 @@ describe('LibraryPage paging', () => {
       await nextPage;
     });
 
-    await screen.findByRole('button', { name: 'Open Appended C anonymous' });
+    await screen.findByRole('button', { name: '打开 Appended C anonymous' });
     expect(
-      screen.getByRole('button', { name: 'Open Preserved A anonymous' }),
+      screen.getByRole('button', { name: '打开 Preserved A anonymous' }),
     ).toBe(firstCard);
     expect(document.activeElement).toBe(focusedCard);
     expect(screen.queryByText('Duplicate A anonymous')).toBeNull();
-    expect(screen.getAllByRole('button', { name: /Open Preserved/ })).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: /打开 Preserved/ })).toHaveLength(2);
   });
 
   it('ignores a stale page after the selected library changes', async () => {
@@ -321,7 +319,6 @@ describe('LibraryPage paging', () => {
             scopeKey: 'home-row:stale-anonymous',
             focusKey: 'home-card:stale-anonymous',
           }}
-          onAuthenticationRequired={() => undefined}
           onBack={() => undefined}
           onLogout={() => undefined}
           onOpenLibrary={() => undefined}
@@ -356,7 +353,6 @@ describe('LibraryPage paging', () => {
             scopeKey: 'home-row:stale-anonymous',
             focusKey: 'home-card:stale-anonymous',
           }}
-          onAuthenticationRequired={() => undefined}
           onBack={() => undefined}
           onLogout={() => undefined}
           onOpenLibrary={() => undefined}
@@ -366,7 +362,7 @@ describe('LibraryPage paging', () => {
     );
 
     await screen.findByRole('button', {
-      name: 'Open Fresh library B item anonymous',
+      name: '打开 Fresh library B item anonymous',
     });
     await act(async () => {
       resolveStale({
@@ -434,7 +430,6 @@ describe('LibraryPage paging', () => {
             scopeKey: 'home-row:unmount-anonymous',
             focusKey: 'home-card:unmount-anonymous',
           }}
-          onAuthenticationRequired={() => undefined}
           onBack={() => undefined}
           onLogout={() => undefined}
           onOpenLibrary={() => undefined}
@@ -520,7 +515,6 @@ describe('LibraryPage paging', () => {
             scopeKey: 'home-row:prefetch-anonymous',
             focusKey: 'home-card:prefetch-anonymous',
           }}
-          onAuthenticationRequired={() => undefined}
           onBack={() => undefined}
           onLogout={() => undefined}
           onOpenLibrary={() => undefined}
@@ -529,7 +523,7 @@ describe('LibraryPage paging', () => {
       </FocusProvider>,
     );
 
-    const cards = await screen.findAllByRole('button', { name: /Open Prefetch/ });
+    const cards = await screen.findAllByRole('button', { name: /打开 Prefetch/ });
     const grid = getGridElement();
     mockRect(grid, 128, 80, 760, 1120);
     cards.forEach((card, index) => {
@@ -596,7 +590,6 @@ describe('LibraryPage paging', () => {
             scopeKey: 'home-row:retry-page-zero-anonymous',
             focusKey: 'home-card:retry-page-zero-anonymous',
           }}
-          onAuthenticationRequired={() => undefined}
           onBack={() => undefined}
           onLogout={() => undefined}
           onOpenLibrary={() => undefined}
@@ -606,16 +599,16 @@ describe('LibraryPage paging', () => {
     );
 
     expect((await screen.findByRole('alert')).textContent).toBe(
-      'Unable to load this library from Emby.',
+      '无法加载媒体库，请重试。',
     );
-    const retry = screen.getByRole('button', { name: 'Retry loading library' });
+    const retry = screen.getByRole('button', { name: '重试加载媒体库' });
     expect(retry.closest('[data-focus-scope]')).toBeTruthy();
     await waitFor(() => expect(document.activeElement).toBe(retry));
     expect(getItemsPage).toHaveBeenCalledTimes(1);
 
     fireEvent.click(retry);
     await screen.findByRole('button', {
-      name: 'Open Retry page zero item anonymous',
+      name: '打开 Retry page zero item anonymous',
     });
 
     expect(getItemsPage).toHaveBeenCalledTimes(2);
@@ -682,7 +675,6 @@ describe('LibraryPage paging', () => {
             scopeKey: 'home-row:retry-page-anonymous',
             focusKey: 'home-card:retry-page-anonymous',
           }}
-          onAuthenticationRequired={() => undefined}
           onBack={() => undefined}
           onLogout={() => undefined}
           onOpenLibrary={() => undefined}
@@ -692,19 +684,19 @@ describe('LibraryPage paging', () => {
     );
 
     const cards = await screen.findAllByRole('button', {
-      name: /Open Retry page item/,
+      name: /打开 Retry page item/,
     });
     await updateLayoutsAndFocus(
       cards[3].getAttribute('data-focus-key') as string,
     );
     expect((await screen.findByRole('alert')).textContent).toBe(
-      'Unable to load this library from Emby.',
+      '无法加载媒体库，请重试。',
     );
     expect(cards[0].isConnected).toBe(true);
     expect(cards[3].isConnected).toBe(true);
     expect(getItemsPage).toHaveBeenCalledTimes(2);
 
-    const retry = screen.getByRole('button', { name: 'Retry loading library' });
+    const retry = screen.getByRole('button', { name: '重试加载媒体库' });
     const retryScope = retry.closest<HTMLElement>('[data-focus-scope]');
     if (!retryScope) {
       throw new Error('Retry focus scope was not rendered.');
@@ -724,7 +716,7 @@ describe('LibraryPage paging', () => {
 
     fireEvent.click(retry);
     await screen.findByRole('button', {
-      name: 'Open Retry page item 5 anonymous',
+      name: '打开 Retry page item 5 anonymous',
     });
     await waitFor(() => expect(document.activeElement).toBe(cards[3]));
 
@@ -778,7 +770,6 @@ describe('LibraryPage focus and Back behavior', () => {
             scopeKey: 'home-row:geometry-library-anonymous',
             focusKey: 'home-card:geometry-library-anonymous',
           }}
-          onAuthenticationRequired={() => undefined}
           onBack={() => undefined}
           onLogout={() => undefined}
           onOpenLibrary={() => undefined}
@@ -787,8 +778,8 @@ describe('LibraryPage focus and Back behavior', () => {
       </FocusProvider>,
     );
 
-    const cards = await screen.findAllByRole('button', { name: /Open Grid/ });
-    const guide = screen.getByRole('navigation', { name: 'Guide' });
+    const cards = await screen.findAllByRole('button', { name: /打开 Grid/ });
+    const guide = screen.getByRole('navigation', { name: '主导航' });
     const home = screen.getByRole('button', { name: '首页' });
     const favorites = screen.getByRole('button', { name: '收藏' });
     const logout = screen.getByRole('button', { name: '退出登录' });
@@ -897,7 +888,6 @@ describe('LibraryPage focus and Back behavior', () => {
             scopeKey: 'home-row:escape-anonymous',
             focusKey: 'home-card:escape-anonymous',
           }}
-          onAuthenticationRequired={() => undefined}
           onBack={onBack}
           onLogout={() => undefined}
           onOpenLibrary={() => undefined}
@@ -907,7 +897,7 @@ describe('LibraryPage focus and Back behavior', () => {
     );
 
     const card = await screen.findByRole('button', {
-      name: 'Open Escape item anonymous',
+      name: '打开 Escape item anonymous',
     });
     fireEvent.keyDown(card, { key: 'Escape' });
 
@@ -972,7 +962,6 @@ describe('LibraryPage focus and Back behavior', () => {
           scopeKey: 'home-row:restore-library-anonymous',
           focusKey: 'home-card:restore-library-anonymous',
         }}
-        onAuthenticationRequired={() => undefined}
         onBack={() => undefined}
         onLogout={() => undefined}
         onOpenLibrary={() => undefined}
@@ -983,7 +972,7 @@ describe('LibraryPage focus and Back behavior', () => {
       <FocusProvider policy={policy}>{page()}</FocusProvider>,
     );
     const original = await screen.findByRole('button', {
-      name: 'Open Restore B anonymous',
+      name: '打开 Restore B anonymous',
     });
     await updateLayoutsAndFocus(original.getAttribute('data-focus-key') as string);
     const target = {
@@ -1003,7 +992,7 @@ describe('LibraryPage focus and Back behavior', () => {
       </FocusProvider>,
     );
     const exact = await screen.findByRole('button', {
-      name: 'Open Restore B anonymous',
+      name: '打开 Restore B anonymous',
     });
     await waitFor(() => expect(document.activeElement).toBe(exact));
 
@@ -1018,7 +1007,7 @@ describe('LibraryPage focus and Back behavior', () => {
       </FocusProvider>,
     );
     const fallback = await screen.findByRole('button', {
-      name: 'Open Restore C anonymous',
+      name: '打开 Restore C anonymous',
     });
     await waitFor(() => expect(document.activeElement).toBe(fallback));
     expect(screen.queryByText('Restore B anonymous')).toBeNull();
@@ -1072,7 +1061,6 @@ describe('LibraryPage focus and Back behavior', () => {
             scopeKey: 'home-row:deep-exact-anonymous',
             focusKey: 'home-card:deep-exact-anonymous',
           }}
-          onAuthenticationRequired={() => undefined}
           onBack={() => undefined}
           onLogout={() => undefined}
           onOpenLibrary={() => undefined}
@@ -1082,7 +1070,7 @@ describe('LibraryPage focus and Back behavior', () => {
     );
 
     const firstPageCard = await screen.findByRole('button', {
-      name: 'Open Deep exact 00 anonymous',
+      name: '打开 Deep exact 00 anonymous',
     });
     await waitFor(() => expect(getItemsPage).toHaveBeenCalledTimes(2));
     expect(getItemsPage.mock.calls[1]?.[1]).toBe(50);
@@ -1106,7 +1094,7 @@ describe('LibraryPage focus and Back behavior', () => {
     });
 
     const restored = await screen.findByRole('button', {
-      name: 'Open Deep exact 50 anonymous',
+      name: '打开 Deep exact 50 anonymous',
     });
     await waitFor(() => expect(document.activeElement).toBe(restored));
   });
@@ -1162,7 +1150,6 @@ describe('LibraryPage focus and Back behavior', () => {
             scopeKey: 'home-row:deep-guide-anonymous',
             focusKey: 'home-card:deep-guide-anonymous',
           }}
-          onAuthenticationRequired={() => undefined}
           onBack={() => undefined}
           onLogout={() => undefined}
           onOpenLibrary={() => undefined}
@@ -1172,11 +1159,11 @@ describe('LibraryPage focus and Back behavior', () => {
     );
 
     await screen.findByRole('button', {
-      name: 'Open Deep guide 00 anonymous',
+      name: '打开 Deep guide 00 anonymous',
     });
     await waitFor(() => expect(getItemsPage).toHaveBeenCalledTimes(2));
 
-    const guide = screen.getByRole('navigation', { name: 'Guide' });
+    const guide = screen.getByRole('navigation', { name: '主导航' });
     const home = within(guide).getByRole('button', { name: '首页' });
     const libraryDestination = within(guide).getByRole('button', {
       name: '收藏',
@@ -1210,7 +1197,7 @@ describe('LibraryPage focus and Back behavior', () => {
     });
 
     await screen.findByRole('button', {
-      name: 'Open Deep guide 50 anonymous',
+      name: '打开 Deep guide 50 anonymous',
     });
     await waitFor(() =>
       expect(document.activeElement).toBe(libraryDestination),
@@ -1262,7 +1249,6 @@ describe('LibraryPage focus and Back behavior', () => {
             scopeKey: 'home-row:cancel-duplicate-anonymous',
             focusKey: 'home-card:cancel-duplicate-anonymous',
           }}
-          onAuthenticationRequired={() => undefined}
           onBack={() => undefined}
           onLogout={() => undefined}
           onOpenLibrary={() => undefined}
@@ -1272,11 +1258,11 @@ describe('LibraryPage focus and Back behavior', () => {
     );
 
     await screen.findByRole('button', {
-      name: 'Open Cancel duplicate 00 anonymous',
+      name: '打开 Cancel duplicate 00 anonymous',
     });
     await waitFor(() => expect(getItemsPage).toHaveBeenCalledTimes(2));
     const home = within(
-      screen.getByRole('navigation', { name: 'Guide' }),
+      screen.getByRole('navigation', { name: '主导航' }),
     ).getByRole('button', { name: '首页' });
     await updateLayoutsAndFocus('guide:home');
     fireEvent.keyDown(home, { key: 'Shift' });
@@ -1323,7 +1309,6 @@ describe('LibraryPage focus and Back behavior', () => {
             scopeKey: 'home-row:pending-guide-anonymous',
             focusKey: 'home-card:pending-guide-anonymous',
           }}
-          onAuthenticationRequired={() => undefined}
           onBack={() => undefined}
           onLogout={() => undefined}
           onOpenLibrary={() => undefined}
@@ -1332,7 +1317,7 @@ describe('LibraryPage focus and Back behavior', () => {
       </FocusProvider>,
     );
 
-    const guide = screen.getByRole('navigation', { name: 'Guide' });
+    const guide = screen.getByRole('navigation', { name: '主导航' });
     const home = within(guide).getByRole('button', { name: '首页' });
     const libraryDestination = within(guide).getByRole('button', {
       name: '收藏',
@@ -1370,7 +1355,7 @@ describe('LibraryPage focus and Back behavior', () => {
     });
 
     await screen.findByRole('button', {
-      name: 'Open Pending guide item anonymous',
+      name: '打开 Pending guide item anonymous',
     });
     await waitFor(() =>
       expect(document.activeElement).toBe(libraryDestination),
@@ -1436,7 +1421,6 @@ describe('LibraryPage focus and Back behavior', () => {
             scopeKey: 'home-row:deep-removed-anonymous',
             focusKey: 'home-card:deep-removed-anonymous',
           }}
-          onAuthenticationRequired={() => undefined}
           onBack={() => undefined}
           onLogout={() => undefined}
           onOpenLibrary={() => undefined}
@@ -1446,7 +1430,7 @@ describe('LibraryPage focus and Back behavior', () => {
     );
 
     const firstPageCard = await screen.findByRole('button', {
-      name: 'Open Deep removed 00 anonymous',
+      name: '打开 Deep removed 00 anonymous',
     });
     await waitFor(() => expect(getItemsPage).toHaveBeenCalledTimes(2));
     expect(document.activeElement).not.toBe(firstPageCard);
@@ -1487,7 +1471,7 @@ describe('LibraryPage focus and Back behavior', () => {
     });
 
     const fallback = await screen.findByRole('button', {
-      name: 'Open Deep removed 53 anonymous',
+      name: '打开 Deep removed 53 anonymous',
     });
     await waitFor(() => expect(document.activeElement).toBe(fallback));
     expect(screen.queryByText('Deep removed 52 anonymous')).toBeNull();
@@ -1529,7 +1513,6 @@ describe('LibraryPage focus and Back behavior', () => {
             scopeKey: 'home-row:empty-library-anonymous',
             focusKey: 'home-card:empty-library-anonymous',
           }}
-          onAuthenticationRequired={() => undefined}
           onBack={() => undefined}
           onLogout={() => undefined}
           onOpenLibrary={() => undefined}

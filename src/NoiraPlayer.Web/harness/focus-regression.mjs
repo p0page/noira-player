@@ -5,21 +5,40 @@ import { writeFileSync } from 'node:fs';
 import { collectFocus, inspect, regions, region, coverage, projectedTarget } from './focus-contract.mjs';
 
 const resume=i=>'home-card:resume:media:id'+i;
+const showCard='home-card:resume:media:series:show';
 const latest=i=>'home-card:latest:media:id'+i;
 const grid=i=>'library-card:movies:media:id'+i;
 const library='home-card:libraries:library:movies';
 const up=['ArrowUp','guide:home'], right=['ArrowRight',resume(1)];
 const search=[up,['ArrowRight','guide:libraries'],['ArrowRight','guide:favorites'],['ArrowRight','guide:search']];
+const changeLanguage=[...search,['ArrowRight','guide:logout'],['Enter','choice:0'],
+  ['ArrowDown','choice:1'],['Enter',resume(0)]];
 const tab=['rightShoulder',library], play='details-action:play';
 // An independent path oracle. Every pair specifies exactly ONE input and its destination.
 // Never use click(), focus() or the app's own "nearest" function to obtain an expected key.
 const paths={
+  language:[...changeLanguage,...changeLanguage],
+  'expired-session':[['start','auth:password'],['ArrowUp','auth:username'],
+    ['ArrowDown','auth:password'],['ArrowDown','auth:submit']],
+  'login-store-en':[['start','auth:server-url'],['ArrowDown','auth:https'],['ArrowLeft','auth:https'],
+    ['ArrowRight','auth:port'],['ArrowDown','auth:username'],['ArrowDown','auth:password']],
+  episodes:[['start',showCard],['details',play],['ArrowRight','details-action:episodes'],['Enter','choice:1'],
+    ['ArrowUp','choice:0'],['Enter','choice:0'],['ArrowDown','choice:1'],['Enter','choice:0'],
+    ['ArrowDown','choice:1'],['Enter',play],['play-return',play],['Escape',showCard],
+    ['play-return',showCard],['ArrowRight',resume(2)],['ArrowLeft',showCard],up,['Enter',showCard]],
   login:[['start','auth:server-url'],['ArrowDown','auth:https'],['ArrowLeft','auth:http'],
     ['ArrowRight','auth:https'],['ArrowRight','auth:port'],['ArrowDown','auth:username'],
     ['ArrowDown','auth:password'],['ArrowDown','auth:submit'],['ArrowDown','auth:submit'],['ArrowUp','auth:password']],
   'bootstrap-error':[['start','auth:retry'],['ArrowUp','auth:retry'],['Enter',resume(0)]],
   guide:[right,up,['ArrowRight','guide:libraries'],['ArrowDown',library]],
   'guide-back':[right,up,['Escape',resume(1)],['ArrowLeft',resume(0)]],
+  'tab-cache':[up,['ArrowRight','guide:libraries'],['ArrowRight','guide:favorites'],
+    ['ArrowDown','favorite-card:id0'],['ArrowUp','guide:favorites'],
+    ['ArrowLeft','guide:libraries'],['ArrowLeft','guide:home'],
+    ['ArrowRight','guide:libraries'],['ArrowRight','guide:favorites'],
+    ['ArrowDown','favorite-card:id0'],['ArrowUp','guide:favorites'],
+    ['ArrowLeft','guide:libraries'],['ArrowDown',library],['Enter',grid(0)],
+    ['Enter',play],['Escape',grid(0)]],
   'guide-tabs':[up,['ArrowRight','guide:libraries'],['ArrowRight','guide:favorites'],
     ['ArrowDown','favorite-card:id0'],['ArrowUp','guide:favorites'],
     ['ArrowLeft','guide:libraries'],['ArrowLeft','guide:home'],['ArrowDown',resume(0)]],
@@ -45,6 +64,7 @@ const paths={
   library:[tab,['Enter',grid(0)],['ArrowRight',grid(1)],['ArrowDown',grid(10)],
     ['Enter',play],['Escape',grid(10)],['ArrowRight',grid(11)]],
   'library-error':[tab,['Enter','library-retry:movies'],['Enter',grid(0)]],
+  'library-forbidden':[tab,['Enter','library-retry:movies'],['Escape',library],['Enter',grid(0)]],
   favorites:[tab,['rightShoulder','favorite-card:id0'],['ArrowRight','favorite-card:id1'],
     ['Enter',play],['Escape','favorite-card:id1'],['ArrowLeft','favorite-card:id0']],
   'favorites-error':[tab,['rightShoulder','favorites-retry'],['Enter','favorite-card:id0']],
@@ -58,6 +78,8 @@ const paths={
     ['ArrowRight','details-action:played'],['ArrowDown','details-action:info'],
     ['Enter','choice:close'],['Escape','details-action:info']],
   'details-back':[['details',play],['ArrowUp','details-action:back'],['Enter',resume(0)]],
+  'details-menu':[['details',play],['ArrowRight','details-action:favorite'],
+    ['menu','guide:home'],['menu','details-action:favorite'],['ArrowLeft',play],['Escape',resume(0)]],
   tracks:[['details',play],['ArrowDown','details-action:source'],['Enter','choice:0'],
     ['ArrowDown','choice:1'],['Enter','details-action:source'],['ArrowRight','details-action:audio'],
     ['Enter','choice:0'],['Escape','details-action:audio'],['ArrowRight','details-action:subtitle'],
@@ -75,15 +97,22 @@ async function mount(page,id){
   await page.addInitScript(id=>{
     const host=new EventTarget();
     let booted=false;
-    host.postMessage=({id:request,type,payload})=>{
+    host.postMessage=({id:request,type,payload,returnId,inputVersion})=>{
+      if(type==='host.ready' && inputVersion===1) window.readyId=returnId??0;
       if(type==='host.nativeBack') window.nativeBackCount=(window.nativeBackCount??0)+1;
       if(!request) return;
-      if(type==='playback.nativePlayItem') window.playedItem=payload.itemId;
+      if(id==='language' && type==='settings.language') sessionStorage.setItem('hostLanguage',payload.language);
+      if(type==='playback.nativePlayItem') {
+        window.playedItem=payload.itemId;
+        window.playedName=payload.itemName;
+        window.playedTicks=payload.startPositionTicks;
+      }
       const session=id.startsWith('login')?null:{serverUrl:'https://media.test',userId:'me',userName:'me',
         accessToken:'fixture',authorization:'fixture'};
       const ok=!(id==='bootstrap-error' && type==='auth.bootstrap' && !booted);
       if(type==='auth.bootstrap') booted=true;
-      const result=type==='auth.bootstrap'?{session,isXbox:true}:type==='search.editQuery'?{value:'movie'}:{};
+      const result=type==='auth.bootstrap'?{session,isXbox:true,requireHttps:id==='login-store-en'||id==='expired-session',
+        language:id==='login-store-en'||id==='episodes'?'en-US':sessionStorage.getItem('hostLanguage')??'zh-CN'}:type==='search.editQuery'?{value:'movie'}:{};
       setTimeout(()=>host.dispatchEvent(new MessageEvent('message',{data:{
         id:request,ok,result,error:ok?undefined:{code:'test',message:'test'},
       }})),type==='search.editQuery'?100:0);
@@ -91,17 +120,32 @@ async function mount(page,id){
     window.chrome.webview=host;
   },id);
   const movies=Array.from({length:13},(_,i)=>({Name:'Movie '+i,Id:'id'+i,Type:'Movie'}));
+  if(id==='episodes') for(const i of [0,1]) Object.assign(movies[i],{
+    Type:'Episode', SeriesId:'show', SeriesName:'North', Name:i?'Night':'Day',
+    ParentIndexNumber:i+1, IndexNumber:1, SeasonId:'season'+i,
+    RunTimeTicks:36000000000, UserData:{PlaybackPositionTicks:0},
+  });
   const pending=Promise.withResolvers();
   let loads=0,failed=false;
+  const requests={home:0,views:0,favorites:0,library:0};
   const opened=[];
   await page.route('https://media.test/**',async route=>{
     const url=new URL(route.request().url()),path=url.pathname;
     const headers={'Access-Control-Allow-Origin':'*'};
+    if(route.request().method()==='GET'){
+      if(id==='expired-session') return route.fulfill({headers,status:401,json:{}});
+      if(path.endsWith('/Resume')) requests.home++;
+      if(path.endsWith('/Views')) requests.views++;
+      if(path.endsWith('/Items') && url.searchParams.get('Filters')==='IsFavorite') requests.favorites++;
+      if(path.endsWith('/Items') && url.searchParams.get('ParentId')==='movies') requests.library++;
+    }
+    if(id==='episodes' && url.searchParams.get('ParentId')==='show')
+      return route.fulfill({headers,json:{Items:movies.slice(0,2),TotalRecordCount:2}});
     if(path.includes('/Images/')) return route.fulfill({headers,contentType:'image/svg+xml',
       body:'<svg xmlns="http://www.w3.org/2000/svg" width="200" height="300"/>'});
     if(id==='append' && path.endsWith('/Latest') && url.searchParams.has('ParentId')) await pending.promise;
     const error=!failed && path.endsWith('/Items') && (
-      (id==='library-error' && url.searchParams.has('ParentId')) ||
+      (['library-error','library-forbidden'].includes(id) && url.searchParams.has('ParentId')) ||
       (['favorites-error','guide-retry'].includes(id) && url.searchParams.get('Filters')==='IsFavorite') ||
       (id==='search-error' && url.searchParams.has('SearchTerm')));
     if(error) failed=true;
@@ -121,9 +165,10 @@ async function mount(page,id){
       :path.endsWith('/Views')?{Items:[{Id:'movies',Name:'Movies',CollectionType:'movies'}]}
       :path.endsWith('/Latest')?(id==='empty-row'?[]:movies):path.endsWith('/NextUp')?{Items:movies.slice(0,1)}
       :{Items:path.endsWith('/Items')?movies:[],TotalRecordCount:movies.length});
-    return route.fulfill({headers,status:error?500:200,json});
+    const failureStatus=id==='library-forbidden'?403:500;
+    return route.fulfill({headers,status:error?failureStatus:200,json});
   });
-  return {append:pending.resolve,opened,loads:()=>loads};
+  return {append:pending.resolve,opened,requests,loads:()=>loads};
 }
 
 // This is deliberately separate from normal journeys: those still require
@@ -207,11 +252,18 @@ async function exercise([id,steps]){
     append=fixture.append;
     await page.goto(server.resolvedUrls.local[0]);
     const path=steps[0][0]==='start'?steps:[['start',resume(0)],...steps];
+    let detailsId;
+    let expectedLanguage='zh-CN';
     for(const [action,fixed] of path){
       const projected=projectedTarget(trace,action);
       const expected=fixed??projected;
       if(!expected) throw Error('no independent target for '+action);
       const origin=trace.at(-1)?.active;
+      // Use the expected card, not the last control on the detail page or the response under test.
+      if(expected===play && (action==='details' || action==='Enter')){
+        const from=trace.at(-1)?.expected;
+        detailsId=id==='episodes' ? (from==='choice:1'?'id1':'id0') : from?.split(':').at(-1);
+      }
       if(id==='viewport-offset' && action==='ArrowUp'){
         await page.evaluate(()=>window.scrollTo(0,240));
         if(await page.evaluate(()=>scrollY)!==240) errors.push('offset-not-exercised');
@@ -219,17 +271,31 @@ async function exercise([id,steps]){
       if(action==='resize'){
         await page.setViewportSize({width:1280,height:640});
       } else if(action==='play-return'){
+        await page.evaluate(()=>{window.playedItem=null;});
         await page.keyboard.press('Enter');
         await page.waitForFunction(()=>window.playedItem);
         if(await page.evaluate(()=>window.playedItem)!=='id1') errors.push('wrong-playback-item');
-        await page.evaluate(()=>window.chrome.webview.dispatchEvent(new MessageEvent('message',
-          {data:{type:'host.lifecycle',event:'playback-returned'}})));
+        if(id==='episodes' && await page.evaluate(()=>window.playedName)!=='North · S2 E1 · Night')
+          errors.push('wrong-episode-title');
+        if(id==='episodes' && await page.evaluate(()=>window.playedTicks)!==(origin===showCard?9000000000:0))
+          errors.push('wrong-episode-offset');
+        const returnId=trace.length+1;
+        await page.evaluate(progress=>window.chrome.webview.dispatchEvent(new MessageEvent('message',
+          {data:{type:'host.lifecycle',event:'playback-returned',...progress}})),
+          id==='episodes'?{returnId,itemId:'id1',positionTicks:9000000000}:{returnId});
+        if(await page.evaluate(()=>window.readyId)!==returnId) errors.push('missing-return-ack');
       } else if(action==='append'){
         if(await page.locator('[data-focus-scope="home-row:latest%3Amovies"]').count()) errors.push('row-not-delayed');
         append();
         await page.locator('[data-focus-scope="home-row:latest%3Amovies"]').waitFor();
       } else if(action==='start') {
         await page.waitForFunction(()=>document.activeElement?.dataset.focusKey);
+        if(await page.evaluate(()=>window.readyId)!==0) errors.push('missing-start-ack');
+      } else if(id==='language' && action==='Enter' && origin==='choice:1'){
+        expectedLanguage=expectedLanguage==='zh-CN'?'en-US':'zh-CN';
+        await page.keyboard.press('Enter');
+        await page.waitForFunction(lang=>document.documentElement.lang===lang &&
+          document.activeElement?.dataset.focusKey,expectedLanguage);
       } else if(/^(Arrow|Enter|Escape)/.test(action)) await page.keyboard.press(action);
       else for(const phase of ['pressed','released']) await page.evaluate(data=>
         window.chrome.webview.dispatchEvent(new MessageEvent('message',{data})),
@@ -249,10 +315,49 @@ async function exercise([id,steps]){
         snapshot=await page.evaluate(collectFocus);
       }
       const issues=inspect(snapshot,expected);
+      if(id==='library-forbidden' && expected==='library-retry:movies' && (
+         fixture.requests.library!==1 || await page.locator('[role=alert]').innerText()!=='服务器拒绝访问，请检查账户权限。'))
+        issues.push('permission-recovery');
+      if(id==='language'){
+        const en=expectedLanguage==='en-US';
+        snapshot.locale=await page.locator('html').getAttribute('lang');
+        if(snapshot.locale!==expectedLanguage) issues.push('wrong-document-language');
+        if(expected===resume(0) && (
+          await page.locator('.guide').getAttribute('aria-label')!==(en?'Guide':'主导航') ||
+          await page.locator('[data-focus-key="guide:home"]').innerText()!==(en?'Home':'首页') ||
+          await page.locator('.media-card[data-focused=true]').getAttribute('aria-label')!==(en?'Resume Movie 0':'继续播放 Movie 0') ||
+          await page.locator('[data-focus-key="home-card:latest:media:id0"]').getAttribute('aria-label')!==(en?'Open Movie 0':'打开 Movie 0')
+        )) issues.push('wrong-home-language');
+        if(expected==='choice:1' && await page.locator('[data-focus-key="choice:1"]').innerText()!==
+            (en?'Language · 简体中文':'语言 · English')) issues.push('wrong-language-action');
+      }
+      if(id==='expired-session' && action==='start' &&
+          (await page.locator('[data-focus-key="auth:server-url"]').inputValue()!=='media.test' ||
+           await page.locator('[data-focus-key="auth:username"]').inputValue()!=='me' ||
+           await page.locator('[data-focus-key="auth:password"]').inputValue()!=='' ||
+           await page.locator('[role=alert]').innerText()!=='登录已过期，请重新登录。')) issues.push('sign-in-recovery');
+      if(id==='login-store-en' && action==='start' &&
+          (await page.locator('h1').innerText()!=='Connect to Emby' ||
+           !await page.locator('[data-focus-key="auth:http"]').isDisabled())) issues.push('store-login');
+      if(id==='episodes' && expected==='details-action:episodes' &&
+          await page.locator('[data-focus-key="details-action:episodes"]').innerText()!=='Episodes') issues.push('episodes-language');
+      if(id==='episodes' && expected===showCard){
+        const card=page.locator('.media-card[data-focused=true]');
+        const first=action==='start';
+        snapshot.episode=await card.getAttribute('data-item-id');
+        snapshot.progress=await card.locator('[role=progressbar]').getAttribute('aria-valuenow',{timeout:1000});
+        if(await card.locator('.media-card__title').innerText()!=='North' ||
+          snapshot.episode!==(first?'id0':'id1') || snapshot.progress!==(first?'3':'25') ||
+          await card.locator('.media-card__metadata').innerText()!==(first?'S1 E1 · Day':'S2 E1 · Night'))
+          issues.push('episode-metadata');
+      }
       if(['guide:home','guide:libraries','guide:favorites'].includes(expected)){
         const current=await page.locator('.guide [aria-current=page]').getAttribute('data-focus-key');
         if(current!==expected) issues.push('tab-not-selected');
-        if(expected==='guide:home' && !snapshot.rows.some(row=>row.scope==='home-row:resume')) issues.push('home-not-rendered');
+        if(expected==='guide:home' && id==='details-menu'){
+          if(!await page.locator('.details-page').isVisible() ||
+            !await page.locator('.guide[aria-expanded=true]').isVisible()) issues.push('details-menu-not-rendered');
+        } else if(expected==='guide:home' && !snapshot.rows.some(row=>row.scope==='home-row:resume')) issues.push('home-not-rendered');
         if(expected==='guide:libraries' && (snapshot.rows.length!==1 ||
           snapshot.rows[0].scope!=='home-row:libraries')) issues.push('library-tab-not-rendered');
         if(expected==='guide:favorites' && !await page.locator('.favorites-page').isVisible()) issues.push('favorites-not-rendered');
@@ -276,8 +381,18 @@ async function exercise([id,steps]){
         for(let i=1;i<count;i++) path.push(['ArrowUp']);
       }
       if(action==='Enter' && origin==='guide:home' && fixture.loads()<2) issues.push('no-refresh');
-      if(expected===play && (origin?.split(':').at(-1)!==fixture.opened.at(-1) ||
-        await page.locator('#details-title').textContent()!=='Movie '+fixture.opened.at(-1)?.slice(2))) issues.push('wrong-details-item');
+      if(id==='tab-cache'){
+        snapshot.requests={...fixture.requests};
+        if(action==='Escape' && Object.values(fixture.requests).some(n=>n!==1)) issues.push('tab-refetch');
+      }
+      if(expected===play){
+        const target=detailsId;
+        if(target!==fixture.opened.at(-1) ||
+          await page.locator('#details-title').textContent()!==(id==='episodes'?'North':'Movie '+target?.slice(2)))
+          issues.push('wrong-details-item');
+        if(id==='episodes' && await page.locator('.details-original').last().textContent()!==
+          (target==='id0'?'S1 E1 · Day':'S2 E1 · Night')) issues.push('wrong-episode');
+      }
       if(snapshot.active!==expected){
         await page.waitForTimeout(700);
         snapshot.afterSettle=(await page.evaluate(collectFocus)).active;

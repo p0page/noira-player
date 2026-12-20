@@ -1,10 +1,12 @@
+import { t, bilingual } from '../i18n';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   initialGridArtworkPriorityCount,
   MediaCard,
 } from '../components/MediaCard';
 import { useBrowseFocusOwner } from '../focus/browseOwner';
-import { EmbyRequestError, type EmbyWebClient } from '../emby';
+import { accessDenied } from '../embyError';
+import type { EmbyWebClient } from '../emby';
 import { Focusable } from '../focus/Focusable';
 import { pendingMember } from '../focus/entryPolicy';
 import { restoreProps, usePageFocus, useEntryIntent } from '../focus/usePageFocus';
@@ -13,13 +15,12 @@ import type { FocusRestoreRequest } from '../navigation/focusRequests';
 import type { FocusTarget } from '../navigation/routes';
 import type { ItemPage, LibraryView, MediaItem } from '../types';
 
-export type LibraryPageClient = Pick<EmbyWebClient, 'getItemsPage'>;
+export type LibraryPageClient = Pick<EmbyWebClient, 'getItemsPage'> & Partial<Pick<EmbyWebClient, 'browse'>>;
 
 export interface LibraryPageProps {
   busy?: boolean;
   client: LibraryPageClient;
   library: LibraryView;
-  onAuthenticationRequired: () => void;
   onOpenMedia: (item: MediaItem, origin: FocusTarget) => void;
   restoreRequest?: FocusRestoreRequest | null;
 }
@@ -50,19 +51,19 @@ export function LibraryPage({
   busy = false,
   client,
   library,
-  onAuthenticationRequired,
   onOpenMedia,
   restoreRequest: externalRestoreRequest,
 }: LibraryPageProps) {
   const { restoreFocus } = useBrowseFocusOwner();
   const { begin, superseded: interrupted } = useEntryIntent();
   const identity = createLibraryIdentity(library);
-  const [renderedIdentity, setRenderedIdentity] = useState('');
-  const [items, setItems] = useState<MediaItem[]>([]);
-  const [loadStatus, setLoadStatus] = useState<LoadStatus>('loading');
+  const [initial] = useState(() => client.browse?.library(identity));
+  const [renderedIdentity, setRenderedIdentity] = useState(initial ? identity : '');
+  const [items, setItems] = useState<MediaItem[]>(initial?.items ?? []);
+  const [loadStatus, setLoadStatus] = useState<LoadStatus>(initial ? 'ready' : 'loading');
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadError, setLoadError] = useState('');
-  const [exhausted, setExhausted] = useState(false);
+  const [exhausted, setExhausted] = useState(initial?.exhausted ?? false);
   const [returnTarget, setReturnTarget] = useState<FocusTarget | null>(null);
   const contextRef = useRef<LibraryLoadContext | null>(null);
   const itemsRef = useRef<readonly MediaItem[]>([]);
@@ -115,13 +116,17 @@ export function LibraryPage({
       }
       begin();
       contextRef.current = context;
-      itemsRef.current = [];
+      const saved = client.browse?.library(identity);
+      context.started = !!saved;
+      context.nextStart = saved?.nextStart ?? 0;
+      context.exhausted = saved?.exhausted ?? false;
+      itemsRef.current = saved?.items ?? [];
       setRenderedIdentity(identity);
-      setItems([]);
-      setLoadStatus('loading');
+      setItems(saved?.items ?? []);
+      setLoadStatus(saved ? 'ready' : 'loading');
       setLoadingMore(false);
       setLoadError('');
-      setExhausted(false);
+      setExhausted(context.exhausted);
       setReturnTarget(null);
     }
 
@@ -129,6 +134,8 @@ export function LibraryPage({
     if (!context.started) {
       context.started = true;
       void requestPage(context, 0);
+    } else if (awaitingMember && !context.exhausted) {
+      void requestPage(context, context.nextStart);
     }
 
     return () => {
@@ -157,12 +164,13 @@ export function LibraryPage({
 
     let continueWithoutFocus = false;
     try {
-      const page = await context.client.getItemsPage(
+      const fetch = () => context.client.getItemsPage(
         context.libraryId,
         startIndex,
         libraryPageSize,
         { collectionType: context.collectionType },
       );
+      const page = await (context.client.browse?.page(context.identity, startIndex, fetch) ?? fetch());
       if (!isCurrentContext(context)) {
         return;
       }
@@ -186,6 +194,9 @@ export function LibraryPage({
         nextStart <= startIndex ||
         nextStart >= totalRecordCount;
       context.failedStart = null;
+      context.client.browse?.saveLibrary(context.identity, {
+        items: mergedItems, nextStart, exhausted: context.exhausted,
+      });
       setLoadStatus('ready');
       setLoadError('');
 
@@ -199,17 +210,17 @@ export function LibraryPage({
         return;
       }
 
-      if (
-        cause instanceof EmbyRequestError &&
-        (cause.status === 401 || cause.status === 403)
-      ) {
-        onAuthenticationRequired();
-        return;
+      const denied = accessDenied(cause);
+      if (denied) {
+        itemsRef.current = [];
+        setItems([]);
+        setReturnTarget(null);
       }
-
-      context.failedStart = startIndex;
+      context.failedStart = denied ? 0 : startIndex;
       setLoadStatus('error');
-      setLoadError('Unable to load this library from Emby.');
+      setLoadError(denied
+        ? t('服务器拒绝访问，请检查账户权限。')
+        : bilingual('无法加载媒体库，请重试。', 'Unable to load this library from Emby.'));
     } finally {
       if (context.inFlightStart === startIndex) {
         context.inFlightStart = null;
@@ -334,7 +345,7 @@ export function LibraryPage({
 
         {loadStatus === 'loading' && renderedIdentity === identity ? (
           <p className="library-page__status" role="status">
-            正在加载媒体库…
+            {t('正在加载媒体库…')}
           </p>
         ) : null}
         {loadError && renderedIdentity === identity ? (
@@ -350,24 +361,24 @@ export function LibraryPage({
               scopeKey={recoveryScopeKey}
             >
               <Focusable
-                aria-label="Retry loading library"
+                aria-label={bilingual('重试加载媒体库', 'Retry loading library')}
                 className="library-page__retry"
                 focusKey={retryFocusKey}
                 onSelect={retryFailedPage}
               >
-                Retry
+                {bilingual('重试', 'Retry')}
               </Focusable>
             </FocusScope>
           </div>
         ) : null}
         {currentLoadSettled && entries.length === 0 && !loadError ? (
           <p className="library-page__status" role="status">
-            {library.name} 中暂无内容。
+            {bilingual(`${library.name} 中暂无内容。`, `${library.name} is empty.`)}
           </p>
         ) : null}
         {loadingMore ? (
           <p className="library-page__loading-more" aria-live="polite">
-            正在加载更多…
+            {t('正在加载更多…')}
           </p>
         ) : null}
     </main>

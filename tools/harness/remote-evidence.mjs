@@ -51,7 +51,11 @@ export function summarize({run,category,lines,observation}) {
   const issues=[], incomplete=[];
   if(!verifiedInputs(lines)) incomplete.push('page-input');
   const failed = rows.find(r=>r[1]?.endsWith('-failed') || r[1]==='missing-control');
-  if (failed || quality.some(r=>r.at(-1)==='Failed')) issues.push(failed?.[1]??'playback-failed');
+  const signedOut = failed?.[1]==='search-entry-failed' && failed[2]==='"login"';
+  const unauthorized = rows.some(r=>r[1]==='metadata-http' && r[2]==='401');
+  if (signedOut && unauthorized) issues.push('session-rejected-401');
+  else if (signedOut && stage('session-missing')) issues.push('sign-in-required');
+  else if (failed || quality.some(r=>r.at(-1)==='Failed')) issues.push(failed?.[1]??'playback-failed');
   if (stage('search-state')?.[2]==='"request-error"') issues.push('search-request-error');
   for (const s of ['cold-start','web-ready','search-entry','search','card-click','play-click','bridge','navigated','pause','paused','resume','seek','seek-complete','return-focus','return-key','returned'])
     if (!stage(s)) incomplete.push(s);

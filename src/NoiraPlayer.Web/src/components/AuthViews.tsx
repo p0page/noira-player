@@ -1,3 +1,4 @@
+import { bilingual, t } from '../i18n';
 import { useFormFocus } from '../focus/useFormFocus';
 import { loginFocusOrder, loginLanes } from '../focus/regionNavigation';
 import {
@@ -12,8 +13,7 @@ import type {
 } from 'react';
 import { OrbitAction } from './OrbitAction';
 import { ArrowRight, Hash, LockKeyhole, Server, UserRound, type LucideIcon } from 'lucide-react';
-import { requestBridge } from '../bridge';
-import { editorBounds } from '../editorBounds';
+import { editWithHost } from '../editorBounds';
 import { connectionFields, type ConnectionDraft, type ServerAddress, type ServerProtocol } from '../serverAddress';
 import { Focusable, useFocusableInput } from '../focus/Focusable';
 import { FocusScope } from '../focus/FocusScope';
@@ -59,17 +59,17 @@ export function LoadingSessionView({
         </p>
       ) : (
         <p className="status-view__message" role="status">
-          正在连接媒体库…
+          {t('正在连接媒体库…')}
         </p>
       )}
       {error ? (
         <Focusable
-          aria-label="重新连接"
+          aria-label={t('重新连接')}
           disabled={busy}
           focusKey={retryFocusKey}
           onSelect={onRetry}
         >
-          重新连接
+          {t('重新连接')}
         </Focusable>
       ) : null}
     </section>
@@ -93,6 +93,8 @@ export function LoadingSessionView({
 }
 
 export interface LoginViewProps {
+  initialAccount?: { serverUrl: string; userName: string };
+  requireHttps?: boolean;
   busy: boolean;
   error: string;
   errorRequestId: number;
@@ -103,6 +105,8 @@ export interface LoginViewProps {
 }
 
 export function LoginView({
+  initialAccount,
+  requireHttps = false,
   busy,
   error,
   errorRequestId,
@@ -114,7 +118,10 @@ export function LoginView({
   const formRef = useRef<HTMLFormElement>(null);
   const [engagedFocusKey, setEngagedFocusKey] = useState<string | null>(null);
   const nativeEditorPending = useRef(false);
-  const [draft, setDraft] = useState<ConnectionDraft>({ host: '', port: '' });
+  const [draft, setDraft] = useState<ConnectionDraft>(() => connectionFields({
+    host: initialAccount?.serverUrl ?? '', port: '', protocol: requireHttps ? 'https' : undefined,
+  }).normalized);
+  const httpsError = bilingual('需要 HTTPS。请确认服务器地址和证书。', 'HTTPS required. Check your server address and certificate.');
   const fields = connectionFields(draft);
   const [editorError, setEditorError] = useState('');
   const beforeEdit = useRef<{ draft: ConnectionDraft; value: string } | null>(null);
@@ -160,10 +167,11 @@ export function LoginView({
       const next = connectionFields(key === serverUrlFocusKey
         ? { ...draft, host: value } : { ...fields.normalized, port: value });
       setDraft(next.normalized);
-      if (key === serverUrlFocusKey && !next.validHost) return '请填写有效的域名、IP 或完整网址。';
-      if (key === portFocusKey && !next.validPort) return '端口请留空或填写 1–65535。';
+      if (requireHttps && next.protocol === 'http') return httpsError;
+      if (key === serverUrlFocusKey && !next.validHost) return t('请填写有效的域名、IP 或完整网址。');
+      if (key === portFocusKey && !next.validPort) return t('端口请留空或填写 1–65535。');
     }
-    if (key === usernameFocusKey && !value.trim()) return '请填写用户名。';
+    if (key === usernameFocusKey && !value.trim()) return t('请填写用户名。');
     return '';
   }
 
@@ -181,9 +189,7 @@ export function LoginView({
     clearError();
     let accepted = false;
     try {
-      const result = await requestBridge<{ value: string | null }>(
-        'auth.editField', { field, value: input.value, ...editorBounds(input) }, { timeoutMs: 600_000 },
-      );
+      const result = await editWithHost(input, field, input.value);
       if (input.isConnected && typeof result.value === 'string') {
         if (field === 'username' || field === 'password') input.value = result.value;
         const issue = finishField(focusKey, result.value);
@@ -191,7 +197,7 @@ export function LoginView({
         else accepted = true;
       }
     } catch {
-      setEditorError('无法打开键盘，请按 A 重试。');
+      setEditorError(t('无法打开键盘，请按 A 重试。'));
     } finally {
       nativeEditorPending.current = false;
       if (input.isConnected) {
@@ -204,6 +210,11 @@ export function LoginView({
     event.preventDefault();
     if (busy || nativeEditorPending.current) return;
     const data = new FormData(event.currentTarget);
+    if (requireHttps && fields.protocol !== 'https') {
+      setEditorError(httpsError);
+      recover(serverUrlFocusKey);
+      return;
+    }
     const failed = !fields.validHost ? serverUrlFocusKey : !fields.validPort ? portFocusKey
       : !String(data.get('username') ?? '').trim() ? usernameFocusKey : null;
     if (failed) {
@@ -242,7 +253,7 @@ export function LoginView({
         boundaryDirections={['left', 'right']}
         {...focus.scopeProps}
         scopeKey={loginScopeKey}
-        lanes={loginLanes(fields.protocol)}
+        lanes={loginLanes(requireHttps ? 'https' : fields.protocol)}
         orderedKeys={loginFocusOrder}
       >
         <form
@@ -253,36 +264,40 @@ export function LoginView({
           onChange={clearError}
           onSubmit={handleSubmit}
         >
-          <h1>连接服务器</h1>
+          <h1>{t('连接服务器')}</h1>
           <div className="login-server">
             <AuthTextInput {...binding(serverUrlFocusKey)} autoComplete="url" icon={Server}
-              label="服务器地址" placeholder="192.168.1.10 或 media.example"
+              label={t('服务器地址')} placeholder={requireHttps ? 'media.example.com' : t('192.168.1.10 或 media.example')}
               value={draft.host} aria-describedby="address-help"
               onChange={event => setDraft({ ...draft, host: event.currentTarget.value })}
               spellCheck={false} autoCapitalize="none" required inputMode="url" />
-            <p id="address-help">只需填写 IP 或域名，也可粘贴完整网址</p>
+            <p id="address-help">{requireHttps
+              ? bilingual('需自备 Emby 账户及 HTTPS 服务器。', 'Use your own Emby account and HTTPS server.')
+              : fields.protocol === 'http'
+                ? bilingual('HTTP 不加密账号和密码，仅供本地测试。', 'HTTP sends credentials in clear text. Local tests only.')
+                : t('只需填写 IP 或域名，也可粘贴完整网址')}</p>
           </div>
           <div className="login-connection">
-            <div className="login-protocols" role="group" aria-label="连接协议">
-              <span>协议</span>
+            <div className="login-protocols" role="group" aria-label={t('连接协议')}>
+              <span>{t('协议')}</span>
               {(['http', 'https'] as const).map(protocol => (
                 <Focusable key={protocol} focusKey={'auth:' + protocol}
-                  className="login-protocol" disabled={busy}
+                  className="login-protocol" disabled={busy || (requireHttps && protocol === 'http')}
                   aria-pressed={fields.protocol === protocol}
                   onSelect={() => chooseProtocol(protocol)}>
                   {protocol.toUpperCase()}
                 </Focusable>
               ))}
             </div>
-            <AuthTextInput {...binding(portFocusKey)} icon={Hash} label="端口" optional
+            <AuthTextInput {...binding(portFocusKey)} icon={Hash} label={t('端口')} optional
               autoComplete="off" inputMode="numeric" placeholder={String(fields.defaultPort)}
               value={fields.normalized.port}
               onChange={event => setDraft({ ...fields.normalized, port: event.currentTarget.value })} />
           </div>
-          <AuthTextInput {...binding(usernameFocusKey)} autoComplete="username"
-            icon={UserRound} label="用户名" placeholder="输入用户名" required />
+          <AuthTextInput {...binding(usernameFocusKey)} autoComplete="username" defaultValue={initialAccount?.userName}
+            icon={UserRound} label={t('用户名')} placeholder={t('输入用户名')} required />
           <AuthTextInput {...binding(passwordFocusKey)} autoComplete="current-password"
-            icon={LockKeyhole} label="密码" placeholder="无密码可留空" type="password" />
+            icon={LockKeyhole} label={t('密码')} placeholder={t('无密码可留空')} type="password" />
           <OrbitAction
             icon={ArrowRight}
             className="login-form__submit"
@@ -290,7 +305,7 @@ export function LoginView({
             focusKey={submitFocusKey}
             onSelect={() => formRef.current?.requestSubmit()}
           >
-            {busy ? '正在登录…' : '登录 Emby'}
+            {busy ? t('正在登录…') : t('登录 Emby')}
           </OrbitAction>
           <p
             className="login-form__status"
@@ -298,8 +313,8 @@ export function LoginView({
           >
             {editorError || error || (!busy && (
               engagedFocusKey
-                ? <><kbd>Enter</kbd> 完成输入</>
-                : <><kbd>↑ ↓ ← →</kbd> 移动 <kbd>{nativeTextEntry ? 'A' : 'Enter'}</kbd> 确认</>
+                ? <><kbd>Enter</kbd> {t('完成输入')}</>
+                : <><kbd>↑ ↓ ← →</kbd> {t('移动')} <kbd>{nativeTextEntry ? 'A' : 'Enter'}</kbd> {t('确认')}</>
             ))}
           </p>
         </form>
@@ -356,7 +371,7 @@ function AuthTextInput({
   return (
     <label className="login-field">
       <Icon aria-hidden="true" />
-      <span>{label}{optional && <small>（可选）</small>}</span>
+      <span>{label}{optional && <small>{t('（可选）')}</small>}</span>
       <input
         {...inputProps}
         ref={registration.ref}

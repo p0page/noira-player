@@ -68,7 +68,8 @@ namespace NoiraPlayer.App.Views
         private bool _hasPlaybackContext;
         private bool _infoVisible;
         private Task _progressReports = Task.CompletedTask;
-        private bool _stopReportInProgress;
+        private bool _suspended;
+        private bool _leaving;
         private bool _playbackStoppedReported;
         private bool _updatingStreamControls;
         private bool _updatingProgressSlider;
@@ -87,6 +88,7 @@ namespace NoiraPlayer.App.Views
         private double _nativeSurfaceAttachedWidth;
         private double _nativeSurfaceAttachedHeight;
         private PlaybackSessionRequest? _lastPlaybackSessionRequest;
+        internal PlaybackSessionRequest? ReturnProgress { get; private set; }
         private string _lastPlaybackFailureMessage = "";
         private ManualDirectStreamInitialFocusTarget? _pendingManualDirectStreamFocusTarget;
         private int _pendingManualDirectStreamFocusAttempts;
@@ -100,6 +102,7 @@ namespace NoiraPlayer.App.Views
             HarnessSession.Mark("xaml");
 #endif
             InitializeComponent();
+            LocalizeControls();
             PreviewKeyDown += (_, args) =>
             {
                 var key = args.OriginalKey;
@@ -193,13 +196,49 @@ namespace NoiraPlayer.App.Views
             Loaded += PlaybackPage_OnLoaded;
             Unloaded += PlaybackPage_OnUnloaded;
 
-            NowPlayingBlock.Text = "Ready";
+            NowPlayingBlock.Text = AppLanguage.Text("就绪", "Ready");
 #if DEBUG
             HarnessSession.Mark("controls");
 #endif
             UpdateStatus(CorePlaybackState.Stopped);
             UpdateControlStates();
             UpdateStreamControlStates();
+        }
+
+        private void LocalizeControls()
+        {
+            Language = AppLanguage.Current;
+            if (AppLanguage.Current != "en-US") return;
+            static void Label(Control control, string label)
+            {
+                Windows.UI.Xaml.Automation.AutomationProperties.SetName(control, label);
+                ToolTipService.SetToolTip(control, label);
+            }
+            Label(StopButton, "Stop and return");
+            Label(ProgressSlider, "Playback position");
+            Windows.UI.Xaml.Automation.AutomationProperties.SetHelpText(ProgressSlider,
+                "Seek with Left and Right. Press Down to return to playback controls.");
+            Label(SourceButton, "Change source");
+            Label(AudioButton, "Change audio");
+            Label(SubtitleButton, "Change subtitles");
+            Label(SeekBackButton, "Back 10 seconds");
+            Label(SeekForwardButton, "Forward 10 seconds");
+            Label(PauseButton, "Pause");
+            Label(ResumeButton, "Resume");
+            Label(MoreButton, "Playback options");
+            Label(CloseOptionsButton, "Close");
+            Label(InfoButton, "Playback info");
+            Label(SourceBox, "Source");
+            Label(AudioStreamBox, "Audio");
+            Label(SubtitleStreamBox, "Subtitles");
+            SourceBox.Header = "Source";
+            AudioStreamBox.Header = "Audio";
+            SubtitleStreamBox.Header = "Subtitles";
+            InfoLabel.Text = "Playback info";
+            OptionsTitle.Text = "Playback options";
+            SeekForwardLabel.Text = SeekBackLabel.Text = "10 s";
+            PauseLabel.Text = "Pause";
+            ResumeLabel.Text = "Resume";
         }
 
         private void PlaybackPage_OnLoaded(object sender, RoutedEventArgs e)
@@ -325,7 +364,7 @@ namespace NoiraPlayer.App.Views
                 " direct=" + (_launchRequest != null && _launchRequest.HasDirectStreamUrl));
             if (_launchRequest == null)
             {
-                NowPlayingBlock.Text = "Manual Direct Stream";
+                NowPlayingBlock.Text = AppLanguage.Text("手动直连播放", "Manual Direct Stream");
                 ManualDebugPanel.Visibility = Visibility.Visible;
                 StreamUrlBox.Text = manualLaunchOptions == null ? "" : manualLaunchOptions.StreamUrl;
                 StreamUrlBox.IsEnabled = true;
@@ -1327,13 +1366,14 @@ namespace NoiraPlayer.App.Views
 
                 if (shouldReportStopped)
                 {
-                    _ = ReportPlaybackStoppedAsync();
+                    if (!_leaving) QueuePlaybackStop();
                 }
             });
         }
 
         private async void PlaybackPage_OnUnloaded(object sender, RoutedEventArgs e)
         {
+            _leaving = true;
             DetachPlaybackInput();
             DetachPlaybackKeyHandler();
             _tapTimer.Tick -= TapTimer_OnTick;
@@ -1351,13 +1391,14 @@ namespace NoiraPlayer.App.Views
             _seekPreviewTimer.Tick -= SeekPreviewTimer_OnTick;
             _scrubFeedbackTimer.Stop();
             _scrubFeedbackTimer.Tick -= ScrubFeedbackTimer_OnTick;
-            var stoppedRequest = CreateStoppedSessionRequest();
+            PlaybackSessionRequest? stoppedRequest = null;
             try
             {
+                try { stoppedRequest = CreateStoppedSessionRequest(); }
+                catch (Exception ex) { PlaybackDiagnosticsLog.WriteLine("Stop snapshot failed " + ex.GetType().Name); }
                 await PlaybackDiagnosticsLog.WriteLineAsync("Playback page unloaded stop begin");
                 await _orchestrator.StopAsync();
                 await PlaybackDiagnosticsLog.WriteLineAsync("Playback page unloaded stop end");
-                await ReportPlaybackStoppedAsync(stoppedRequest);
             }
             catch (Exception ex)
             {
@@ -1368,13 +1409,21 @@ namespace NoiraPlayer.App.Views
             {
                 try
                 {
-                    _httpClient?.Dispose();
-                    _disposableBackend?.Dispose();
+                    try
+                    {
+                        if (stoppedRequest != null) QueuePlaybackStop(stoppedRequest);
+                    }
+                    finally { _disposableBackend?.Dispose(); }
                     await PlaybackDiagnosticsLog.WriteLineAsync("Playback page unloaded end");
                 }
                 finally
                 {
                     TeardownCompleted?.Invoke(this, EventArgs.Empty);
+                    // Release navigation as soon as the decoder and swap chain
+                    // are gone. Keep the HTTP client alive for the final snapshot.
+                    var pending = _progressReports;
+                    await Task.WhenAny(pending, Task.Delay(6500));
+                    _httpClient?.Dispose();
                 }
             }
         }
@@ -1446,7 +1495,7 @@ namespace NoiraPlayer.App.Views
                 {
                     PlaybackDiagnosticsLog.WriteLine("Subtitle switch failed " + ex.GetType().Name);
                     UpdateStreamControls();
-                    UpdateStatus(_orchestrator.State, "字幕切换失败");
+                    UpdateStatus(_orchestrator.State, AppLanguage.Text("字幕切换失败", "Couldn’t switch subtitles"));
                     return;
                 }
                 UpdateStreamControls();
@@ -1495,7 +1544,7 @@ namespace NoiraPlayer.App.Views
             _playbackStoppedReported = false;
             _progressTimer.Stop();
             _currentItemName = "";
-            NowPlayingBlock.Text = "Manual Direct Stream";
+            NowPlayingBlock.Text = AppLanguage.Text("手动直连播放", "Manual Direct Stream");
             UpdateStatus(_orchestrator.State);
             UpdateProgressSlider();
             UpdateControlStates();
@@ -1648,10 +1697,12 @@ namespace NoiraPlayer.App.Views
                 nativeSurfaceCompletedAtUtc,
                 nativeOpenStartedAtUtc);
 #endif
+            if (_leaving) return;
             await _orchestrator.StartAsync(
                 request.ItemId, sources, request.StartPositionTicks, request.MediaSourceId,
                 request.AudioStreamIndex, request.IsQualityRun ? request.SubtitleStreamIndex ?? -1 : request.SubtitleStreamIndex,
                 request.SubtitleLanguage);
+            if (_leaving) return;
             RefreshTimelineDuration();
 #if DEBUG
             var playbackStartedAtUtc = DateTimeOffset.UtcNow;
@@ -1684,8 +1735,9 @@ namespace NoiraPlayer.App.Views
             SetTransportTarget(null);
             UpdateControlStates();
             ShowOverlay();
-            _progressTimer.Start();
-            await ReportPlaybackStartedAsync();
+            if (!_suspended) _progressTimer.Start();
+            QueuePlaybackStart();
+            if (_suspended) await PauseForSuspensionAsync();
 #if DEBUG
             ScheduleQualityRunCapture(request, qualityStartup);
             if (HarnessSession.Active) _ = ObserveHarnessPlaybackAsync();
@@ -1789,8 +1841,9 @@ namespace NoiraPlayer.App.Views
             SetTransportTarget(null);
             UpdateControlStates();
             ShowOverlay();
-            _progressTimer.Start();
-            await ReportPlaybackStartedAsync();
+            if (!_suspended) _progressTimer.Start();
+            QueuePlaybackStart();
+            if (_suspended) await PauseForSuspensionAsync();
 #if DEBUG
             ScheduleQualityRunCapture(request, qualityStartup);
 #endif
@@ -2266,7 +2319,7 @@ namespace NoiraPlayer.App.Views
                             HarnessSession.Mark("paused " + GetCurrentPositionTicks());
                             await Task.Delay(1200);
                             if (PlaybackBadge.Visibility != Visibility.Visible || PlaybackBadge.ActualWidth <= 0 ||
-                                PlaybackBadgeText.Text != "已暂停" || PauseFlash.Visibility != Visibility.Collapsed)
+                                PlaybackBadgeText.Text != AppLanguage.Text("已暂停", "Paused") || PauseFlash.Visibility != Visibility.Collapsed)
                             {
                                 HarnessSession.Mark("pause-badge-failed");
                                 return;
@@ -3279,7 +3332,7 @@ namespace NoiraPlayer.App.Views
         {
             var stoppedRequest = CreateStoppedSessionRequest();
             await _orchestrator.StopAsync();
-            await ReportPlaybackStoppedAsync(stoppedRequest);
+            QueuePlaybackStop(stoppedRequest);
             _progressTimer.Stop();
             _lastPositionTicks = 0;
             _durationTicks = 0;
@@ -3300,6 +3353,41 @@ namespace NoiraPlayer.App.Views
         {
             await _orchestrator.PauseAsync();
             ReportProgress(PlaybackProgressEvent.Pause);
+        }
+
+        internal async Task SuspendPlaybackAsync(DateTimeOffset deadline)
+        {
+            _suspended = true;
+            ClearSeekPreview();
+            _progressTimer.Stop();
+            if (_leaving) return;
+            var budget = (deadline - DateTimeOffset.UtcNow).TotalMilliseconds - 250;
+            var pause = PauseForSuspensionAsync();
+            if (budget > 0) await Task.WhenAny(pause, Task.Delay((int)Math.Min(budget, 3000)));
+        }
+
+        private async Task PauseForSuspensionAsync()
+        {
+            try
+            {
+                if (_orchestrator.State is CorePlaybackState.Playing or CorePlaybackState.Buffering)
+                    await PausePlaybackAsync();
+                await _progressReports;
+            }
+            catch (Exception error)
+            {
+                PlaybackDiagnosticsLog.WriteLine("Suspend pause failed " + error.GetType().Name);
+            }
+        }
+
+        internal void ReturnFromSuspension()
+        {
+            _suspended = false;
+            if (_leaving || !_hasPlaybackContext) return;
+            _progressTimer.Start();
+            UpdateStatus(_orchestrator.State);
+            UpdateProgressSlider();
+            ShowOverlay();
         }
 
         private async Task ResumePlaybackAsync()
@@ -3360,7 +3448,7 @@ namespace NoiraPlayer.App.Views
                 return request.QualityRunId;
             }
 
-            return "Direct Stream";
+            return AppLanguage.Text("直连播放", "Direct Stream");
         }
 
         private static string GetDirectStreamQualityRunItemId(PlaybackLaunchRequest request)
@@ -3529,7 +3617,7 @@ namespace NoiraPlayer.App.Views
 
         private void AddAudioOptions(PlaybackDescriptor descriptor)
         {
-            var defaultOption = new StreamOption(null, "默认");
+            var defaultOption = new StreamOption(null, AppLanguage.Text("默认", "Default"));
             AudioStreamBox.Items.Add(defaultOption);
             AudioStreamBox.SelectedItem = defaultOption;
 
@@ -3546,7 +3634,7 @@ namespace NoiraPlayer.App.Views
 
         private void AddSubtitleOptions(PlaybackDescriptor descriptor)
         {
-            var offOption = new StreamOption(null, "关闭");
+            var offOption = new StreamOption(null, AppLanguage.Text("关闭", "Off"));
             SubtitleStreamBox.Items.Add(offOption);
             SubtitleStreamBox.SelectedItem = offOption;
 
@@ -3601,10 +3689,10 @@ namespace NoiraPlayer.App.Views
             UpdateSummaryVisibility(compact);
             TimePanel.Spacing = narrow ? 4 : 12;
             CurrentTimeBlock.FontSize = DurationBlock.FontSize = TimeDivider.FontSize = narrow ? 19 : 23;
-            SeekBackLabel.Text = narrow ? "10" : "10 秒";
+            SeekBackLabel.Text = narrow ? "10" : AppLanguage.Text("10 秒", "10 s");
             SeekForwardLabel.Text = SeekBackLabel.Text;
-            PauseLabel.Text = compact ? "暂停" : "暂停播放";
-            ResumeLabel.Text = compact ? "播放" : "继续播放";
+            PauseLabel.Text = compact ? AppLanguage.Text("暂停", "Pause") : AppLanguage.Text("暂停播放", "Pause");
+            ResumeLabel.Text = compact ? AppLanguage.Text("播放", "Play") : AppLanguage.Text("继续播放", "Resume");
             PauseLabel.FontSize = ResumeLabel.FontSize = narrow ? 19 : 26;
             MoreDrawer.MaxWidth = layout.DrawerWidth;
             MoreDrawer.MaxHeight = Math.Min(ActualHeight * .8, fittedHeight);
@@ -3635,7 +3723,7 @@ namespace NoiraPlayer.App.Views
                 return;
             }
 
-            _httpClient = new HttpClient();
+            _httpClient = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
             _embyClient = EmbyClientFactory.Create(_httpClient, _session);
         }
 
@@ -3692,7 +3780,9 @@ namespace NoiraPlayer.App.Views
             {
                 var progress = _orchestrator.CreateProgressRequest(eventName);
                 _lastPlaybackSessionRequest = CloneSessionRequest(progress);
-                _progressReports = SendProgressAsync(_progressReports, _embyClient, _session, progress);
+                var client = _embyClient;
+                var session = _session;
+                QueueSessionReport(() => client.ReportProgressAsync(session, progress), true);
             }
             catch (InvalidOperationException) when (_orchestrator.CurrentDescriptor == null)
             {
@@ -3700,70 +3790,50 @@ namespace NoiraPlayer.App.Views
             }
         }
 
-        private static async Task SendProgressAsync(Task previous, EmbyApiClient client,
-            EmbySession session, PlaybackProgressRequest progress)
+        // At most one pending progress snapshot is useful when offline. Lifecycle
+        // events are never coalesced, and all HTTP failures stay off the input path.
+        private long _reportGeneration;
+
+        private void QueueSessionReport(Func<Task> send, bool progress = false)
         {
-            try
+            var generation = ++_reportGeneration;
+            _progressReports = SendAsync(_progressReports);
+
+            async Task SendAsync(Task previous)
             {
-                await previous;
-                await client.ReportProgressAsync(session, progress);
-            }
-            catch (Exception error)
-            {
-                PlaybackDiagnosticsLog.WriteLine("Progress report failed " + error.GetType().Name);
+                try
+                {
+                    await previous;
+                    if (progress && generation != _reportGeneration) return;
+                    await send();
+                }
+                catch (Exception error)
+                {
+                    PlaybackDiagnosticsLog.WriteLine("Session report failed " + error.GetType().Name);
+                }
             }
         }
 
-        private async Task ReportPlaybackStartedAsync()
+        private void QueuePlaybackStart()
         {
-            if (_embyClient == null ||
-                _session == null ||
-                _orchestrator.CurrentDescriptor == null)
-            {
-                return;
-            }
-
-            try
-            {
-                var request = _orchestrator.CreateSessionRequest();
-                _lastPlaybackSessionRequest = CloneSessionRequest(request);
-                await _embyClient.ReportPlaybackStartAsync(_session, request);
-            }
-            catch
-            {
-            }
+            var client = _embyClient;
+            var session = _session;
+            if (client == null || session == null || _orchestrator.CurrentDescriptor == null || _leaving) return;
+            var request = _orchestrator.CreateSessionRequest();
+            _lastPlaybackSessionRequest = CloneSessionRequest(request);
+            QueueSessionReport(() => client.ReportPlaybackStartAsync(session, request));
         }
 
-        private async Task ReportPlaybackStoppedAsync(PlaybackSessionRequest? stoppedRequest = null)
+        private void QueuePlaybackStop(PlaybackSessionRequest? stoppedRequest = null)
         {
-            if (_stopReportInProgress ||
-                _playbackStoppedReported ||
-                _embyClient == null ||
-                _session == null)
-            {
-                return;
-            }
-
+            var client = _embyClient;
+            var session = _session;
+            if (_playbackStoppedReported || client == null || session == null) return;
             var request = stoppedRequest ?? CreateStoppedSessionRequest();
-            if (request == null)
-            {
-                return;
-            }
-
-            try
-            {
-                _stopReportInProgress = true;
-                _playbackStoppedReported = true;
-                await _progressReports;
-                await _embyClient.ReportPlaybackStoppedAsync(_session, request);
-            }
-            catch
-            {
-            }
-            finally
-            {
-                _stopReportInProgress = false;
-            }
+            if (request == null) return;
+            _playbackStoppedReported = true;
+            ReturnProgress = CloneSessionRequest(request);
+            QueueSessionReport(() => client.ReportPlaybackStoppedAsync(session, request));
         }
 
         private PlaybackSessionRequest? CreateStoppedSessionRequest()
@@ -3825,8 +3895,8 @@ namespace NoiraPlayer.App.Views
                 PauseFlash.Visibility = Visibility.Collapsed;
             }
             _showingPause = paused;
-            var label = _seekingTo.HasValue ? "正在跳转…" :
-                state == CorePlaybackState.Buffering ? "正在缓冲…" : paused ? "已暂停" : "";
+            var label = _seekingTo.HasValue ? AppLanguage.Text("正在跳转…", "Seeking…") :
+                state == CorePlaybackState.Buffering ? AppLanguage.Text("正在缓冲…", "Buffering…") : paused ? AppLanguage.Text("已暂停", "Paused") : "";
             PlaybackBadgeText.Text = label;
             PausedIcon.Visibility = paused && !_seekingTo.HasValue ? Visibility.Visible : Visibility.Collapsed;
             PlaybackBadge.Visibility = label.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -3837,14 +3907,26 @@ namespace NoiraPlayer.App.Views
             UpdatePlaybackBadge();
             StatusBlock.Text = state switch
             {
-                CorePlaybackState.Failed => "播放失败  " + message,
-                CorePlaybackState.Opening => "正在加载…",
-                CorePlaybackState.Buffering => "正在缓冲…",
-                CorePlaybackState.Stopped => "已停止",
+                CorePlaybackState.Failed => PlaybackFailureText(message),
+                CorePlaybackState.Opening => AppLanguage.Text("正在加载…", "Loading…"),
+                CorePlaybackState.Buffering => AppLanguage.Text("正在缓冲…", "Buffering…"),
+                CorePlaybackState.Stopped => AppLanguage.Text("已停止", "Stopped"),
                 _ => message
             };
             StatusBlock.Visibility = string.IsNullOrWhiteSpace(StatusBlock.Text)
                 ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        private static string PlaybackFailureText(string message)
+        {
+            if (message.Contains("Dolby Vision", StringComparison.OrdinalIgnoreCase))
+                return AppLanguage.Text("此杜比视界片源不受支持，请返回选择其他版本。",
+                    "Unsupported Dolby Vision source. Go back and select another version.");
+            if (message.Contains("401") || message.Contains("403"))
+                return AppLanguage.Text("没有播放权限。请返回检查账户或重新登录。",
+                    "Playback denied. Check your account or sign in again.");
+            return AppLanguage.Text("播放失败。请检查连接，返回重试或更换片源。",
+                "Playback failed. Check your connection, then go back and retry or change source.");
         }
 
         private void ShowOverlay()
@@ -4245,7 +4327,7 @@ namespace NoiraPlayer.App.Views
                 return;
             }
 
-            UpdateStatus(_orchestrator.State, "已取消跳转");
+            UpdateStatus(_orchestrator.State, AppLanguage.Text("已取消跳转", "Seek canceled"));
             UpdateProgressSlider();
             if (_infoVisible)
             {
@@ -4332,7 +4414,7 @@ namespace NoiraPlayer.App.Views
         {
             ClearSeekPreview();
             ShowOverlay();
-            UpdateStatus(_orchestrator.State, "暂时无法跳转");
+            UpdateStatus(_orchestrator.State, AppLanguage.Text("暂时无法跳转", "Seeking unavailable"));
         }
 
         private void UpdateProgressSlider()
@@ -4427,17 +4509,17 @@ namespace NoiraPlayer.App.Views
 
             if (descriptor == null || source == null)
             {
-                InfoBlock.Text = "当前位置  " + FormatPosition(position) + Environment.NewLine +
+                InfoBlock.Text = AppLanguage.Text("当前位置  ", "Position  ") + FormatPosition(position) + Environment.NewLine +
                     CreateDisplayDiagnosticLines();
                 return;
             }
 
             InfoBlock.Text =
-                "影片  " + NowPlayingBlock.Text + Environment.NewLine +
-                "片源  " + CreateSourceLabel(source) + Environment.NewLine +
-                "音轨  " + CreateSelectedStreamLabel(source, descriptor.AudioStreamIndex, EmbyStreamKind.Audio, "默认") + Environment.NewLine +
-                "字幕  " + CreateSelectedStreamLabel(source, descriptor.SubtitleStreamIndex, EmbyStreamKind.Subtitle, "关闭") + Environment.NewLine +
-                "当前位置  " + FormatPosition(position) + Environment.NewLine +
+                AppLanguage.Text("影片  ", "Title  ") + NowPlayingBlock.Text + Environment.NewLine +
+                AppLanguage.Text("片源  ", "Source  ") + CreateSourceLabel(source) + Environment.NewLine +
+                AppLanguage.Text("音轨  ", "Audio  ") + CreateSelectedStreamLabel(source, descriptor.AudioStreamIndex, EmbyStreamKind.Audio, AppLanguage.Text("默认", "Default")) + Environment.NewLine +
+                AppLanguage.Text("字幕  ", "Subtitles  ") + CreateSelectedStreamLabel(source, descriptor.SubtitleStreamIndex, EmbyStreamKind.Subtitle, AppLanguage.Text("关闭", "Off")) + Environment.NewLine +
+                AppLanguage.Text("当前位置  ", "Position  ") + FormatPosition(position) + Environment.NewLine +
                 CreateDisplayDiagnosticLines();
         }
 
@@ -4471,8 +4553,8 @@ namespace NoiraPlayer.App.Views
                 parts.Add(codec.ToUpperInvariant());
             }
 
-            parts.Add("音轨 " + TrackLanguage(source.AudioStreams, descriptor.AudioStreamIndex, "默认"));
-            parts.Add("字幕 " + TrackLanguage(source.SubtitleStreams, descriptor.SubtitleStreamIndex, "关闭"));
+            parts.Add(AppLanguage.Text("音轨 ", "Audio ") + TrackLanguage(source.AudioStreams, descriptor.AudioStreamIndex, AppLanguage.Text("默认", "Default")));
+            parts.Add(AppLanguage.Text("字幕 ", "Subtitles ") + TrackLanguage(source.SubtitleStreams, descriptor.SubtitleStreamIndex, AppLanguage.Text("关闭", "Off")));
             TrackSummaryBlock.Text = string.Join("   ·   ", parts);
             UpdateSummaryVisibility(TransportCanvas.Width < 1224);
         }
@@ -4487,12 +4569,12 @@ namespace NoiraPlayer.App.Views
             var stream = streams.FirstOrDefault(s => s.Index == index);
             return stream?.Language?.ToLowerInvariant() switch
             {
-                "zh" or "zho" or "chi" => "中文",
-                "en" or "eng" => "英语",
-                "ja" or "jpn" => "日语",
-                "ko" or "kor" => "韩语",
-                "fr" or "fra" or "fre" => "法语",
-                null or "" or "und" => "第 " + index + " 轨",
+                "zh" or "zho" or "chi" => AppLanguage.Text("中文", "Chinese"),
+                "en" or "eng" => AppLanguage.Text("英语", "English"),
+                "ja" or "jpn" => AppLanguage.Text("日语", "Japanese"),
+                "ko" or "kor" => AppLanguage.Text("韩语", "Korean"),
+                "fr" or "fra" or "fre" => AppLanguage.Text("法语", "French"),
+                null or "" or "und" => AppLanguage.Text("第 ", "Track ") + index + AppLanguage.Text(" 轨", ""),
                 _ => stream.Language
             };
         }
@@ -4505,37 +4587,38 @@ namespace NoiraPlayer.App.Views
             }
 
             var status = diagnostics.DisplayStatus;
+            var unknown = AppLanguage.Text("未知", "Unknown");
             var swapChainFormat = string.IsNullOrWhiteSpace(status.SwapChainFormat)
-                ? "Unknown"
+                ? unknown
                 : status.SwapChainFormat;
             var colorSpace = string.IsNullOrWhiteSpace(status.SwapChainColorSpace)
-                ? "Unknown"
+                ? unknown
                 : status.SwapChainColorSpace;
             var inputColorSpace = string.IsNullOrWhiteSpace(status.VideoProcessorInputColorSpace)
-                ? "Unknown"
+                ? unknown
                 : status.VideoProcessorInputColorSpace;
             var outputColorSpace = string.IsNullOrWhiteSpace(status.VideoProcessorOutputColorSpace)
-                ? "Unknown"
+                ? unknown
                 : status.VideoProcessorOutputColorSpace;
             var conversionStatus = string.IsNullOrWhiteSpace(status.VideoProcessorConversionStatus)
-                ? "not-run"
+                ? AppLanguage.Text("尚未运行", "Not run")
                 : status.VideoProcessorConversionStatus;
 
             var toneMappingLine = status.HasMissingToneMappingImplementation
-                ? "缺少色调映射，显示色彩可能有差异" + Environment.NewLine
+                ? AppLanguage.Text("缺少色调映射，显示色彩可能有差异", "Tone mapping unavailable. Colors may differ.") + Environment.NewLine
                 : status.RequiresExplicitToneMapping
-                    ? "需要色调映射，显示色彩可能有差异" + Environment.NewLine
+                    ? AppLanguage.Text("需要色调映射，显示色彩可能有差异", "Tone mapping required. Colors may differ.") + Environment.NewLine
                     : "";
 
             var output = status.HasValidatedHdr10Output ? "HDR10 · 10-bit PQ" :
-                status.HdrStatus == HdrOutputStatus.Failed ? "HDR 切换失败" :
-                status.IsHdrOutputActive ? "HDR 模式 · 输出未验证" :
-                status.HdrStatus == HdrOutputStatus.Unknown ? "检测中" : "SDR";
+                status.HdrStatus == HdrOutputStatus.Failed ? AppLanguage.Text("HDR 切换失败", "HDR switch failed") :
+                status.IsHdrOutputActive ? AppLanguage.Text("HDR 模式 · 输出未验证", "HDR mode · output unverified") :
+                status.HdrStatus == HdrOutputStatus.Unknown ? AppLanguage.Text("检测中", "Checking") : "SDR";
             var refresh = status.RefreshRateHz > 0 ? $" · {status.RefreshRateHz:0.###} Hz" : "";
             return
-                "视频输出  " + output + refresh + Environment.NewLine +
-                "交换链  " + swapChainFormat + " / " + colorSpace + (status.IsTenBitSwapChain ? " / 10-bit" : " / 8-bit") + Environment.NewLine +
-                "视频处理  " + conversionStatus + " / " + inputColorSpace + " -> " + outputColorSpace + Environment.NewLine +
+                AppLanguage.Text("视频输出  ", "Video output  ") + output + refresh + Environment.NewLine +
+                AppLanguage.Text("交换链  ", "Swap chain  ") + swapChainFormat + " / " + colorSpace + (status.IsTenBitSwapChain ? " / 10-bit" : " / 8-bit") + Environment.NewLine +
+                AppLanguage.Text("视频处理  ", "Processing  ") + conversionStatus + " / " + inputColorSpace + " -> " + outputColorSpace + Environment.NewLine +
                 toneMappingLine;
         }
 
@@ -4549,7 +4632,15 @@ namespace NoiraPlayer.App.Views
 
             if (source.HdrProfile.Kind != HdrPlaybackKind.Sdr)
             {
-                label += " · " + source.HdrProfile.PlaybackStrategy;
+                var strategy = source.HdrProfile.PlaybackStrategy;
+                label += " · " + (source.HdrProfile.Kind switch
+                {
+                    HdrPlaybackKind.DolbyVisionWithHdr10Fallback => AppLanguage.Text("杜比视界 · 使用 HDR10 兼容层", strategy),
+                    HdrPlaybackKind.DolbyVisionWithHlgFallback => AppLanguage.Text("杜比视界 · 使用 HLG 兼容层", strategy),
+                    HdrPlaybackKind.DolbyVisionUnsupported => AppLanguage.Text("不支持此杜比视界片源", strategy),
+                    HdrPlaybackKind.UnknownHdr => AppLanguage.Text("未知 HDR 格式", strategy),
+                    _ => strategy
+                });
             }
 
             return label;
@@ -4562,7 +4653,7 @@ namespace NoiraPlayer.App.Views
                 return stream.DisplayTitle;
             }
 
-            var label = string.IsNullOrWhiteSpace(stream.Language) ? "轨道 " + stream.Index : stream.Language;
+            var label = string.IsNullOrWhiteSpace(stream.Language) ? AppLanguage.Text("轨道 ", "Track ") + stream.Index : stream.Language;
             if (!string.IsNullOrWhiteSpace(stream.Codec))
             {
                 label += " · " + stream.Codec;
@@ -4575,7 +4666,7 @@ namespace NoiraPlayer.App.Views
 
             if (stream.IsExternal)
             {
-                label += " · 外挂";
+                label += AppLanguage.Text(" · 外挂", " · External");
             }
 
             return label;

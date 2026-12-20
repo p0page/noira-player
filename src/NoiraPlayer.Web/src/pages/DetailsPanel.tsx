@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { pageDialog } from '../focus/focusViewport';
 import { panelEntry } from '../focus/regionNavigation';
 import { ArrowDown, ArrowUp, Check, X } from 'lucide-react';
@@ -10,6 +11,7 @@ export interface PanelEntry {
   title: string;
   detail?: string;
   selected?: boolean;
+  keepOpen?: boolean;
   choose: () => void;
 }
 
@@ -63,10 +65,10 @@ export function DetailsPanel({ title, entries, children, close }: Props) {
           <header>
             <h2>{title}</h2>
             {overflow && <>
-              <Focusable focusKey="choice:up" onSelect={() => pageDialog(panel.current, -1)} aria-label="向上翻页"><ArrowUp /></Focusable>
-              <Focusable focusKey="choice:down" onSelect={() => pageDialog(panel.current, 1)} aria-label="向下翻页"><ArrowDown /></Focusable>
+              <Focusable focusKey="choice:up" onSelect={() => pageDialog(panel.current, -1)} aria-label={t('向上翻页')}><ArrowUp /></Focusable>
+              <Focusable focusKey="choice:down" onSelect={() => pageDialog(panel.current, 1)} aria-label={t('向下翻页')}><ArrowDown /></Focusable>
             </>}
-            <Focusable focusKey="choice:close" onSelect={close} aria-label="关闭"><X /></Focusable>
+            <Focusable focusKey="choice:close" onSelect={close} aria-label={t('关闭')}><X /></Focusable>
           </header>
           {children}
           {entries.map((entry, index) => (
@@ -75,7 +77,7 @@ export function DetailsPanel({ title, entries, children, close }: Props) {
               className="details-choice"
               focusKey={keys[index]}
               aria-pressed={entry.selected}
-              onSelect={() => { close(); entry.choose(); }}
+              onSelect={() => { if (!entry.keepOpen) close(); entry.choose(); }}
             >
               <span>{entry.title}{entry.detail && <small>{entry.detail}</small>}</span>
               {entry.selected && <Check aria-hidden="true" />}

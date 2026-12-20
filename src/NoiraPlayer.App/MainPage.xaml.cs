@@ -32,6 +32,7 @@ namespace NoiraPlayer.App
         private const string PackagedWebAppUrl = "https://app.noira.local/index.html";
         private const string PlaybackReturnedMessage =
             "{\"type\":\"host.lifecycle\",\"event\":\"playback-returned\"}";
+        private string _returnMessage = PlaybackReturnedMessage;
         private const string ActivatedHomeMessage =
             "{\"type\":\"host.lifecycle\",\"event\":\"activated-home\"}";
         private const int PlaybackReturnNotificationMaxAttempts = 5;
@@ -44,7 +45,10 @@ namespace NoiraPlayer.App
         private bool _playbackReturnObserved;
         private bool _playbackTeardownCompleted;
         private bool _webViewInitialized;
-        private bool _webInputReady;
+        private bool _initializing;
+        private int _document;
+        private readonly WebInputSession _webInput = new();
+        private bool _webInputReady => _webInput.Ready;
         private bool _homeNavigationRequested;
         private TaskCompletionSource<string?>? _activeEdit;
 
@@ -86,9 +90,70 @@ namespace NoiraPlayer.App
         private async void MainPage_OnLoaded(object sender, RoutedEventArgs e)
         {
             EnsureBrowseInputRegistration();
-            await InitializeWebViewAsync();
-            TryPostHomeNavigationRequested();
-            TryPostPlaybackReturned();
+            if (RecoveryPanel.Visibility == Visibility.Visible)
+            {
+                RetryShell.Focus(FocusState.Keyboard);
+                return;
+            }
+            await StartShellAsync();
+        }
+
+        private async Task StartShellAsync()
+        {
+            if (_initializing || RecoveryPanel.Visibility == Visibility.Visible) return;
+            _initializing = true;
+            try
+            {
+                await InitializeWebViewAsync();
+                TryPostHomeNavigationRequested();
+                TryPostPlaybackReturned();
+            }
+            catch (Exception error)
+            {
+                ShowRecovery(error.GetType().Name);
+            }
+            finally { _initializing = false; }
+        }
+
+        private void ShowRecovery(string reason)
+        {
+            if (RecoveryPanel.Visibility == Visibility.Visible) return;
+            Language = AppLanguage.Current;
+#if DEBUG
+            HarnessSession.Mark("shell-failed " + reason);
+#endif
+            InputDiagnosticsLog.Write("Web shell failed " + reason);
+            _document++;
+            MarkWebInputNotReady();
+            var chinese = AppLanguage.Current == "zh-CN";
+            RecoveryText.Text = chinese ? "无法加载浏览页面。请重试。" : "Couldn’t load the browser. Try again.";
+            RetryShell.Content = chinese ? "重试" : "Retry";
+            RecoveryPanel.Visibility = Visibility.Visible;
+            ShellWebView.IsHitTestVisible = false;
+            ShellWebView.IsTabStop = false;
+            if (ReferenceEquals(Frame?.Content, this)) RetryShell.Focus(FocusState.Keyboard);
+        }
+
+        private void RetryShell_OnClick(object sender, RoutedEventArgs args) => RetryShellLoad();
+
+        private async void RetryShellLoad()
+        {
+            if (_initializing || RecoveryPanel.Visibility != Visibility.Visible) return;
+            PlaybackPage.TeardownCompleted -= PlaybackPage_OnTeardownCompleted;
+            _playbackNavigationPending = _playbackReturnObserved = _playbackTeardownCompleted = false;
+            _returnMessage = PlaybackReturnedMessage;
+            RecoveryPanel.Visibility = Visibility.Collapsed;
+            try
+            {
+                var previous = ShellWebView;
+                ShellWebView = new Microsoft.UI.Xaml.Controls.WebView2();
+                ShellRoot.Children.Remove(previous);
+                try { previous.Close(); } catch (Exception) { /* Process already exited. */ }
+                ShellRoot.Children.Insert(0, ShellWebView);
+                _webViewInitialized = false;
+                await StartShellAsync();
+            }
+            catch (Exception error) { ShowRecovery(error.GetType().Name); }
         }
 
         private void MainPage_OnUnloaded(object sender, RoutedEventArgs e)
@@ -106,13 +171,30 @@ namespace NoiraPlayer.App
                 return;
             }
 
-            _webViewInitialized = true;
-            await ShellWebView.EnsureCoreWebView2Async();
+            var owner = ShellWebView;
+#if DEBUG
+            if (!HarnessSession.Discover) HarnessSession.Mark("web-initializing");
+#endif
+            await owner.EnsureCoreWebView2Async();
+            if (!ReferenceEquals(owner, ShellWebView)) return;
             var core = ShellWebView.CoreWebView2;
             if (core == null)
             {
-                return;
+                throw new InvalidOperationException("No WebView");
             }
+            _webViewInitialized = true;
+            core.ProcessFailed += (sender, args) =>
+            {
+                if (ReferenceEquals(owner, ShellWebView) &&
+                    args.ProcessFailedKind is CoreWebView2ProcessFailedKind.BrowserProcessExited
+                        or CoreWebView2ProcessFailedKind.RenderProcessExited
+                        or CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
+                    ShowRecovery(args.ProcessFailedKind.ToString());
+            };
+            core.NewWindowRequested += (_, args) => args.Handled = true;
+#if !DEBUG
+            core.Settings.AreDevToolsEnabled = false;
+#endif
 
             core.Settings.AreDefaultContextMenusEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
@@ -122,9 +204,26 @@ namespace NoiraPlayer.App
                 PackagedWebAppHostName,
                 PackagedWebAppFolderName,
                 CoreWebView2HostResourceAccessKind.Deny);
-            core.WebMessageReceived += ShellWebView_OnWebMessageReceived;
-            core.NavigationStarting += ShellWebView_OnNavigationStarting;
-            core.NavigationCompleted += OnFirstNavigationCompleted;
+            // Compare the owning XAML control, not projected WebView2 event
+            // senders. A callback may have a different managed wrapper.
+            core.WebMessageReceived += (sender, args) =>
+            {
+                if (ReferenceEquals(owner, ShellWebView)) ShellWebView_OnWebMessageReceived(sender, args);
+            };
+            core.AddWebResourceRequestedFilter("https://art.noira.local/*", CoreWebView2WebResourceContext.Image);
+            core.WebResourceRequested += (sender, args) =>
+            {
+                if (ReferenceEquals(owner, ShellWebView)) OnArtworkRequested(sender, args);
+            };
+            core.NavigationStarting += (sender, args) =>
+            {
+                if (!ReferenceEquals(owner, ShellWebView)) args.Cancel = true;
+                else ShellWebView_OnNavigationStarting(sender, args);
+            };
+            core.NavigationCompleted += (sender, args) =>
+            {
+                if (ReferenceEquals(owner, ShellWebView)) OnFirstNavigationCompleted(sender, args);
+            };
 
 #if DEBUG
             if (HarnessSession.Discover)
@@ -140,7 +239,7 @@ namespace NoiraPlayer.App
             {
                 core.NavigationCompleted += async (_, args) =>
                 {
-                    if (args.IsSuccess && core.Source == PackagedWebAppUrl)
+                    if (ReferenceEquals(owner, ShellWebView) && args.IsSuccess && core.Source == PackagedWebAppUrl)
                         await HarnessSession.DriveAsync(core);
                 };
             }
@@ -149,13 +248,44 @@ namespace NoiraPlayer.App
             {
                 _webAppSource = await WebViewSourceResolver.ResolveAsync(new Uri(PackagedWebAppUrl));
             }
+#if DEBUG
+            HarnessSession.Mark("web-source");
+#endif
             ShellWebView.Source = _webAppSource;
             ShellWebView.Focus(FocusState.Programmatic);
         }
 
+        private async void OnArtworkRequested(CoreWebView2 sender, CoreWebView2WebResourceRequestedEventArgs args)
+        {
+            var deferral = args.GetDeferral();
+            try
+            {
+                var image = await _webBridge.GetArtworkAsync(args.Request.Uri);
+                var stream = new System.IO.MemoryStream(image.Bytes, writable: false);
+                args.Response = sender.Environment.CreateWebResourceResponse(
+                    System.IO.WindowsRuntimeStreamExtensions.AsRandomAccessStream(stream), 200, "OK",
+                    "Content-Type: " + image.Mime + "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff");
+            }
+            catch (Exception)
+            {
+                try { args.Response = sender.Environment.CreateWebResourceResponse(null, 404, "Not Found", "Cache-Control: no-store"); }
+                catch (Exception) { /* WebView may have closed. */ }
+            }
+            finally
+            {
+                try { deferral.Complete(); } catch (Exception) { /* WebView may have closed. */ }
+            }
+        }
+
         private void OnFirstNavigationCompleted(CoreWebView2 sender, CoreWebView2NavigationCompletedEventArgs args)
         {
-            sender.NavigationCompleted -= OnFirstNavigationCompleted;
+            Language = AppLanguage.Current;
+            if (!args.IsSuccess)
+            {
+                ShowRecovery(args.WebErrorStatus.ToString());
+                return;
+            }
+            if (LaunchCover.Visibility == Visibility.Collapsed) return;
             // The transition overlays the first web frame and never gates input.
             if (args.IsSuccess && new UISettings().AnimationsEnabled)
             {
@@ -181,34 +311,34 @@ namespace NoiraPlayer.App
 
         private void PostBrowseInput(InputEnvelope input)
         {
-            var core = ShellWebView.CoreWebView2;
+            if (RecoveryPanel.Visibility == Visibility.Visible)
+            {
+                if (input.Command == InputCommand.Accept && input.Phase == InputPhase.Pressed &&
+                    ReferenceEquals(Frame?.Content, this))
+                    RetryShellLoad();
+                return;
+            }
             if (_activeEdit != null)
             {
                 if (input.Command == InputCommand.Back && input.Phase == InputPhase.Pressed)
                     _activeEdit.TrySetResult(null);
                 return;
             }
-            if (!_webInputReady || core == null)
-            {
-                return;
-            }
-
-            try
+            _webInput.Send(() =>
             {
                 // The system keyboard can release focus after the inline editor
                 // has already closed. Restore WebView focus before moving a card.
                 if (input.Phase == InputPhase.Pressed && ShellWebView.FocusState == FocusState.Unfocused &&
                     ReferenceEquals(Frame?.Content, this) && !_playbackNavigationPending)
                     ShellWebView.Focus(FocusState.Programmatic);
-                core.PostWebMessageAsJson(WebHostInputMessageSerializer.Serialize(input));
-            }
-            catch (Exception error)
+                ShellWebView.CoreWebView2.PostWebMessageAsJson(WebHostInputMessageSerializer.Serialize(input));
+            }, error =>
             {
-                MarkWebInputNotReady();
+                ShowRecovery("input-transport");
                 InputDiagnosticsLog.Write(
                     "web input transport failed type=" + error.GetType().FullName +
                     " hresult=0x" + error.HResult.ToString("X8"));
-            }
+            });
         }
 
         private async Task<string?> EditTextFieldAsync(string field, string value, EditorBounds bounds)
@@ -220,11 +350,11 @@ namespace NoiraPlayer.App
 
             var title = field switch
             {
-                "serverUrl" => "服务器地址",
-                "port" => "端口",
-                "username" => "用户名",
-                "password" => "密码",
-                "search" => "搜索影片或剧集",
+                "serverUrl" => AppLanguage.Text("服务器地址", "Server address"),
+                "port" => AppLanguage.Text("端口", "Port"),
+                "username" => AppLanguage.Text("用户名", "Username"),
+                "password" => AppLanguage.Text("密码", "Password"),
+                "search" => AppLanguage.Text("搜索影片或剧集", "Search movies and shows"),
                 _ => throw new ArgumentException("Unknown editor field.", nameof(field))
             };
             var password = field == "password"
@@ -260,10 +390,22 @@ namespace NoiraPlayer.App
             editor.Width = bounds.Width * ShellWebView.ActualWidth;
             editor.Height = bounds.Height * ShellWebView.ActualHeight;
             editor.FontSize = editor.Height / 2.85;
-            editor.Padding = new Thickness(editor.FontSize * .7, 0, editor.FontSize * .4, 0);
-            editor.CornerRadius = new CornerRadius(editor.Height * .23);
-            editor.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 28, 25, 47));
-            editor.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 165, 142, 255));
+            editor.VerticalContentAlignment = VerticalAlignment.Center;
+            editor.Padding = new Thickness(0);
+            editor.UseSystemFocusVisuals = false;
+            editor.BorderThickness = new Thickness(0);
+            var clear = new SolidColorBrush(Windows.UI.Colors.Transparent);
+            editor.Background = editor.BorderBrush = clear;
+            var foreground = new SolidColorBrush(Windows.UI.Colors.White);
+            var hint = new SolidColorBrush(Windows.UI.Color.FromArgb(210, 235, 244, 255));
+            editor.Foreground = foreground;
+            foreach (var state in new[] { "", "Focused", "PointerOver" })
+            {
+                editor.Resources["TextControlForeground" + state] = foreground;
+                editor.Resources["TextControlPlaceholderForeground" + state] = hint;
+                editor.Resources["TextControlBackground" + state] = clear;
+                editor.Resources["TextControlBorderBrush" + state] = clear;
+            }
 
             var done = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
             var pane = InputPane.GetForCurrentView();
@@ -342,6 +484,9 @@ namespace NoiraPlayer.App
                 {
                     InputDiagnosticsLog.Write("text keyboard request failed " + ex.GetType().Name);
                 }
+                // End the native editor before the 10-minute web bridge deadline.
+                using var timeout = new System.Threading.CancellationTokenSource(TimeSpan.FromMinutes(9));
+                using var registration = timeout.Token.Register(() => done.TrySetResult(null));
                 return await done.Task;
             }
             finally
@@ -371,38 +516,82 @@ namespace NoiraPlayer.App
             CoreWebView2 sender,
             CoreWebView2NavigationStartingEventArgs args)
         {
+#if DEBUG
+            HarnessSession.Mark(sender == ShellWebView.CoreWebView2 ? "web-starting" : "web-starting-distinct-wrapper");
+#endif
+            if (!NoiraWebBridge.IsAllowedSource(args.Uri, _webAppSource))
+            {
+#if DEBUG
+                HarnessSession.Mark("web-origin-rejected");
+#endif
+                args.Cancel = true;
+                return;
+            }
+            _document++;
             MarkWebInputNotReady();
+            AwaitWebReady(playbackReturn: false);
             InputDiagnosticsLog.Write("web input transport not-ready");
         }
 
         private void MarkWebInputNotReady()
         {
             _activeEdit?.TrySetResult(null);
-            _webInputReady = false;
+            _webInput.Close();
             ((App)Application.Current).InputRouter.ResetInputState();
+        }
+
+        private int AwaitWebReady(bool playbackReturn)
+        {
+            int generation = _webInput.Begin(playbackReturn);
+            _ = CheckReadyAsync(generation);
+            return generation;
+        }
+
+        internal void SuspendReadyCheck() => _webInput.ResetTimer();
+
+        internal void ResumeReadyCheck()
+        {
+            if (_webInput.Waiting) _ = CheckReadyAsync(_webInput.ResetTimer());
+        }
+
+        private async Task CheckReadyAsync(int generation)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(_webInput.Returning ? 8 : 30));
+            if (_webInput.Expire(generation)) ShowRecovery("web-ready-timeout");
         }
 
         private void TryPostHomeNavigationRequested()
         {
-            if (!_homeNavigationRequested)
+            if (!_homeNavigationRequested || !_webInputReady)
             {
                 return;
             }
 
-            var core = ShellWebView.CoreWebView2;
-            if (core == null)
+            _webInput.Send(() =>
             {
-                return;
-            }
-
-            core.PostWebMessageAsJson(ActivatedHomeMessage);
-            _homeNavigationRequested = false;
-            ShellWebView.Focus(FocusState.Programmatic);
+                ShellWebView.CoreWebView2.PostWebMessageAsJson(ActivatedHomeMessage);
+                _homeNavigationRequested = false;
+                ShellWebView.Focus(FocusState.Programmatic);
+            }, _ => ShowRecovery("home-transport"));
         }
 
         private async void ShellWebView_OnWebMessageReceived(
             CoreWebView2 sender,
             CoreWebView2WebMessageReceivedEventArgs args)
+        {
+            if (RecoveryPanel.Visibility == Visibility.Visible) return;
+            var document = _document;
+            try
+            {
+                await HandleWebMessageAsync(sender, args, document);
+            }
+            catch (Exception error)
+            {
+                if (document == _document) ShowRecovery(error.GetType().Name);
+            }
+        }
+
+        private async Task HandleWebMessageAsync(CoreWebView2 sender, CoreWebView2WebMessageReceivedEventArgs args, int document)
         {
             if (TryHandleHostControlMessage(args.Source, args.WebMessageAsJson))
             {
@@ -413,6 +602,7 @@ namespace NoiraPlayer.App
                 args.Source,
                 _webAppSource,
                 args.WebMessageAsJson);
+            if (document != _document) return;
             if (result.PlaybackRequest == null)
             {
                 sender.PostWebMessageAsJson(result.ResponseJson);
@@ -466,6 +656,7 @@ namespace NoiraPlayer.App
 #if DEBUG
                         if (HarnessSession.FailNavigation) throw new InvalidOperationException("Injected navigation failure");
 #endif
+                        if (document != _document || !ReferenceEquals(Frame?.Content, this)) return;
                         _playbackNavigationPending = Frame.Navigate(
                             typeof(PlaybackPage),
                             launch);
@@ -492,6 +683,7 @@ namespace NoiraPlayer.App
                 PlaybackPage.TeardownCompleted -= PlaybackPage_OnTeardownCompleted;
             }
 
+            if (document != _document) return;
             sender.PostWebMessageAsJson(
                 _playbackNavigationPending
                     ? result.ResponseJson
@@ -514,12 +706,13 @@ namespace NoiraPlayer.App
             {
                 if (message.InputVersion != 1)
                 {
-                    InputDiagnosticsLog.Write("web input transport rejected version");
+                    ShowRecovery("web-input-version");
                     return true;
                 }
 
+                if (!_webInput.Acknowledge(message.ReturnId)) return true;
                 ((App)Application.Current).InputRouter.ResetInputState();
-                _webInputReady = true;
+                TryPostHomeNavigationRequested();
                 InputDiagnosticsLog.Write("web input transport ready");
                 InputDiagnosticsLog.Write($"layout xaml={ActualWidth}x{ActualHeight} " +
                     $"scale={XamlRoot?.RasterizationScale} css={message.ViewportWidth}x{message.ViewportHeight}");
@@ -545,6 +738,14 @@ namespace NoiraPlayer.App
         private void PlaybackPage_OnTeardownCompleted(object? sender, EventArgs e)
         {
             PlaybackPage.TeardownCompleted -= PlaybackPage_OnTeardownCompleted;
+            _returnMessage = PlaybackReturnedMessage;
+            if (sender is PlaybackPage page && page.ReturnProgress is { PositionTicks: > 0 } progress)
+            {
+                var message = Windows.Data.Json.JsonObject.Parse(PlaybackReturnedMessage);
+                message.SetNamedValue("itemId", Windows.Data.Json.JsonValue.CreateStringValue(progress.ItemId));
+                message.SetNamedValue("positionTicks", Windows.Data.Json.JsonValue.CreateNumberValue(progress.PositionTicks));
+                _returnMessage = message.Stringify();
+            }
             _playbackTeardownCompleted = true;
             TryPostPlaybackReturned();
         }
@@ -555,11 +756,13 @@ namespace NoiraPlayer.App
                 !_playbackNavigationPending ||
                 !_playbackReturnObserved ||
                 !_playbackTeardownCompleted ||
+                RecoveryPanel.Visibility == Visibility.Visible ||
                 _playbackReturnNotificationInFlight)
             {
                 return;
             }
 
+            var document = _document;
             _playbackReturnNotificationInFlight = true;
             try
             {
@@ -570,7 +773,9 @@ namespace NoiraPlayer.App
                 {
                     try
                     {
+                        if (document != _document) return;
                         await ShellWebView.EnsureCoreWebView2Async();
+                        if (document != _document) return;
                         var core = ShellWebView.CoreWebView2;
                         if (core == null)
                         {
@@ -578,7 +783,11 @@ namespace NoiraPlayer.App
                                 "CoreWebView2 is unavailable for playback return notification.");
                         }
 
-                        core.PostWebMessageAsJson(PlaybackReturnedMessage);
+                        var notification = Windows.Data.Json.JsonObject.Parse(_returnMessage);
+                        notification.SetNamedValue("returnId",
+                            Windows.Data.Json.JsonValue.CreateNumberValue(AwaitWebReady(playbackReturn: true)));
+                        core.PostWebMessageAsJson(notification.Stringify());
+                        _returnMessage = PlaybackReturnedMessage;
                         _playbackNavigationPending = false;
                         _playbackReturnObserved = false;
                         _playbackTeardownCompleted = false;
@@ -592,7 +801,7 @@ namespace NoiraPlayer.App
                     {
                         PlaybackDiagnosticsLog.WriteLine(
                             "Playback return notification attempt " + (attempt + 1) + " failed " +
-                            ex.GetType().FullName + " " + ex.Message);
+                            ex.GetType().FullName + " " + ex.HResult.ToString("X8"));
                     }
 
                     if (
@@ -606,6 +815,8 @@ namespace NoiraPlayer.App
             finally
             {
                 _playbackReturnNotificationInFlight = false;
+                if (document == _document && _playbackNavigationPending && _playbackTeardownCompleted)
+                    ShowRecovery("playback-return");
             }
         }
 

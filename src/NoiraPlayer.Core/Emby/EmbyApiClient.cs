@@ -632,7 +632,8 @@ namespace NoiraPlayer.Core.Emby
             var json = JsonSerializer.Serialize(body, jsonTypeInfo);
             request.Content = new StringContent(json, Encoding.UTF8, "application/json");
 
-            using var response = await _http.SendAsync(request).ConfigureAwait(false);
+            using var deadline = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(4));
+            using var response = await _http.SendAsync(request, deadline.Token).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
         }
 
@@ -1062,7 +1063,16 @@ namespace NoiraPlayer.Core.Emby
             if (!string.IsNullOrWhiteSpace(source.DirectStreamUrl))
             {
                 var directStreamUrl = ResolveDirectStreamUrl(session, source.DirectStreamUrl);
-                if (source.AddApiKeyToDirectStreamUrl && !HasQueryParameter(directStreamUrl, "api_key"))
+                var server = new Uri(session.ServerUrl);
+                var destination = new Uri(directStreamUrl);
+                var sameOrigin = server.Scheme == destination.Scheme && server.Port == destination.Port &&
+                    string.Equals(server.IdnHost, destination.IdnHost, StringComparison.OrdinalIgnoreCase);
+                if ((destination.Scheme != Uri.UriSchemeHttps && !(sameOrigin && server.Scheme == Uri.UriSchemeHttp)) ||
+                    destination.UserInfo.Length != 0 || directStreamUrl.Contains('\\'))
+                    throw new InvalidOperationException("Unsafe media address.");
+                // External CDNs must supply their own signed URL. The Emby session
+                // is scoped to the exact server origin, including its port.
+                if (sameOrigin && source.AddApiKeyToDirectStreamUrl && !HasQueryParameter(directStreamUrl, "api_key"))
                 {
                     directStreamUrl = AppendQueryParameter(
                         directStreamUrl,

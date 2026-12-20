@@ -1,0 +1,48 @@
+import { createServer } from 'node:http';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import assert from 'node:assert/strict';
+
+const media=Buffer.from(Array.from({length:262144},(_,i)=>i%251));
+const received=[];
+const validators=[];
+const server=createServer((req,res)=>{
+  const offset=Number(/^bytes=(\d+)-$/.exec(req.headers.range??'')?.[1]);
+  received.push(offset);
+  if(req.url!=='/media'){
+    validators.push(req.headers['if-range']);
+    const short=req.url==='/cut' && offset===0;
+    const end=short?media.length:Math.min(media.length,offset+65536);
+    const tag=req.url==='/changed' && offset>0?'"different"':req.url==='/weak'?'W/"weak"':'"stable"';
+    res.writeHead(206,{'Content-Range':'bytes '+offset+'-'+(end-1)+'/'+media.length,
+      'Content-Length':end-offset-(req.url==='/bad-length'?1:0),ETag:tag});
+    if(short){
+      res.write(media.subarray(0,65536));
+      setTimeout(()=>res.destroy(),120);
+      return;
+    }
+    return res.end(media.subarray(offset,end));
+  }
+  if(offset===37){res.writeHead(200);return res.end(media);}
+  if(offset===39){res.writeHead(302,{Location:'/redirect'});return res.end();}
+  const start=offset===38?0:offset;
+  res.writeHead(206,{'Content-Range':'bytes '+start+'-262143/262144','Content-Length':media.length-start});
+  res.end(media.subarray(start));
+});
+await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+try {
+  const {stdout}=await promisify(execFile)(process.argv[2],['ranges','http://127.0.0.1:'+server.address().port+'/media'],{timeout:20000});
+  assert.match(stdout,/Ranges passed/);
+  assert.deepEqual(received,[0,190001,13,37,38,39]);
+  for(const scenario of ['segments','changed','weak','bad-length','cut']){
+    received.length=validators.length=0;
+    const url='http://127.0.0.1:'+server.address().port+'/'+scenario;
+    const result=await promisify(execFile)(process.argv[2],[scenario,url],{timeout:20000});
+    const offsets=scenario==='changed'?[0,65536]:['weak','bad-length'].includes(scenario)?[0]:
+      [0,65536,131072,196608,65532];
+    assert.equal(result.stdout.trim(),scenario+' passed');
+    assert.deepEqual(received,offsets);
+    assert.deepEqual(validators,offsets.map(offset=>offset?'"stable"':undefined));
+  }
+  console.log('Media segments, validators and interrupted read passed.');
+} finally {server.close();}

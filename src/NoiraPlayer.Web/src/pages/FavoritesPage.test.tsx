@@ -4,6 +4,8 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BrowseShell } from '../components/BrowseShell';
 import { FocusProvider } from '../focus/FocusProvider';
+import { BrowseCache } from '../catalog/browseCache';
+import { EmbyRequestError } from '../embyError';
 import type { MediaItem } from '../types';
 import {
   FavoritesPage,
@@ -18,6 +20,16 @@ afterEach(() => {
 });
 
 describe('FavoritesPage', () => {
+  it('removes stale favorites when the server refuses access', async () => {
+    const browse = new BrowseCache();
+    await browse.loadFavorites(async () => [createItem()]);
+    vi.spyOn(browse, 'favoritesFresh', 'get').mockReturnValue(false);
+    renderFavorites({ browse, getFavoriteItems: async () => { throw new EmbyRequestError(403, 'private'); } });
+    expect((await screen.findByRole('alert')).textContent).toBe('服务器拒绝访问，请检查账户权限。');
+    expect(screen.queryByText('Anonymous favorite')).toBeNull();
+    expect(browse.favoriteItems).toBeUndefined();
+  });
+
   it('loads real favorites through the injected client and renders a focus grid', async () => {
     const item = createItem();
     const getFavoriteItems = vi
@@ -27,7 +39,7 @@ describe('FavoritesPage', () => {
 
     expect(screen.getByRole('status').textContent).toBe('正在加载收藏…');
     const card = await screen.findByRole('button', {
-      name: 'Open Anonymous favorite',
+      name: '打开 Anonymous favorite',
     });
 
     expect(getFavoriteItems).toHaveBeenCalledTimes(1);
@@ -42,7 +54,7 @@ describe('FavoritesPage', () => {
     renderFavorites({ getFavoriteItems: async () => [item] }, onOpenMedia);
 
     fireEvent.click(
-      await screen.findByRole('button', { name: 'Open Anonymous favorite' }),
+      await screen.findByRole('button', { name: '打开 Anonymous favorite' }),
     );
 
     expect(onOpenMedia).toHaveBeenCalledWith(item, {
@@ -69,9 +81,9 @@ describe('FavoritesPage', () => {
     );
     expect(screen.queryByText('private server detail')).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Retry favorites' }));
+    fireEvent.click(screen.getByRole('button', { name: '重试加载收藏' }));
     expect(
-      await screen.findByRole('button', { name: 'Open Anonymous favorite' }),
+      await screen.findByRole('button', { name: '打开 Anonymous favorite' }),
     ).toBeTruthy();
     expect(getFavoriteItems).toHaveBeenCalledTimes(2);
   });

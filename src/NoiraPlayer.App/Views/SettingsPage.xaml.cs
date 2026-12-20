@@ -93,7 +93,15 @@ namespace NoiraPlayer.App.Views
             _signingOut = true;
             ConfirmSignOutButton.IsEnabled = false;
             CancelSignOutButton.IsEnabled = false;
-            await _sessionStore.ClearAsync();
+            try { await _sessionStore.ClearAsync(); }
+            catch (Exception)
+            {
+                _signingOut = false;
+                HideSignOutConfirmation();
+                AccountBlock.Text = AppLanguage.Text("未能清除登录信息，请重试退出登录。",
+                    "Could not clear your sign-in. Try signing out again.");
+                return;
+            }
             AccountBlock.Text = SettingsDiagnosticsFormatter.FormatAccount("", "");
             NavigateLoginAfterSignOut();
         }

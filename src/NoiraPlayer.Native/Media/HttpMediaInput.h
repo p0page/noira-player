@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <winrt/Windows.Foundation.h>
 
@@ -37,9 +38,11 @@ namespace winrt::NoiraPlayer::Native::implementation
         int32_t LastError{0};
     };
 
+    class SecureMediaStream;
     class HttpMediaInput
     {
     public:
+        HttpMediaInput();
         ~HttpMediaInput();
 
         static void ValidateUrl(winrt::hstring const& url);
@@ -64,6 +67,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         static int64_t SeekCallback(void* opaque, int64_t offset, int whence) noexcept;
 
         AVIOContext* m_innerContext{nullptr};
+        std::unique_ptr<SecureMediaStream> m_secure;
         AVIOContext* m_outerContext{nullptr};
         std::string m_source;
         HttpMediaInputSnapshot m_snapshot;

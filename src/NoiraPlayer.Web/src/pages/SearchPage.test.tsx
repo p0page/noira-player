@@ -43,7 +43,7 @@ describe('SearchPage', () => {
 
     renderSearch({ searchItems });
 
-    const input = await screen.findByRole('searchbox', { name: 'Search media' });
+    const input = await screen.findByRole('searchbox', { name: '搜索媒体' });
     await waitFor(() => expect(document.activeElement).toBe(input));
     expect(input).toHaveProperty('readOnly', true);
     fireEvent.keyDown(input, { key: 'Enter' });
@@ -58,7 +58,7 @@ describe('SearchPage', () => {
 
     resolveSearch([createItem()]);
     expect(
-      await screen.findByRole('button', { name: 'Open Anonymous search result' }),
+      await screen.findByRole('button', { name: '打开 Anonymous search result' }),
     ).toBeTruthy();
   });
 
@@ -70,7 +70,7 @@ describe('SearchPage', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
     fireEvent.change(input, { target: { value: 'movie' } });
     fireEvent.keyDown(input, { key: 'Enter' });
-    const card = await screen.findByRole('button', { name: 'Open Anonymous search result' });
+    const card = await screen.findByRole('button', { name: '打开 Anonymous search result' });
     card.focus();
     await waitFor(() => expect(input).toHaveProperty('readOnly', true));
     fireEvent.keyDown(card, { key: 'Escape' });
@@ -82,12 +82,12 @@ describe('SearchPage', () => {
     const onOpenMedia = vi.fn();
     renderSearch({ searchItems: async () => [item] }, onOpenMedia);
 
-    const input = await screen.findByRole('searchbox', { name: 'Search media' });
+    const input = await screen.findByRole('searchbox', { name: '搜索媒体' });
     fireEvent.keyDown(input, { key: 'Enter' });
     fireEvent.change(input, { target: { value: 'anonymous' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     fireEvent.click(
-      await screen.findByRole('button', { name: 'Open Anonymous search result' }),
+      await screen.findByRole('button', { name: '打开 Anonymous search result' }),
     );
 
     expect(onOpenMedia).toHaveBeenCalledWith(item, {
@@ -100,7 +100,7 @@ describe('SearchPage', () => {
     const searchItems = vi.fn<SearchPageClient['searchItems']>().mockResolvedValue([]);
     renderSearch({ searchItems });
 
-    const input = await screen.findByRole('searchbox', { name: 'Search media' });
+    const input = await screen.findByRole('searchbox', { name: '搜索媒体' });
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(searchItems).not.toHaveBeenCalled();
 
@@ -117,7 +117,7 @@ describe('SearchPage', () => {
       .mockResolvedValueOnce([createItem()]);
     renderSearch({ searchItems });
 
-    const input = await screen.findByRole('searchbox', { name: 'Search media' });
+    const input = await screen.findByRole('searchbox', { name: '搜索媒体' });
     fireEvent.keyDown(input, { key: 'Enter' });
     fireEvent.change(input, { target: { value: 'anonymous' } });
     fireEvent.keyDown(input, { key: 'Enter' });
@@ -127,9 +127,9 @@ describe('SearchPage', () => {
     );
     expect(screen.queryByText('private server detail')).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Retry search' }));
+    fireEvent.click(screen.getByRole('button', { name: '重试搜索' }));
     expect(
-      await screen.findByRole('button', { name: 'Open Anonymous search result' }),
+      await screen.findByRole('button', { name: '打开 Anonymous search result' }),
     ).toBeTruthy();
     expect(searchItems).toHaveBeenCalledTimes(2);
   });
@@ -137,14 +137,14 @@ describe('SearchPage', () => {
   it('registers the input and result cards in focus scopes', async () => {
     renderSearch({ searchItems: async () => [createItem()] });
 
-    const input = await screen.findByRole('searchbox', { name: 'Search media' });
+    const input = await screen.findByRole('searchbox', { name: '搜索媒体' });
     expect(input.getAttribute('data-focus-key')).toBe(getSearchInputFocusKey());
     fireEvent.keyDown(input, { key: 'Enter' });
     fireEvent.change(input, { target: { value: 'anonymous' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
     const card = await screen.findByRole('button', {
-      name: 'Open Anonymous search result',
+      name: '打开 Anonymous search result',
     });
     expect(card.closest('[data-focus-scope]')?.getAttribute('data-focus-scope')).toBe(
       getSearchResultsScopeKey(),

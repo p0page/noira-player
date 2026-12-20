@@ -18,6 +18,7 @@ namespace NoiraPlayer.App.Web
     {
         private readonly ISessionStore _sessionStore;
         private readonly EmbyMetadataTransport _metadataTransport;
+        private (EmbySession Session, EmbyClientOptions Options)? _artworkContext;
         internal Func<string, string, EditorBounds, Task<string?>>? EditTextField { get; set; }
 
         public NoiraWebBridge()
@@ -63,7 +64,16 @@ namespace NoiraPlayer.App.Web
                 switch (ReadString(root, "type"))
                 {
                     case "auth.bootstrap":
-                        return Result(Ok(id, CreateBootstrapJson(await _sessionStore.LoadAsync())));
+                        var saved = await _sessionStore.LoadAsync();
+#if DEBUG
+                        if (HarnessSession.Remote) HarnessSession.Mark(saved == null ? "session-missing" : "session-loaded");
+#endif
+                        BindArtwork(saved);
+                        return Result(Ok(id, CreateBootstrapJson(saved)));
+
+                    case "settings.language":
+                        AppLanguage.Set(ReadPayloadString(root, "language", ""));
+                        return Result(Ok(id, "{}"));
 
                     case "auth.login":
                         return await LoginAsync(id, root);
@@ -81,7 +91,12 @@ namespace NoiraPlayer.App.Web
                         return Result(Ok(id, "{\"value\":" + (value == null ? "null" : Quote(value)) + "}"));
 
                     case "auth.logout":
-                        await _sessionStore.ClearAsync();
+                        try { await _sessionStore.ClearAsync(); }
+                        catch (Exception)
+                        {
+                            return Result(Error(id, "logout-incomplete", "Could not clear the saved sign-in."));
+                        }
+                        BindArtwork(null);
                         return Result(Ok(id, "{\"signedOut\":true}"));
 
                     case "emby.get":
@@ -125,6 +140,11 @@ namespace NoiraPlayer.App.Web
 
         private async Task<NoiraWebBridgeResult> LoginAsync(string id, JsonElement root)
         {
+#if !DEBUG
+            if (!Uri.TryCreate(ReadPayloadString(root, "serverUrl", ""), UriKind.Absolute, out var server) ||
+                server.Scheme != Uri.UriSchemeHttps || server.UserInfo.Length != 0)
+                return Result(Error(id, "login-tls", "HTTPS required."));
+#endif
             var login = new LoginViewModel(_sessionStore)
             {
                 ServerUrl = ReadPayloadString(root, "serverUrl", ""),
@@ -138,6 +158,7 @@ namespace NoiraPlayer.App.Web
             }
 
             var session = await _sessionStore.LoadAsync();
+            BindArtwork(session);
             if (session == null)
             {
                 return Result(Error(id, "session-unavailable", "Login succeeded, but the saved session is unavailable."));
@@ -146,8 +167,23 @@ namespace NoiraPlayer.App.Web
             return Result(Ok(id, CreateBootstrapJson(session)));
         }
 
+        // WebResourceRequested runs on the UI thread. Read the vault and device
+        // settings once per sign-in, not once per image on every tab change.
+        private void BindArtwork(EmbySession? session)
+        {
+            _metadataTransport.ClearArtwork();
+            _artworkContext = session == null ? null : (session, EmbyClientFactory.CreateOptions(session));
+        }
+
+        internal Task<(byte[] Bytes, string Mime)> GetArtworkAsync(string request)
+        {
+            var context = _artworkContext ?? throw new InvalidOperationException();
+            return _metadataTransport.ArtworkAsync(new Uri(request), context.Options, context.Session);
+        }
+
         private async Task<NoiraWebBridgeResult> GetEmbyAsync(string id, JsonElement root)
         {
+            var artworkSession = _artworkContext?.Session;
             var session = await _sessionStore.LoadAsync();
             if (session == null)
             {
@@ -164,6 +200,12 @@ namespace NoiraPlayer.App.Web
                 new Uri(session.ServerUrl.TrimEnd('/') + "/" + path),
                 EmbyClientFactory.CreateOptions(session),
                 session);
+#if DEBUG
+            if (HarnessSession.Remote && response.StatusCode >= 300)
+                HarnessSession.Mark("metadata-http " + response.StatusCode);
+#endif
+            if (response.StatusCode == 401 && ReferenceEquals(artworkSession, _artworkContext?.Session))
+                BindArtwork(null);
             var resultJson =
                 "{\"status\":" + response.StatusCode.ToString(CultureInfo.InvariantCulture) + "," +
                 "\"statusText\":" + Quote(response.ReasonPhrase) + "," +
@@ -236,20 +278,22 @@ namespace NoiraPlayer.App.Web
         private static string CreateBootstrapJson(EmbySession? session)
         {
             var xbox = Windows.System.Profile.AnalyticsInfo.VersionInfo.DeviceFamily == "Windows.Xbox";
-            var prefix = "{\"isXbox\":" + (xbox ? "true" : "false") + ",\"session\":";
+            var prefix = "{\"language\":" + Quote(AppLanguage.Current) +
+#if !DEBUG
+                ",\"requireHttps\":true" +
+#endif
+                ",\"isXbox\":" + (xbox ? "true" : "false") + ",\"session\":";
             if (session == null)
             {
                 return prefix + "null}";
             }
 
-            var options = EmbyClientFactory.CreateOptions(session);
             return
                 prefix + "{" +
                 "\"serverUrl\":" + Quote(session.ServerUrl) + "," +
                 "\"userId\":" + Quote(session.UserId) + "," +
                 "\"userName\":" + Quote(session.UserName) + "," +
-                "\"accessToken\":" + Quote(session.AccessToken) + "," +
-                "\"authorization\":" + Quote(EmbyAuthorization.CreateHeaderValue(options, session)) +
+                "\"nativeTransport\":true" +
                 "}}";
         }
 

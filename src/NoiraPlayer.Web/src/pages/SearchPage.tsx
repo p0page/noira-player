@@ -1,6 +1,7 @@
-import { editorBounds } from '../editorBounds';
+import { t, bilingual } from '../i18n';
+import { accessDenied } from '../embyError';
+import { editWithHost } from '../editorBounds';
 import { Search } from 'lucide-react';
-import { requestBridge } from '../bridge';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import {
@@ -37,7 +38,7 @@ export interface SearchPageProps {
   onOpenMedia: (item: MediaItem, origin: FocusTarget) => void;
 }
 
-type SearchStatus = 'error' | 'idle' | 'loading' | 'ready';
+type SearchStatus = 'error' | 'denied' | 'idle' | 'loading' | 'ready';
 
 const inputScopeKey = 'search-input-scope';
 const inputFocusKey = 'search-input';
@@ -72,9 +73,7 @@ export function SearchPage({
     restoreFocus({ scopeKey: inputScopeKey, focusKey: inputFocusKey });
     setEditorError(false);
     try {
-      const { value } = await requestBridge<{ value: string | null }>(
-        'search.editQuery', { value: query, ...editorBounds(input) }, { timeoutMs: 600_000 },
-      );
+      const { value } = await editWithHost(input, 'search', query);
       if (!input.isConnected || typeof value !== 'string') return;
       setQuery(value);
       if (value.trim()) {
@@ -110,20 +109,20 @@ export function SearchPage({
 
       setItems(normalizeItems(result));
       setStatus('ready');
-    } catch {
+    } catch (cause) {
       if (requestIdRef.current !== requestId) {
         return;
       }
 
       setItems([]);
-      setStatus('error');
+      setStatus(accessDenied(cause) ? 'denied' : 'error');
     }
   }
 
   return (
     <main className="library-page search-page" aria-busy={status === 'loading' || undefined}>
       <header className="library-page__header search-page__header">
-        <h1>搜索</h1>
+        <h1>{t('搜索')}</h1>
         <FocusScope
           className="search-page__input-scope"
           defaultFocusKey={inputFocusKey}
@@ -142,7 +141,7 @@ export function SearchPage({
           />
         </FocusScope>
       </header>
-      {editorError && <p role="alert">无法打开键盘，请按 A 重试。</p>}
+      {editorError && <p role="alert">{t('无法打开键盘，请按 A 重试。')}</p>}
 
       {entries.length > 0 ? (
         <div className="library-page__grid-shell" data-search-results>
@@ -178,18 +177,18 @@ export function SearchPage({
 
       {status === 'loading' ? (
         <p className="library-page__status" role="status">
-          正在搜索…
+          {t('正在搜索…')}
         </p>
       ) : null}
       {status === 'ready' && entries.length === 0 ? (
         <p className="library-page__status" role="status">
-          没有匹配的影片。
+          {t('没有匹配的影片。')}
         </p>
       ) : null}
-      {status === 'error' ? (
+      {status === 'error' || status === 'denied' ? (
         <div className="library-page__recovery">
           <p className="library-page__status" role="alert">
-            搜索失败，请重试。
+            {status === 'denied' ? t('服务器拒绝访问，请检查账户权限。') : t('搜索失败，请重试。')}
           </p>
           <FocusScope
             className="library-page__recovery-scope"
@@ -198,12 +197,12 @@ export function SearchPage({
             scopeKey={retryScopeKey}
           >
             <Focusable
-              aria-label="Retry search"
+              aria-label={bilingual('重试搜索', 'Retry search')}
               className="library-page__retry"
               focusKey={retryFocusKey}
               onSelect={() => void runSearch(submittedQuery)}
             >
-              Retry
+              {bilingual('重试', 'Retry')}
             </Focusable>
           </FocusScope>
         </div>
@@ -267,7 +266,7 @@ function FocusableSearchInput({
       <Search aria-hidden="true" size={24} />
       <input
         ref={registration.ref}
-        aria-label="Search media"
+        aria-label={bilingual('搜索媒体', 'Search media')}
         className="search-page__input"
         data-focus-key={registration.focusKey}
         enterKeyHint="search"
@@ -278,7 +277,7 @@ function FocusableSearchInput({
           setEngaged(false);
           releaseTextInput(inputTarget);
         }}
-        placeholder="搜索影片或剧集"
+        placeholder={t('搜索影片或剧集')}
         type="search"
         value={value}
       />

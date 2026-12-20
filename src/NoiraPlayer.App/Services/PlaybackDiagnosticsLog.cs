@@ -48,6 +48,9 @@ namespace NoiraPlayer.App.Services
 
         public static async Task WriteLineAsync(string message)
         {
+#if !DEBUG
+            await Task.CompletedTask;
+#else
             await Gate.WaitAsync();
             try
             {
@@ -79,6 +82,7 @@ namespace NoiraPlayer.App.Services
             {
                 Gate.Release();
             }
+#endif
         }
     }
 }

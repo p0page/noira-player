@@ -35,7 +35,7 @@ export function createEmbyFetchTransport(
   const canUseNativeBridge = options.canUseNativeBridge ?? isWebViewBridgeAvailable;
   const now = options.now ?? monotonicNow;
   const serverBase = new URL(session.serverUrl.trim().replace(/\/+$/, '') + '/');
-  let nativeMode = false;
+  let nativeMode = session.nativeTransport === true;
 
   return async (input, init) => {
     const path = createNativePath(serverBase, input);
@@ -59,7 +59,15 @@ export function createEmbyFetchTransport(
     }
 
     const bridgeStartedAt = now();
-    const result = await bridgeRequest('emby.get', { path });
+    let result: NativeEmbyGetResult;
+    try {
+      result = await bridgeRequest('emby.get', { path });
+    } catch (cause) {
+      // If the stored session disappeared, notify the same session owner as an HTTP 401.
+      if (cause instanceof Error && 'code' in cause && cause.code === 'not-authenticated')
+        return new Response(null, { status: 401 });
+      throw cause;
+    }
     const bridgeDurationMs = Math.max(0, now() - bridgeStartedAt);
     const bodyBytes = result.timing?.bodyBytes ?? new TextEncoder().encode(result.body).byteLength;
     return new Response(result.body, {

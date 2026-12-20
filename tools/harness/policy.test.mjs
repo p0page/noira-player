@@ -20,6 +20,15 @@ const reports=plan.cases.map(name=>({case:name,run:'r',build:'b',status:'pass',e
   environment:({'focus-logic':'logic','focus-web':'browser','focus-native':'native-policy','remote-base':'remote-emby','remote-hdr':'remote-emby'})[name]??'local-emby',
   validated:true,actualPackage:true,detailPath:true,internal:true,external:true,input:'page-handler'}));
 const evaluate=rows=>gate(plan,rows,'b','r').status;
+test('a package hash without dependency evidence cannot pass the local Store check',()=>{
+  const receipt={sha256:'b',status:'local-package-only',dependencyInventorySha256:'A'.repeat(64)};
+  const candidate={run:'r',build:'b',case:'store-package',environment:'unsigned-msix',
+    status:'pass',evidence:true,receipt,dependencies:14,verifiedFiles:34};
+  const check=change=>gate({cases:['store-package']},[{...candidate,...change}],'b','r').status;
+  assert.equal(check({}),'pass');
+  for(const change of [{dependencies:undefined},{verifiedFiles:0},{receipt:{...receipt,dependencyInventorySha256:''}},
+    {receipt:{...receipt,sha256:'stale'}}]) assert.equal(check(change),'unverified');
+});
 test('reject missing, duplicate, stale, injected and synthetic evidence',()=>{
   assert.equal(evaluate(reports),'pass');
   assert.equal(evaluate(reports.map(r=>({...r,input:'scripted-methods'}))),'unverified');

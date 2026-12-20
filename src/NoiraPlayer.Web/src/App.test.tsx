@@ -22,6 +22,7 @@ import { FocusProvider } from './focus/FocusProvider';
 import { createFocusNavigationPolicy } from './focus/focusPolicy';
 import { createEmbyFetchTransport } from './transport';
 import { App } from './App';
+import { useLanguage } from './i18n';
 import appSource from './App.tsx?raw';
 import homePageSource from './pages/HomePage.tsx?raw';
 import libraryPageSource from './pages/LibraryPage.tsx?raw';
@@ -53,11 +54,58 @@ vi.mock('./transport', async (importOriginal) => {
 
 afterEach(() => {
   cleanup();
+  useLanguage('zh-CN');
   Reflect.deleteProperty(window, 'chrome');
   vi.resetAllMocks();
 });
 
 describe('App authentication surfaces', () => {
+  it('restores only the HTTPS address and username after a cold-start 401', async () => {
+    const session = {
+      serverUrl: 'https://media.example:9443/emby', userName: 'viewer', userId: 'user-1',
+      accessToken: 'do-not-restore', authorization: 'do-not-copy',
+    };
+    vi.mocked(requestBridge).mockResolvedValueOnce({ session, requireHttps: true });
+    vi.mocked(createEmbyFetchTransport).mockReturnValue(vi.fn(async () =>
+      new Response(null, { status: 401 })));
+    vi.mocked(loadHomeCatalog).mockImplementationOnce(async client => {
+      await Promise.allSettled([client.getViews(), client.getResumeItems(2)]);
+      return { rows: [], failedKinds: ['libraries', 'resume'] };
+    });
+    render(<FocusProvider><App /></FocusProvider>);
+    const password = await screen.findByLabelText('密码');
+    expect(password).toHaveProperty('value', '');
+    expect(screen.getByLabelText('服务器地址')).toHaveProperty('value', 'media.example/emby');
+    expect(screen.getByLabelText('端口')).toHaveProperty('value', '9443');
+    expect(screen.getByLabelText('用户名')).toHaveProperty('value', 'viewer');
+    expect(document.body.innerHTML).not.toContain('do-not-');
+    await waitFor(() => expect(document.activeElement).toBe(password));
+    vi.mocked(requestBridge).mockReturnValueOnce(new Promise(() => undefined));
+    fireEvent.change(password, { target: { value: 'new-password' } });
+    fireEvent.click(screen.getByRole('button', { name: '登录 Emby' }));
+    expect(requestBridge).toHaveBeenLastCalledWith('auth.login', {
+      serverUrl: session.serverUrl, username: 'viewer', password: 'new-password',
+    }, expect.anything());
+  });
+
+  it('shows English store login and refuses HTTP before sending credentials', async () => {
+    vi.mocked(requestBridge).mockResolvedValueOnce({ language: 'en-US', requireHttps: true, session: null });
+    render(<FocusProvider><App /></FocusProvider>);
+    const server = await screen.findByLabelText('Server address');
+    expect(document.documentElement.lang).toBe('en-US');
+    fireEvent.change(server, { target: { value: 'nas' } });
+    expect(screen.getByLabelText('Port').getAttribute('placeholder')).toBe('8920');
+    fireEvent.change(server, { target: { value: 'http://nas:8096' } });
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'viewer' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in to Emby' }));
+    expect(screen.getByRole('alert').textContent).toContain('HTTPS required');
+    expect(requestBridge).toHaveBeenCalledTimes(1);
+    vi.mocked(requestBridge).mockReturnValueOnce(new Promise(() => undefined));
+    fireEvent.change(server, { target: { value: 'https://192.168.1.10' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in to Emby' }));
+    expect(requestBridge).toHaveBeenLastCalledWith('auth.login', expect.objectContaining({ serverUrl:'https://192.168.1.10' }), expect.anything());
+  });
+
   it.each(['gamepad', 'keyboard'])('handles Xbox login from boot to home using %s and native text edits', async (device) => {
     const values = { serverUrl: device === 'gamepad' ? '192.168.1.10' : 'emby.example', username: 'viewer', password: 'secret' };
     const resolved = device === 'gamepad' ? 'http://192.168.1.10:8096' : 'https://emby.example';
@@ -156,7 +204,7 @@ describe('App authentication surfaces', () => {
     expect(requestBridge).not.toHaveBeenCalledWith('auth.login', expect.anything(), expect.anything());
     press('accept');
     expect(requestBridge).toHaveBeenCalledWith('auth.login', { ...values, serverUrl: resolved }, { timeoutMs: 45000 });
-    await screen.findByRole('button', { name: 'Open Movies' });
+    await screen.findByRole('button', { name: '打开 Movies' });
     expect(loadHomeCatalog).toHaveBeenCalledTimes(1);
   });
 
@@ -228,6 +276,16 @@ describe('App authentication surfaces', () => {
       serverUrl: 'https://nas:8920',
     }), { timeoutMs: 45000 });
     expect(requestBridge).toHaveBeenCalledTimes(2);
+  });
+
+  it('distinguishes a local sign-in storage error from invalid credentials', async () => {
+    vi.mocked(requestBridge).mockResolvedValueOnce({ session: null })
+      .mockRejectedValueOnce(Object.assign(new Error('sensitive detail'), { code: 'session-unavailable' }));
+    render(<FocusProvider><App /></FocusProvider>);
+    fireEvent.change(await screen.findByLabelText('服务器地址'), {target:{value:'https://media.test'}});
+    fireEvent.change(screen.getByLabelText('用户名'), {target:{value:'viewer'}});
+    fireEvent.click(screen.getByRole('button', {name:'登录 Emby'}));
+    expect((await screen.findByRole('alert')).textContent).toBe('无法保存登录信息，请重试。');
   });
 
   it('keeps the default port empty, validates custom ports, and returns credential errors to password', async () => {
@@ -357,7 +415,7 @@ describe('App Home orchestration', () => {
     );
 
     const card = await screen.findByRole('button', {
-      name: 'Open Strict item anonymous',
+      name: '打开 Strict item anonymous',
     });
     await waitFor(() => {
       expect(document.activeElement).toBe(card);
@@ -425,9 +483,9 @@ describe('App Home orchestration', () => {
       </FocusProvider>,
     );
 
-    await screen.findByRole('button', { name: 'Open Library anonymous' });
+    await screen.findByRole('button', { name: '打开 Library anonymous' });
     fireEvent.click(screen.getByRole('button', { name: '首页' }));
-    await screen.findByRole('button', { name: 'Open Fresh item anonymous' });
+    await screen.findByRole('button', { name: '打开 Fresh item anonymous' });
 
     await act(async () => {
       staleSupplemental.resolve({
@@ -642,7 +700,7 @@ describe('App Home orchestration', () => {
     );
 
     const initialCard = await screen.findByRole('button', {
-      name: 'Open Initial item anonymous',
+      name: '打开 Initial item anonymous',
     });
     const home = screen.getByRole('button', { name: '首页' });
     fireEvent.click(home);
@@ -714,7 +772,7 @@ describe('App Home orchestration', () => {
         };
       }
 
-      throw new Error('Anonymous logout failure');
+      throw Object.assign(new Error('Anonymous logout failure'), {code:'logout-incomplete'});
     });
     vi.mocked(loadHomeCatalog).mockResolvedValue({
       rows: [
@@ -748,7 +806,7 @@ describe('App Home orchestration', () => {
     );
 
     const card = await screen.findByRole('button', {
-      name: 'Open Logout item anonymous',
+      name: '打开 Logout item anonymous',
     });
     await act(async () => {
       card.focus();
@@ -760,8 +818,7 @@ describe('App Home orchestration', () => {
     fireEvent.click(screen.getByRole('button', { name: /^账户 ·/ }));
     await screen.findByRole('dialog');
     fireEvent.click(await screen.findByRole('button', { name: '退出登录' }));
-    await screen.findByRole('alert');
-
+    expect((await screen.findByRole('alert')).textContent).toBe('未能清除登录信息，请重试退出登录。');
     expect(screen.getByText('Logout item anonymous')).toBeTruthy();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: /^账户 ·/ }));
     fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
@@ -847,14 +904,14 @@ describe('App browse route integration', () => {
     );
 
     await screen.findByRole('button', {
-      name: 'Open Persistent shell item anonymous',
+      name: '打开 Persistent shell item anonymous',
     });
-    const guide = screen.getByRole('navigation', { name: 'Guide' });
+    const guide = screen.getByRole('navigation', { name: '主导航' });
     fireEvent.click(screen.getByRole('button', { name: '搜索' }));
     await screen.findByRole('heading', { name: '搜索' });
 
-    expect(screen.getAllByRole('navigation', { name: 'Guide' })).toHaveLength(1);
-    expect(screen.getByRole('navigation', { name: 'Guide' })).toBe(guide);
+    expect(screen.getAllByRole('navigation', { name: '主导航' })).toHaveLength(1);
+    expect(screen.getByRole('navigation', { name: '主导航' })).toBe(guide);
     expect(appSource).toContain('<BrowseShell');
     expect(appSource).not.toContain('<Guide');
     expect(appSource).not.toContain("guideHidden={currentRoute.kind === 'details'}");
@@ -871,7 +928,7 @@ describe('App browse route integration', () => {
   });
 
   it.each([401, 403])(
-    'returns to login and clears browse focus state when a library page receives %s',
+    'distinguishes expired sessions from denied library access on HTTP %s',
     async (status) => {
       vi.mocked(requestBridge).mockResolvedValue({
         session: {
@@ -918,14 +975,21 @@ describe('App browse route integration', () => {
 
       fireEvent.click(
         await screen.findByRole('button', {
-          name: 'Open Expired library anonymous',
+          name: '打开 Expired library anonymous',
         }),
       );
 
-      await screen.findByRole('textbox', { name: '服务器地址' });
-      expect(clear).toHaveBeenCalledTimes(1);
-      expect(screen.queryByText('Expired library anonymous')).toBeNull();
-      expect(screen.queryByRole('alert')).toBeNull();
+      if (status === 401) {
+        await screen.findByRole('textbox', { name: '服务器地址' });
+        expect(clear).toHaveBeenCalledTimes(1);
+        expect(screen.queryByText('Expired library anonymous')).toBeNull();
+        expect(screen.getByRole('alert').textContent).toContain('登录已过期，请重新登录。');
+      } else {
+        expect((await screen.findByRole('alert')).textContent).toBe('服务器拒绝访问，请检查账户权限。');
+        expect(screen.getByRole('button', { name: '重试加载媒体库' })).toBeTruthy();
+        expect(screen.queryByLabelText('服务器地址')).toBeNull();
+        expect(clear).not.toHaveBeenCalled();
+      }
       expect(document.body.textContent).not.toContain(String(status));
       expect(document.body.textContent).not.toContain(statusText);
     },
@@ -988,7 +1052,7 @@ describe('App browse route integration', () => {
 
     fireEvent.click(
       await screen.findByRole('button', {
-        name: 'Open Mapped mixed library anonymous',
+        name: '打开 Mapped mixed library anonymous',
       }),
     );
 
@@ -996,7 +1060,7 @@ describe('App browse route integration', () => {
       name: 'Mapped mixed library anonymous',
     });
     await screen.findByRole('button', {
-      name: 'Open Mapped mixed item anonymous',
+      name: '打开 Mapped mixed item anonymous',
     });
     const requestUrl = new URL(String(transport.mock.calls[0]?.[0]));
     expect(requestUrl.searchParams.get('ParentId')).toBe(
@@ -1087,12 +1151,12 @@ describe('App browse route integration', () => {
     );
 
     const homeLibrary = await screen.findByRole('button', {
-      name: 'Open Route library anonymous',
+      name: '打开 Route library anonymous',
     });
     fireEvent.click(homeLibrary);
 
     const gridItem = await screen.findByRole('button', {
-      name: 'Open Route library item anonymous',
+      name: '打开 Route library item anonymous',
     });
     expect(screen.getByRole('heading', { name: 'Route library anonymous' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '媒体库' }).getAttribute('aria-current')).toBe('page');
@@ -1106,13 +1170,13 @@ describe('App browse route integration', () => {
     });
 
     const restoredGridItem = await screen.findByRole('button', {
-      name: 'Open Route library item anonymous',
+      name: '打开 Route library item anonymous',
     });
     await waitFor(() => expect(document.activeElement).toBe(restoredGridItem));
     fireEvent.keyDown(restoredGridItem, { key: 'Escape' });
 
     const restoredHomeLibrary = await screen.findByRole('button', {
-      name: 'Open Route library anonymous',
+      name: '打开 Route library anonymous',
     });
     await waitFor(() => expect(document.activeElement).toBe(restoredHomeLibrary));
     expect(restoredHomeLibrary).not.toBe(homeLibrary);
@@ -1126,7 +1190,7 @@ describe('App browse route integration', () => {
         ),
       )
       .filter((url) => url.searchParams.has('StartIndex'));
-    expect(pageRequests).toHaveLength(2);
+    expect(pageRequests).toHaveLength(1);
     expect(pageRequests[0].searchParams.get('StartIndex')).toBe('0');
     expect(pageRequests[0].searchParams.get('Limit')).toBe('50');
     expect(pageRequests[0].searchParams.get('ParentId')).toBe(
@@ -1209,11 +1273,11 @@ describe('App browse route integration', () => {
     );
 
     const source = await screen.findByRole('button', {
-      name: 'Open Direct details item anonymous',
+      name: '打开 Direct details item anonymous',
     });
     fireEvent.click(source);
     await screen.findByRole('heading', { name: 'Direct details result anonymous' });
-    const guide = document.querySelector<HTMLElement>('[aria-label="Guide"]');
+    const guide = document.querySelector<HTMLElement>('[aria-label="主导航"]');
     expect(guide).not.toBeNull();
     expect(guide).toHaveProperty('hidden', true);
     act(() => {
@@ -1255,7 +1319,7 @@ describe('App browse route integration', () => {
     });
 
     const restored = await screen.findByRole('button', {
-      name: 'Open Direct details item anonymous',
+      name: '打开 Direct details item anonymous',
     });
     await waitFor(() => expect(document.activeElement).toBe(restored));
     expect(restored).not.toBe(source);
@@ -1314,14 +1378,14 @@ describe('App browse route integration', () => {
     );
 
     const library = await screen.findByRole('button', {
-      name: 'Open Busy route library anonymous',
+      name: '打开 Busy route library anonymous',
     });
     fireEvent.click(screen.getByRole('button', { name: '首页' }));
-    expect(screen.getByText('Working…')).toBeTruthy();
+    expect(screen.getByText('处理中…')).toBeTruthy();
     fireEvent.click(library);
 
     await screen.findByRole('heading', { name: 'Busy route library anonymous' });
-    await waitFor(() => expect(screen.queryByText('Working…')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('处理中…')).toBeNull());
 
     await act(async () => {
       resolveStaleHome({ rows: [], failedKinds: [] });
@@ -1401,20 +1465,20 @@ describe('App browse route integration', () => {
 
     fireEvent.click(
       await screen.findByRole('button', {
-        name: 'Open Pending details library anonymous',
+        name: '打开 Pending details library anonymous',
       }),
     );
     const item = await screen.findByRole('button', {
-      name: 'Open Pending details item anonymous',
+      name: '打开 Pending details item anonymous',
     });
     fireEvent.click(item);
-    expect(screen.getByText('Working…')).toBeTruthy();
+    expect(screen.getByText('处理中…')).toBeTruthy();
     fireEvent.keyDown(item, { key: 'Escape' });
 
     await screen.findByRole('button', {
-      name: 'Open Pending details library anonymous',
+      name: '打开 Pending details library anonymous',
     });
-    await waitFor(() => expect(screen.queryByText('Working…')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('处理中…')).toBeNull());
 
     await act(async () => {
       resolveDetails(

@@ -371,7 +371,7 @@ function Build-NativePlaybackGraphHelper {
     $libs = 'd3d11.lib dxgi.lib d2d1.lib dwrite.lib d3dcompiler.lib xaudio2.lib windowsapp.lib avcodec.lib avformat.lib avutil.lib swresample.lib swscale.lib'
     $libPath = Join-Path $ffmpegPackage 'runtimes\win-x64\native'
     $helperExe = Join-Path $OutputDirectory "$testName.exe"
-    $command = '"' + $vcvars + '" >nul && cl /nologo /MP /std:c++20 /EHsc /DWIN32_LEAN_AND_MEAN /DWINRT_LEAN_AND_MEAN ' + $include + ' /Fo:"' + $OutputDirectory + '\\" ' + $sources + ' /Fe:"' + $helperExe + '" /link /LIBPATH:"' + $libPath + '" ' + $libs
+    $command = '"' + $vcvars + '" >nul && cl /nologo /MP /DNOIRA_HEADLESS_MEDIA_TEST /std:c++20 /EHsc /DWIN32_LEAN_AND_MEAN /DWINRT_LEAN_AND_MEAN ' + $include + ' /Fo:"' + $OutputDirectory + '\\" ' + $sources + ' /Fe:"' + $helperExe + '" /link /LIBPATH:"' + $libPath + '" ' + $libs
 
     Push-Location $repoRoot
     try {
@@ -393,6 +393,7 @@ function Assert-NativeNetworkReconnectRecovery {
         [string]$SampleUrl,
         [switch]$LongPause,
         [switch]$DemuxReadRecovery,
+        [switch]$WindowsTransport,
         [switch]$ExpectFailure
     )
 
@@ -423,6 +424,11 @@ function Assert-NativeNetworkReconnectRecovery {
         'local-fault://long-pause-network-recovery'
     } else {
         'local-fault://network-reconnect-pause-resume'
+    }
+    if ($WindowsTransport) {
+        $artifactName = 'windows-' + $artifactName
+        $networkCaseId = 'local/windows-demux-read-error-recovery-after-pause'
+        $networkLocator = 'local-fault://windows-demux-read-error-recovery-after-pause'
     }
     $cutAfterBytes = [Math]::Max(
         65536,
@@ -513,6 +519,7 @@ function Assert-NativeNetworkReconnectRecovery {
         $networkValidationPath = Join-Path $networkRoot 'validation.json'
         $networkRuntimeSourceMapPath = Join-Path $networkRoot 'runtime-source-map.json'
         $networkUrl = "http://127.0.0.1:{0}/media.mp4" -f $port
+        if ($WindowsTransport) { $networkUrl = "http://127.0.0.1:{0}/windows-media.mp4" -f $port }
         $networkExpected = [ordered]@{
             codec = 'h264'
             width = 320
@@ -710,6 +717,21 @@ function Assert-NativeNetworkReconnectRecovery {
                 $networkReport.report.readRecovery.fatalReadErrorCode -ne 0) {
                 throw 'Demux read recovery challenge did not preserve successful bounded recovery evidence.'
             }
+            if ($WindowsTransport) {
+                if ($networkReport.report.buffers.playbackTransportProvider -ne 'windows-loopback-avio' -or
+                    $networkReport.report.buffers.playbackTransportReadCalls -lt 1 -or
+                    $networkReport.report.readRecovery.readErrorCount -lt 3 -or
+                    $networkReport.report.readRecovery.readRetryCount -lt 3 -or
+                    $serverOutput -notmatch "request=1 pauseMarkerObserved=1 bytesSent=$cutAfterBytes\b" -or
+                    $serverOutput -notmatch "request=4 rangeStart=$cutAfterBytes versionMatch=True" -or
+                    $serverOutput -notmatch "request=4 bytesSent=$($sample.Length - $cutAfterBytes) forcedReset=False") {
+                    throw "Missing Windows reader recovery with matching If-Range.`n$serverOutput"
+                }
+                $script:windowsRecoveryCase = (Get-Content -LiteralPath $networkManifestPath -Raw | ConvertFrom-Json).cases[0]
+                $script:windowsRecoveryReport = $networkReportPath
+                Write-Output 'Windows demux recovery passed.'
+                return
+            }
             $script:demuxReadRecoveryManifestCase =
                 (Get-Content -LiteralPath $networkManifestPath -Raw | ConvertFrom-Json).cases[0]
             $script:demuxReadRecoveryCapturedReportPath = $networkReportPath
@@ -748,6 +770,9 @@ function Assert-NativeDemuxReadRecovery {
         [switch]$ExpectFailure
     )
 
+    if (!$ExpectFailure) {
+        Assert-NativeNetworkReconnectRecovery -NativeHelperExe $NativeHelperExe -SampleUrl $SampleUrl -DemuxReadRecovery -WindowsTransport
+    }
     Assert-NativeNetworkReconnectRecovery `
         -NativeHelperExe $NativeHelperExe `
         -SampleUrl $SampleUrl `
@@ -2181,6 +2206,16 @@ function Assert-NativeHeadlessParserContracts {
             startupTransportCallEvidenceAvailable = '0'
         }
     }
+    foreach ($provider in @('windows-https-avio','windows-loopback-avio')) {
+        $negativeCases += [pscustomobject]@{
+            Name = $provider + '-without-call-evidence'
+            ExpectedField = 'startupTransportCallEvidenceAvailable'
+            Output = New-NativeHeadlessParserFixtureOutput -Overrides @{
+                startupTransportProvider = $provider
+                startupTransportCallEvidenceAvailable = '0'
+            }
+        }
+    }
     foreach ($field in @(
         'endOfStreamAttempted',
         'endOfStreamObserved',
@@ -2300,6 +2335,10 @@ if ($DemuxReadRecoveryOnly) {
         -LiteralPath (Join-Path $smokeRoot 'demux-read-error-recovery-formal') `
         -Destination $archiveRoot `
         -Recurse
+    if (!$ExpectDemuxReadRecoveryFailure) {
+        Copy-Item -LiteralPath (Join-Path $smokeRoot 'windows-demux-read-error-recovery-formal') -Destination $archiveRoot -Recurse
+        Copy-Item -LiteralPath (Join-Path $smokeRoot 'windows-demux-read-error-recovery-server.out.log') -Destination $archiveRoot
+    }
     foreach ($logName in @(
         'demux-read-error-recovery-server.out.log',
         'demux-read-error-recovery-server.err.log')) {
@@ -3328,6 +3367,7 @@ $nativeManifest.cases = @($nativeManifest.cases) + @(
     $script:networkReconnectManifestCase,
     $script:longPauseNetworkManifestCase,
     $script:demuxReadRecoveryManifestCase,
+    $script:windowsRecoveryCase,
     [pscustomobject]@{
         caseId = $nativeNonZeroTimelineCaseId
         category = 'stable'
@@ -3458,6 +3498,7 @@ Copy-Item `
     -LiteralPath $script:demuxReadRecoveryCapturedReportPath `
     -Destination $nativeDemuxReadRecoveryCapturedReportPath `
     -Force
+Copy-Item -LiteralPath $script:windowsRecoveryReport -Destination (Get-QualityReportPath -Root $nativeCapturedDir -CaseId $script:windowsRecoveryCase.caseId) -Force
 
 dotnet run --project (Join-Path $repoRoot 'tools\NoiraPlayer.PlaybackQuality.Cli\NoiraPlayer.PlaybackQuality.Cli.csproj') -- `
     materialize-native-harness-report-set `
@@ -3722,8 +3763,8 @@ if ($nativeAnalysis.playbackEvidence.canEvaluateNativePlayback -ne $true) {
     throw 'Expected native helper report to be treated as App-free native software playback evidence.'
 }
 
-if ($nativeAnalysis.totalReportCount -ne 17) {
-    throw 'Expected native helper report-set to include 17 reports: cadence/color matrix, A/V, subtitles, end-of-stream, network recovery, two timeline cases, and real missing-file handling.'
+if ($nativeAnalysis.totalReportCount -ne 18) {
+    throw 'Expected 18 native reports including separate Windows and FFmpeg recovery challenges.'
 }
 
 $nativeAvSyncCoverage = $nativeAnalysis.capabilityCoverage | Where-Object { $_.capability -eq 'av-sync' } | Select-Object -First 1

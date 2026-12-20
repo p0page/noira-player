@@ -29,7 +29,8 @@ namespace NoiraPlayer.App.ViewModels
         public LoginViewModel(ISessionStore sessionStore)
             : this(
                 sessionStore,
-                options => new HttpClient(),
+                options => new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+                { Timeout = EmbyRequestTimeoutPolicy.InteractiveRequestTimeout },
                 new ApplicationDataDeviceIdProvider().GetOrCreate)
         {
         }
@@ -109,7 +110,13 @@ namespace NoiraPlayer.App.ViewModels
                 {
                     var client = new EmbyApiClient(http, options);
                     var session = await client.AuthenticateAsync(UserName.Trim(), Password);
-                    await _sessionStore.SaveAsync(session);
+                    try { await _sessionStore.SaveAsync(session); }
+                    catch (Exception)
+                    {
+                        ErrorCode = "session-unavailable";
+                        Status = Services.AppLanguage.Text("无法保存登录信息，请重试。", "Could not save your sign-in. Try again.");
+                        return false;
+                    }
                     Status = string.IsNullOrWhiteSpace(session.UserName)
                         ? "Connected."
                         : "Connected as " + session.UserName + ".";
@@ -163,7 +170,7 @@ namespace NoiraPlayer.App.ViewModels
             {
                 ServerUrl = serverUrl,
                 ClientName = "Noira",
-                ClientVersion = "0.1.0",
+                ClientVersion = Services.EmbyClientFactory.ClientVersion,
                 DeviceName = "Xbox",
                 DeviceId = _deviceIdProvider()
             };

@@ -1,8 +1,9 @@
+import { t } from '../i18n';
 import { PointerShortcut } from '../focus/PointerShortcut';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import { FocusScope } from '../focus/FocusScope';
-import type { HomeRow } from '../catalog/homeCatalog';
+import { resumeSeries, type HomeRow } from '../catalog/homeCatalog';
 import type { FocusTarget } from '../navigation/routes';
 import type { LibraryView, MediaItem } from '../types';
 import {
@@ -58,8 +59,8 @@ export function MediaRow({
   const expandedKey = expanded && orderedKeys.includes(expanded) ? expanded : orderedKeys[0];
   const current = orderedKeys.indexOf(expandedKey);
   const title = ({
-    'Continue Watching': '继续观看', 'Next Up': '接着看', 'My Media': '媒体库', Latest: '最近添加',
-  } as Record<string, string>)[row.title] ?? row.title.replace(/^Latest in /, '最近添加 · ');
+    'Continue Watching': t('继续观看'), 'Next Up': t('接着看'), 'My Media': t('媒体库'), Latest: t('最近添加'),
+  } as Record<string, string>)[row.title] ?? row.title.replace(/^Latest in /, t('最近添加 · '));
 
   return (
     <FocusScope
@@ -79,13 +80,13 @@ export function MediaRow({
             <span className="media-row__position"><b>{String(current + 1).padStart(2, '0')}</b> / {String(entries.length).padStart(2, '0')}</span>
             {(['previous', 'next'] as const).map(action => (
               <PointerShortcut key={action} action={action} ownerKey={expandedKey}
-                label={action === 'previous' ? '上一部' : '下一部'}>
+                label={action === 'previous' ? t('上一部') : t('下一部')}>
                 {action === 'previous' ? <ChevronLeft /> : <ChevronRight />}
               </PointerShortcut>
             ))}
           </>}
           {onResume && <span className="media-row__details-hint">
-            <kbd>X</kbd> 详情
+            <kbd>X</kbd> {t('详情')}
           </span>}
         </div>
         <div className="media-row__track" data-focus-track
@@ -135,13 +136,14 @@ export function firstHomeTarget(row?: HomeRow): FocusTarget | null {
 function createCardEntries(row: HomeRow): CardEntry[] {
   return row.items.map((item) => {
     const itemKind = isLibraryView(item) ? 'library' : 'media';
+    const series = row.kind === 'resume' ? resumeSeries(item) : undefined;
 
     return {
       focusKey: [
         'home-card',
         encodeFocusSegment(row.key),
         itemKind,
-        encodeFocusSegment(item.id),
+        series ? 'series:' + encodeFocusSegment(series) : encodeFocusSegment(item.id),
       ].join(':'),
       item,
     };
@@ -159,7 +161,8 @@ export function normalizeHomeRow(row: HomeRow): HomeRow | null {
   for (const item of row.items) {
     const id = item.id.trim();
     const itemKind = isLibraryView(item) ? 'library' : 'media';
-    const identity = `${itemKind}:${id}`;
+    const series = row.kind === 'resume' ? resumeSeries(item) : undefined;
+    const identity = series ? 'series:' + series : `${itemKind}:${id}`;
     if (!id || seenItems.has(identity)) {
       continue;
     }

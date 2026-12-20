@@ -12,6 +12,7 @@ namespace NoiraPlayer.Core.Emby
     public sealed class EmbyMetadataTransport : IDisposable
     {
         private readonly HttpClient _httpClient;
+        private readonly ArtworkCache _artwork = new();
         private readonly bool _disposeHttpClient;
         private bool _disposed;
 
@@ -59,11 +60,14 @@ namespace NoiraPlayer.Core.Emby
             EmbyAuthorization.Apply(request, options, session);
 
             var startedAt = Stopwatch.GetTimestamp();
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(EmbyRequestTimeoutPolicy.InteractiveRequestTimeout);
             using var response = await _httpClient.SendAsync(
                 request,
                 HttpCompletionOption.ResponseHeadersRead,
-                cancellationToken).ConfigureAwait(false);
-            var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                deadline.Token).ConfigureAwait(false);
+            await response.Content.LoadIntoBufferAsync(16 * 1024 * 1024, deadline.Token).ConfigureAwait(false);
+            var body = await response.Content.ReadAsStringAsync(deadline.Token).ConfigureAwait(false);
             var elapsed = Stopwatch.GetElapsedTime(startedAt);
             var bodyLengthBytes = response.Content.Headers.ContentLength ?? Encoding.UTF8.GetByteCount(body);
 
@@ -73,6 +77,40 @@ namespace NoiraPlayer.Core.Emby
                 body,
                 elapsed.TotalMilliseconds,
                 bodyLengthBytes);
+        }
+
+        public void ClearArtwork() => _artwork.Clear();
+
+        public async Task<(byte[] Bytes, string Mime)> ArtworkAsync(Uri uri, EmbyClientOptions options, EmbySession session)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            var parts = uri.AbsolutePath.Split('/');
+            if (uri.GetLeftPart(UriPartial.Authority) != "https://art.noira.local" ||
+                parts.Length != 5 || parts[1] != "Items" || parts[3] != "Images" ||
+                parts[4] is not ("Primary" or "Thumb" or "Backdrop" or "Banner") ||
+                parts[2].Length is 0 or > 128 ||
+                !System.Linq.Enumerable.All(parts[2], c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_') ||
+                uri.Query is not ("?maxWidth=480&quality=90" or "?maxWidth=1440&quality=90"))
+                throw new ArgumentException("Invalid artwork request.");
+            var target = new Uri(session.ServerUrl.TrimEnd('/') + uri.PathAndQuery);
+            ValidateRequestUri(target, session);
+            return await _artwork.GetAsync(session, uri.PathAndQuery,
+                () => FetchArtworkAsync(target, options, session)).ConfigureAwait(false);
+        }
+
+        private async Task<(byte[] Bytes, string Mime)> FetchArtworkAsync(Uri target, EmbyClientOptions options, EmbySession session)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, target);
+            EmbyAuthorization.Apply(request, options, session);
+            using var deadline = new CancellationTokenSource(EmbyRequestTimeoutPolicy.InteractiveRequestTimeout);
+            using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead,
+                deadline.Token).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            var mime = response.Content.Headers.ContentType?.MediaType?.ToLowerInvariant();
+            if (mime is not ("image/jpeg" or "image/png" or "image/webp" or "image/avif" or "image/gif"))
+                throw new System.IO.InvalidDataException("Invalid artwork format.");
+            await response.Content.LoadIntoBufferAsync(8 * 1024 * 1024, deadline.Token).ConfigureAwait(false);
+            return (await response.Content.ReadAsByteArrayAsync(deadline.Token).ConfigureAwait(false), mime);
         }
 
         public Task<EmbyUserData> SetUserDataAsync(
@@ -91,6 +129,7 @@ namespace NoiraPlayer.Core.Emby
             }
 
             _disposed = true;
+            ClearArtwork();
             if (_disposeHttpClient)
             {
                 _httpClient.Dispose();

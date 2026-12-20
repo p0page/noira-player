@@ -6,7 +6,14 @@ namespace NoiraPlayer.App.Services
 {
     internal static class EmbyClientFactory
     {
-        public const string ClientVersion = "0.1.0";
+        public static string ClientVersion
+        {
+            get
+            {
+                var version = Windows.ApplicationModel.Package.Current.Id.Version;
+                return $"{version.Major}.{version.Minor}.{version.Build}";
+            }
+        }
 
         public static EmbyClientOptions CreateOptions(EmbySession session)
         {

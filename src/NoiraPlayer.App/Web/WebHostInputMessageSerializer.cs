@@ -14,6 +14,7 @@ namespace NoiraPlayer.App.Web
                 ",\"command\":\"" + Command(input.Command) +
                 "\",\"phase\":\"" + Phase(input.Phase) +
                 "\",\"source\":\"" + Source(input.DeviceKind) +
+                (input.ControlKind == InputControlKind.LeftThumbstick ? "\",\"control\":\"stick" : "") +
                 "\",\"timestamp\":" +
                 input.TimestampMilliseconds.ToString(CultureInfo.InvariantCulture) + "}";
         }

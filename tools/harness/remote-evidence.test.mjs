@@ -20,6 +20,21 @@ test('DV without a compatible layer is not HDR10, even with an HDR desktop',()=>
   assert.deepEqual(report.issues,['open-failed']);
   assert.ok(report.incomplete.includes('pause'));
 });
+test('separates a rejected session from a missing search control without approving playback',()=>{
+  for (const [event,state,issue] of [
+    ['metadata-http 401','login','session-rejected-401'],
+    ['session-missing','login','sign-in-required'],
+    ['metadata-http 401','no-guide','search-entry-failed'],
+    ['session-loaded','disabled','search-entry-failed'],
+  ]) {
+    const report=summarize({category:'hdr',observation:{data:[]},
+      lines:['0 cold-start','1 web-ready','2 '+event,'3 search-entry-failed "'+state+'"']});
+    assert.equal(report.status,'fail');
+    assert.deepEqual(report.issues,[issue]);
+    assert.ok(report.incomplete.includes('pipeline-not-observed'));
+  }
+});
+
 test('stream metadata alone cannot pass a real run',()=>{
   const report=summarize({category:'hdr',lines:[pq,display,pq,display],observation:{data:[]}});
   assert.notEqual(report.status,'pass');

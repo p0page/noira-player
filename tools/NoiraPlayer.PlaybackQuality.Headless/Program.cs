@@ -1189,7 +1189,7 @@ internal static class NativeHeadlessHarness
         out string error)
     {
         if (!values.TryGetValue("startupTransportProvider", out var provider) ||
-            (provider != "ffmpeg-builtin" && provider != "instrumented-ffmpeg-avio"))
+            !PlaybackQualityStartupTransportCallEvidence.IsKnownProvider(provider))
         {
             error = "Missing or invalid required native metric startupTransportProvider.";
             return false;
@@ -1204,8 +1204,7 @@ internal static class NativeHeadlessHarness
 
         metrics.StartupTransportProvider = provider;
         metrics.StartupTransportCallEvidenceAvailable = evidenceAvailableText == "1";
-        if ((provider == "ffmpeg-builtin" && metrics.StartupTransportCallEvidenceAvailable) ||
-            (provider == "instrumented-ffmpeg-avio" && !metrics.StartupTransportCallEvidenceAvailable))
+        if ((provider != PlaybackQualityStartupTransportCallEvidence.BuiltinProvider) != metrics.StartupTransportCallEvidenceAvailable)
         {
             error = "Native metrics startupTransportCallEvidenceAvailable contradicts startupTransportProvider.";
             return false;
@@ -2026,7 +2025,7 @@ internal static class NativeHeadlessHarness
     {
         var providerField = prefix + "Provider";
         if (!values.TryGetValue(providerField, out var provider) ||
-            (provider != "ffmpeg-builtin" && provider != "instrumented-ffmpeg-avio"))
+            !PlaybackQualityStartupTransportCallEvidence.IsKnownProvider(provider))
         {
             error = $"Missing or invalid required native metric {providerField}.";
             return false;
@@ -2042,8 +2041,7 @@ internal static class NativeHeadlessHarness
 
         snapshot.Provider = provider;
         snapshot.EvidenceAvailable = evidenceText == "1";
-        if ((provider == "ffmpeg-builtin" && snapshot.EvidenceAvailable) ||
-            (provider == "instrumented-ffmpeg-avio" && !snapshot.EvidenceAvailable))
+        if ((provider != PlaybackQualityStartupTransportCallEvidence.BuiltinProvider) != snapshot.EvidenceAvailable)
         {
             error = $"Native metric {evidenceField} contradicts {providerField}.";
             return false;

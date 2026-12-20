@@ -1,30 +1,36 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { select, gate } from './policy.mjs';
 import { digest, packageFiles, matchesWeb } from './identity.mjs';
 import { runNative } from './native.mjs';
+import { reviewSources } from './ffmpeg-sources.mjs';
+import { runStoreEngine } from './store-engine.mjs';
+import { verifyListing } from './store-listing.mjs';
 import { command, runFocusLogic, runWeb, runTransport, runPlayback } from './suites.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
 const dir=join(root,'artifacts','harness');
 const run=randomUUID(), folder=join(dir,run);
 const flags=process.argv.slice(2);
-if(flags.some(x=>!['--focus-logic','--focus','--native','--full','--plan','--local-only'].includes(x)) ||
-    flags.filter(x=>['--focus-logic','--focus','--native','--full'].includes(x)).length>1) throw Error('Invalid harness arguments');
+if(flags.some(x=>!['--focus-logic','--focus','--native','--full','--plan','--local-only','--store','--fetch-sources'].includes(x)) ||
+    (flags.includes('--fetch-sources') && (!flags.includes('--store') || flags.includes('--local-only'))) ||
+    flags.filter(x=>['--focus-logic','--focus','--native','--full','--store'].includes(x)).length>1) throw Error('Invalid harness arguments');
+const store=flags.includes('--store');
 const logic=flags.includes('--focus-logic'),focus=flags.includes('--focus'),native=flags.includes('--native');
 const git=(...args)=>command(root,'git',args);
 const head=git('rev-parse','HEAD');
 const paths=(verb,...args)=>git(verb,'-z',...args).split('\0').filter(Boolean);
 const dirty=[...paths('diff','--name-only','HEAD'),...paths('ls-files','--others','--exclude-standard')];
 const changed=dirty.length?dirty:paths('diff-tree','--root','--no-commit-id','--name-only','-r','HEAD');
-const plan=select(changed,{full:flags.includes('--full'),focus,logic,native});
+const plan=store?{level:'store',cases:['session-isolation','media-transport','store-package','store-listing','store-engine','store-upstream-inputs','store-submission'],uncertain:false}:
+  select(changed,{full:flags.includes('--full'),focus,logic,native});
 if(flags.includes('--plan')) {console.log(JSON.stringify(plan));process.exit(0);}
 mkdirSync(folder,{recursive:true});
 function sourceId(){
   const roots=native ? ['src/NoiraPlayer.Native','src/NoiraPlayer.Core','tests/NoiraPlayer.Native.Tests',
-    'tools/quality-run','tools/NoiraPlayer.PlaybackQuality.*','tools/harness/native.mjs'] : ['src','tests','tools'];
+    'tools/quality-run','tools/NoiraPlayer.PlaybackQuality.*','tools/harness'] : ['src','tests','tools'];
   const files=paths('ls-files','-co','--exclude-standard','--',...roots,'Directory.Build.props')
     .filter(file=>!file.endsWith('.md'));
   if(!files.includes('tools/harness/native.mjs') || !files.some(f=>f.startsWith('src/NoiraPlayer.Core/')) ||
@@ -40,7 +46,7 @@ const record=(name,action)=>{
   catch(error) {
     result={status:'fail',exit:error.status??null,
       reason:error.status==null?error.message.slice(0,240):'runner-error'};
-    if(/^(auth-layout|focus-|xbox-input|details-layout|detector-tests)/.test(name)){
+    if(/^(auth-layout|focus-|xbox-input|details-layout|detector-tests|store-package|store-engine|store-listing|media-transport)/.test(name)){
       writeFileSync(join(folder,name+'.log'),String(error.stdout??'')+String(error.stderr??error.stack));
     }
   }
@@ -49,7 +55,62 @@ const record=(name,action)=>{
   writeFileSync(join(folder,'progress.json'),JSON.stringify({run,source,checks},null,2));
   return row;
 };
-if(!logic && !focus && !native) record('package',()=>{
+if(store) record('session-isolation',()=>{
+  const log=command(root,'dotnet',['test','tests/NoiraPlayer.Core.Tests/NoiraPlayer.Core.Tests.csproj',
+    '-c','Release','--filter','FullyQualifiedName~Storage.SessionIsolationTests','--logger','console;verbosity=normal'],
+    {env:{...process.env,DOTNET_CLI_UI_LANGUAGE:'en-US',VSLANG:'1033'}});
+  const passed=Number(log.match(/Passed:\s*(\d+)/)?.[1]);
+  if (!(passed>=9) || !log.includes('http://server.test') || log.includes('Skipped:'))
+    throw Error('Missing Release session isolation coverage');
+  return {status:'pass',environment:'release-fake-vault',passed};
+});
+if(store || plan.cases.includes('native-matrix')) {
+  record('media-transport',()=>{
+    const output=command(root,'pwsh.exe',['-NoProfile','-File','tools/quality-run/run-http-media-input-test.ps1']);
+    if(!output.includes('Rejected 80072f0d') || !output.includes('HttpMediaInputTests passed.') ||
+       !output.includes('Media segments, validators and interrupted read passed.'))
+      throw Error('Missing native media transport evidence');
+    return {status:'pass',environment:'native-loopback',untrustedCa:'80072f0d',ranges:true,
+      boundedSegments:true,interruptedRead:true,versionChangeRejected:true};
+  });
+}
+if(store) {
+  const candidate=record('store-package',()=>{
+    const output=command(root,'pwsh.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',
+      'tools/New-NoiraStoreCandidate.ps1'],{timeout:600000});
+    const receipt=JSON.parse(output.slice(output.lastIndexOf('\n{')+1));
+    const stage=join(dirname(receipt.package),'verify');
+    const inventory=readFileSync(join(dirname(receipt.package),'dependencies.json'));
+    if(digest(inventory)!==receipt.dependencyInventorySha256) throw Error('Dependency inventory mismatch');
+    const {files,versions}=JSON.parse(inventory);
+    for(const [name,hash] of Object.entries(files)) {
+      if(!/^(?:[\w.-]+\/)*[\w.-]+$/.test(name) || name.split('/').includes('..') ||
+          digest(readFileSync(join(stage,name)))!==hash) throw Error('Invalid dependency: '+name);
+    }
+    build=digest(readFileSync(receipt.package));
+    if(build!==receipt.sha256 || receipt.status!=='local-package-only' ||
+        !matchesWeb(join(root,'src','NoiraPlayer.Web','dist'),packageFiles(stage)))
+      throw Error('Store artifact mismatch');
+    return {status:'pass',environment:'unsigned-msix',receipt,
+      dependencies:Object.keys(versions).length,verifiedFiles:Object.keys(files).length};
+  });
+  if(candidate.status==='pass'){
+    record('store-listing',()=>{
+      const dir=dirname(candidate.receipt.package);
+      const report=JSON.parse(command(root,process.execPath,['src/NoiraPlayer.Web/harness/store-listing.mjs',dir]));
+      return verifyListing(dir,build,report);
+    });
+    record('store-engine',()=>runStoreEngine(root,folder,candidate.receipt));
+    let review;
+    try { review=await reviewSources(root,candidate.receipt,flags.includes('--fetch-sources')); }
+    catch(error) { review={status:'fail',reason:error.message.slice(0,240)}; }
+    record('store-upstream-inputs',()=>review);
+  }
+  record('store-submission',()=>({status:'unverified',
+    pending:['publisher-identity','WACK','package-playback','Xbox','privacy-url','review-access','media-rights',
+      'listing-review','device-screenshots','license-review']}));
+}
+if(!store && !logic && !focus && !native) record('package',()=>{
   layout=command(root,'pwsh.exe',['-NoProfile','-Command','(Get-AppxPackage NoiraPlayer.App).InstallLocation']);
   if(!layout) throw Error('No installed package');
   files=packageFiles(layout);
@@ -66,11 +127,11 @@ if(plan.cases.includes('native-matrix')) record('native-matrix',()=>{
   const result=runNative(root,revision);
   return {...result,revision,environment:'native-headless',validated:result.status==='pass'};
 });
-if(!native) {
+if(!store && !native) {
   runFocusLogic(root,folder,record);
-  runTransport(root,record);
+  runTransport(root,folder,record);
 }
-if(!native && !logic) {
+if(!store && !native && !logic) {
   const web=join(root,'src','NoiraPlayer.Web');
   const outDir=join(folder,'web');
   const bundle=record('web-build',()=>{
@@ -90,7 +151,7 @@ const verdict=gate(plan,evidence,build,run);
 const failed=checks.filter(x=>x.status==='fail').map(x=>x.case);
 const incomplete=checks.filter(x=>x.status==='unverified').map(x=>x.case);
 const status=failed.length?'fail':incomplete.length?'unverified':verdict.status;
-const scope=logic?'focus-logic':focus?'focus':native?'native':'application';
+const scope=store?'store':logic?'focus-logic':focus?'focus':native?'native':'application';
 const result={run,scope,source,head,build,plan,checks,failed,incomplete,missing:verdict.missing,
   status,diagnostic:failed.length?'fail':incomplete.length?'unverified':'pass',
   acceptance:scope==='application'?status:'unverified',xbox:'unverified'};

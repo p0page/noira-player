@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <string>
 
 extern "C"
@@ -15,9 +16,97 @@ extern "C"
 
 using winrt::NoiraPlayer::Native::implementation::HttpMediaInput;
 
-int main()
+#include "Media/SecureMediaStream.h"
+
+int main(int argc, char** argv)
 {
-    auto path = std::filesystem::temp_directory_path() / "noiraplayer-http-media-input-test.bin";
+    winrt::init_apartment();
+    if (argc == 3)
+    {
+        using winrt::NoiraPlayer::Native::implementation::SecureMediaStream;
+        AVIOInterruptCB interrupt{};
+        const std::string scenario(argv[1]);
+        if (scenario == "weak" || scenario == "bad-length")
+        {
+            try { SecureMediaStream stream(argv[2], interrupt); }
+            catch (winrt::hresult_error const& e)
+            {
+                if (e.code() != E_FAIL) return 9;
+                std::cout << scenario << " passed" << std::endl;
+                return 0;
+            }
+            return 10;
+        }
+        if (scenario == "segments" || scenario == "cut" || scenario == "changed")
+        {
+            try
+            {
+                SecureMediaStream stream(argv[2], interrupt);
+                std::array<uint8_t, 8192> bytes{};
+                if (stream.Size() != 262144 || !stream.Seekable()) return 3;
+                bool reopened = false;
+                while (stream.Position() < stream.Size())
+                {
+                    const auto offset = stream.Position();
+                    const auto count = stream.Read(bytes.data(), static_cast<int>(bytes.size()));
+                    if (count == AVERROR(EIO) && offset == 65536 && stream.Position() == offset)
+                    {
+                        if (scenario == "changed")
+                        {
+                            std::cout << scenario << " passed" << std::endl;
+                            return 0;
+                        }
+                        if (scenario == "cut" && !reopened)
+                        {
+                            stream.Open(offset);
+                            reopened = true;
+                            continue;
+                        }
+                    }
+                    if (count <= 0 || stream.Position() != offset + count) return 4;
+                    for (int i = 0; i < count; ++i)
+                        if (bytes[i] != (offset + i) % 251) return 5;
+                }
+                if (stream.Read(bytes.data(), 1) != AVERROR_EOF) return 6;
+                if (stream.Seek(65532, SEEK_SET) != 65532 ||
+                    stream.Read(bytes.data(), 1) != 1 || bytes[0] != 65532 % 251) return 7;
+                if (scenario == "changed" || (scenario == "cut" && !reopened)) return 11;
+                std::cout << scenario << " passed" << std::endl;
+                return 0;
+            }
+            catch (winrt::hresult_error const& e)
+            {
+                std::cerr << "Segment rejection: " << winrt::to_string(e.message()) << std::endl;
+                return 8;
+            }
+        }
+        if (std::string(argv[1]) == "reject")
+        {
+            HttpMediaInput input;
+            AVDictionary* options = nullptr;
+            try { input.Open(argv[2], &options, interrupt); }
+            catch (winrt::hresult_error const& e)
+            {
+                std::cout << "Rejected " << std::hex << static_cast<uint32_t>(e.code().value) << std::endl;
+                return 0;
+            }
+            return 2;
+        }
+        SecureMediaStream stream(argv[2], interrupt);
+        assert(stream.Size() == 262144 && stream.Seekable());
+        std::array<uint8_t, 8192> bytes{};
+        assert(stream.Read(bytes.data(), bytes.size()) > 0 && bytes[0] == 0);
+        assert(stream.Seek(190001, SEEK_SET) == 190001);
+        assert(stream.Read(bytes.data(), bytes.size()) > 0 && bytes[0] == 190001 % 251);
+        assert(stream.Seek(13, SEEK_SET) == 13);
+        assert(stream.Read(bytes.data(), bytes.size()) > 0 && bytes[0] == 13);
+        assert(stream.Seek(37, SEEK_SET) < 0);
+        assert(stream.Seek(38, SEEK_SET) < 0);
+        assert(stream.Seek(39, SEEK_SET) < 0);
+        std::cout << "Ranges passed" << std::endl;
+        return 0;
+    }
+    auto path = std::filesystem::temp_directory_path() / (winrt::to_string(winrt::to_hstring(winrt::Windows::Foundation::GuidHelper::CreateNewGuid())) + ".bin");
     {
         std::ofstream output(path, std::ios::binary | std::ios::trunc);
         for (auto index = uint32_t{0}; index < 256 * 1024; ++index)

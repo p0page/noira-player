@@ -9,11 +9,15 @@ param(
     [string]$MsBuildPath = '',
     [string]$LayoutDirectory = '',
     [switch]$SkipBuild,
+    [switch]$Candidate,
     [switch]$ValidateOnly,
     [switch]$Launch
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Candidate -and ($Configuration -ne 'Release' -or !$ValidateOnly -or !$LayoutDirectory)) {
+    throw "Candidate staging requires Release, ValidateOnly and a fresh explicit layout."
+}
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $modernToolchainScriptPath = Join-Path $PSScriptRoot 'NoiraModernToolchain.ps1'
@@ -150,7 +154,8 @@ elseif (-not [System.IO.Path]::IsPathRooted($LayoutDirectory)) {
     $LayoutDirectory = Join-Path $repoRoot $LayoutDirectory
 }
 
-Remove-DirectoryInsideRoot $LayoutDirectory $projectDirectory
+if ($Candidate -and (Test-Path -LiteralPath $LayoutDirectory)) { throw 'Candidate layout already exists.' }
+if (!$Candidate) { Remove-DirectoryInsideRoot $LayoutDirectory $projectDirectory }
 New-Item -ItemType Directory -Force -Path $LayoutDirectory | Out-Null
 
 $recipe = [xml](Get-Content -LiteralPath $recipePath -Encoding UTF8 -Raw)
@@ -170,12 +175,15 @@ foreach ($file in @($recipe.Project.ItemGroup.AppxPackagedFile)) {
         continue
     }
 
+    if ($Candidate -and $packagePath -notmatch '^(Assets[\\/]|WebCode[\\/]|resources\.pri$|NoiraPlayer\.Native\.(dll|winmd)$|Microsoft\.UI\.Xaml\.winmd$|Microsoft\.Web\.WebView2\.Core\.dll$|WebView2Loader\.dll$|(avcodec|avformat|avutil|avfilter|avdevice|swresample|swscale)-\d+\.dll$)') {
+        continue
+    }
     Copy-PackageFile $file.Include $packagePath $LayoutDirectory
 }
 
 Copy-Item -LiteralPath $nativeExePath -Destination (Join-Path $LayoutDirectory 'NoiraPlayer.App.exe') -Force
 $nativePdbPath = [System.IO.Path]::ChangeExtension($nativeExePath, '.pdb')
-if (Test-Path -LiteralPath $nativePdbPath) {
+if (!$Candidate -and (Test-Path -LiteralPath $nativePdbPath)) {
     Copy-Item -LiteralPath $nativePdbPath -Destination (Join-Path $LayoutDirectory 'NoiraPlayer.App.pdb') -Force
 }
 

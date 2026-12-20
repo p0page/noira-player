@@ -10,7 +10,9 @@ import { loadHomeCatalog, loadLibraryLatestCatalog } from './catalog/homeCatalog
 import { createEmbyFetchTransport } from './transport';
 
 vi.mock('./bridge', async original => ({ ...await original<typeof import('./bridge')>(), requestBridge: vi.fn() }));
-vi.mock('./catalog/homeCatalog', () => ({ loadHomeCatalog: vi.fn(), loadLibraryLatestCatalog: vi.fn() }));
+vi.mock('./catalog/homeCatalog', async original => ({
+  ...await original<typeof import('./catalog/homeCatalog')>(), loadHomeCatalog: vi.fn(), loadLibraryLatestCatalog: vi.fn(),
+}));
 vi.mock('./transport', () => ({ createEmbyFetchTransport: vi.fn() }));
 
 afterEach(async () => { cleanup(); await setFocus('unmounted-test-root'); vi.resetAllMocks(); });
@@ -53,6 +55,36 @@ function setup(failure = false) {
 }
 
 describe('route handoff without measured layout', () => {
+  it('keeps late supplemental rows across tab switches without reloading Home', async () => {
+    let resolve!: (result: Awaited<ReturnType<typeof loadLibraryLatestCatalog>>) => void;
+    vi.mocked(loadLibraryLatestCatalog).mockReturnValueOnce(new Promise(done => { resolve = done; }));
+    setup();
+    await active(resume(0));
+    await open('guide:libraries');
+    await waitFor(() => expect(target(resume(0))).toBeNull());
+    await act(async () => resolve({failedRowKeys:[],rows:[{
+      key:'latest:movies', kind:'latest', title:'New', items:[{ id:'late', type:'Movie', name:'Late', artwork:{} }],
+    }]}));
+    expect(target('home-card:latest%3Amovies:media:late')).toBeNull();
+    await open('guide:home');
+    expect(target('home-card:latest%3Amovies:media:late')).toBeTruthy();
+    expect(loadHomeCatalog).toHaveBeenCalledTimes(1);
+    expect(loadLibraryLatestCatalog).toHaveBeenCalledTimes(1);
+  });
+
+  it('has the favorite grid on the very first render after returning to the tab', async () => {
+    setup();
+    await active(resume(0));
+    await open('guide:favorites');
+    await active('favorite-card:id0');
+    await open('guide:libraries');
+    expect(target('favorite-card:id0')).toBeNull();
+    fireEvent.click(target('guide:favorites')!);
+    expect(target('favorite-card:id0')).toBeTruthy();
+    expect(document.querySelector('.favorites-page[aria-busy=true]')).toBeNull();
+    await active('favorite-card:id0');
+  });
+
   it('selects tabs on one direction and keeps the guide owner through a late favorites load', async () => {
     setup();
     await active(resume(0));

@@ -1,0 +1,167 @@
+#pragma once
+
+#include <winrt/Windows.Web.Http.h>
+#include <winrt/Windows.Web.Http.Headers.h>
+#include <winrt/Windows.Web.Http.Filters.h>
+#include <winrt/Windows.Storage.Streams.h>
+#include <algorithm>
+#include <chrono>
+#include <memory>
+#include <string>
+#include <string_view>
+
+namespace winrt::NoiraPlayer::Native::implementation
+{
+    // Only invoked on the demux worker. Keep Windows' certificate, hostname
+    // and revocation checks; never retry a failed handshake via FFmpeg.
+    class SecureMediaStream
+    {
+        Windows::Foundation::Uri m_uri;
+        Windows::Web::Http::HttpClient m_client{nullptr};
+        Windows::Web::Http::HttpResponseMessage m_response{nullptr};
+        Windows::Storage::Streams::IInputStream m_stream{nullptr};
+        Windows::Storage::Streams::Buffer m_buffer{256 * 1024};
+        AVIOInterruptCB m_interrupt;
+        int64_t m_size{-1};
+        int64_t m_position{0};
+        int64_t m_responseEnd{-1}; // exclusive; a server may cap an open-ended Range
+        winrt::hstring m_strongTag;
+        bool m_seekable{false};
+
+        template<typename Operation> auto Await(Operation operation)
+        {
+            if (operation.Status() == Windows::Foundation::AsyncStatus::Started)
+            {
+                auto done = std::make_shared<winrt::handle>(CreateEventExW(nullptr, nullptr, 0, EVENT_ALL_ACCESS));
+                if (!*done) winrt::throw_last_error();
+                operation.Completed([done](auto const&, auto) noexcept { SetEvent(done->get()); });
+                auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+                while (WaitForSingleObjectEx(done->get(), 50, FALSE) != WAIT_OBJECT_0)
+                {
+                    if ((m_interrupt.callback && m_interrupt.callback(m_interrupt.opaque)) ||
+                        std::chrono::steady_clock::now() >= deadline)
+                    {
+                        operation.Cancel();
+                        throw winrt::hresult_canceled();
+                    }
+                }
+            }
+            return operation.GetResults();
+        }
+
+    public:
+        SecureMediaStream(std::string const& source, AVIOInterruptCB interrupt)
+            : m_uri(winrt::to_hstring(source)), m_interrupt(interrupt)
+        {
+            using namespace Windows::Web::Http::Filters;
+            HttpBaseProtocolFilter filter;
+            filter.AllowAutoRedirect(false);
+            filter.AllowUI(false);
+            filter.AutomaticDecompression(false);
+            filter.CookieUsageBehavior(HttpCookieUsageBehavior::NoCookies);
+            filter.CacheControl().ReadBehavior(HttpCacheReadBehavior::NoCache);
+            filter.CacheControl().WriteBehavior(HttpCacheWriteBehavior::NoCache);
+            m_client = Windows::Web::Http::HttpClient(filter);
+            Open(0);
+        }
+
+        void Open(int64_t offset)
+        {
+            using namespace Windows::Web::Http;
+            if (offset < 0 || (m_size >= 0 && offset >= m_size)) throw winrt::hresult_invalid_argument();
+            if (m_interrupt.callback && m_interrupt.callback(m_interrupt.opaque)) throw winrt::hresult_canceled();
+            HttpRequestMessage request(HttpMethod::Get(), m_uri);
+            if (!request.Headers().TryAppendWithoutValidation(L"Range", L"bytes=" + std::to_wstring(offset) + L"-"))
+                throw winrt::hresult_invalid_argument();
+            if (!m_strongTag.empty() && !request.Headers().TryAppendWithoutValidation(L"If-Range", m_strongTag))
+                throw winrt::hresult_invalid_argument();
+            auto response = Await(m_client.SendRequestAsync(request, HttpCompletionOption::ResponseHeadersRead));
+            auto status = response.StatusCode();
+            if (status != HttpStatusCode::PartialContent && (offset || m_seekable || status != HttpStatusCode::Ok))
+                throw winrt::hresult_error(E_FAIL, L"Invalid media response.");
+            auto tag = response.Headers().TryLookup(L"ETag").value_or(winrt::hstring{});
+            if (!m_strongTag.empty() && m_strongTag != tag)
+                throw winrt::hresult_error(E_FAIL, L"Media version changed.");
+            auto headers = response.Content().Headers();
+            int64_t size = -1;
+            int64_t end = -1;
+            if (status == HttpStatusCode::PartialContent)
+            {
+                auto range = headers.ContentRange();
+                if (!range || range.Unit() != L"bytes" || !range.FirstBytePosition() ||
+                    range.FirstBytePosition().Value() != static_cast<uint64_t>(offset) ||
+                    !range.LastBytePosition() || !range.Length() || range.Length().Value() > INT64_MAX ||
+                    range.LastBytePosition().Value() < static_cast<uint64_t>(offset) ||
+                    range.LastBytePosition().Value() >= range.Length().Value())
+                    throw winrt::hresult_error(E_FAIL, L"Invalid media byte range.");
+                size = static_cast<int64_t>(range.Length().Value());
+                end = static_cast<int64_t>(range.LastBytePosition().Value()) + 1;
+                if (auto length = headers.ContentLength(); length && length.Value() != static_cast<uint64_t>(end - offset))
+                    throw winrt::hresult_error(E_FAIL, L"Inconsistent media response length.");
+            }
+            else if (auto length = headers.ContentLength())
+            {
+                if (length.Value() > INT64_MAX) throw winrt::hresult_invalid_argument();
+                size = end = static_cast<int64_t>(length.Value());
+            }
+            const bool strong = tag.size() >= 2 && tag.front() == L'"' && tag.back() == L'"' &&
+                std::all_of(tag.begin() + 1, tag.end() - 1, [](wchar_t c) {
+                    return c == 0x21 || (c >= 0x23 && c <= 0x7e) || (c >= 0x80 && c <= 0xff);
+                });
+            if (end < size && !strong)
+                throw winrt::hresult_error(E_FAIL, L"Segmented response needs a strong media validator.");
+            if (m_size >= 0 && size != m_size) throw winrt::hresult_error(E_FAIL, L"Media size changed.");
+            auto stream = Await(response.Content().ReadAsInputStreamAsync());
+            if (m_response) m_response.Close();
+            m_response = response;
+            m_stream = stream;
+            m_size = size;
+            m_responseEnd = end;
+            if (strong) m_strongTag = tag;
+            m_position = offset;
+            m_seekable = status == HttpStatusCode::PartialContent;
+        }
+
+        bool Seekable() const noexcept { return m_seekable; }
+        int64_t Size() const noexcept { return m_size; }
+        int64_t Position() const noexcept { return m_position; }
+
+        int Read(uint8_t* data, int length) noexcept
+        {
+            try
+            {
+                if (m_position == m_size) return AVERROR_EOF;
+                if (m_position == m_responseEnd) Open(m_position);
+                auto count = (std::min)(static_cast<uint32_t>(length), m_buffer.Capacity());
+                if (m_responseEnd >= 0 && m_responseEnd - m_position < count)
+                    count = static_cast<uint32_t>(m_responseEnd - m_position);
+                auto chunk = Await(m_stream.ReadAsync(m_buffer, count,
+                    Windows::Storage::Streams::InputStreamOptions::Partial));
+                auto bytes = chunk.Length();
+                if (!bytes) return m_size > m_position ? AVERROR(EIO) : AVERROR_EOF;
+                std::memcpy(data, chunk.data(), bytes);
+                m_position += bytes;
+                return static_cast<int>(bytes);
+            }
+            catch (...) { return AVERROR(EIO); }
+        }
+
+        int64_t Seek(int64_t offset, int whence) noexcept
+        {
+            whence &= ~AVSEEK_FORCE;
+            if (whence == AVSEEK_SIZE) return m_size;
+            if (!m_seekable || (whence != SEEK_SET && whence != SEEK_CUR && whence != SEEK_END))
+                return AVERROR(EINVAL);
+            auto base = whence == SEEK_CUR ? m_position : whence == SEEK_END ? m_size : 0;
+            if (offset < -base || offset > m_size - base) return AVERROR(EINVAL);
+            auto position = base + offset;
+            if (position == m_size) return m_position = position;
+            try
+            {
+                if (position != m_position) Open(position);
+                return position;
+            }
+            catch (...) { return AVERROR(EIO); }
+        }
+    };
+}

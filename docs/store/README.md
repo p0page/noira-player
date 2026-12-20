@@ -1,0 +1,29 @@
+# Noira 1.0 送审准备
+
+当前是本地候选，**不是可提交包**。没有签名、上传、发布或主机验收。商店素材见[中英介绍和审核步骤](listing.md)、[隐私说明草稿](privacy.md)。发布版要求 HTTPS，服务器证书须受 Windows 信任并与所填地址匹配。原生媒体由 Windows 负责 HTTPS 读取，不接受自动重定向。双声道 PCM 48 kHz 是 1.0 已知限制，多声道输出与直通留到后续。不能宣传原生 Dolby Vision；纯 Profile 5 不作为受支持格式。
+
+本轮已完成的检查及候选包哈希见[验证记录](verification.md)。
+
+## 可重做的检查
+
+- 首次在联网开发机上运行 `node tools/harness/run.mjs --store --fetch-sources`，按[版本与哈希锁](../../tools/harness/ffmpeg-sources.json)获取公开上游源码；后续 `--store` 复用本地文件，缺失时标为未验证。不会执行上游脚本或上传文件。GitHub 连接失败或限流时保留已通过核验的缓存，恢复后重跑，不关闭证书校验。上游若重新生成不同内容的 tar，需要先复核差异，不能自动更新锁。
+- 检查 `store-upstream-inputs`。在 `artifacts/store/upstream/<构建提交>/<MSIX SHA-256>-review.tar` 中，按同名摘要 JSON 的 `path` 和 `file` 对照，去掉各源码压缩包的首层目录后对应到构建仓库根及各 Libs 子目录。包含 Git 树、实际 DLL 哈希及配置。只用于核查上游输入，不直接对外发布；仍须核实发行方实际补丁、构建环境、源码公开交付与授权。
+
+- 每次生成的 `artifacts/store/<id>/dependencies.json` 记录依赖版本和随包文件 SHA-256；`receipt.json` 同时记录 MSIX 和清单摘要。拆包后对照锁文件、还原目录和原始 FFmpeg nupkg。检查覆盖运行时 Web 依赖、.NET NativeAOT、WinUI、WebView2、C#/WinRT、C++/WinRT、FFmpeg 及其包内许可，另检查清单声明的能力和框架名称。不等于完整软件物料清单、源码交付或授权证明。
+- 变更依赖时更新 [依赖核对规则](../../tools/harness/StoreDependencies.ps1)、[NOTICE](../../NOTICE.md) 及检查用例。未登记的 Web 运行时依赖或原生 packages.config 项、新增 DLL、缺失和不匹配的随包声明都会导致检查失败。FFmpeg 更新时必须重新核对包来源、编译配置和实际文件，再修改锁定摘要。
+- 在 Windows 开发机执行 `node tools/harness/run.mjs --store`。使用 PowerShell 7、VS 工具链、Windows SDK、Node.js 和已恢复的 Web 依赖。脚本重新发布 x64 Release NativeAOT，生成独立目录和未签名 MSIX，拆包核对 EXE、播放器 DLL、Web 产物、FFmpeg、语言和许可文件。通过回环服务测试原生范围读取及拒绝不受信证书。仅构建和检查，不安装也不连接设备。查看 `artifacts/harness/<run>.json` 的 store-package 和 store-submission，及 `artifacts/store/<id>/receipt.json`。Node 退出码 2 表示存在未验证项，外层 PowerShell 可能只返回 1，以本次 JSON 中的 failed 和 incomplete 区分；不能把本地打包当作认证。
+- `--store` 中的 `store-engine` 会在 Windows 交互桌面使用 [XAML 宿主](https://learn.microsoft.com/en-us/uwp/api/windows.ui.xaml.hosting.windowsxamlmanager.initializeforcurrentthread)在进程内运行拆出的播放器，需有 x64 VCLibs 140、图形和音频设备、SDK cppwinrt、带 libx264/libx265 的 ffmpeg。使用包内 winmd 编译调用方并核实后端与实际载入的 FFmpeg 模块来自拆包目录。全新生成 640×360、30 fps、8 秒静音 AAC 的 H.264 SDR 和 HEVC Main10 PQ 样本。每组先试缺文件，再用同一实例打开有效片段、暂停 350 ms、恢复、跳到 4.4 秒并停止。检查时钟、解码、提交、跳转第一帧和应答。报告环境为 unpacked-winrt，不能当作已安装整包、用户可见画面、独立声画采样、HDR 输出或长播证据。
+- 用 `--focus` 检查 Web 操作、布局、输入和原生输入策略；用 `--native` 检查独立内核矩阵。保持 Windows 交互桌面可见、先注册同一源码的调试包，再执行 `--full`。它会实际播放、产生测试音并更新固定样本进度。页面就绪前发生系统挂起时，后续同类启动停止，不能算作服务端故障。模拟服务、真实 Emby、独立采样、调试包和 Release 实测分开记录。
+- `store-listing` 从当前包的 WebCode 复用标志与字标，在包旁新建 `listing-*/`，保存 5 张 PNG 和 `manifest.json`（MSIX 与每张图的 SHA-256）。[Xbox 素材规范](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/screenshots-and-images)：`poster.png` 720×1080、`box.png` 1080×1080，标题保留在上方 2/3；`tile.png` 300×300 可选。两语言共用这套品牌图。两张 `sign-in-*.png` 是 1920×1080 离线 Web 页面预览，宿主响应为模拟，不能充当设备实测。正式截图按语言分别核对、上传；使用获授权素材，移除个人信息，不叠加营销文字。
+- 关联正式身份后，按[送审清单](https://learn.microsoft.com/en-us/windows/apps/publish/store-readiness-checklist)在干净的独立环境安装 Release 并运行 [WACK](https://learn.microsoft.com/windows/uwp/debug-test-perf/windows-app-certification-kit)。Store 分发由微软签名，不要求自购代码签名证书；本地侧载测试证书仅用于测试。确认实际包启动、登录、退出、过期恢复、图片、字幕、切集、立即续播、挂起恢复、断网重连、证书错误拒绝、播放结束后仍响应。记录包哈希、系统版本、设备和报告；版本号相同不代表受测文件相同。
+- 按[微软 UWP + Native AOT 发布说明](https://learn.microsoft.com/en-us/windows/uwp/dotnet-native/modernize-uwp-apps-with-dotnet#publishing-to-microsoft-store)，本地 WACK 的 unsupported Win32 APIs 提示单独核对，不作为 Partner Center 必然拒审的结论。保留原始结果，不跳过其他检查；须在 AppContainer 中验证受影响功能。
+- 主机测试仅在机主明确允许后执行。按[交互清单](../qa/design-conformance-checklist.md)检查系统键盘、手柄、焦点与返回，按[实机播放清单](../native-playback-smoke-tests.md)检查声画、HDR10、回退和退出后的显示模式。不要用浏览器模拟、Windows 屏幕截图或桌面 HDR 证据替代。
+
+- `session-isolation` 以 Release 配置链接实际会话存储适配器，使用内存替身模拟系统设置和凭据库，不读真实账号。升级时旧版仅按用户 ID 保存的令牌无法确认归属，要求重新登录；登录成功后清理本机可识别的旧记录。新会话按安装、地址、用户与登录批次隔离。使用[原子组合设置](https://learn.microsoft.com/en-us/uwp/api/windows.storage.applicationdatacompositevalue)保存会话索引，令牌只交给[系统凭据库](https://learn.microsoft.com/en-us/windows/apps/develop/security/credential-locker)。写入设置和凭据库不是一笔跨系统事务；意外中断时可能需要重登。退出失败不可显示成功。
+
+## 外部材料与授权
+
+1. 在 Partner Center 关联产品，替换本地 Identity、Publisher、PublisherDisplayName，核对 Xbox 可用性、x64 及[4K 与 HDR10 的 hevcPlayback 能力](https://learn.microsoft.com/en-us/windows/uwp/audio-video-camera/hevc-xbox) 的适用性和授权。[WebView2 已支持 Xbox](https://blogs.windows.com/msedgedev/2023/11/01/webview2-for-xbox-announcement/)，仍须实机核对启动、焦点、输入和挂起恢复。明确 internetClient 和私有网络访问用途。保留[商店版本号末段 0](https://learn.microsoft.com/windows/apps/publish/publish-your-app/package-version-numbering?pivots=store-installer-msix)，重新构建关联后的商店包。
+2. 补真实运营者、支持与隐私联系方式，托管可公开访问的 HTTPS 隐私说明。核对中英文文案、市场和年龄分级；仅提交拥有展示权的内容截图和标志。准备长期可访问、含授权样本的独立审核服务器和账号，凭据仅填入审核私密字段。不能把个人账号或第三方服务器交给审核员。
+3. 按 [NOTICE](../../NOTICE.md) 核对 FFmpeg 实际二进制的源代码、补丁、构建参数和源码公开地址和许可义务，复核编解码器及第三方商标权利。已核对 NuGet 包原件、7 个 x64 DLL 与内嵌编译参数；[上游 8.1.2 构建变更](https://github.com/ffmpeginteropx/FFmpegInteropX/pull/475)可用于定位打包脚本，不是对应源码交付证明。随包附带许可证不是全部合规证据。核对 [FFmpeg 发布说明](https://ffmpeg.org/legal.html)、[Store 政策](https://learn.microsoft.com/windows/apps/publish/store-policies) 与[提交清单](https://learn.microsoft.com/windows/apps/publish/store-readiness-checklist)。
+4. 当前 store-submission 是人工审核阻断项，不会自动认定已通过；不能通过删除缺项或修改状态值代替实际证据。

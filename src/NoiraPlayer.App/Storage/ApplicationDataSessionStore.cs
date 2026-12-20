@@ -1,4 +1,7 @@
 ﻿using System.Threading.Tasks;
+using System;
+using System.Security.Cryptography;
+using System.Text;
 using NoiraPlayer.Core.Emby;
 using NoiraPlayer.Core.Storage;
 using Windows.Security.Credentials;
@@ -27,99 +30,141 @@ namespace NoiraPlayer.App.Storage
             _vault = vault;
         }
 
+        // A single composite publishes the endpoint, account and a unique vault
+        // reference together. Never reuse the old user-ID-only credential.
+        private const string CurrentKey = "Session.Current";
+        private const string InstallKey = "Session.Install";
+        private const string NonceKey = "Session.Login";
+        private static readonly object Sync = new();
+
+        private string? Resource(bool create)
+        {
+            if (!_settings.Values.TryGetValue(InstallKey, out var id) ||
+                id is not string name || !Guid.TryParseExact(name, "N", out _))
+            {
+                if (!create) return null;
+                name = Guid.NewGuid().ToString("N");
+                _settings.Values[InstallKey] = name;
+            }
+            return VaultResource + "." + name;
+        }
+
+        private static bool Allowed(string server) =>
+            Uri.TryCreate(server, UriKind.Absolute, out var uri) &&
+            uri.UserInfo.Length == 0 && uri.Host.Length > 0 && uri.Query.Length == 0 &&
+            uri.Fragment.Length == 0 && !server.Contains('\\') &&
+#if DEBUG
+            (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
+#else
+            uri.Scheme == Uri.UriSchemeHttps;
+#endif
+
+        private static string CredentialName(string server, string user, string nonce) =>
+            Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(server + "\n" + user + "\n" + nonce)));
+
+        private string ReadToken(string resource, string name)
+        {
+            var credential = _vault.Retrieve(resource, name);
+            credential.RetrievePassword();
+            return credential.Password;
+        }
+
         public Task<EmbySession?> LoadAsync()
         {
 #if DEBUG
             if (Services.HarnessSession.Active && !Services.HarnessSession.Discover && !Services.HarnessSession.Remote)
                 return Task.FromResult(Services.HarnessSession.Session);
 #endif
-            var serverUrl = ReadString(ServerUrlKey);
-            var userId = ReadString(UserIdKey);
-            var accessToken = ReadAccessToken(userId);
-
-            if (string.IsNullOrWhiteSpace(serverUrl) ||
-                string.IsNullOrWhiteSpace(userId) ||
-                string.IsNullOrWhiteSpace(accessToken))
+            lock (Sync)
             {
-                return Task.FromResult<EmbySession?>(null);
+                if (!_settings.Values.TryGetValue(CurrentKey, out var raw) ||
+                    raw is not ApplicationDataCompositeValue current ||
+                    !current.TryGetValue(ServerUrlKey, out var url) || url is not string server || !Allowed(server) ||
+                    !current.TryGetValue(UserIdKey, out var id) || id is not string user || string.IsNullOrWhiteSpace(user) ||
+                    !current.TryGetValue(NonceKey, out var login) || login is not string nonce ||
+                    !Guid.TryParseExact(nonce, "N", out _) || Resource(false) is not string resource)
+                    return Task.FromResult<EmbySession?>(null);
+
+                string token;
+                try { token = ReadToken(resource, CredentialName(server, user, nonce)); }
+                catch (Exception error) when (error.HResult == unchecked((int)0x80070490))
+                {
+                    return Task.FromResult<EmbySession?>(null);
+                }
+                if (string.IsNullOrWhiteSpace(token)) return Task.FromResult<EmbySession?>(null);
+                current.TryGetValue(UserNameKey, out var displayName);
+                return Task.FromResult<EmbySession?>(new EmbySession
+                {
+                    ServerUrl = server, UserId = user, UserName = displayName as string ?? "", AccessToken = token
+                });
             }
-
-            return Task.FromResult<EmbySession?>(new EmbySession
-            {
-                ServerUrl = serverUrl,
-                UserId = userId,
-                UserName = ReadString(UserNameKey),
-                AccessToken = accessToken
-            });
         }
 
         public Task SaveAsync(EmbySession session)
         {
 #if DEBUG
             if (Services.HarnessSession.Active)
-                throw new System.InvalidOperationException("Diagnostic session is read-only.");
+                throw new InvalidOperationException("Diagnostic session is read-only.");
 #endif
-            _settings.Values[ServerUrlKey] = session.ServerUrl;
-            _settings.Values[UserIdKey] = session.UserId;
-            _settings.Values[UserNameKey] = session.UserName;
-            RemoveAccessTokens();
-            _vault.Add(new PasswordCredential(VaultResource, session.UserId, session.AccessToken));
-            return Task.CompletedTask;
+            if (!Allowed(session.ServerUrl) || string.IsNullOrWhiteSpace(session.UserId) ||
+                string.IsNullOrWhiteSpace(session.AccessToken))
+                throw new InvalidOperationException("Invalid session.");
+
+            lock (Sync)
+            {
+                var resource = Resource(true)!;
+                var nonce = Guid.NewGuid().ToString("N");
+                var name = CredentialName(session.ServerUrl, session.UserId, nonce);
+                var next = new ApplicationDataCompositeValue
+                {
+                    [ServerUrlKey] = session.ServerUrl,
+                    [UserIdKey] = session.UserId,
+                    [UserNameKey] = session.UserName,
+                    [NonceKey] = nonce
+                };
+                var added = new PasswordCredential(resource, name, session.AccessToken);
+                _vault.Add(added);
+                try
+                {
+                    if (ReadToken(resource, name) != session.AccessToken)
+                        throw new InvalidOperationException("Credential verification failed.");
+                    RemovePrevious(resource, name);
+                    _settings.Values[CurrentKey] = next;
+                }
+                catch
+                {
+                    _vault.Remove(added);
+                    throw;
+                }
+                return Task.CompletedTask;
+            }
         }
 
         public Task ClearAsync()
         {
 #if DEBUG
-            if (Services.HarnessSession.Active)
-                return Task.CompletedTask;
+            if (Services.HarnessSession.Active) return Task.CompletedTask;
 #endif
+            lock (Sync)
+            {
+                RemovePrevious(Resource(false), null);
+                _settings.Values.Remove(CurrentKey);
+                return Task.CompletedTask;
+            }
+        }
+
+        private void RemovePrevious(string? resource, string? keep)
+        {
+            _settings.Values.TryGetValue(UserIdKey, out var legacyUser);
+            foreach (var credential in _vault.RetrieveAll())
+            {
+                if ((credential.Resource == resource && credential.UserName != keep) ||
+                    (credential.Resource == VaultResource && credential.UserName == (legacyUser as string)))
+                    _vault.Remove(credential);
+            }
             _settings.Values.Remove(ServerUrlKey);
             _settings.Values.Remove(UserIdKey);
             _settings.Values.Remove(UserNameKey);
-            RemoveAccessTokens();
-            return Task.CompletedTask;
-        }
-
-        private string ReadString(string key)
-        {
-            object? value;
-            return _settings.Values.TryGetValue(key, out value) && value != null
-                ? value.ToString() ?? ""
-                : "";
-        }
-
-        private string ReadAccessToken(string userId)
-        {
-            if (string.IsNullOrWhiteSpace(userId))
-            {
-                return "";
-            }
-
-            try
-            {
-                var credential = _vault.Retrieve(VaultResource, userId);
-                credential.RetrievePassword();
-                return credential.Password ?? "";
-            }
-            catch
-            {
-                return "";
-            }
-        }
-
-        private void RemoveAccessTokens()
-        {
-            try
-            {
-                var credentials = _vault.FindAllByResource(VaultResource);
-                foreach (var credential in credentials)
-                {
-                    _vault.Remove(credential);
-                }
-            }
-            catch
-            {
-            }
         }
     }
 }

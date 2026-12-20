@@ -1,3 +1,4 @@
+import { t, bilingual } from '../i18n';
 import { restoreProps } from '../focus/usePageFocus';
 import { ChevronRight, LogOut, Search } from 'lucide-react';
 import { Focusable } from '../focus/Focusable';
@@ -57,7 +58,7 @@ export function Guide({
   return (
     <aside
       aria-expanded={expanded}
-      aria-label="Guide"
+      aria-label={bilingual('主导航', 'Guide')}
       data-focus-guide
       className={`guide${expanded ? ' guide--expanded' : ''}`}
       hidden={hidden}
@@ -79,48 +80,48 @@ export function Guide({
         <div className="guide__destinations" data-focus-tabs>
           <Focusable
             aria-current={activeRoute.kind === 'home' ? 'page' : undefined}
-            aria-label="首页"
+            aria-label={t('首页')}
             className="guide__button"
             disabled={disabled}
             focusKey={homeFocusKey}
             onSelect={onHome}
-          >首页</Focusable>
+          >{t('首页')}</Focusable>
           {onLibraries && <Focusable
             aria-current={activeRoute.kind === 'library' || activeRoute.kind === 'libraries' ? 'page' : undefined}
-            aria-label="媒体库"
+            aria-label={t('媒体库')}
             className="guide__button"
             disabled={disabled}
             focusKey={librariesFocusKey}
             onSelect={onLibraries}
-          >媒体库</Focusable>}
+          >{t('媒体库')}</Focusable>}
           <Focusable
             aria-current={activeRoute.kind === 'favorites' ? 'page' : undefined}
-            aria-label="收藏"
+            aria-label={t('收藏')}
             className="guide__button"
             disabled={disabled}
             focusKey={favoritesFocusKey}
             onSelect={onFavorites}
-          >收藏</Focusable>
+          >{t('收藏')}</Focusable>
           <span className="guide__lens" aria-hidden="true" />
         </div>
         <Focusable
           aria-current={activeRoute.kind === 'search' ? 'page' : undefined}
-          aria-label="搜索"
+          aria-label={t('搜索')}
           className="guide__button guide__button--search"
           disabled={disabled}
           focusKey={searchFocusKey}
-          title="搜索"
+          title={t('搜索')}
           onSelect={onSearch}
         >
           <Search aria-hidden="true" strokeWidth={1.8} />
         </Focusable>
         <Focusable
-          aria-label={userName ? `账户 · ${userName}` : '退出登录'}
+          aria-label={userName ? bilingual(`账户 · ${userName}`, `Account · ${userName}`) : t('退出登录')}
           aria-haspopup={userName ? 'dialog' : undefined}
           className="guide__button guide__button--logout"
           disabled={disabled}
           focusKey={logoutFocusKey}
-          title={userName || '退出登录'}
+          title={userName || t('退出登录')}
           onSelect={onLogout}
         >
           {userName ? <>

@@ -118,6 +118,7 @@
     <ClInclude Include="Media\FramePacing.h" />
     <ClInclude Include="Media\HdrToneMappingPass.h" />
     <ClInclude Include="Media\HttpMediaInput.h" />
+    <ClInclude Include="Media\SecureMediaStream.h" />
     <ClInclude Include="Media\PlaybackGraph.h" />
     <ClInclude Include="Media\PlaybackQualityMetrics.h" />
     <ClInclude Include="Media\RenderLoopWaiter.h" />

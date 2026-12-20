@@ -18,12 +18,11 @@ export function runFocusLogic(root,dir,record) {
     ['-e',"import('./harness/focus-audit.mjs').then(m=>console.log(JSON.stringify(m.audit())))"])));
   const policy=record('focus-policy',()=>{
     const report=join(dir,'vitest.json');
-    command(web,process.execPath,['node_modules/vitest/vitest.mjs','run','src/focus/','src/navigation/',
-      'src/pages/','src/components/AuthViews.test','src/components/BrowseShell.test','src/App.focus.test','src/App.playback.test','--reporter=json','--outputFile='+report]);
+    command(web,process.execPath,['node_modules/vitest/vitest.mjs','run','src/','--reporter=json','--outputFile='+report]);
     const results=JSON.parse(readFileSync(report));
     if(!results.success || !results.numPassedTests || results.numPendingTests ||
-      !['App.focus','BrowseShell','entryPolicy','globalInputPolicy','regionNavigation','focusPolicy','focusViewport','focusComponents','HomePage','App.playback'].every(name=>
-        results.testResults.some(r=>r.name.includes(name+'.test.') && r.status==='passed')))
+      !['App','App.focus','browseCache','homeCatalog','transport','BrowseShell','entryPolicy','globalInputPolicy','regionNavigation','focusPolicy','focusViewport','focusComponents','HomePage','App.playback','hostInput'].every(name=>
+        results.testResults.some(r=>r.name.replaceAll('\\','/').split('/').at(-1).startsWith(name+'.test.') && r.status==='passed')))
       throw Error('Missing Web focus unit evidence');
     const generated=results.testResults.find(r=>r.name.endsWith('regionNavigation.test.ts')).assertionResults;
     const seeds=generated.filter(r=>r.title.startsWith('all edges and walk seed ') && r.status==='passed').length;
@@ -53,7 +52,9 @@ export function runWeb(root,dir,outDir,record) {
     const receipts=run('xbox-input',outDir,dir);
     if(![960,1280,1920,3840].every(w=>receipts.includes('width: '+w)) ||
       receipts.match(/status: 'passed'/g)?.length!==4) throw Error('Missing Xbox viewport evidence');
-    return {status:'pass',environment:'browser-simulated-host'};
+    if(receipts.match(/gamepad-replay: 12 passed/g)?.length!==4) throw Error('Missing browser gamepad replay');
+    return {status:'pass',environment:'browser-simulated-host',replayed:12,widths:[960,1280,1920,3840],
+      replaySha256:digest(readFileSync(join(dir,'gamepad.json')))};
   });
   const details=record('details-layout',()=>{
     const receipts=run('details-layout',join(dir,'details'),'','',outDir);
@@ -66,15 +67,19 @@ export function runWeb(root,dir,outDir,record) {
     environment:'browser',validated:browser.validated===true}));
 }
 
-export function runTransport(root,record) {
+export function runTransport(root,dir,record) {
   record('focus-native',()=>{
+    const replay=join(dir,'gamepad.json');
     const log=command(root,'dotnet',['test','tests/NoiraPlayer.Core.Tests/NoiraPlayer.Core.Tests.csproj',
       '--no-restore','--filter','FullyQualifiedName~PlaybackTransport|FullyQualifiedName~PlaybackMoreDrawer|FullyQualifiedName~ManualDirectStreamInputPolicy|FullyQualifiedName~PlaybackOverlay|FullyQualifiedName~Gamepad|FullyQualifiedName~InputRepeat|FullyQualifiedName~PlaybackSeekGesture',
-      '--logger','console;verbosity=normal'],{env:{...process.env,DOTNET_CLI_UI_LANGUAGE:'en-US',VSLANG:'1033'}});
+      '--logger','console;verbosity=normal'],{env:{...process.env,DOTNET_CLI_UI_LANGUAGE:'en-US',VSLANG:'1033',NOIRA_GAMEPAD_REPLAY:replay}});
     const passed=Number(log.match(/Passed:\s*(\d+)/)?.[1]);
     if(!passed || !['PlaybackTransportNavigationTests','PlaybackMoreDrawerFocusPolicyTests',
-      'PlaybackOverlayLayoutTests','GamepadInputNormalizerTests'].every(name=>log.includes(name))) throw Error('Missing native transport tests');
-    return {status:'pass',environment:'native-policy',validated:true,passed};
+      'PlaybackOverlayLayoutTests','GamepadInputNormalizerTests','GamepadWebReplayTests',
+      'GamepadWebInputSessionTests'].every(name=>log.includes(name))) throw Error('Missing native transport tests');
+    const wire=readFileSync(replay);
+    if(JSON.parse(wire).length!==12) throw Error('Missing gamepad wire evidence');
+    return {status:'pass',environment:'native-policy',validated:true,passed,replaySha256:digest(wire)};
   });
 }
 
@@ -108,10 +113,19 @@ export function runPlayback({root,dir,layout,files,plan,record,localOnly,build})
   });
   if(ready.status!=='pass') return;
   const deep=plan.level==='L3';
+  let suspended=false;
+  function interruption(raw,environment){
+    if (!raw.lines.some(l=>l.endsWith(' system-suspending')) || raw.lines.some(l=>l.endsWith(' web-ready'))) return;
+    suspended=true;
+    return {status:'unverified',reason:'system-suspended-before-web-ready',environment,attempt:raw.run};
+  }
   for(const scenario of ['navigation',...(deep?['freeze','mute','late']:[]),'normal',
     ...(plan.cases.includes('seek') || plan.cases.includes('pause') ? ['controls'] : []),...(deep?['hdr']:[])]) {
     record('fixture-'+scenario,()=>{
+      if(suspended) return {status:'unverified',reason:'system-suspended',attempted:false};
       const raw=attempt('fixture','scenario',scenario);
+      const blocked=interruption(raw,'fixture');
+      if(blocked) return blocked;
       const observed=assessDiagnostic(raw);
       const negative=['freeze','mute','late'].includes(scenario);
       const ok=negative ? raw.selfCheck===true : observed.diagnostic==='pass';
@@ -126,10 +140,13 @@ export function runPlayback({root,dir,layout,files,plan,record,localOnly,build})
     const name=category==='sdr'?'remote-base':'remote-hdr';
     if(!plan.cases.includes(name)) continue;
     record(name,()=>{
+      if(suspended) return {status:'unverified',reason:'system-suspended',attempted:false};
       const path=join(root,'.private','harness',category+'-fixed.json');
       if(!existsSync(path)) return {status:'unverified',reason:'not-configured'};
       const target=JSON.parse(readFileSync(path));
       const raw=attempt('remote','category',category,targetId(target));
+      const blocked=interruption(raw,'remote-emby');
+      if(blocked) return blocked;
       const result=summarize(raw);
       const verified=result.status==='pass';
       const evidence={...result,attempt:result.run,environment:'remote-emby',actualPackage:true,

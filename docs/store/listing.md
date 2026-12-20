@@ -1,0 +1,47 @@
+# Noira 1.0 · Store listing draft
+
+## zh-CN
+
+需要可通过 HTTPS 访问的 Emby 服务器、有效账号及你有权播放的媒体。Noira 不提供影视内容、账号或订阅。服务器及网络服务可能另行收费。
+
+在电视上用手柄浏览个人媒体库、搜索影片、收藏喜欢的内容，或从上次停下的位置继续。查看剧名与当前单集，进入详情切换季和集。播放时可以调节进度，并在片源提供时切换音轨和字幕。界面支持简体中文和英语。
+
+可播放的格式取决于片源、设备及服务器。当前音频输出为双声道，不支持多声道直通或原生 Dolby Vision 输出。Noira 是独立客户端，并非 Emby 官方应用。
+
+## en-US
+
+Requires an Emby server reachable over HTTPS, a valid account and media you have permission to play. Noira does not provide movies, shows, accounts or subscriptions. Separate server and network charges may apply.
+
+Browse your own library with a controller, search for a movie, save favorites or pick up where you left off. See the show and current episode together, then open details to choose a season and episode. Seek during playback and switch audio tracks and subtitles when available. The interface supports Simplified Chinese and English.
+
+Playback depends on the file, device and server. Audio output is stereo. Multichannel passthrough and native Dolby Vision output are not supported. Noira is an independent client, not an official Emby app.
+
+## Feature fields / 功能亮点
+
+| 简体中文 | English |
+| --- | --- |
+| 用手柄浏览媒体库、搜索和收藏 | Browse, search and save favorites with a controller. |
+| 从首页续播，或进入详情选择季和集 | Resume from Home or choose a season and episode in details. |
+| 在播放时切换片源提供的音轨和字幕 | Switch between available audio tracks and subtitles during playback. |
+
+## Screenshot captions / 截图说明
+
+Capture the final app on the target device in each language. Use only cleared media and omit any personal information. Match each caption to the actual screen before use. Do not upload the offline login previews as device screenshots.
+
+| Screen | 简体中文 | English |
+| --- | --- | --- |
+| Home | 在首页查看剧名和上次看到的那一集。 | See the show and the episode you were watching on Home. |
+| Details | 切换季，选择想看的单集。 | Switch seasons and choose an episode. |
+| Player | 在播放控件中查看进度，跳到想看的位置。 | Check your progress and seek to a different point in the video. |
+| Sign-in | 通过 HTTPS 连接自己的 Emby 服务器。 | Connect to your Emby server over HTTPS. |
+
+## Certification notes (private submission field only)
+
+Supply the HTTPS server address, test user and password in Partner Center, not in this repository. Keep the account active through review. Use licensed or original media, with at least one resumable movie and one series spanning two seasons. Do not use a personal library or testing credentials tied to development machines.
+
+1. Open Noira. Enter the supplied server address and sign in. Use the directional pad to focus, A to select and B to go back.
+2. On Home, choose a resumable episode with X for details. Open Episodes, change season and select another episode. Confirm the episode title changes. Press A on Play to start it.
+3. Pause and resume with A in fullscreen. Tap Right twice, wait for one seek, then use B to return. Confirm that focus is on Play.
+4. Search the supplied library. In the account menu, switch language and verify it persists after relaunch. Sign out there when done.
+
+Capability rationale to verify with the publisher: internetClient connects to the user's remote Emby server; privateNetworkClientServer allows local network server access; hevcPlayback is requested for HEVC media playback on Xbox. Do not represent it as granted.

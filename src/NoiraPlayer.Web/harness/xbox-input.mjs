@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { preview } from 'vite';
 
-// Real, trusted keyboard events plus the messages produced by the native gamepad pump.
+// --focus supplies the actual C# wire trace. Standalone layout runs have no native evidence.
+const replay = process.argv[3] ? JSON.parse(readFileSync(join(process.argv[3],'gamepad.json'),'utf8')) : null;
 const server = await preview({ build: { outDir: process.argv[2] ?? 'dist' }, preview: { host: '127.0.0.1', port: 0 } });
 let browser;
 try {
@@ -238,6 +241,28 @@ try {
     assert.deepEqual(await resume.evaluateAll(cards => cards.map(card =>
       card.matches('button[data-focus-key]') && !card.querySelector('button, [tabindex], [data-focus-key]'))),
       Array(13).fill(true));
+    if (replay) {
+      // Preserve the C# command, control, phase and poll clock. Offset only
+      // the sequence because this page has already received login messages.
+      const targets = [1,1,2,3,4,4,3,2,1,1,0,0];
+      assert.equal(replay.length, targets.length);
+      const base = sequence;
+      await page.keyboard.down('ArrowRight');
+      await page.waitForTimeout(110);
+      await page.keyboard.up('ArrowRight');
+      for (const [i, event] of replay.entries()) {
+        if (event.phase === 'repeated')
+          await page.waitForTimeout(event.timestamp - replay[i-1].timestamp);
+        sequence = base + event.sequence;
+        await page.evaluate(data => window.chrome.webview.dispatchEvent(
+          new MessageEvent('message', { data })), { ...event, sequence });
+        if (i === 5) await page.keyboard.press('ArrowRight'); // platform echo after host release
+        await checkResume(targets[i]);
+      }
+      await page.waitForTimeout(150);
+      await checkResume(0);
+      console.log('gamepad-replay: 12 passed');
+    }
     await press('moveLeft');
     await checkResume(0);
     await press('moveRight');
@@ -387,9 +412,17 @@ try {
     await press('moveRight');
     await focused(account);
     await press('accept');
-    const signOut = page.locator('.account-panel .details-choice');
+    const signOut = page.getByRole('button', {name:'退出登录', exact:true});
     await focused(signOut);
     await press('rightShoulder');
+    await focused(signOut);
+    await press('moveDown');
+    await focused(page.getByRole('button', {name:'语言 · English', exact:true}));
+    await press('moveDown');
+    await focused(page.getByRole('button', {name:'隐私与许可', exact:true}));
+    await press('accept');
+    await focused(page.locator('.account-panel [data-focus-key="choice:close"]'));
+    await press('back');
     await focused(signOut);
     await press('back');
     await focused(account);
@@ -399,6 +432,7 @@ try {
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => window.editRequests.length === 1);
     const query = page.getByRole('searchbox');
+    assert.equal(await query.evaluate(el => getComputedStyle(el,'::placeholder').opacity), '0');
     await focused(query);
     await page.keyboard.press('Enter');
     await page.waitForTimeout(120); // Simulate the editor staying open through key release.
@@ -409,7 +443,9 @@ try {
     await send('accept', 'pressed');
     await send('accept', 'released');
     await page.waitForFunction(() => window.editRequests.length === 2);
+    assert.equal(await query.evaluate(el => getComputedStyle(el).webkitTextFillColor), 'rgba(0, 0, 0, 0)');
     await page.evaluate(() => window.finishSearch(null));
+    await page.waitForFunction(() => !document.querySelector('[data-native-editing]'));
     await focused(query);
     assert.equal(await query.inputValue(), '  电影  ');
     await page.keyboard.press('ArrowDown');

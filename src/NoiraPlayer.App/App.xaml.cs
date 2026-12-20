@@ -17,6 +17,7 @@ namespace NoiraPlayer.App
     public sealed partial class App : Application
     {
         private readonly GamepadDeviceRegistry _gamepadDeviceRegistry = new();
+        private CoreDispatcher? _dispatcher;
 #if DEBUG
         private UiThreadResponsivenessWatchdog? _uiResponsivenessWatchdog;
 #endif
@@ -66,6 +67,7 @@ namespace NoiraPlayer.App
             try
             {
                 WriteStartupDiagnostic("App.OnLaunched start previousState=" + e.PreviousExecutionState);
+                _dispatcher = Window.Current.Dispatcher;
                 ApplicationView.GetForCurrentView().SetDesiredBoundsMode(ApplicationViewBoundsMode.UseCoreWindow);
                 ApplyA3TitleBarTreatment();
                 if (Windows.System.Profile.AnalyticsInfo.VersionInfo.DeviceFamily == "Windows.Xbox")
@@ -121,14 +123,48 @@ namespace NoiraPlayer.App
             args.Handled = true;
         }
 
-        private void App_OnSuspending(object sender, SuspendingEventArgs e)
+        private async void App_OnSuspending(object sender, SuspendingEventArgs e)
         {
-            _gamepadDeviceRegistry.Stop();
+            var deferral = e.SuspendingOperation.GetDeferral();
+            try
+            {
+                if (Window.Current.Content is Frame { Content: MainPage browser })
+                    browser.SuspendReadyCheck();
+                _gamepadDeviceRegistry.Stop();
+#if DEBUG
+                HarnessSession.Mark("system-suspending");
+#endif
+                if (Window.Current.Content is Frame { Content: Views.PlaybackPage playback })
+                    await playback.SuspendPlaybackAsync(e.SuspendingOperation.Deadline);
+            }
+            catch (Exception error)
+            {
+                InputDiagnosticsLog.Write("Suspend failed " + error.GetType().Name);
+            }
+            finally { deferral.Complete(); }
         }
 
-        private void App_OnResuming(object? sender, object e)
+        private async void App_OnResuming(object? sender, object e)
         {
-            _gamepadDeviceRegistry.Start();
+            // Resuming can run off the XAML thread. Never look up Window.Current
+            // or touch a DispatcherTimer until the launch dispatcher owns us.
+            if (_dispatcher == null) return;
+            try
+            {
+                await _dispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
+                {
+                    try { _gamepadDeviceRegistry.Start(); }
+                    catch (Exception error) { InputDiagnosticsLog.Write("Gamepad resume failed " + error.GetType().Name); }
+                    if (Window.Current.Content is Frame { Content: Views.PlaybackPage playback })
+                        playback.ReturnFromSuspension();
+                    else if (Window.Current.Content is Frame { Content: MainPage browser })
+                        browser.ResumeReadyCheck();
+                });
+            }
+            catch (Exception error)
+            {
+                InputDiagnosticsLog.Write("Resume failed " + error.GetType().Name);
+            }
         }
 
         private static string FormatException(Exception ex)
@@ -158,6 +194,7 @@ namespace NoiraPlayer.App
             titleBar.ButtonInactiveForegroundColor = muted;
         }
 
+        [System.Diagnostics.Conditional("DEBUG")]
         private static void WriteStartupDiagnostic(string message)
         {
             var line = DateTimeOffset.Now.ToString("O") + " " + (message ?? "") + Environment.NewLine;

@@ -112,7 +112,10 @@ public sealed class ModernUwpSolutionContractTests
         Assert.Contains("Uri.UriSchemeHttp", sourceResolver, StringComparison.Ordinal);
         Assert.Contains("Uri.UriSchemeHttps", sourceResolver, StringComparison.Ordinal);
         Assert.Contains("return packagedSource;", sourceResolver, StringComparison.Ordinal);
-        Assert.Contains("WebMessageReceived += ShellWebView_OnWebMessageReceived", mainPageSource, StringComparison.Ordinal);
+        Assert.Contains("core.WebMessageReceived +=", mainPageSource, StringComparison.Ordinal);
+        Assert.Contains("if (ReferenceEquals(owner, ShellWebView)) ShellWebView_OnWebMessageReceived(sender, args)", mainPageSource, StringComparison.Ordinal);
+        Assert.Contains("if (!NoiraWebBridge.IsAllowedSource(args.Uri, _webAppSource))", mainPageSource, StringComparison.Ordinal);
+        Assert.DoesNotContain("sender != ShellWebView.CoreWebView2", mainPageSource, StringComparison.Ordinal);
         Assert.Contains("PostWebMessageAsJson", mainPageSource, StringComparison.Ordinal);
         Assert.Contains("PlaybackReturnedMessage", mainPageSource, StringComparison.Ordinal);
         Assert.Contains("host.lifecycle", mainPageSource, StringComparison.Ordinal);
@@ -137,7 +140,12 @@ public sealed class ModernUwpSolutionContractTests
         Assert.Contains("case \"playback.nativePlayItem\":", nativeBridgeSource, StringComparison.Ordinal);
         Assert.Contains("new LoginViewModel(_sessionStore)", nativeBridgeSource, StringComparison.Ordinal);
         Assert.Contains("new ApplicationDataSessionStore()", nativeBridgeSource, StringComparison.Ordinal);
-        Assert.Contains("EmbyAuthorization.CreateHeaderValue", nativeBridgeSource, StringComparison.Ordinal);
+        Assert.DoesNotContain("EmbyAuthorization.CreateHeaderValue", nativeBridgeSource, StringComparison.Ordinal);
+        Assert.DoesNotContain("session.AccessToken", nativeBridgeSource, StringComparison.Ordinal);
+        Assert.Contains("nativeTransport", nativeBridgeSource, StringComparison.Ordinal);
+        Assert.Contains("core.WebResourceRequested +=", mainPageSource, StringComparison.Ordinal);
+        Assert.Contains("if (ReferenceEquals(owner, ShellWebView)) OnArtworkRequested(sender, args)", mainPageSource, StringComparison.Ordinal);
+        Assert.Contains("core.ProcessFailed +=", mainPageSource, StringComparison.Ordinal);
         Assert.Contains("private readonly EmbyMetadataTransport _metadataTransport;", nativeBridgeSource, StringComparison.Ordinal);
         Assert.Contains("EmbyMetadataTransport.CreateDefault()", nativeBridgeSource, StringComparison.Ordinal);
         Assert.Contains("_metadataTransport.GetAsync(", nativeBridgeSource, StringComparison.Ordinal);

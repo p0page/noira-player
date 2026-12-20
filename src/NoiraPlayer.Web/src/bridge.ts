@@ -1,5 +1,6 @@
 export type BridgeCommandType =
   | 'auth.bootstrap'
+  | 'settings.language'
   | 'auth.login'
   | 'auth.editField'
   | 'search.editQuery'
@@ -32,6 +33,9 @@ export type BridgeResponse<TResult = unknown> =
 export interface HostPlaybackReturnedEvent {
   type: 'host.lifecycle';
   event: 'playback-returned';
+  returnId?: number;
+  itemId?: string;
+  positionTicks?: number;
 }
 
 export interface HostActivatedHomeEvent {
@@ -69,11 +73,13 @@ export interface HostInputEvent {
   command: HostInputCommand;
   phase: HostInputPhase;
   source: HostInputSource;
+  control?: 'stick';
   timestamp: number;
 }
 
 export interface HostReadyRequest {
   type: 'host.ready';
+  returnId?: number;
   inputVersion: typeof hostInputVersion;
   viewportWidth: number;
   viewportHeight: number;
@@ -219,7 +225,7 @@ export function subscribeHostInput(
   };
 }
 
-export function postHostReady(force = false): boolean {
+export function postHostReady(force = false, returnId?: number): boolean {
   const webview = typeof window !== 'undefined' ? window.chrome?.webview : undefined;
   if (!webview || typeof webview.postMessage !== 'function') {
     return false;
@@ -230,6 +236,7 @@ export function postHostReady(force = false): boolean {
 
   const request: HostReadyRequest = {
     type: 'host.ready',
+    ...(Number.isSafeInteger(returnId) ? { returnId } : {}),
     inputVersion: hostInputVersion,
     viewportWidth: window.innerWidth,
     viewportHeight: window.innerHeight,

@@ -1,0 +1,120 @@
+// Render the existing Noira brand and login screen from the unpacked WebCode.
+// No Emby connection, real user profile, injected catalog or artwork.
+import { chromium } from 'playwright-core';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { resolve, join, basename } from 'node:path';
+import { digest } from '../../../tools/harness/identity.mjs';
+
+const dir = resolve(process.argv[2]);
+const receipt = JSON.parse(await readFile(join(dir,'receipt.json'),'utf8'));
+if (digest(await readFile(receipt.package)) !== receipt.sha256) throw Error('MSIX hash mismatch');
+const output = await mkdtemp(join(dir,'listing-'));
+const assets = [];
+const origin = 'https://app.noira.local';
+const browser = await chromium.launch(process.env.NOIRA_CHROMIUM
+  ? { executablePath: process.env.NOIRA_CHROMIUM } : { channel: 'msedge' });
+try {
+  for (const language of ['zh-CN','en-US']) {
+    const page = await browser.newPage({viewport:{width:1920,height:1080}, reducedMotion:'reduce', locale:language});
+    const errors = [];
+    page.setDefaultTimeout(5000);
+    page.on('pageerror',e=>errors.push(e.name));
+    await page.route('**/*',async route=>{
+      const url = new URL(route.request().url());
+      if (url.origin !== origin || !/^\/(index\.html|assets\/[\w.-]+\.(css|js))$/.test(url.pathname)) {
+        errors.push('unexpected-resource');
+        return route.abort();
+      }
+      return route.fulfill({path:join(dir,'verify','WebCode',url.pathname)});
+    });
+    await page.addInitScript(language=>{
+      const host = new EventTarget();
+      host.postMessage = ({id,type})=>{
+        if(type==='host.ready') return;
+        if(type!=='auth.bootstrap') throw Error('unexpected bridge command');
+        queueMicrotask(()=>host.dispatchEvent(new MessageEvent('message',{data:{id,ok:true,
+          result:{session:null,isXbox:true,requireHttps:true,language}}})));
+      };
+      window.chrome.webview = host;
+    },language);
+    await page.goto(origin+'/index.html');
+    await page.waitForSelector('[data-focus-key="auth:server-url"][data-focused=true]');
+    await page.evaluate(()=>document.fonts.ready);
+    const capture = async (file,scope,extra={})=>{
+      const png = await page.screenshot({animations:'disabled',type:'png'});
+      if (errors.length) throw Error(errors.join(','));
+      if (scope==='brand') {
+        const visible=await page.evaluate(async ({url,title})=>{
+          const img=new Image();
+          img.src=url;
+          await img.decode();
+          const canvas=document.createElement('canvas');
+          canvas.width=img.width;
+          canvas.height=img.height;
+          const ctx=canvas.getContext('2d');
+          ctx.drawImage(img,0,0);
+          function bright(y,h){
+            const pixels=ctx.getImageData(0,y,img.width,h).data;
+            let count=0;
+            for(let i=0;i<pixels.length;i+=4)
+              if(pixels[i]>210 && pixels[i+1]>210 && pixels[i+2]>210) count++;
+            return count/(pixels.length/4);
+          }
+          return title ? bright(title.top,title.bottom-title.top)>.03 &&
+            bright(0,title.top)>.015 : bright(0,img.height)>.12;
+        },{url:'data:image/png;base64,'+png.toString('base64'),title:extra.title});
+        if(!visible) throw Error('Missing brand artwork or wordmark: '+file);
+      }
+      await writeFile(join(output,file),png,{flag:'wx'});
+      assets.push({file,scope,...extra,...page.viewportSize(),sha256:digest(png)});
+    };
+    if (!await page.evaluate(lang=>document.documentElement.lang===lang &&
+        [...document.querySelectorAll('.login-form input')].every(i=>!i.value) &&
+        document.querySelector('.login-form h1')?.innerText===(lang==='zh-CN'?'连接服务器':'Connect to Emby') &&
+        document.querySelector('[data-focus-key="auth:http"]').disabled &&
+        document.querySelector('[data-focus-key="auth:https"]').getAttribute('aria-pressed')==='true',language))
+      throw Error('Unexpected login state');
+    await capture('sign-in-'+language+'.png','web-preview',{language});
+    if(language==='zh-CN'){
+      // Isolate a copy only after the unmodified login view has been captured.
+      await page.evaluate(()=>{
+        const mark=document.querySelector('.login-brand').cloneNode(true);
+        document.body.replaceChildren(mark);
+      });
+      await page.addStyleTag({content:`
+        html,body { margin:0; min-width:0; overflow:hidden; background:#05050c }
+        body > .login-brand { display:grid; position:absolute; inset:0; width:100vw; height:100vh;
+          align-content:center; padding-bottom:20vh; box-sizing:border-box;
+          font-size:min(10vw,9vh); font-weight:600; letter-spacing:.33em;
+          text-indent:.33em; gap:.38em; background:radial-gradient(ellipse at 50% 36%,#211747,#05050c 78%); }
+        .login-brand .launch-mark {width:min(37vw,33vh)}
+        .login-sky {width:max(140vw,128vh);height:max(140vw,128vh);top:40%;transform:translateY(-50%)}
+        .login-ripple {opacity:.16}
+        .login-light {transform-origin:center; transform:rotate(-18deg)}
+        .login-light:nth-last-child(2) {transform:rotate(-4deg)}
+        .login-light:last-child {transform:rotate(-49deg)}
+        @media(max-width:300px) {
+          body > .login-brand {padding:0;background:#05070a}
+          .login-brand .launch-mark {width:77vw;filter:none}
+          .login-sky,.login-brand span:last-child {display:none}
+        }`});
+      for (const [file,width,height] of [['poster.png',720,1080],['box.png',1080,1080],['tile.png',300,300]]) {
+        await page.setViewportSize({width,height});
+        await page.waitForFunction(size=>innerWidth===size.width && innerHeight===size.height,{width,height});
+        await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+        const title = await page.evaluate(()=>{
+          const el=document.querySelector('.login-brand span:last-child');
+          const {top,bottom,left,right}=el.getBoundingClientRect();
+          return {text:el.textContent,top,bottom,left,right};
+        });
+        if(width!==300 && (title.text!=='NOIRA' || title.top<=height/3 || title.bottom<=title.top || title.bottom>height*2/3 ||
+          title.left<0 || title.right>width || title.right-title.left<width*.40)) throw Error('Invalid title placement: '+JSON.stringify(title));
+        await capture(file,'brand',width===300?{}:{title});
+      }
+    }
+    await page.close();
+  }
+} finally { await browser.close(); }
+const result={msix:receipt.sha256,folder:basename(output),assets};
+await writeFile(join(output,'manifest.json'),JSON.stringify(result,null,2),{flag:'wx'});
+console.log(JSON.stringify(result));

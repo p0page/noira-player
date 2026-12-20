@@ -11,16 +11,36 @@ active. Default and full runs **play pinned SDR and HDR media and update progres
 
 | Command | Scope |
 | --- | --- |
+| `node tools/harness/run.mjs --store` | Local Release NativeAOT publish, MSIX pack and unpack, binary, Web bundle, notice and cached upstream input checks plus native loopback range and certificate rejection tests. No app launch or device access. Exit 2 while submission evidence is missing. See [release checklist](../../docs/store/README.md). |
+| `node tools/harness/run.mjs --store --fetch-sources` | Same checks, with explicit online retrieval of missing pinned public source archives and submodule metadata. Requires Windows tar.exe. No uploads. |
 | `node tools/harness/run.mjs --plan` | List coverage from tracked and untracked changes, without opening the app. |
 | `node tools/harness/run.mjs` | Select L1–L3, run the checks below and report mandatory gaps. Unknown impact selects L3 with `uncertain:true`. |
-| `node tools/harness/run.mjs --focus-logic` | F0/F1 only: audit, generated rail and grid graphs, guide and form movement, restore policies, components and native policy. No browser, package or playback. |
+| `node tools/harness/run.mjs --focus-logic` | F0/F1: audit, all Web unit tests under src (including generated navigation graphs, session recovery and cache policy), and native input policy. No browser, package or playback. |
 | `node tools/harness/run.mjs --focus` | No registration. Audit Web scopes and playback XAML, run Web unit cases, real browser paths, layout, simulated gamepad and native policy checks. |
-| `node tools/harness/run.mjs --native` | Run the isolated PlaybackQuality matrix, with strict report validation **and** per-case outcomes. No package activation. |
+| `node tools/harness/run.mjs --native` | Run loopback media transport tests and the isolated PlaybackQuality matrix, with strict report validation **and** per-case outcomes. No package activation. |
 | `node tools/harness/run.mjs --full` | L3 including both scopes, installed package, injected faults, SDR/HDR controls and pinned real attempts. Also used by CutoverCheck. |
 | `node tools/harness/fixture.mjs normal` | Rerun one synthetic scenario after building the observer. Alternatives: navigation, freeze, mute, late. |
 | `node tools/harness/fixture.mjs controls` | Check native pause feedback, resume and merged D-pad seeks on the numbered local clip. Requires a rebuilt observer. |
 | `node --test tools/harness/*.test.mjs` | Check detectors, coverage, evidence identity, failure policy and baseline decisions without opening Noira. |
 | `node tools/harness/discover.mjs` | Explicit, one-time, read-only real catalog query. No streams or watch updates. Stops if a local selection already exists. |
+
+The native matrix runs separate FFmpeg and Windows demux recovery challenges.
+Only the headless test build routes the loopback fixture through the Windows
+reader (`windows-loopback-avio`). It must resume at the cut offset with a matching
+If-Range after three forced disconnects, show measured reads and bounded recovery,
+and render again. This is not a successful HTTPS connection or packaged playback.
+The separate transport test rejects an untrusted certificate, checks capped 206
+responses and changes of representation, and compares the recovered bytes.
+Neither test installs a CA or disables certificate validation.
+
+`store-upstream-inputs` reads the candidate MSIX and the pinned NuGet archive
+directly. It checks the FFmpeg revision, DLL bytes and configuration, submodule
+revisions, archive hashes, and license texts. Its local review tar file contains
+the build project, selected dependencies, Git tree and a manifest named by MSIX
+SHA-256. Reassemble for inspection by stripping each source archive's outer
+directory at its manifest `path` relative to the build project. The scripts are
+not executed. A missing cache yields unverified; a mismatch fails. This is
+not publisher patch attestation, a public source offer, or Store clearance.
 | `node tools/harness/discover.mjs hdr 40` | Query one page of unplayed movies, at the supplied offset. Hints only; inspect actual decoder evidence before accepting a title. |
 | `node tools/harness/remote.mjs hdr` | Exercise the pinned real HDR version via search → card → details → native playback → pause/resume → +10 s seek → back. Also supports the pinned `sdr` and optional `dv` slots. |
 | `node tools/harness/fixture.mjs hdr` | Run the numbered PQ/BT.2020 10-bit HEVC fixture and check the DXGI pipeline as well as the external markers. |
@@ -94,6 +114,10 @@ after the native bridge because ExecuteScriptAsync returns asynchronously.
   to progress, landing, first presentation and independent output. This exercises
   the page handler, not the OS keyboard pump. Old direct calls are insufficient.
   A selector or launch failure before playback supplies no HDR/SDR quality verdict.
+  If the app returned to the login form, distinguish a server rejection
+  (`session-rejected-401`) from no saved sign-in (`sign-in-required`).
+  Both fail the run. Sign in again in the Windows app; do not change the
+  pinned slots or add credentials to the runner.
 - For valid remote runs the gap/drop policy persists three distinct comparable
   attempts per package, machine, slot, stream, display and policy revision in
   `artifacts/harness/baselines`. Only a stable initial sample set or unambiguously

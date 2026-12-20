@@ -31,6 +31,24 @@ test('a strict-valid native report cannot hide pre-open failure, missing samples
   assert.equal(assess({},'old').status,'fail');
 });
 
+test('Windows recovery cannot be inferred from a passing FFmpeg report or a retry alone',()=>{
+  const caseId='local/windows-demux-read-error-recovery-after-pause';
+  const manifest={cases:[{caseId,executionRequirement:{scenario:'playback'}}]};
+  const validation={isValid:true,executionValid:true,structureValid:true,expectedCaseCount:1,
+    reportCount:1,matchedCaseCount:1,executionCoverage:{attemptedCaseCount:1}};
+  const assess=(change,provider='windows-loopback-avio')=>assessNative(manifest,validation,[{caseMetadata:{caseId},
+    report:{runId:caseId,environment:{sourceRevision:'test'},result:'pass',
+      buffers:{playbackTransportProvider:provider,playbackTransportCallEvidenceStatus:'available'},
+      readRecovery:{readErrorCount:1,readRetryCount:1,readRecoveryCount:1,fatalReadErrorCode:0,...change},
+      execution:{runner:'native-headless',evidenceLevel:'native-playback',attemptId:'a'.repeat(32),
+        scenario:'playback',sourceOpenAttempted:true,sourceOpened:true,nativeGraphOpened:true,
+        playbackSampleObserved:true,status:'completed'}}}],'test').status;
+  assert.equal(assess({}),'pass');
+  assert.equal(assess({},'instrumented-ffmpeg-avio'),'fail');
+  for(const mutation of [{readErrorCount:0},{readRetryCount:11},{readRecoveryCount:0},{fatalReadErrorCode:-5}])
+    assert.equal(assess(mutation),'fail');
+});
+
 test('cannot splice the installed DLL, Web assets, scenario or run',()=>{
   const files=[['app','a'],['dll','b'],['web','c']];
   const row={run:'d'.repeat(32),category:'hdr',files};

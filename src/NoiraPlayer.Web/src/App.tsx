@@ -1,3 +1,4 @@
+import { t, bilingual, useLanguage } from './i18n';
 import type { ServerAddress } from './serverAddress';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
@@ -7,6 +8,7 @@ import {
   subscribeHostLifecycle,
 } from './bridge';
 import {
+  afterPlayback,
   loadHomeCatalog,
   loadLibraryLatestCatalog,
   type HomeCatalog,
@@ -15,6 +17,7 @@ import {
 } from './catalog/homeCatalog';
 import { coreRowOrder } from './focus/regionNavigation';
 import { EmbyRequestError, EmbyWebClient } from './emby';
+import { episodeList, playbackTitle, preferredEpisode } from './episodes';
 import { BrowseShell, type BrowseShellProps } from './components/BrowseShell';
 import { LoadingSessionView, LoginView } from './components/AuthViews';
 import { resolveSection, type ReturnIntent } from './focus/entryPolicy';
@@ -54,22 +57,26 @@ type AuthState = 'loading' | 'login' | 'browse';
 export function App() {
   const focusPolicy = useFocusNavigationPolicy();
   const [isXbox, setIsXbox] = useState(false);
+  const [requireHttps, setRequireHttps] = useState(false);
   const searchSnapshot = useRef<SearchSnapshot | undefined>(undefined);
   const [openSearchKeyboard, setOpenSearchKeyboard] = useState(false);
   const [authState, setAuthState] = useState<AuthState>('loading');
   const [client, setClient] = useState<EmbyWebClient | null>(null);
+  const activeClient = useRef<EmbyWebClient | null>(null);
   const [homeRows, setHomeRows] = useState<HomeRow[]>([]);
   const [routeStack, setRouteStack] = useState<readonly BrowseRoute[]>([
     { kind: 'home' },
   ]);
   const [activeLibrary, setActiveLibrary] = useState<LibraryView | null>(null);
   const [selectedItem, setSelectedItem] = useState<MediaItem | null>(null);
+  const [episodes, setEpisodes] = useState<MediaItem[]>([]);
   const [restoreRequest, setRestoreRequest] =
     useState<FocusRestoreRequest | null>(null);
   const [detailsLayer, setDetailsLayer] = useState<BrowseShellProps['modalLayer']>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [credentialError, setCredentialError] = useState(false);
+  const [reauth, setReauth] = useState<Pick<SessionBootstrap, 'serverUrl' | 'userName'>>();
   const [loginErrorRequestId, setLoginErrorRequestId] = useState(0);
   const bootstrapStartedRef = useRef(false);
   const mountedRef = useRef(false);
@@ -77,7 +84,9 @@ export function App() {
   const logoutPendingRef = useRef(false);
   const playbackLaunchInFlightRef = useRef(false);
   const playbackOriginRef = useRef<FocusTarget | null>(null);
+  const playbackItem = useRef<MediaItem | null>(null);
   const homeRowsRef = useRef<readonly HomeRow[]>([]);
+  const homeGeneration = useRef(0);
   const currentRoute: BrowseRoute = routeStack[routeStack.length - 1] ?? {
     kind: 'home',
   };
@@ -102,6 +111,9 @@ export function App() {
   useEffect(() => {
     return subscribeHostLifecycle((event) => {
       if (event.event === 'activated-home') {
+        // A second launch is navigation, not cancellation of session work.
+        if (authState !== 'browse' || !activeClient.current || logoutPendingRef.current ||
+            playbackLaunchInFlightRef.current) return;
         const activationRestoreTarget =
           currentRoute.kind === 'home' ? null : currentRoute.origin;
         beginOperation();
@@ -124,6 +136,21 @@ export function App() {
         return;
       }
 
+      const item = playbackItem.current;
+      const ticks = event.positionTicks;
+      playbackItem.current = null;
+      if (playbackLaunchInFlightRef.current && item && event.itemId === item.id &&
+          typeof ticks === 'number' && Number.isSafeInteger(ticks) && ticks > 0) {
+        // The server may still be writing the stop report on an immediate replay.
+        const progress = { startPositionTicks: item.runtimeTicks && ticks >= item.runtimeTicks ? 0 : ticks };
+        activeClient.current?.browse.recordStop(item, progress.startPositionTicks);
+        setSelectedItem(current => current?.id === item.id ? { ...current, ...progress } : current);
+        setEpisodes(list => list.map(e => e.id === item.id ? { ...e, ...progress } : e));
+        const search = searchSnapshot.current;
+        if (search) searchSnapshot.current = { ...search, items:search.items.map(e =>
+          e.id === item.id ? { ...e, ...progress } : e) };
+        replaceHomeRows(afterPlayback(homeRowsRef.current, item, progress.startPositionTicks));
+      }
       playbackLaunchInFlightRef.current = false;
       const origin = playbackOriginRef.current;
       playbackOriginRef.current = null;
@@ -142,7 +169,7 @@ export function App() {
         }),
       );
     });
-  }, [currentRoute.kind, currentRoute.kind === 'details' ? currentRoute.itemId : '']);
+  }, [authState, currentRoute.kind, currentRoute.kind === 'details' ? currentRoute.itemId : '']);
 
   async function bootstrap() {
     const generation = beginOperation();
@@ -156,6 +183,8 @@ export function App() {
         return;
       }
 
+      if (result.language) useLanguage(result.language);
+      setRequireHttps(result.requireHttps === true);
       setIsXbox(result.isXbox === true);
       if (!result.session) {
         resetAuthenticatedState();
@@ -163,8 +192,7 @@ export function App() {
         return;
       }
 
-      const nextClient = createClient(result.session);
-      setClient(nextClient);
+      const nextClient = bindSession(result.session);
       await loadHome(nextClient, generation);
     } catch (cause) {
       if (isCurrentOperation(generation)) {
@@ -184,11 +212,11 @@ export function App() {
     const username = String(data.get('username') || '').trim();
     const password = String(data.get('password') || '');
     if (!serverUrl || !username) {
-      showLoginError('请填写服务器地址和用户名。');
+      showLoginError(t('请填写服务器地址和用户名。'));
       return;
     }
     if (!address) {
-      showLoginError('请输入有效的 IP 或域名，端口范围为 1–65535。');
+      showLoginError(t('请输入有效的 IP 或域名，端口范围为 1–65535。'));
       return;
     }
 
@@ -213,8 +241,7 @@ export function App() {
         throw new Error('Native login completed without a saved Emby session.');
       }
 
-      const nextClient = createClient(result.session);
-      setClient(nextClient);
+      const nextClient = bindSession(result.session);
       await loadHome(nextClient, generation);
     } catch (cause) {
       if (isCurrentOperation(generation)) {
@@ -234,13 +261,17 @@ export function App() {
   }
 
   async function loadHome(nextClient: EmbyWebClient, generation: number, intent?: ReturnIntent) {
+    const revision = ++homeGeneration.current;
     const catalog = await loadHomeCatalog(nextClient);
     if (!isCurrentOperation(generation)) {
       return;
     }
 
-    const coreRows = resolveCoreRows(catalog, homeRowsRef.current);
-    const retainedSupplementalRows = homeRowsRef.current.filter(isSupplementalRow);
+    const coreRows = nextClient.browse.reconcileResume(resolveCoreRows(catalog, homeRowsRef.current),
+      catalog.deniedKinds?.includes('resume') === true);
+    const libraries = extractLibraries(coreRows);
+    const libraryRows = new Set(libraries.map(library => 'latest:' + library.id));
+    const retainedSupplementalRows = homeRowsRef.current.filter(row => libraryRows.has(row.key));
     const initialRows = mergeRows(coreRows, retainedSupplementalRows);
     const previousScopes = homeRowsRef.current.map(row => getHomeRowScopeKey(row.key));
     const destinations = initialRows.map(firstHomeTarget).filter((t): t is FocusTarget => !!t);
@@ -255,12 +286,11 @@ export function App() {
     setError(describeCatalogFailures(catalog));
     setBusy(false);
 
-    const libraries = extractLibraries(coreRows);
     const supplementalCatalog = await loadLibraryLatestCatalog(
       nextClient,
       libraries,
     );
-    if (!isCurrentOperation(generation)) {
+    if (!mountedRef.current || activeClient.current !== nextClient || revision !== homeGeneration.current) {
       return;
     }
 
@@ -269,10 +299,9 @@ export function App() {
       supplementalCatalog,
       homeRowsRef.current.filter(isSupplementalRow),
     );
-    replaceHomeRows(mergeRows(coreRows, supplementalRows));
-    setError(
-      describeCatalogFailures(catalog),
-    );
+    // A tab change cancels navigation, not the remaining catalog downloads.
+    // Do not roll back progress written while these requests were in flight.
+    replaceHomeRows(mergeRows(homeRowsRef.current.filter(row => !isSupplementalRow(row)), supplementalRows));
   }
 
   async function reloadHome(intent: ReturnIntent) {
@@ -365,7 +394,7 @@ export function App() {
     setRouteStack(nextStack);
   }
 
-  async function loadDetails(itemId: string, origin: FocusTarget) {
+  async function loadDetails(itemId: string, origin: FocusTarget, chosen?: MediaItem) {
     if (logoutPendingRef.current) {
       return;
     }
@@ -379,12 +408,38 @@ export function App() {
     setBusy(true);
     setError('');
     try {
-      const item = await client.getItem(itemId);
+      const current = () => isCurrentOperation(generation);
+      const root = await client.getItem(itemId);
+      if (!current()) return;
+      let list = chosen ? episodes : [];
+      let item = root;
+      if (root.type === 'Series' || root.type === 'Season') {
+        list = await episodeList(client, root, current);
+        if (!current()) return;
+        const candidates = root.type === 'Season'
+          ? list.filter(e => e.seasonId ? e.seasonId === root.id : e.parentIndexNumber === root.indexNumber)
+          : list;
+        const target = client.browse.lastPartialEpisode(candidates) ?? preferredEpisode(candidates);
+        if (!target) {
+          setError(t('该剧暂无可播放的单集，请检查媒体库。'));
+          return;
+        }
+        item = await client.getItem(target.id);
+        chosen = target;
+      }
+      if (chosen) {
+        if (item.type !== 'Episode' || item.id !== chosen.id) throw new Error('Unexpected episode');
+        item = { ...item, seriesName: item.seriesName || chosen.seriesName,
+          seriesId: item.seriesId || chosen.seriesId, seasonId: item.seasonId || chosen.seasonId,
+          parentIndexNumber: item.parentIndexNumber ?? chosen.parentIndexNumber,
+          indexNumber: item.indexNumber ?? chosen.indexNumber,
+          startPositionTicks: item.startPositionTicks ?? chosen.startPositionTicks };
+      }
       if (!isCurrentOperation(generation)) {
         return;
       }
 
-      const nextStack = pushRoute(sourceStack, {
+      const nextStack = (currentRoute.kind === 'details' ? replaceRoute : pushRoute)(sourceStack, {
         kind: 'details',
         itemId: item.id,
         origin,
@@ -393,7 +448,15 @@ export function App() {
         return;
       }
 
+      setEpisodes(list);
       setSelectedItem(item);
+      if (item.type === 'Episode' && item.seriesId && !list.length) {
+        void episodeList(client, item, current).then(result => {
+          if (current()) setEpisodes(result.map(e => client.browse.withRecentStop(e)));
+        }).catch(() => {
+          if (current()) setError(t('未能加载选集，请返回后重试。'));
+        });
+      }
       // Let details open immediately, even on servers that omit streams from the item.
       if (!item.versions?.length || item.versions.some(version => !version.tracks.length)) {
         void client.getPlaybackVersions(item.id).then(versions => {
@@ -410,7 +473,9 @@ export function App() {
           // Native playback can still resolve a default source at launch.
         });
       }
-      setRestoreRequest(null);
+      setRestoreRequest(chosen ? createFocusRestoreRequest({
+        scopeKey: getDetailsActionsScopeKey(), focusKey: getDetailsPlayFocusKey(),
+      }) : null);
       setRouteStack(nextStack);
     } catch (cause) {
       if (isCurrentOperation(generation)) {
@@ -453,7 +518,9 @@ export function App() {
     const updated = await requestBridge<Pick<MediaItem, 'favorite' | 'played' | 'startPositionTicks'>>(
       'emby.setUserData', { itemId, field, value },
     );
-    if (!mountedRef.current) return;
+    if (!mountedRef.current || activeClient.current !== client) return;
+    client?.browse.update(itemId, updated);
+    setEpisodes(list => list.map(e => e.id === itemId ? { ...e, ...updated } : e));
     setSelectedItem(current => current?.id === itemId ? { ...current, ...updated } : current);
     if (field === 'played') {
       replaceHomeRows(homeRowsRef.current.map(row => row.kind === 'resume'
@@ -462,13 +529,20 @@ export function App() {
   }
 
   async function playNatively(item: MediaItem, origin?: FocusTarget) {
+    if (item.type === 'Series' || item.type === 'Season') {
+      if (origin) await loadDetails(item.id, origin);
+      return;
+    }
     if (logoutPendingRef.current || playbackLaunchInFlightRef.current) {
       return;
     }
 
     playbackLaunchInFlightRef.current = true;
+    playbackItem.current = item;
     playbackOriginRef.current = origin ?? null;
-    const generation = beginOperation();
+    // Playback covers the existing details page, it does not replace it.
+    // Keep its pending episode and track loads until navigation invalidates them.
+    const generation = currentRoute.kind === 'details' ? operationGenerationRef.current : beginOperation();
     focusPolicy.pause();
     setBusy(true);
     setError('');
@@ -476,7 +550,7 @@ export function App() {
     try {
       await requestBridge('playback.nativePlayItem', {
         itemId: item.id,
-        itemName: item.name,
+        itemName: playbackTitle(item),
         startPositionTicks: item.startPositionTicks ?? 0,
         mediaSourceId: item.mediaSourceId ?? '',
         ...(item.audioStreamIndex != null && { audioStreamIndex: item.audioStreamIndex }),
@@ -534,17 +608,37 @@ export function App() {
     }
   }
 
+  function bindSession(session: SessionBootstrap) {
+    setReauth(undefined);
+    setCredentialError(false);
+    const transport = createEmbyFetchTransport(session);
+    const nextClient: EmbyWebClient = new EmbyWebClient(session, async (input, init) => {
+      const response = await transport(input, init);
+      if (response.status === 401 && activeClient.current === nextClient && !logoutPendingRef.current)
+        requireAuthentication();
+      return response;
+    });
+    activeClient.current = nextClient;
+    setClient(nextClient);
+    return nextClient;
+  }
+
   function requireAuthentication() {
-    beginOperation();
+    if (!activeClient.current) return;
+    const previous = activeClient.current.loginHint;
+    activeClient.current = null;
+    const generation = beginOperation();
     window.setTimeout(() => {
-      if (!mountedRef.current) {
+      if (!isCurrentOperation(generation)) {
         return;
       }
 
       focusPolicy.clear();
       resetAuthenticatedState();
+      setReauth(previous);
+      setCredentialError(!!previous?.userName);
       setBusy(false);
-      setError('');
+      setError(t('登录已过期，请重新登录。'));
       setAuthState('login');
     }, 0);
   }
@@ -565,6 +659,11 @@ export function App() {
   }
 
   function resetAuthenticatedState() {
+    activeClient.current = null;
+    setReauth(undefined);
+    setCredentialError(false);
+    playbackItem.current = null;
+    setEpisodes([]);
     searchSnapshot.current = undefined;
     setOpenSearchKeyboard(false);
     playbackLaunchInFlightRef.current = false;
@@ -582,7 +681,7 @@ export function App() {
       {authState === 'browse' && (error || busy) ? (
         <div className="app-notices">
           {error ? <p role="alert">{error}</p> : null}
-          {busy ? <p aria-live="polite">Working…</p> : null}
+          {busy ? <p aria-live="polite">{bilingual('处理中…', 'Working…')}</p> : null}
         </div>
       ) : null}
 
@@ -596,19 +695,21 @@ export function App() {
 
       {authState === 'login' ? (
         <LoginView
+          initialAccount={reauth}
           busy={busy}
           error={error}
           errorRequestId={loginErrorRequestId}
           credentialError={credentialError}
           onClearError={() => setError('')}
           nativeTextEntry={isXbox}
+          requireHttps={requireHttps}
           onSubmit={login}
         />
       ) : null}
 
       {authState === 'browse' ? (
         <BrowseShell
-          userName={client?.userName || '我的账户'}
+          userName={client?.userName || t('我的账户')}
           activeRoute={guideActiveRoute}
           defaultGuideFocus={
             currentRoute.kind === 'home' && !hasFocusableHomeContent(homeRows)
@@ -623,7 +724,7 @@ export function App() {
               openShellDestination('favorites');
             }
           }}
-          onHome={intent => void reloadHome(intent)}
+          onHome={intent => currentRoute.kind === 'home' ? void reloadHome(intent) : openShellDestination('home')}
           onLogout={() => void logout()}
           onNavigateBack={(target) => browseBack(target)}
           onNativeBack={() => void postNativeBack()}
@@ -656,7 +757,6 @@ export function App() {
               busy={busy}
               client={client}
               library={activeLibrary}
-              onAuthenticationRequired={requireAuthentication}
               restoreRequest={restoreRequest}
               onOpenMedia={(item, origin) => void loadDetails(item.id, origin)}
             />
@@ -684,6 +784,11 @@ export function App() {
           {currentRoute.kind === 'details' && selectedItem ? (
             <DetailsPage
               key={selectedItem.id}
+              episodes={episodes}
+              onEpisode={episode => {
+                if (episode.id !== selectedItem.id && !busy)
+                  void loadDetails(episode.id, currentRoute.origin, episode);
+              }}
               onLayerChange={setDetailsLayer}
               onBack={() => browseBack()}
               onUpdate={updateUserData}
@@ -697,10 +802,6 @@ export function App() {
       ) : null}
     </div>
   );
-}
-
-function createClient(session: SessionBootstrap): EmbyWebClient {
-  return new EmbyWebClient(session, createEmbyFetchTransport(session));
 }
 
 function resolveGuideActiveRoute(
@@ -837,38 +938,41 @@ function resolveSupplementalRows(
 }
 
 function describeCatalogFailures(catalog: HomeCatalog): string {
+  if (catalog.deniedKinds?.length) return t('服务器拒绝访问，请检查账户权限。');
   if (catalog.failedKinds.length === 0) {
     return '';
   }
 
   return catalog.failedKinds.length === coreRowOrder.length
-    ? '无法加载 Emby 首页。'
-    : '部分首页内容暂时无法加载。';
+    ? t('无法加载 Emby 首页。')
+    : t('部分首页内容暂时无法加载。');
 }
 
 function describeError(cause: unknown): string {
+  if (loginErrorCode(cause) === 'logout-incomplete') return t('未能清除登录信息，请重试退出登录。');
   if (cause instanceof EmbyRequestError) {
-    if (cause.status === 401 || cause.status === 403) {
-      return '登录已过期，请重新登录。';
+    if (cause.status === 403) return t('服务器拒绝访问，请检查账户权限。');
+    if (cause.status === 401) {
+      return t('登录已过期，请重新登录。');
     }
     if (cause.status === 404) {
-      return '该项目已不可用。';
+      return t('该项目已不可用。');
     }
     if (cause.status >= 500) {
-      return 'Emby 服务器暂时没有响应，请稍后重试。';
+      return t('Emby 服务器暂时没有响应，请稍后重试。');
     }
-    return '请求失败，请重试。';
+    return t('请求失败，请重试。');
   }
 
   if (cause instanceof TypeError) {
-    return '无法连接到 Emby，请检查网络和服务器状态。';
+    return t('无法连接到 Emby，请检查网络和服务器状态。');
   }
 
   if (cause instanceof Error && /timed?\s*out/i.test(cause.message)) {
-    return '连接超时，请重试。';
+    return t('连接超时，请重试。');
   }
 
-  return '请求失败，请重试。';
+  return t('请求失败，请重试。');
 }
 
 function loginErrorCode(cause: unknown) {
@@ -877,14 +981,15 @@ function loginErrorCode(cause: unknown) {
 
 function describeLoginError(cause: unknown): string {
   switch (loginErrorCode(cause)) {
-    case 'login-credentials': return '登录被拒绝，请检查用户名、密码或账号权限。';
-    case 'login-connection': return '无法连接，请检查地址、协议和端口。';
-    case 'login-tls': return '安全连接失败，请检查 HTTPS 设置和服务器证书。';
-    case 'login-timeout': return '连接超时，请检查服务器地址后重试。';
+    case 'session-unavailable': return t('无法保存登录信息，请重试。');
+    case 'login-credentials': return t('登录被拒绝，请检查用户名、密码或账号权限。');
+    case 'login-connection': return t('无法连接，请检查地址、协议和端口。');
+    case 'login-tls': return t('安全连接失败，请检查 HTTPS 设置和服务器证书。');
+    case 'login-timeout': return t('连接超时，请检查服务器地址后重试。');
   }
   if (cause instanceof Error && /timed?\s*out/i.test(cause.message)) {
-    return '连接超时，请检查服务器地址后重试。';
+    return t('连接超时，请检查服务器地址后重试。');
   }
 
-  return '登录失败，请检查服务器地址、用户名和密码。';
+  return t('登录失败，请检查服务器地址、用户名和密码。');
 }

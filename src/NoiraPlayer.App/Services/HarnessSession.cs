@@ -200,7 +200,19 @@ namespace NoiraPlayer.App.Services
                 if (Remote)
                 {
                     if (!await WaitForScriptAsync(core, "const b=document.querySelector('[data-focus-key=\"guide:search\"]:enabled');if(!b)return false;b.click();return true;"))
-                    { Mark("search-entry-failed"); return; }
+                    {
+                        // Never log the contents of the form, server URL or account name.
+                        var state = await core.ExecuteScriptAsync(
+                            "(() => {const root=document.querySelector('.app-root');" +
+                            "if (!root) return 'missing-root';" +
+                            "switch(root.dataset.auth) {" +
+                            "case 'login':return 'login';" +
+                            "case 'loading':return root.querySelector('[role=alert]')?'bootstrap-error':'loading';" +
+                            "case 'browse':return root.querySelector('[data-focus-key=\"guide:search\"]')?'disabled':'no-guide';" +
+                            "default:return 'unknown';}})()");
+                        Mark("search-entry-failed " + state);
+                        return;
+                    }
                     Mark("search-entry");
                     if (!await WaitForScriptAsync(core, "const b=document.querySelector('[data-focus-key=\"search-input\"]');if(!b)return false;b.focus();if(b.readOnly){b.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));return false;}Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(b,\"" +
                             JsonEncodedText.Encode(_title) + "\");b.dispatchEvent(new Event('input',{bubbles:true}));return true;"))

@@ -12,6 +12,7 @@ extern "C"
 #include <libavutil/mem.h>
 }
 #pragma warning(pop)
+#include "SecureMediaStream.h"
 
 namespace winrt::NoiraPlayer::Native::implementation
 {
@@ -38,6 +39,8 @@ namespace winrt::NoiraPlayer::Native::implementation
             return static_cast<uint64_t>(distance);
         }
     }
+
+    HttpMediaInput::HttpMediaInput() = default;
 
     HttpMediaInput::~HttpMediaInput()
     {
@@ -77,19 +80,34 @@ namespace winrt::NoiraPlayer::Native::implementation
         Close();
         m_snapshot = {};
 
-        auto result = avio_open2(
-            &m_innerContext,
-            source.c_str(),
-            AVIO_FLAG_READ,
-            &interruptCallback,
-            options);
-        if (result < 0)
+        bool const https = source.size() >= 8 && _strnicmp(source.c_str(), "https://", 8) == 0;
+        bool windowsTransport = https;
+#ifdef NOIRA_HEADLESS_MEDIA_TEST
+        // Exercise the Windows reader on our fault server without trusting a test CA.
+        windowsTransport |= source.starts_with("http://127.0.0.1:") && source.ends_with("/windows-media.mp4");
+#endif
+        if (windowsTransport)
         {
-            m_snapshot.LastError = result;
-            throw winrt::hresult_error(E_FAIL, L"avio_open2 failed for instrumented media input.");
+            m_secure = std::make_unique<SecureMediaStream>(source, interruptCallback);
+            m_expectedSize = m_secure->Size();
+            m_snapshot.Provider = https ? "windows-https-avio" : "windows-loopback-avio";
         }
+        else
+        {
+            auto result = avio_open2(
+                &m_innerContext,
+                source.c_str(),
+                AVIO_FLAG_READ,
+                &interruptCallback,
+                options);
+            if (result < 0)
+            {
+                m_snapshot.LastError = result;
+                throw winrt::hresult_error(E_FAIL, L"avio_open2 failed for instrumented media input.");
+            }
 
-        m_expectedSize = avio_size(m_innerContext);
+            m_expectedSize = avio_size(m_innerContext);
+        }
 
         auto buffer = static_cast<uint8_t*>(av_malloc(OuterBufferSize));
         if (buffer == nullptr)
@@ -113,8 +131,8 @@ namespace winrt::NoiraPlayer::Native::implementation
             throw winrt::hresult_error(E_OUTOFMEMORY, L"Could not allocate instrumented AVIO context.");
         }
 
-        m_outerContext->seekable = m_innerContext->seekable;
-        m_outerContext->max_packet_size = m_innerContext->max_packet_size;
+        m_outerContext->seekable = m_secure ? (m_secure->Seekable() ? AVIO_SEEKABLE_NORMAL : 0) : m_innerContext->seekable;
+        m_outerContext->max_packet_size = m_secure ? 0 : m_innerContext->max_packet_size;
         m_source = source;
         m_pendingReadError = 0;
         m_snapshot.EvidenceAvailable = true;
@@ -144,32 +162,39 @@ namespace winrt::NoiraPlayer::Native::implementation
             return false;
         }
 
-        if (m_innerContext != nullptr)
+        if (m_secure)
         {
-            avio_closep(&m_innerContext);
+            try { m_secure->Open(byteOffset); }
+            catch (...) { m_open = false; return false; }
         }
-
-        auto result = avio_open2(
-            &m_innerContext,
-            m_source.c_str(),
-            AVIO_FLAG_READ,
-            &interruptCallback,
-            options);
-        if (result < 0)
+        else
         {
-            m_snapshot.LastError = result;
-            m_open = false;
-            errorCode = result;
-            return false;
-        }
+            if (m_innerContext != nullptr)
+            {
+                avio_closep(&m_innerContext);
+            }
 
+            auto result = avio_open2(
+                &m_innerContext,
+                m_source.c_str(),
+                AVIO_FLAG_READ,
+                &interruptCallback,
+                options);
+            if (result < 0)
+            {
+                m_snapshot.LastError = result;
+                m_open = false;
+                errorCode = result;
+                return false;
+            }
+        }
         m_outerContext->buf_ptr = m_outerContext->buffer;
         m_outerContext->buf_end = m_outerContext->buffer;
         m_outerContext->pos = byteOffset;
         m_outerContext->error = 0;
         m_outerContext->eof_reached = 0;
-        m_outerContext->seekable = m_innerContext->seekable;
-        m_outerContext->max_packet_size = m_innerContext->max_packet_size;
+        m_outerContext->seekable = m_secure ? (m_secure->Seekable() ? AVIO_SEEKABLE_NORMAL : 0) : m_innerContext->seekable;
+        m_outerContext->max_packet_size = m_secure ? 0 : m_innerContext->max_packet_size;
         m_pendingReadError = 0;
         m_open = true;
         errorCode = 0;
@@ -179,13 +204,14 @@ namespace winrt::NoiraPlayer::Native::implementation
     int HttpMediaInput::ReadCallback(void* opaque, uint8_t* buffer, int bufferLength) noexcept
     {
         auto self = static_cast<HttpMediaInput*>(opaque);
-        if (self == nullptr || self->m_innerContext == nullptr || buffer == nullptr || bufferLength <= 0)
+        if (self == nullptr || (!self->m_secure && !self->m_innerContext) || buffer == nullptr || bufferLength <= 0)
         {
             return AVERROR(EINVAL);
         }
 
         auto startedAt = std::chrono::steady_clock::now();
-        auto result = avio_read(self->m_innerContext, buffer, bufferLength);
+        auto result = self->m_secure ? self->m_secure->Read(buffer, bufferLength)
+            : avio_read(self->m_innerContext, buffer, bufferLength);
         self->m_snapshot.ReadWaitMs += ElapsedMilliseconds(startedAt);
         ++self->m_snapshot.ReadCalls;
         if (result > 0)
@@ -195,7 +221,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         }
         else if (result == AVERROR_EOF)
         {
-            auto const position = avio_tell(self->m_innerContext);
+            auto const position = self->m_secure ? self->m_secure->Position() : avio_tell(self->m_innerContext);
             if (self->m_expectedSize > 0 && position >= 0 && position < self->m_expectedSize)
             {
                 result = AVERROR(EIO);
@@ -215,15 +241,15 @@ namespace winrt::NoiraPlayer::Native::implementation
     int64_t HttpMediaInput::SeekCallback(void* opaque, int64_t offset, int whence) noexcept
     {
         auto self = static_cast<HttpMediaInput*>(opaque);
-        if (self == nullptr || self->m_innerContext == nullptr)
+        if (self == nullptr || (!self->m_secure && !self->m_innerContext))
         {
             return AVERROR(EINVAL);
         }
 
         auto startedAt = std::chrono::steady_clock::now();
-        auto before = avio_tell(self->m_innerContext);
+        auto before = self->m_secure ? self->m_secure->Position() : avio_tell(self->m_innerContext);
         auto const isSizeQuery = (whence & AVSEEK_SIZE) != 0;
-        auto result = isSizeQuery
+        auto result = self->m_secure ? self->m_secure->Seek(offset, whence) : isSizeQuery
             ? avio_size(self->m_innerContext)
             : avio_seek(self->m_innerContext, offset, whence);
         auto const waitMs = ElapsedMilliseconds(startedAt);
@@ -284,6 +310,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             avio_closep(&m_innerContext);
         }
 
+        m_secure.reset();
         m_source.clear();
         m_expectedSize = -1;
         m_pendingReadError = 0;

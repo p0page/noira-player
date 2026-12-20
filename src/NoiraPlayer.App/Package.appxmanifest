@@ -5,7 +5,7 @@
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
   IgnorableNamespaces="uap mp rescap">
-  <Identity Name="NoiraPlayer.App" Publisher="CN=NoiraPlayer" Version="0.1.0.300" />
+  <Identity Name="NoiraPlayer.App" Publisher="CN=NoiraPlayer" Version="1.0.0.0" />
   <mp:PhoneIdentity PhoneProductId="2f85d12f-04bb-42e1-ae35-a9047e1e0111" PhonePublisherId="00000000-0000-0000-0000-000000000000" />
   <Properties>
     <DisplayName>Noira</DisplayName>
@@ -17,6 +17,7 @@
   </Dependencies>
   <Resources>
     <Resource Language="en-us" />
+    <Resource Language="zh-cn" />
   </Resources>
   <Applications>
     <Application Id="App" Executable="$targetnametoken$.exe" EntryPoint="NoiraPlayer.App.App">

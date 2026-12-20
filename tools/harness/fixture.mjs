@@ -1,3 +1,4 @@
+import { videoEncoder } from './fixture-video.mjs';
 import { createServer } from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync, execFile } from 'node:child_process';
@@ -38,10 +39,7 @@ if (scenario==='late') sound.push('adelay=220:all=1');
 if (!existsSync(clip)) execFileSync('ffmpeg', ['-v','error','-nostdin','-f','lavfi','-i',
   'testsrc2=s=640x360:r=30:d='+seconds,'-f','lavfi','-i','sine=frequency=997:duration='+seconds+':sample_rate=48000',
   ...filter,'-af',sound.join(','),
-  ...(hdr ? ['-c:v','libx265','-pix_fmt','yuv420p10le','-tag:v','hvc1','-color_primaries','bt2020',
-    '-color_trc','smpte2084','-colorspace','bt2020nc','-x265-params',
-    'log-level=error:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:hdr10=1:repeat-headers=1:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=1000,400'] :
-    ['-c:v','libx264']),'-preset','veryfast','-g','30','-c:a','aac','-movflags','+faststart',clip]);
+  ...videoEncoder(hdr),'-preset','veryfast','-g','30','-c:a','aac','-movflags','+faststart',clip]);
 const media = readFileSync(clip);
 const source = { Id:'fixture-source', Name:'Motion', Container:'mp4', RunTimeTicks:seconds*10000000,
   SupportsDirectPlay:true, SupportsDirectStream:true, MediaStreams:[
@@ -91,7 +89,7 @@ try {
     await delay(250);
     if (!existsSync(trace)) continue;
     lines = readFileSync(trace,'utf8').trim().split(/\r?\n/);
-    if (lines.some(l=> / (returned|[\w-]+-failed|missing-control)\b/.test(l))) break;
+    if (lines.some(l=> / (returned|[\w-]+-failed|missing-control|system-suspending)\b/.test(l))) break;
   }
   const observation = await capture;
   const evidence = { run, mode, scenario, ...build, events:[...events], lines, observation,

@@ -19,6 +19,8 @@ if ($ResetRequestCount -lt 0 -or
     throw 'ResetRequestCount must be non-negative and below MaxRequests; ImmediateResetFromRequest must be positive.'
 }
 $file = Get-Item -LiteralPath $FilePath
+# The generated sample is immutable for the lifetime of this loopback server.
+$etag = '"' + [guid]::NewGuid().ToString('N') + '"'
 $listener = [System.Net.Sockets.TcpListener]::new(
     [System.Net.IPAddress]::Loopback,
     $Port)
@@ -60,7 +62,8 @@ try {
                 $rangeStart = [int64]::Parse($rangeMatch.Groups[1].Value)
             }
 
-            Write-Output ("request={0} rangeStart={1}" -f $requestNumber, $rangeStart)
+            $ifRange = [regex]::Match($headers, '(?im)^If-Range:\s*([^\r\n]+)').Groups[1].Value
+            Write-Output ("request={0} rangeStart={1} versionMatch={2}" -f $requestNumber, $rangeStart, ($ifRange -ceq $etag))
             if ($rangeStart -lt 0 -or $rangeStart -ge $file.Length) {
                 $response = "HTTP/1.1 416 Range Not Satisfiable`r`nConnection: close`r`nContent-Length: 0`r`n`r`n"
                 $responseBytes = [System.Text.Encoding]::ASCII.GetBytes($response)
@@ -79,6 +82,7 @@ try {
             $response =
                 "$status`r`n" +
                 "Content-Type: video/mp4`r`n" +
+                "ETag: $etag`r`n" +
                 "Accept-Ranges: bytes`r`n" +
                 $contentRange +
                 "Content-Length: $remaining`r`n" +

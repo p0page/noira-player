@@ -43,6 +43,8 @@ export class HostInputKeyDeduper {
   private readonly keyboardHeld = new Map<string, number>();
   private readonly expiresAtByKey = new Map<string, number>();
   private readonly nativeExpiresAtByKey = new Map<string, number>();
+  private readonly stickEchoUntil = new Map<string, number>();
+  private readonly completedTapUntil = new Map<string, number>();
 
   constructor(
     private readonly now: () => number = monotonicNow,
@@ -56,7 +58,12 @@ export class HostInputKeyDeduper {
 
     const key = domKeyByCommand[input.command as keyof typeof domKeyByCommand];
     if (directionKeys.has(key)) {
-      if (input.phase === 'released') this.hostHeld.delete(key);
+      if (input.phase === 'released') {
+        this.hostHeld.delete(key);
+        // A short flick can finish in the poller before WebView delivers
+        // the corresponding platform keydown. Never delay a new host press.
+        if (input.control === 'stick') this.stickEchoUntil.set(key, this.now() + repeatMs);
+      }
       else this.hostHeld.set(key, this.now());
     }
     const signatures = getHostInputKeySignatures(input);
@@ -87,7 +94,9 @@ export class HostInputKeyDeduper {
         this.hostHeld.delete(key);
       } else if (this.hostHeld.has(key)) {
         return true;
-      } else if (this.keyboardHeld.has(key)) {
+      } else if (this.keyboardHeld.has(key) ||
+          (input.control === 'stick' && now < (this.completedTapUntil.get(key) ?? 0))) {
+        this.completedTapUntil.delete(key);
         this.keyboardHeld.delete(key);
         this.nativeExpiresAtByKey.delete(createKeySignature('keydown', key));
         this.hostHeld.set(key, now);
@@ -116,10 +125,13 @@ export class HostInputKeyDeduper {
     const signature = createKeySignature(event.type, event.key);
     if (directionKeys.has(event.key)) {
       if (event.type === 'keyup') {
-        this.keyboardHeld.delete(event.key);
+        // A complete platform tap can precede its matching stick message.
+        // Only arm for a down we actually delivered, never a suppressed echo.
+        if (this.keyboardHeld.delete(event.key))
+          this.completedTapUntil.set(event.key, this.now() + this.windowMilliseconds);
         if (this.hostHeld.has(event.key)) return true;
       } else {
-        if (this.hostHeld.has(event.key)) {
+        if (this.hostHeld.has(event.key) || this.now() < (this.stickEchoUntil.get(event.key) ?? 0)) {
           this.expiresAtByKey.delete(signature);
           return true;
         }
@@ -152,6 +164,8 @@ export class HostInputKeyDeduper {
   }
 
   clear(): void {
+    this.completedTapUntil.clear();
+    this.stickEchoUntil.clear();
     this.hostHeld.clear();
     this.keyboardHeld.clear();
     this.expiresAtByKey.clear();

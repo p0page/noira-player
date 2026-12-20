@@ -109,6 +109,9 @@ public sealed class GamepadInputNormalizerState
     public const double ThumbstickReleaseThreshold = 0.50;
     private const double NeutralThreshold = 0.25;
     private const double AxisMargin = 0.15;
+    private const double StrongTurnThreshold = 0.80;
+    private const long RecenterMilliseconds = 48;
+    private long? _neutralSince;
     private InputButtonState _pending;
     private bool _released;
 
@@ -125,12 +128,13 @@ public sealed class GamepadInputNormalizerState
     private InputButtonState _thumbstickDirection;
     private InputButtonState _dpadDirection;
 
-    public InputButtonState Normalize(GamepadPhysicalState state)
+    public InputButtonState Normalize(GamepadPhysicalState state, long timestampMilliseconds)
     {
         var normalized = GamepadInputNormalizer.Normalize(state);
         var dpad = normalized & DirectionMask;
         if (dpad != InputButtonState.None)
         {
+            _neutralSince = null;
             _pending = _thumbstickDirection = InputButtonState.None;
             _released = false;
             // Rocking across a D-pad corner must not navigate two axes on one poll.
@@ -151,9 +155,24 @@ public sealed class GamepadInputNormalizerState
         var y = Math.Abs(state.LeftThumbstickY);
         if (Math.Max(x, y) <= NeutralThreshold)
         {
-            _pending = _thumbstickDirection = InputButtonState.None;
-            _released = false;
+            _pending = InputButtonState.None;
+            if (_thumbstickDirection != InputButtonState.None)
+            {
+                _released = true;
+                _neutralSince ??= timestampMilliseconds;
+            }
             return actions;
+        }
+
+        // Release immediately but don't arm on a single zero sample. A spring
+        // rebound or a missed reading must not generate a second press. A new
+        // sustained push is accepted when the short settling period expires.
+        if (_neutralSince is long since)
+        {
+            if (timestampMilliseconds - since < RecenterMilliseconds) return actions;
+            _neutralSince = null;
+            _thumbstickDirection = InputButtonState.None;
+            _released = false;
         }
 
         // End repeats early on return. Crossing the activation threshold again
@@ -164,7 +183,19 @@ public sealed class GamepadInputNormalizerState
             if (Projection(_thumbstickDirection, state) < ThumbstickReleaseThreshold)
                 _released = true;
             if (candidate == InputButtonState.None || candidate == _thumbstickDirection || ambiguous)
+            {
+                _pending = InputButtonState.None;
                 return _released ? actions : actions | _thumbstickDirection;
+            }
+
+            // A light cross-axis roll or spring recoil can skip the centre
+            // between polls. Confirm two consecutive samples before changing
+            // direction, but keep a decisive turn and the initial push immediate.
+            if (Math.Max(x, y) < StrongTurnThreshold && _pending != candidate)
+            {
+                _pending = candidate;
+                return _released ? actions : actions | _thumbstickDirection;
+            }
         }
 
         // One sample of a near-diagonal can precede a clean cardinal push.

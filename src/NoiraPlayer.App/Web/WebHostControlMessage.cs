@@ -13,7 +13,8 @@ namespace NoiraPlayer.App.Web
         WebHostControlCommand Command,
         int InputVersion,
         int ViewportWidth = 0,
-        int ViewportHeight = 0)
+        int ViewportHeight = 0,
+        int ReturnId = 0)
     {
         private static int ReadSize(JsonElement root, string property) =>
             root.TryGetProperty(property, out var element) && element.ValueKind == JsonValueKind.Number &&
@@ -26,7 +27,7 @@ namespace NoiraPlayer.App.Web
             {
                 using var document = JsonDocument.Parse(json);
                 var root = document.RootElement;
-                if (!root.TryGetProperty("type", out var type) ||
+                if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("type", out var type) ||
                     type.ValueKind != JsonValueKind.String)
                 {
                     return false;
@@ -36,12 +37,13 @@ namespace NoiraPlayer.App.Web
                 {
                     case "host.ready":
                         var version = root.TryGetProperty("inputVersion", out var inputVersion) &&
-                            inputVersion.TryGetInt32(out var parsedVersion)
+                            inputVersion.ValueKind == JsonValueKind.Number && inputVersion.TryGetInt32(out var parsedVersion)
                                 ? parsedVersion
                                 : 0;
                         message = new WebHostControlMessage(
                             WebHostControlCommand.Ready,
-                            version, ReadSize(root, "viewportWidth"), ReadSize(root, "viewportHeight"));
+                            version, ReadSize(root, "viewportWidth"), ReadSize(root, "viewportHeight"),
+                            ReadSize(root, "returnId"));
                         return true;
 
                     case "host.nativeBack":

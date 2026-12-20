@@ -29,7 +29,7 @@ describe('MediaRow artwork priority contract', () => {
       </FocusProvider>,
     );
 
-    await screen.findByRole('button', { name: 'Open first item 0' });
+    await screen.findByRole('button', { name: '打开 first item 0' });
     const firstImages = document.querySelectorAll<HTMLImageElement>(
       '[data-row-key="first"] img',
     );

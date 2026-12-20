@@ -1,3 +1,4 @@
+import { t, bilingual } from '../i18n';
 import {
   ArrowLeft, AudioLines, Captions, Check, ChevronDown, ChevronRight, Heart, Info,
   ListVideo, Monitor, RotateCcw, Star,
@@ -12,12 +13,15 @@ import { restoreProps, useContentFocus } from '../focus/usePageFocus';
 import type { FocusRestoreRequest } from '../navigation/focusRequests';
 import type { MediaArtwork, MediaItem } from '../types';
 import { DetailsPanel, type PanelEntry } from './DetailsPanel';
+import { episodeCaption, seasonKey } from '../episodes';
 import {
   describeTrack, describeVersion, joinFacts, minutes, resolveSelection, timestamp,
   type TrackSelection,
 } from './mediaChoices';
 
 export interface DetailsPageProps {
+  episodes?: MediaItem[];
+  onEpisode?: (item: MediaItem) => void;
   item: MediaItem;
   busy?: boolean;
   restoreRequest?: FocusRestoreRequest | null;
@@ -29,8 +33,8 @@ export interface DetailsPageProps {
 
 const detailsActionsScopeKey = 'details-actions';
 const detailsPlayFocusKey = 'details-action:play';
-const panelTitles = { source: '片源', audio: '音轨', subtitle: '字幕', info: '媒体信息', chapters: '章节' };
-type Panel = keyof typeof panelTitles;
+const getPanelTitles = () => ( { episodes: t('选集'), seasons: t('选择季'), source: t('片源'), audio: t('音轨'), subtitle: t('字幕'), info: t('媒体信息'), chapters: t('章节') });
+type Panel = keyof ReturnType<typeof getPanelTitles>;
 const actionKey = (key: string) => `details-action:${key}`;
 
 export function getDetailsActionsScopeKey() {
@@ -48,10 +52,16 @@ export function resolveDetailsAtmosphereUrl(artwork: MediaArtwork) {
 }
 
 export function DetailsPage({
+  episodes = [], onEpisode,
   item, busy = false, restoreRequest, onPlay, onUpdate, onBack, onLayerChange,
 }: DetailsPageProps) {
+  const panelTitles = getPanelTitles();
   const [selection, setSelection] = useState<TrackSelection>({});
   const [panel, setPanel] = useState<Panel | null>(null);
+  const [season, setSeason] = useState(seasonKey(item));
+  const seasons = [...new Map(episodes.map(e => [seasonKey(e), e])).values()];
+  const showEpisodes = item.type === 'Episode' && !!onEpisode && !!episodes.length;
+  const panelOrigin = panel === 'seasons' ? 'episodes' : panel;
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState('');
   const { request, restoreFocus } = useContentFocus(restoreRequest);
@@ -64,7 +74,7 @@ export function DetailsPage({
   const atmosphere = resolveDetailsAtmosphereUrl(item.artwork);
   const images = artworkCandidates(item, 'wide');
   const metadata = [
-    item.productionYear, item.type === 'Movie' ? '电影' : item.type === 'Episode' ? '单集' : item.type,
+    item.productionYear, item.type === 'Movie' ? t('电影') : item.type === 'Episode' ? t('单集') : item.type,
     runtime && runtime > 0 ? formatRuntime(runtime) : undefined,
     item.genres?.slice(0, 3).join(' / '), item.officialRating,
   ].filter(Boolean);
@@ -74,29 +84,29 @@ export function DetailsPage({
     selectedAudio && { key: 'audio' as const, Icon: AudioLines, ...describeTrack(selectedAudio) },
     subtitles.length > 0 && {
       key: 'subtitle' as const, Icon: Captions,
-      ...(selectedSubtitle ? describeTrack(selectedSubtitle) : { title: '关闭', detail: `${subtitles.length} 条字幕` }),
+      ...(selectedSubtitle ? describeTrack(selectedSubtitle) : { title: bilingual('关闭', 'Off'), detail: bilingual(`${subtitles.length} 条字幕`, `${subtitles.length} subtitles`) }),
     },
   ].filter(option => !!option);
   const hasChapters = !!item.chapters?.length && !item.unavailable;
   const keys = [
-    'play', ...(resume ? ['restart'] : []), ...(onUpdate ? ['favorite', 'played'] : []),
+    'play', ...(showEpisodes ? ['episodes'] : []), ...(resume ? ['restart'] : []), ...(onUpdate ? ['favorite', 'played'] : []),
     ...(hasChapters ? ['chapters'] : []), ...options.map(option => option.key), 'info',
     ...(onBack ? ['back'] : []),
   ].map(actionKey);
 
   useEffect(() => {
-    if (!panel) return;
+    if (!panelOrigin) return;
     onLayerChange?.({
-      returnTarget: { scopeKey: detailsActionsScopeKey, focusKey: actionKey(panel) },
+      returnTarget: { scopeKey: detailsActionsScopeKey, focusKey: actionKey(panelOrigin) },
       onClose: () => setPanel(null),
     });
     return () => onLayerChange?.(undefined);
-  }, [panel, onLayerChange]);
+  }, [panelOrigin, onLayerChange]);
 
   function close() {
-    if (!panel) return;
+    if (!panelOrigin) return;
     setPanel(null);
-    restoreFocus({ scopeKey: detailsActionsScopeKey, focusKey: actionKey(panel) });
+    restoreFocus({ scopeKey: detailsActionsScopeKey, focusKey: actionKey(panelOrigin) });
   }
 
   async function update(field: 'favorite' | 'played') {
@@ -106,7 +116,7 @@ export function DetailsPage({
     try {
       await onUpdate(field, !item[field]);
     } catch {
-      setFailure('未能保存到 Emby，请重试。');
+      setFailure(t('未能保存到 Emby，请重试。'));
     } finally {
       setSaving(false);
     }
@@ -114,6 +124,26 @@ export function DetailsPage({
 
   function entries(): PanelEntry[] {
     switch (panel) {
+      case 'seasons':
+        return seasons.map((e, index) => ({
+          title: e.parentIndexNumber === 0 ? t('特别篇') : bilingual(`第 ${e.parentIndexNumber ?? index + 1} 季`, `Season ${e.parentIndexNumber ?? index + 1}`),
+          selected: seasonKey(e) === season,
+          keepOpen: true,
+          choose: () => { setSeason(seasonKey(e)); setPanel('episodes'); },
+        }));
+      case 'episodes': {
+        const rows = episodes.filter(e => seasonKey(e) === season);
+        return [
+          ...(seasons.length > 1 ? [{ title: t('切换季'), keepOpen: true, choose: () => setPanel('seasons') }] : []),
+          ...rows.map(e => ({
+            title: episodeCaption(e) || e.name,
+            detail: joinFacts(e.played ? t('已看') : (e.startPositionTicks ?? 0) > 0 ? t('继续播放') : '',
+              e.runtimeTicks ? formatRuntime(e.runtimeTicks) : undefined),
+            selected: e.id === item.id,
+            choose: () => onEpisode?.(e),
+          })),
+        ];
+      }
       case 'source':
         return versions.map((version, index) => ({
           ...describeVersion(version, index), selected: version.id === source?.id,
@@ -126,7 +156,7 @@ export function DetailsPage({
         }));
       case 'subtitle':
         return [
-          { title: '关闭', selected: !selectedSubtitle,
+          { title: bilingual('关闭', 'Off'), selected: !selectedSubtitle,
             choose: () => setSelection({ ...selection, sourceId: source?.id, subtitle: -1 }) },
           ...subtitles.map(track => ({
             ...describeTrack(track), selected: selectedSubtitle === track,
@@ -135,7 +165,7 @@ export function DetailsPage({
         ];
       case 'chapters':
         return (item.chapters ?? []).map((chapter, i) => ({
-          title: chapter.name || `第 ${i + 1} 章`, detail: timestamp(chapter.ticks),
+          title: chapter.name || bilingual(`第 ${i + 1} 章`, `Chapter ${i + 1}`), detail: timestamp(chapter.ticks),
           choose: () => onPlay(playback(chapter.ticks)),
         }));
       default: return [];
@@ -153,20 +183,18 @@ export function DetailsPage({
         <section className="details-page__content" aria-labelledby="details-title">
           {item.originalTitle && item.originalTitle !== item.name &&
             <div className="details-original">{item.originalTitle}</div>}
-          {item.seriesName && <div className="details-original">{joinFacts(item.seriesName,
-            item.parentIndexNumber != null && `第 ${item.parentIndexNumber} 季`,
-            item.indexNumber != null && `第 ${item.indexNumber} 集`)}</div>}
-          <h1 id="details-title">{item.name}</h1>
-          <div className="details-page__metadata" aria-label="媒体概况">
+          <h1 id="details-title">{item.seriesName || item.name}</h1>
+          {item.seriesName && <div className="details-original">{episodeCaption(item)}</div>}
+          <div className="details-page__metadata" aria-label={t('媒体概况')}>
             {metadata.map((fact, index) => <span key={index}>{fact}</span>)}
             {item.communityRating != null && <span><Star fill="currentColor" />{item.communityRating}</span>}
           </div>
           {item.overview?.trim() && <p className="details-page__overview">{item.overview.trim()}</p>}
-          {!!item.directors?.length && <div className="details-credit"><span>导演</span>{item.directors.join('、')}</div>}
-          {!!item.cast?.length && <div className="details-credit"><span>主演</span>{item.cast.slice(0, 4).join('、')}</div>}
+          {!!item.directors?.length && <div className="details-credit"><span>{t('导演')}</span>{item.directors.join('、')}</div>}
+          {!!item.cast?.length && <div className="details-credit"><span>{t('主演')}</span>{item.cast.slice(0, 4).join('、')}</div>}
           {resume && !!runtime && <div className="details-progress">
             <progress value={position} max={runtime} />
-            已看 {minutes(position)} 分钟　/　剩余 {minutes(runtime - position)} 分钟
+            {bilingual(`已看 ${minutes(position)} 分钟　/　剩余 ${minutes(runtime - position)} 分钟`, `${minutes(position)} min watched · ${minutes(runtime - position)} min left`)}
           </div>}
           <FocusScope scopeKey={detailsActionsScopeKey} orderedKeys={keys}
             defaultFocusKey={detailsPlayFocusKey} {...restoreProps(detailsActionsScopeKey, request)}
@@ -174,22 +202,26 @@ export function DetailsPage({
             <div className="details-page__actions">
               <OrbitAction className="details-page__play" focusKey={detailsPlayFocusKey}
                 disabled={busy || item.unavailable} onSelect={() => onPlay(playback(resume ? position : 0))}>
-                {item.unavailable ? '暂无片源' : resume ? '继续播放' : '播放'}
+                {item.unavailable ? t('暂无片源') : resume ? t('继续播放') : t('播放')}
               </OrbitAction>
-              {resume && <Focusable className="details-restart" focusKey={actionKey('restart')} aria-label="从头播放"
+              {showEpisodes && <Focusable focusKey={actionKey('episodes')} aria-haspopup="dialog"
+                onSelect={() => { setSeason(seasonKey(item)); setPanel('episodes'); }}>
+                <ListVideo />{t('选集')}
+              </Focusable>}
+              {resume && <Focusable className="details-restart" focusKey={actionKey('restart')} aria-label={t('从头播放')}
                 disabled={busy || item.unavailable} onSelect={() => onPlay(playback(0))}><RotateCcw /></Focusable>}
               {onUpdate && <>
                 <Focusable focusKey={actionKey('favorite')} onSelect={() => void update('favorite')}
                   aria-pressed={!!item.favorite} aria-disabled={saving}>
-                  <Heart fill={item.favorite ? 'currentColor' : 'none'} />{item.favorite ? '已收藏' : '收藏'}
+                  <Heart fill={item.favorite ? 'currentColor' : 'none'} />{item.favorite ? t('已收藏') : t('收藏')}
                 </Focusable>
                 <Focusable focusKey={actionKey('played')} onSelect={() => void update('played')}
                   aria-pressed={!!item.played} aria-disabled={saving}>
-                  <Check />{item.played ? '标记未看' : '标记已看'}
+                  <Check />{item.played ? t('标记未看') : t('标记已看')}
                 </Focusable>
               </>}
               {hasChapters && <Focusable focusKey={actionKey('chapters')} onSelect={() => setPanel('chapters')}>
-                <ListVideo />章节
+                <ListVideo />{t('章节')}
               </Focusable>}
             </div>
             {failure && <p role="alert">{failure}</p>}
@@ -201,15 +233,15 @@ export function DetailsPage({
                 </Focusable>
               ))}
               <Focusable focusKey={actionKey('info')} className="details-info" onSelect={() => setPanel('info')}>
-                <Info />媒体信息<ChevronRight />
+                <Info />{t('媒体信息')}<ChevronRight />
               </Focusable>
             </div>
-            {onBack && <Focusable focusKey={actionKey('back')} className="details-back" aria-label="返回"
+            {onBack && <Focusable focusKey={actionKey('back')} className="details-back" aria-label={t('返回')}
               onSelect={onBack}><ArrowLeft /></Focusable>}
           </FocusScope>
         </section>
       </div>
-      {panel && <DetailsPanel title={panelTitles[panel]} entries={entries()} close={close}>
+      {panel && <DetailsPanel key={panel} title={panelTitles[panel]} entries={entries()} close={close}>
         {panel === 'info' && <>
           <h3>{item.name}</h3>
           <p>{metadata.join(' · ')}</p>
@@ -218,13 +250,13 @@ export function DetailsPage({
             <p>{joinFacts(describeVersion(source, versions.indexOf(source)).detail,
               source.bitrate ? `${(source.bitrate / 1e6).toFixed(1)} Mbps` : undefined)}</p>
             {source.tracks.map(track => <p key={track.index}>
-              {{ Video: '视频', Audio: '音轨', Subtitle: '字幕' }[track.kind]} #{track.index}　　
+              {{ Video: t('视频'), Audio: t('音轨'), Subtitle: t('字幕') }[track.kind]} #{track.index}　　
               {joinFacts(track.title || track.language, track.codec?.toUpperCase(),
-                !!track.width && !!track.height && `${track.width} × ${track.height}`, track.external && '外挂')}
+                !!track.width && !!track.height && `${track.width} × ${track.height}`, track.external && t('外挂'))}
             </p>)}
           </>}
           <p>{item.overview}</p>
-          {!!item.cast?.length && <p>主演　{item.cast.join('、')}</p>}
+          {!!item.cast?.length && <p>{t('主演')}　{item.cast.join('、')}</p>}
         </>}
       </DetailsPanel>}
     </main>
@@ -233,6 +265,6 @@ export function DetailsPage({
 
 function formatRuntime(ticks: number) {
   const total = minutes(ticks);
-  return [total >= 60 && `${Math.floor(total / 60)} 小时`, total % 60 > 0 && `${total % 60} 分钟`]
-    .filter(Boolean).join(' ') || '不足 1 分钟';
+  return [total >= 60 && bilingual(`${Math.floor(total / 60)} 小时`, `${Math.floor(total / 60)} hr`), total % 60 > 0 && bilingual(`${total % 60} 分钟`, `${total % 60} min`)]
+    .filter(Boolean).join(' ') || t('不足 1 分钟');
 }

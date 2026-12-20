@@ -416,6 +416,7 @@ namespace
             throw CreateFfmpegError("av_dict_set", result);
         }
     }
+
 }
 
 namespace winrt::NoiraPlayer::Native::implementation
@@ -552,11 +553,14 @@ namespace winrt::NoiraPlayer::Native::implementation
                 std::to_wstring(source.size()));
             BeginBlockingIo(OpenTimeoutMilliseconds);
             auto result = 0;
-            if (IsHttpSource(source) && IsInstrumentedAvioEnabled())
+            if (m_isHttpSource && (IsInstrumentedAvioEnabled() || _strnicmp(source.c_str(), "https://", 8) == 0))
             {
                 m_httpMediaInput = std::make_unique<HttpMediaInput>();
                 m_httpMediaInput->Open(source, &openOptions, formatContext->interrupt_callback);
                 m_httpMediaInput->Attach(formatContext);
+                // A direct stream must not cause the demuxer to open nested network URLs.
+                formatContext->io_open = [](AVFormatContext*, AVIOContext**, char const*, int, AVDictionary**) -> int
+                { return AVERROR(EACCES); };
                 result = avformat_open_input(&formatContext, source.c_str(), nullptr, &openOptions);
             }
             else

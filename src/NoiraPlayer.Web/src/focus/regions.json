@@ -14,6 +14,6 @@
   {"id":"search-input-scope","type":"single","viewport":"control","owner":"pages/SearchPage","binding":"inputScopeKey","journey":"search","keys":"^search-input$","exits":{"up":["$guide"],"down":["search-results","search-recovery"]}},
   {"id":"search-results","type":"grid","viewport":"tile","owner":"pages/SearchPage","binding":"resultsScopeKey","journey":"search","keys":"^search-card:.+$","exits":{"up":["search-input-scope"],"left":["$guide"]}},
   {"id":"search-recovery","type":"single","viewport":"control","owner":"pages/SearchPage","binding":"retryScopeKey","journey":"search-error","keys":"^search-retry$","exits":{"up":["search-input-scope"]}},
-  {"id":"details-actions","type":"actions","viewport":"control","owner":"pages/DetailsPage","binding":"detailsActionsScopeKey","journey":"details","keys":"^details-action:(play|restart|favorite|played|chapters|source|audio|subtitle|info|back)$"},
+  {"id":"details-actions","type":"actions","viewport":"control","owner":"pages/DetailsPage","binding":"detailsActionsScopeKey","journey":"details","keys":"^details-action:(play|episodes|restart|favorite|played|chapters|source|audio|subtitle|info|back)$"},
   {"id":"details-panel","type":"modal","viewport":"dialog","owner":"pages/DetailsPanel","binding":"request.target.scopeKey","journey":"dialog","keys":"^choice:(close|up|down|\\d+)$"}
 ]

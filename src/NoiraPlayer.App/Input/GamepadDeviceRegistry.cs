@@ -152,7 +152,7 @@ namespace NoiraPlayer.App.Input
                 normalizer = existingNormalizer;
             }
 
-            return normalizer.Normalize(ToPhysicalState(reading));
+            return normalizer.Normalize(ToPhysicalState(reading), _clock.ElapsedMilliseconds);
         }
 
         private static void ReportFailure(GamepadInputFailure<Gamepad> failure)

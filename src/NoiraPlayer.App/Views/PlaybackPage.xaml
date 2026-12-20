@@ -331,8 +331,8 @@
                             Spacing="14"
                             GotFocus="MoreMenuPanel_OnGotFocus">
                             <Grid>
-                                <TextBlock Text="播放选项" FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                <Button HorizontalAlignment="Right" Width="40" Height="40" IsTabStop="False"
+                                <TextBlock x:Name="OptionsTitle" Text="播放选项" FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <Button x:Name="CloseOptionsButton" HorizontalAlignment="Right" Width="40" Height="40" IsTabStop="False"
                                     AutomationProperties.Name="关闭" Click="More_OnClick" Style="{StaticResource TvPlaybackTransportButtonStyle}">
                                     <SymbolIcon Symbol="Cancel" />
                                 </Button>
@@ -381,7 +381,7 @@
                                     ToolTipService.ToolTip="查看播放信息">
                                     <StackPanel Orientation="Horizontal" Spacing="10">
                                         <SymbolIcon Symbol="More" />
-                                        <TextBlock Text="播放信息" />
+                                        <TextBlock x:Name="InfoLabel" Text="播放信息" />
                                     </StackPanel>
                                 </Button>
                             </Grid>

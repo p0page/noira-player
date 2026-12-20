@@ -11,11 +11,11 @@
 
 Browse your personal media library on the TV, see which episode is next, and resume a film you started on another device. Noira reads your watch history from Emby and reports playback progress back to the server.
 
-> **Early development** · No prebuilt release is available yet. The interface is primarily in Simplified Chinese. Xbox hardware testing is ongoing, particularly for HDR10 output and audio compatibility.
+> **1.0 candidate** · Not Store-certified. The interface supports Simplified Chinese and English. Change language in the account menu. Xbox hardware, HDR10 and audio still need verification.
 
 ## Using Noira
 
-You need an account on a reachable Emby-compatible server. Enter the server IP address or hostname, then sign in with your server credentials.
+You need an account on a reachable Emby-compatible server. Release requires HTTPS with a trusted certificate matching the address. The HTTP examples below are for development builds only.
 
 - Private LAN addresses, single-label hosts, and names ending in `.local` or `.lan` default to HTTP on port 8096. Other domains default to HTTPS on port 443.
 - Leave **Port** empty to use the number shown as a placeholder. To change the protocol or port, move down from the address field or up from the username field. Use left and right to reach HTTP, HTTPS or Port and press A to select or edit. Switching a local address to HTTPS suggests 8920. Clearing a custom port restores the suggested value.
@@ -30,7 +30,11 @@ Your server supplies the media, artwork, and available playback options.
 | Select | A | Enter |
 | Go back | B | Esc |
 
+Move left or right along the top bar to switch between Home, Libraries, and Favorites. Noira reuses content from the current session when you switch back. To refresh Home, press **A** or **Enter** on the already selected Home tab.
+
 On **Continue Watching**, move left or right by one title. Press **A** or **Enter** to resume. Press **X** on the controller, press **I** on the keyboard, or click **ⓘ** to choose a video version, switch audio tracks, select subtitles, or jump to a chapter when available. You can also search the library, save favorites, and mark titles as watched.
+
+For a series, open details and choose **Episodes** to change seasons or select an episode. Continue Watching shows the series title alongside the episode when the server provides both.
 
 With the playback controls hidden, use these shortcuts.
 

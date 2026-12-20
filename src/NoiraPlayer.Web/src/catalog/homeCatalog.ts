@@ -1,4 +1,5 @@
 import type { LatestItemsOptions, LibraryView, MediaItem } from '../types';
+import { accessDenied } from '../embyError';
 
 export type HomeRowKind = 'resume' | 'nextUp' | 'libraries' | 'latest';
 
@@ -12,6 +13,7 @@ export interface HomeRow {
 export interface HomeCatalog {
   rows: HomeRow[];
   failedKinds: HomeRowKind[];
+  deniedKinds?: HomeRowKind[];
 }
 
 export interface LibraryLatestCatalog {
@@ -47,6 +49,51 @@ interface LibrarySnapshot {
 const rowLimit = 24;
 const supplementalConcurrency = 4;
 
+// Only the resume rail groups episodes. A show's focus identity survives an
+// episode change; artwork, stream selection and seek position belong to the episode.
+export function resumeSeries(item: MediaItem | LibraryView) {
+  return 'type' in item && item.type === 'Episode' ? item.seriesId?.trim() : undefined;
+}
+
+function resumeIdentity(item: MediaItem | LibraryView) {
+  const series = resumeSeries(item);
+  return series ? 'series:' + series : 'item:' + item.id.trim();
+}
+
+export function resumeCards(items: HomeRow['items']) {
+  const seen = new Set<string>();
+  return items.filter(item => {
+    const key = resumeIdentity(item);
+    if (!item.id.trim() || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+export function afterPlayback(rows: readonly HomeRow[], item: MediaItem, position: number): HomeRow[] {
+  const updated: MediaItem = { ...item, startPositionTicks: position };
+  const result: HomeRow[] = [];
+  let hasResume = false;
+  for (const row of rows) {
+    if (row.kind !== 'resume') {
+      result.push(row.kind === 'libraries' ? row : { ...row, items:row.items.map(e =>
+        e.id === item.id ? { ...e, startPositionTicks:position } : e) });
+      continue;
+    }
+    hasResume = true;
+    const items = resumeCards(row.items);
+    const index = items.findIndex(e => resumeIdentity(e) === resumeIdentity(item));
+    if (position === 0) {
+      if (index >= 0) items.splice(index, 1);
+    } else if (index >= 0) items[index] = updated;
+    else items.unshift(updated);
+    if (items.length) result.push({ ...row, items:items.slice(0,rowLimit) });
+  }
+  if (!hasResume && position > 0)
+    result.unshift({ key:'resume', kind:'resume', title:'Continue Watching', items:[updated] });
+  return result;
+}
+
 export async function loadHomeCatalog(client: HomeCatalogClient): Promise<HomeCatalog> {
   const loads: CoreRowLoad[] = [
     {
@@ -77,23 +124,25 @@ export async function loadHomeCatalog(client: HomeCatalogClient): Promise<HomeCa
   const results = await Promise.allSettled(loads.map((load) => load.request));
   const rows: HomeRow[] = [];
   const failedKinds: HomeRowKind[] = [];
+  const deniedKinds: HomeRowKind[] = [];
 
   for (let index = 0; index < loads.length; index += 1) {
     const load = loads[index];
     const result = results[index];
     if (result.status === 'rejected') {
-      failedKinds.push(load.kind);
+      if (accessDenied(result.reason)) deniedKinds.push(load.kind);
+      else failedKinds.push(load.kind);
     } else if (result.value.length > 0) {
       rows.push({
         key: load.key,
         title: load.title,
         kind: load.kind,
-        items: result.value,
+        items: load.kind === 'resume' ? resumeCards(result.value) : result.value,
       });
     }
   }
 
-  return { rows, failedKinds };
+  return deniedKinds.length ? { rows, failedKinds, deniedKinds } : { rows, failedKinds };
 }
 
 export async function loadLibraryLatestRows(
@@ -144,7 +193,7 @@ export async function loadLibraryLatestCatalog(
     const result = results[index];
     const library = loads[index].library;
     if (result.status === 'rejected') {
-      failedRowKeys.push(`latest:${library.id}`);
+      if (!accessDenied(result.reason)) failedRowKeys.push(`latest:${library.id}`);
       continue;
     }
     if (result.value.length === 0) {
