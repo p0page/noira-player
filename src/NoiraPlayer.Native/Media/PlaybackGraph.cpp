@@ -252,6 +252,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             auto const transportCallsBeforeFirstFrame = m_mediaSource.TransportCallSnapshot();
             auto const firstFrameStartedAt = std::chrono::steady_clock::now();
             auto renderedFirstFrame = RenderNextFrame();
+            if (renderedFirstFrame) m_mediaSource.MarkPresented();
             m_qualityMetrics.NativeFirstFrameDurationMs =
                 std::chrono::duration<double, std::milli>(
                     std::chrono::steady_clock::now() - firstFrameStartedAt).count();
@@ -326,6 +327,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         if (m_open)
         {
             m_paused = true;
+            m_mediaSource.SetReadPaused(true);
             m_renderIntervalTracker.BreakContinuity();
             ResetAudioAheadWait();
             m_audioRenderer.Pause();
@@ -339,6 +341,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         if (m_open)
         {
             m_paused = false;
+            m_mediaSource.SetReadPaused(false);
             m_renderIntervalTracker.BreakContinuity();
             ResetVideoClock();
             m_audioRenderer.Resume();

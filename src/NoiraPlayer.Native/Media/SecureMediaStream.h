@@ -22,7 +22,10 @@ namespace winrt::NoiraPlayer::Native::implementation
         Windows::Web::Http::HttpResponseMessage m_response{nullptr};
         Windows::Storage::Streams::IInputStream m_stream{nullptr};
         Windows::Storage::Streams::Buffer m_buffer{256 * 1024};
+        std::shared_ptr<ReadAheadSignals> m_signals;
+        std::shared_ptr<ReadAheadMemory> m_memory{std::make_shared<ReadAheadMemory>()};
         std::unique_ptr<MediaReadAhead> m_ahead;
+        std::chrono::steady_clock::time_point m_retry{};
         AVIOInterruptCB m_interrupt;
         int64_t m_size{-1};
         int64_t m_position{0};
@@ -52,8 +55,10 @@ namespace winrt::NoiraPlayer::Native::implementation
         }
 
     public:
-        SecureMediaStream(std::string const& source, AVIOInterruptCB interrupt)
-            : m_uri(winrt::to_hstring(source)), m_interrupt(interrupt)
+        SecureMediaStream(std::string const& source, AVIOInterruptCB interrupt,
+            std::shared_ptr<ReadAheadSignals> signals = {})
+            : m_uri(winrt::to_hstring(source)),
+              m_signals(signals ? std::move(signals) : std::make_shared<ReadAheadSignals>()), m_interrupt(interrupt)
         {
             using namespace Windows::Web::Http::Filters;
             HttpBaseProtocolFilter filter;
@@ -135,6 +140,13 @@ namespace winrt::NoiraPlayer::Native::implementation
         bool CanResume() const noexcept { return m_stream && m_seekable && !m_strongTag.empty(); }
         bool Seekable() const noexcept { return m_seekable; }
         int64_t Size() const noexcept { return m_size; }
+#ifdef NOIRA_BUFFER_TEST
+        void SimulateBudget(ReadAheadBudget budget) { m_memory->TestBudget = budget; }
+#endif
+        MediaReadAhead::Metrics BufferSnapshot() const
+        {
+            return m_ahead ? m_ahead->Snapshot() : MediaReadAhead::Metrics{};
+        }
         int64_t Position() const noexcept { return m_position; }
 
         int Read(uint8_t* data, int length) noexcept
@@ -152,14 +164,16 @@ namespace winrt::NoiraPlayer::Native::implementation
                     count = static_cast<uint32_t>(m_responseEnd - m_position);
                 auto read = [&]() -> uint32_t {
                     auto timeout = std::chrono::seconds(CanResume() ? 4 : 20);
-                    if (!m_ahead && m_responseEnd - m_position >= 512 * 1024)
-                        m_ahead = std::make_unique<MediaReadAhead>(m_responseEnd - m_position);
+                    if (!m_ahead && !m_signals->Paused && m_responseEnd - m_position >= 512 * 1024 &&
+                        std::chrono::steady_clock::now() >= m_retry)
+                        m_ahead = std::make_unique<MediaReadAhead>(m_responseEnd - m_position, m_signals, m_memory);
                     if (m_ahead)
                     {
                         auto n = m_ahead->Read(m_stream, data, count, m_interrupt, timeout);
                         if (n != MediaReadAhead::DirectRead) return n;
                         // No read in flight and no unread data. Continue on the very same response.
                         m_ahead.reset();
+                        m_retry = std::chrono::steady_clock::now() + std::chrono::seconds(1);
                     }
                     auto chunk = Await(m_stream.ReadAsync(m_buffer, count,
                         Windows::Storage::Streams::InputStreamOptions::Partial), timeout);

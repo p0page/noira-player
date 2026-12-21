@@ -70,7 +70,8 @@ namespace winrt::NoiraPlayer::Native::implementation
     void HttpMediaInput::Open(
         std::string const& source,
         AVDictionary** options,
-        AVIOInterruptCB const& interruptCallback)
+        AVIOInterruptCB const& interruptCallback,
+        std::shared_ptr<ReadAheadSignals> signals)
     {
         if (source.empty())
         {
@@ -88,7 +89,7 @@ namespace winrt::NoiraPlayer::Native::implementation
 #endif
         if (windowsTransport)
         {
-            m_secure = std::make_unique<SecureMediaStream>(source, interruptCallback);
+            m_secure = std::make_unique<SecureMediaStream>(source, interruptCallback, std::move(signals));
             m_expectedSize = m_secure->Size();
             m_snapshot.Provider = https ? "windows-https-avio" : "windows-loopback-avio";
         }

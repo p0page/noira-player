@@ -91,7 +91,7 @@ function Resolve-AppRuntimePath {
 New-Item -ItemType Directory -Force -Path $outputDirectory | Out-Null
 $vcvars = Resolve-VcVars64Path
 $ffmpeg = Resolve-NativeFfmpegPath
-$compileCommand = ('call "{0}" >nul && cl /nologo /std:c++20 /EHsc /utf-8 /DWIN32_LEAN_AND_MEAN /DWINRT_LEAN_AND_MEAN /I src\NoiraPlayer.Native /I "{1}" /Fo:"{2}\\" tests\NoiraPlayer.Native.Tests\HttpMediaInputTests.cpp src\NoiraPlayer.Native\Media\HttpMediaInput.cpp /Fe:"{3}" /link /LIBPATH:"{4}" avformat.lib avcodec.lib avutil.lib windowsapp.lib' -f
+$compileCommand = ('call "{0}" >nul && cl /nologo /std:c++20 /EHsc /utf-8 /DNOIRA_BUFFER_TEST /DWIN32_LEAN_AND_MEAN /DWINRT_LEAN_AND_MEAN /I src\NoiraPlayer.Native /I "{1}" /Fo:"{2}\\" tests\NoiraPlayer.Native.Tests\HttpMediaInputTests.cpp src\NoiraPlayer.Native\Media\HttpMediaInput.cpp /Fe:"{3}" /link /LIBPATH:"{4}" avformat.lib avcodec.lib avutil.lib windowsapp.lib' -f
     $vcvars,
     $ffmpeg.IncludePath,
     $outputDirectory,

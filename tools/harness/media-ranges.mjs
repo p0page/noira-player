@@ -69,6 +69,11 @@ try {
   assert.deepEqual(validators,[undefined,'"stable"','"stable"']);
   assert.match(ahead.stdout,/ahead passed/);
   console.log(ahead.stdout.trim());
+  received.length=validators.length=0;
+  const capacity=await promisify(execFile)(process.argv[2],['capacity','http://127.0.0.1:'+server.address().port+'/ahead'],{timeout:100000});
+  assert.deepEqual(received,Array(10).fill(0));
+  for(const size of [32,128]) assert.equal(capacity.stdout.split('capacity '+size+' bytes ').length,6);
+  console.log(capacity.stdout.trim());
   for (const scenario of ['stall','stall-slow','stall-permanent','stall-cancel','stall-changed']) {
     received.length=validators.length=0;
     const url='http://127.0.0.1:'+server.address().port+'/'+scenario;

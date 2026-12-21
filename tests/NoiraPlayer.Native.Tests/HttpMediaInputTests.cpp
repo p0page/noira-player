@@ -46,11 +46,80 @@ int main(int argc, char** argv)
         assert(second.Consume(output.data(), 9) == 9);
     }
     assert(ReadAheadBlocks::Total() == 0);
+    using namespace winrt::NoiraPlayer::Native::implementation;
+    {
+        ReadAheadBudget budget{1024ull*mb,640ull*mb,0,128};
+        auto target = [&](uint64_t rate = 80000000) { return ReadAheadPolicy::Target(budget,rate,32*mb); };
+        assert(target() == 128*mb && target(10000000) == 32*mb && target(0) == 32*mb);
+        assert(target(20000000) == 64*mb);
+        budget.High = true;
+        assert(target() == 32*mb);
+        budget.High = false;
+        budget.Over = true;
+        assert(!target());
+        budget.Over = false;
+        budget.Used = 800ull*mb;
+        assert(target() == 64*mb);
+        budget.Used = 880ull*mb;
+        assert(target() == 16*mb);
+        budget.Used = 912ull*mb;
+        assert(!target());
+        budget.Limit = 0;
+        assert(target() == 32*mb);
+        budget.Limit = UINT64_MAX;
+        assert(target() == 32*mb);
+        ReadAheadPolicy policy;
+        auto now = ReadAheadPolicy::Clock::now();
+        assert(policy.Update(128*mb,false,now) == 32*mb);
+        assert(policy.Update(128*mb,true,now) == 128*mb);
+        assert(policy.Update(16*mb,true,now) == 16*mb);
+        assert(policy.Update(128*mb,true,now) == 16*mb);
+        assert(policy.Update(128*mb,true,now+std::chrono::seconds(9)) == 16*mb);
+        assert(policy.Update(128*mb,true,now+std::chrono::seconds(10)) == 32*mb);
+        assert(policy.Pace(49,100) == 0 && policy.Pace(50,100) == 30);
+        assert(policy.Pace(80,100) == 15 && policy.Pace(66,100) == 15);
+        assert(policy.Pace(64,100) == 30 && policy.Pace(24,100) == 0);
+    }
     if (argc == 3)
     {
         using winrt::NoiraPlayer::Native::implementation::SecureMediaStream;
         AVIOInterruptCB interrupt{};
         const std::string scenario(argv[1]);
+#ifdef NOIRA_BUFFER_TEST
+        if (scenario == "capacity")
+        {
+            for (int round = 0; round < 5; ++round)
+            for (int trial = 0; trial < 2; ++trial)
+            {
+                const auto cap = (trial + round) % 2 ? 128u : 32u;
+                auto signals = std::make_shared<ReadAheadSignals>();
+                signals->BitRate = 80000000;
+                signals->Presented = true;
+                SecureMediaStream stream(argv[2], interrupt, signals);
+                stream.SimulateBudget({1024ull*mb,500ull*mb,0,cap});
+                std::array<uint8_t,65536> buffer{};
+                auto check = [&] {
+                    auto pos = stream.Position();
+                    auto count = stream.Read(buffer.data(), static_cast<int>(buffer.size()));
+                    assert(count > 0);
+                    for (int i = 0; i < count; ++i) assert(buffer[i] == (pos+i)%251);
+                };
+                check();
+                auto until = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+                while (stream.BufferSnapshot().Available < (cap == 32 ? 31 : 63)*mb &&
+                    std::chrono::steady_clock::now() < until)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                auto sample = stream.BufferSnapshot();
+                assert(sample.Target == cap*mb && sample.Peak <= sample.Target);
+                assert(sample.Available >= (cap == 32 ? 31 : 63)*mb);
+                std::cout << "capacity " << cap << " bytes " << sample.Available << std::endl;
+                signals->Paused = true;
+                while (stream.Position() < stream.Size()) check();
+                assert(stream.Read(buffer.data(), 1) == AVERROR_EOF);
+            }
+            return 0;
+        }
+#endif
         if (scenario == "ahead")
         {
             SecureMediaStream stream(argv[2], interrupt);

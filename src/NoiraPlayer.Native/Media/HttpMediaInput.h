@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include "ReadAheadPolicy.h"
 #include <memory>
 #include <string>
 #include <winrt/Windows.Foundation.h>
@@ -49,7 +50,8 @@ namespace winrt::NoiraPlayer::Native::implementation
         void Open(
             std::string const& source,
             AVDictionary** options,
-            AVIOInterruptCB const& interruptCallback);
+            AVIOInterruptCB const& interruptCallback,
+            std::shared_ptr<ReadAheadSignals> signals = {});
         void Attach(AVFormatContext* formatContext);
         bool ReopenAt(
             int64_t byteOffset,

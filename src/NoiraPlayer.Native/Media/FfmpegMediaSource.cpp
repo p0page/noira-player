@@ -559,7 +559,8 @@ namespace winrt::NoiraPlayer::Native::implementation
             if (m_isHttpSource && (IsInstrumentedAvioEnabled() || _strnicmp(source.c_str(), "https://", 8) == 0))
             {
                 m_httpMediaInput = std::make_unique<HttpMediaInput>();
-                m_httpMediaInput->Open(source, &openOptions, formatContext->interrupt_callback);
+                m_bufferSignals = std::make_shared<ReadAheadSignals>();
+                m_httpMediaInput->Open(source, &openOptions, formatContext->interrupt_callback, m_bufferSignals);
                 m_httpMediaInput->Attach(formatContext);
                 // A direct stream must not cause the demuxer to open nested network URLs.
                 formatContext->io_open = [](AVFormatContext*, AVIOContext**, char const*, int, AVDictionary**) -> int
@@ -608,6 +609,19 @@ namespace winrt::NoiraPlayer::Native::implementation
                 throw CreateFfmpegError("avformat_find_stream_info", result);
             }
 
+            if (m_bufferSignals && formatContext)
+            {
+                // Container-wide rate includes every interleaved track. Do not
+                // use the network receive rate as a proxy for media consumption.
+                int64_t rate = formatContext->bit_rate;
+                if (rate <= 0 && formatContext->duration > 0 && formatContext->pb &&
+                    (formatContext->pb->seekable & AVIO_SEEKABLE_NORMAL))
+                {
+                    auto bytes = avio_size(formatContext->pb);
+                    if (bytes > 0) rate = av_rescale(bytes, 8 * AV_TIME_BASE, formatContext->duration);
+                }
+                if (rate > 0) m_bufferSignals->BitRate = static_cast<uint64_t>(rate);
+            }
             m_openTiming.StreamInfoDurationMs = static_cast<double>(ElapsedMilliseconds(streamInfoStartedAt));
             m_openTiming.StreamInfoBytesRead = TransportByteDelta(
                 transportBytesBeforeStreamInfo,

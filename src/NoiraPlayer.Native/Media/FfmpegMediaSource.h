@@ -138,6 +138,8 @@ namespace winrt::NoiraPlayer::Native::implementation
         void Open(winrt::hstring const& url);
         void Close() noexcept;
         void Interrupt() noexcept;
+        void MarkPresented() noexcept { if (m_bufferSignals) m_bufferSignals->Presented = true; }
+        void SetReadPaused(bool value) noexcept { if (m_bufferSignals) m_bufferSignals->Paused = value; }
         void RequestSeek() noexcept { m_seekWaiting.store(true); }
         bool SeekWaiting() const noexcept { return m_seekWaiting.load(); }
         void BeginSeek() noexcept { m_seekWaiting.store(false); }
@@ -182,6 +184,7 @@ namespace winrt::NoiraPlayer::Native::implementation
 
         winrt::hstring m_url;
         AVFormatContext* m_formatContext{nullptr};
+        std::shared_ptr<ReadAheadSignals> m_bufferSignals;
         std::unique_ptr<HttpMediaInput> m_httpMediaInput;
         std::unordered_set<int32_t> m_activeStreams;
         std::unordered_set<int32_t> m_switchCacheStreams;
