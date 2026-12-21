@@ -7,13 +7,14 @@ export function select(paths,{full=false,focus=false,logic=false,native=false}={
   if(logic) return {level:'focus-logic',cases:base,uncertain:false};
   if(focus) return {level:'focus',cases:[...base,'focus-web'],uncertain:false};
   const files = paths.map(p=>p.replaceAll('\\','/').toLowerCase());
+  const contracts = files.some(p => /^(?:tools\/)?contracts\/|\/generated\/.*(?:\.g\.cs|\.generated\.ts)$/.test(p));
   const major = files.some(p=>p.startsWith('src/') && /noiraplayer\.native\/|decoder|renderer|playbackgraph|synchroniz|audioclock|playbackbackend/.test(p));
   const unknown = !files.length || files.some(p=>! /^(docs\/|tests\/|tools\/harness\/|src\/noiraplayer\.(web|app|native|core)\/)/.test(p)
     || /\.(props|targets|csproj|vcxproj)$/.test(p)
     || (/^src\/noiraplayer\.(core|app)\//.test(p) && !/playback|subtitle|audio|video|native|emby|mainpage|bridge/.test(p)));
-  const deep = full || major || unknown || files.some(p=>p.startsWith('tools/quality-run/'));
+  const deep = full || contracts || major || unknown || files.some(p=>p.startsWith('tools/quality-run/'));
   const playback = deep || files.some(p=>/playback|subtitle|audio|video|native|emby|mainpage|bridge|detailspage|app\.tsx|harness/.test(p));
-  const browser = full || unknown || files.some(p=>/noiraplayer\.(web|app)\/|focus|navigation|transport|overlay|input|gamepad|harness\/|\.xaml/.test(p));
+  const browser = full || contracts || unknown || files.some(p=>/noiraplayer\.(web|app)\/|focus|navigation|transport|overlay|input|gamepad|harness\/|\.xaml/.test(p));
   const cases = new Set([...base,'detail-play-return','remote-base','remote-hdr']);
   if(browser) { cases.add('auth-layout'); cases.add('focus-web'); }
   if (playback) {

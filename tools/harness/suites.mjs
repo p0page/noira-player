@@ -58,7 +58,7 @@ export function runWeb(root,dir,outDir,record) {
   });
   const details=record('details-layout',()=>{
     const receipts=run('details-layout',join(dir,'details'),'','',outDir);
-    if(!receipts.includes('launch:') || !receipts.includes('evidence:')) throw Error('Missing details evidence');
+    if(!receipts.includes('cast-return passed') || !receipts.includes('launch:') || !receipts.includes('evidence:')) throw Error('Missing details evidence');
     return {status:'pass'};
   });
   const results=[layout,browser,input,details];
@@ -71,10 +71,10 @@ export function runTransport(root,dir,record) {
   record('focus-native',()=>{
     const replay=join(dir,'gamepad.json');
     const log=command(root,'dotnet',['test','tests/NoiraPlayer.Core.Tests/NoiraPlayer.Core.Tests.csproj',
-      '--no-restore','--filter','FullyQualifiedName~PlaybackTransport|FullyQualifiedName~PlaybackMoreDrawer|FullyQualifiedName~ManualDirectStreamInputPolicy|FullyQualifiedName~PlaybackOverlay|FullyQualifiedName~Gamepad|FullyQualifiedName~InputRepeat|FullyQualifiedName~PlaybackSeekGesture|FullyQualifiedName~InputPaneLayoutTests',
+      '--no-restore','--filter','FullyQualifiedName~GeneratedWireTests|FullyQualifiedName~PlaybackTransport|FullyQualifiedName~PlaybackMoreDrawer|FullyQualifiedName~ManualDirectStreamInputPolicy|FullyQualifiedName~PlaybackOverlay|FullyQualifiedName~Gamepad|FullyQualifiedName~InputRepeat|FullyQualifiedName~PlaybackSeekGesture|FullyQualifiedName~InputPaneLayoutTests',
       '--logger','console;verbosity=normal'],{env:{...process.env,DOTNET_CLI_UI_LANGUAGE:'en-US',VSLANG:'1033',NOIRA_GAMEPAD_REPLAY:replay}});
     const passed=Number(log.match(/Passed:\s*(\d+)/)?.[1]);
-    if(!passed || !['PlaybackTransportNavigationTests','PlaybackMoreDrawerFocusPolicyTests',
+    if(!passed || !['GeneratedWireTests','PlaybackTransportNavigationTests','PlaybackMoreDrawerFocusPolicyTests',
       'PlaybackOverlayLayoutTests','GamepadInputNormalizerTests','GamepadWebReplayTests',
       'GamepadWebInputSessionTests','InputPaneLayoutTests'].every(name=>log.includes(name))) throw Error('Missing native transport tests');
     const wire=readFileSync(replay);

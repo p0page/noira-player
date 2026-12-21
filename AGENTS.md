@@ -1,0 +1,6 @@
+# Noira development rules
+
+- Define every shared model in `contracts/` first. This covers WebBridge requests, results, nested values, lifecycle and input messages, and raw Emby data read on both sides. When a second consumer adopts a local type, move the shared structure into the schema before adding that consumer.
+- Register the operation or response in `contracts/manifest.json`. Run `node tools/contracts/run.mjs generate` and commit the schemas, generated C# and TypeScript, adapters, and redacted regression fixtures together. Never edit generated code or regenerate historical compatibility expectations to make a test pass.
+- Keep host authorization, query policy, playback decisions, UI state and input handling in their existing owners. Use the typed bridge and Emby adapters. Do not publish credentials, signed URLs or private server data in fixtures.
+- Verify with `node tools/contracts/run.mjs check --web` and `node --test tools/contracts/guard.test.mjs` after installing Web dependencies. Follow [development workflow](docs/development-workflow.md) and [interaction checks](docs/qa/design-conformance-checklist.md) for affected surfaces. Record simulated and physical hardware results separately.

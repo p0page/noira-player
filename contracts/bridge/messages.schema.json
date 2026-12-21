@@ -474,6 +474,46 @@
         "event",
         "connected"
       ]
+    },
+    "Success": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "result": {
+          "x-generic": "T"
+        }
+      },
+      "required": [
+        "id",
+        "ok",
+        "result"
+      ]
+    },
+    "ErrorResponse": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean",
+          "const": false
+        },
+        "error": {
+          "$ref": "#/$defs/Failure"
+        }
+      },
+      "required": [
+        "id",
+        "ok",
+        "error"
+      ]
     }
   }
 }

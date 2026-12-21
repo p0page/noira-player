@@ -5,4 +5,7 @@
     <AssemblyName>NoiraPlayer.Core</AssemblyName>
     <ProjectGuid>{3E3D8F22-1FD8-4A53-81D4-11998454C03B}</ProjectGuid>
   </PropertyGroup>
+  <Target Name="CheckNoiraContracts" BeforeTargets="CoreCompile" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Exec WorkingDirectory="$(MSBuildProjectDirectory)\..\.." Command="node tools/contracts/run.mjs check" />
+  </Target>
 </Project>

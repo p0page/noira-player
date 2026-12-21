@@ -11,6 +11,18 @@ namespace NoiraPlayer.Core.Tests.Emby;
 public sealed class EmbyPlaybackInfoTests
 {
     [Fact]
+    public async Task V1_Missing_Audio_Index_Retains_Native_Default_And_Explicit_Zero()
+    {
+        var json = await System.IO.File.ReadAllTextAsync(System.IO.Path.Combine(
+            System.AppContext.BaseDirectory, "Contracts", "playback-info.json"));
+        var handler = new TestHttpMessageHandler(_ => TestHttpMessageHandler.Json(HttpStatusCode.OK, json));
+        using var http = new HttpClient(handler);
+        var source = Assert.Single(await CreateClient(http).GetPlaybackInfoAsync(Session(), "movie"));
+        Assert.Equal(0, Assert.Single(source.AudioStreams).Index);
+        Assert.Equal(0, Assert.Single(source.SubtitleStreams).Index);
+    }
+
+    [Fact]
     public async Task External_Subtitles_Use_Authenticated_Srt_For_The_Selected_Version()
     {
         var handler = new TestHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)

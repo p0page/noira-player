@@ -1,12 +1,11 @@
 using System;
-using System.Globalization;
-using NoiraPlayer.Core.Contracts;
 using System.Text.Json;
 using System.Threading.Tasks;
 using NoiraPlayer.App.Navigation;
 using NoiraPlayer.App.Services;
 using NoiraPlayer.App.Storage;
 using NoiraPlayer.App.ViewModels;
+using NoiraPlayer.Core.Contracts;
 using NoiraPlayer.Core.Emby;
 using NoiraPlayer.Core.Storage;
 
@@ -69,11 +68,11 @@ namespace NoiraPlayer.App.Web
                         if (HarnessSession.Remote) HarnessSession.Mark(saved == null ? "session-missing" : "session-loaded");
 #endif
                         BindArtwork(saved);
-                        return Result(Ok(id, CreateBootstrapJson(saved)));
+                        return Result(Wire.ReplyAuthBootstrap(id, CreateBootstrap(saved)));
 
                     case Wire.SettingsLanguage:
                         AppLanguage.Set(Wire.ReadSettingsPayload(root).Language);
-                        return Result(Ok(id, "{}"));
+                        return Result(Wire.ReplySettingsLanguage(id, new Wire.Empty()));
 
                     case Wire.AuthLogin:
                         return await LoginAsync(id, root);
@@ -83,13 +82,15 @@ namespace NoiraPlayer.App.Web
                         if (EditTextField == null)
                             return Result(Error(id, "editor-unavailable", "The text editor is unavailable."));
                         var editor = Wire.ReadEditorPayload(root);
-                        var field = ReadString(root, "type") == Wire.SearchEditQuery
+                        var search = ReadString(root, "type") == Wire.SearchEditQuery;
+                        var field = search
                             ? "search" : editor.Field ?? "";
                         double Fraction(long? value) => Math.Clamp(value ?? 0, 0, 10000) / 10000d;
                         var bounds = new EditorBounds(Fraction(editor.X), Fraction(editor.Y), Fraction(editor.Width),
                             Fraction(editor.Height), Fraction(editor.FontSize), editor.Placeholder ?? "");
                         var value = await EditTextField(field, editor.Value, bounds);
-                        return Result(Ok(id, JsonSerializer.Serialize(new Wire.EditorResult { Value = value }, BridgeJson.Default.EditorResult)));
+                        var edited = new Wire.EditorResult { Value = value };
+                        return Result(search ? Wire.ReplySearchEditQuery(id, edited) : Wire.ReplyAuthEditField(id, edited));
 
                     case Wire.AuthLogout:
                         try { await _sessionStore.ClearAsync(); }
@@ -98,7 +99,7 @@ namespace NoiraPlayer.App.Web
                             return Result(Error(id, "logout-incomplete", "Could not clear the saved sign-in."));
                         }
                         BindArtwork(null);
-                        return Result(Ok(id, JsonSerializer.Serialize(new Wire.LogoutResult { SignedOut = true }, BridgeJson.Default.LogoutResult)));
+                        return Result(Wire.ReplyAuthLogout(id, new Wire.LogoutResult { SignedOut = true }));
 
                     case Wire.EmbyGet:
                         return await GetEmbyAsync(id, root);
@@ -164,7 +165,7 @@ namespace NoiraPlayer.App.Web
                 return Result(Error(id, "session-unavailable", "Login succeeded, but the saved session is unavailable."));
             }
 
-            return Result(Ok(id, CreateBootstrapJson(session)));
+            return Result(Wire.ReplyAuthLogin(id, CreateBootstrap(session)));
         }
 
         // WebResourceRequested runs on the UI thread. Read the vault and device
@@ -215,7 +216,7 @@ namespace NoiraPlayer.App.Web
                     BodyBytes = response.BodyLengthBytes
                 }
             };
-            return Result(Ok(id, JsonSerializer.Serialize(result, BridgeJson.Default.NativeEmbyGetResult)));
+            return Result(Wire.ReplyEmbyGet(id, result));
         }
 
         private async Task<NoiraWebBridgeResult> SetUserDataAsync(string id, JsonElement root)
@@ -241,7 +242,7 @@ namespace NoiraPlayer.App.Web
                 EmbyClientFactory.CreateOptions(session), session, itemId, field, update.Value);
             var result = field == "favorite" ? new Wire.UpdateResult { Favorite = data.IsFavorite }
                 : new Wire.UpdateResult { Played = data.Played, StartPositionTicks = data.PlaybackPositionTicks };
-            return Result(Ok(id, JsonSerializer.Serialize(result, BridgeJson.Default.UpdateResult)));
+            return Result(Wire.ReplyEmbySetUserData(id, result));
         }
 
         private static NoiraWebBridgeResult CreatePlaybackResult(string id, JsonElement root)
@@ -263,7 +264,7 @@ namespace NoiraPlayer.App.Web
                 subtitleStreamIndex: play.SubtitleStreamIndex >= -1 ? play.SubtitleStreamIndex : null,
                 subtitleLanguage: play.SubtitleLanguage ?? "");
             return new NoiraWebBridgeResult(
-                Ok(id, JsonSerializer.Serialize(new Wire.PlayResult { Started = true }, BridgeJson.Default.PlayResult)),
+                Wire.ReplyPlaybackNativePlayItem(id, new Wire.PlayResult { Started = true }),
                 request,
                 Error(
                     id,
@@ -271,10 +272,10 @@ namespace NoiraPlayer.App.Web
                     "The native playback page could not be opened."));
         }
 
-        private static string CreateBootstrapJson(EmbySession? session)
+        private static Wire.BootstrapResult CreateBootstrap(EmbySession? session)
         {
             var xbox = Windows.System.Profile.AnalyticsInfo.VersionInfo.DeviceFamily == "Windows.Xbox";
-            return JsonSerializer.Serialize(new Wire.BootstrapResult
+            return new Wire.BootstrapResult
             {
                 Language = AppLanguage.Current, IsXbox = xbox,
                 Session = session == null ? null : new Wire.SessionBootstrap
@@ -282,7 +283,7 @@ namespace NoiraPlayer.App.Web
                     ServerUrl = session.ServerUrl, UserId = session.UserId,
                     UserName = session.UserName, NativeTransport = true
                 }
-            }, BridgeJson.Default.BootstrapResult);
+            };
         }
 
         private static string ReadString(JsonElement root, string propertyName)
@@ -297,19 +298,11 @@ namespace NoiraPlayer.App.Web
             return new NoiraWebBridgeResult(responseJson);
         }
 
-        private static string Ok(string id, string resultJson)
-        {
-            return "{\"id\":" + Quote(id) + ",\"ok\":true,\"result\":" + resultJson + "}";
-        }
-
-        private static string Error(string id, string code, string message)
-        {
-            return
-                "{\"id\":" + Quote(id) +
-                ",\"ok\":false,\"error\":{\"code\":" + Quote(code) +
-                ",\"message\":" + Quote(message) + "}}";
-        }
-
-        private static string Quote(string value) => JsonSerializer.Serialize(value, BridgeJson.Default.String);
+        private static string Error(string id, string code, string message) =>
+            JsonSerializer.Serialize(new Wire.ErrorResponse
+            {
+                Id = id,
+                Error = new Wire.Failure { Code = code, Message = message }
+            }, BridgeJson.Default.ErrorResponse);
     }
 }

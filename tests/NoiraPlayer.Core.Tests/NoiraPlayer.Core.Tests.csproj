@@ -16,4 +16,7 @@
     <Compile Include="..\..\src\NoiraPlayer.App\Web\WebHostControlMessage.cs" Link="Input\WebHostControlMessage.cs" />
     <Compile Include="..\..\src\NoiraPlayer.App\Storage\ApplicationDataSessionStore.cs" Link="Storage\ApplicationDataSessionStore.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="../contracts/playback-info.json" Link="Contracts/playback-info.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

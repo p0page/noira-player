@@ -1,3 +1,4 @@
+import playbackFixture from '../../../tests/contracts/playback-info.json';
 import { describe, expect, it, vi } from 'vitest';
 import { EmbyRequestError, EmbyWebClient } from './emby';
 import type { SessionBootstrap } from './types';
@@ -108,6 +109,12 @@ const invalidTotalRecordCountResponses = [
 ];
 
 describe('EmbyWebClient', () => {
+  it('v1 skips streams with no Index on Web and preserves explicit zero', async () => {
+    const client = new EmbyWebClient(session, async () => jsonResponse(playbackFixture));
+    const versions = await client.getPlaybackVersions('movie');
+    expect(versions?.[0].tracks).toEqual([expect.objectContaining({ kind: 'Subtitle', index: 0 })]);
+  });
+
   it('queries real search and favorite catalogs without a synthetic parent library', async () => {
     const requestedUrls: URL[] = [];
     const fetcher = vi.fn(async (input: RequestInfo | URL) => {

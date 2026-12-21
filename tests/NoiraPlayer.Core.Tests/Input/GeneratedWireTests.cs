@@ -9,6 +9,18 @@ namespace NoiraPlayer.Core.Tests.Input;
 public class GeneratedWireTests
 {
     [Fact]
+    public void Envelope_types_keep_success_discriminators_and_preserve_escaped_values()
+    {
+        Assert.Equal("""{"id":"a","ok":true,"result":{}}""", Wire.ReplySettingsLanguage("a", new Wire.Empty()));
+        Assert.Equal("""{"id":"b","ok":true,"result":{"started":true,"surface":"native"}}""",
+            Wire.ReplyPlaybackNativePlayItem("b", new Wire.PlayResult { Started = true }));
+        var failure = new Wire.ErrorResponse { Id = "1", Error = new Wire.Failure { Code = "error", Message = "a\n\"b" } };
+        using var doc = JsonDocument.Parse(JsonSerializer.Serialize(failure, BridgeJson.Default.ErrorResponse));
+        Assert.False(doc.RootElement.GetProperty("ok").GetBoolean());
+        Assert.Equal(failure.Error.Message, doc.RootElement.GetProperty("error").GetProperty("message").GetString());
+    }
+
+    [Fact]
     public void Dpad_omits_control_and_stick_is_explicit_without_changing_other_fields()
     {
         var input = new InputEnvelope(23, InputCommand.MoveLeft, InputPhase.Repeated, InputDeviceKind.Gamepad, 800);

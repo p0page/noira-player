@@ -29,6 +29,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <NoiraWebClientInput Include="..\..\contracts\**\*.json" />
+    <NoiraWebClientInput Include="..\..\tools\contracts\**\*.mjs" />
     <NoiraWebClientInput Include="..\NoiraPlayer.Web\package.json" />
     <NoiraWebClientInput Include="..\NoiraPlayer.Web\package-lock.json" />
     <NoiraWebClientInput Include="..\NoiraPlayer.Web\index.html" />

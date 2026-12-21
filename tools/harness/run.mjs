@@ -27,11 +27,12 @@ const changed=dirty.length?dirty:paths('diff-tree','--root','--no-commit-id','--
 const plan=store?{level:'store',cases:['session-isolation','media-transport','store-package','store-listing','store-engine','store-upstream-inputs','store-submission'],uncertain:false}:
   select(changed,{full:flags.includes('--full'),focus,logic,native});
 if(flags.includes('--plan')) {console.log(JSON.stringify(plan));process.exit(0);}
+command(root,process.execPath,['tools/contracts/run.mjs','check',...(!native && !store ? ['--web'] : [])]);
 mkdirSync(folder,{recursive:true});
 function sourceId(){
   const roots=native ? ['src/NoiraPlayer.Native','src/NoiraPlayer.Core','tests/NoiraPlayer.Native.Tests',
     'tools/quality-run','tools/NoiraPlayer.PlaybackQuality.*','tools/harness'] : ['src','tests','tools'];
-  const files=paths('ls-files','-co','--exclude-standard','--',...roots,'Directory.Build.props')
+  const files=paths('ls-files','-co','--exclude-standard','--',...roots,'contracts','tools/contracts','Directory.Build.props')
     .filter(file=>!file.endsWith('.md'));
   if(!files.includes('tools/harness/native.mjs') || !files.some(f=>f.startsWith('src/NoiraPlayer.Core/')) ||
     files.some(f=>/[\r\n]/.test(f))) throw Error('Source inventory unavailable');

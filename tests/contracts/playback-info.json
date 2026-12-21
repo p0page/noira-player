@@ -1,0 +1,8 @@
+{
+  "MediaSources": [
+    { "Id": "cut-a", "MediaStreams": [
+      { "Type": "Audio", "Codec": "aac" },
+      { "Type": "Subtitle", "Codec": "srt", "Index": 0 }
+    ] }
+  ]
+}
