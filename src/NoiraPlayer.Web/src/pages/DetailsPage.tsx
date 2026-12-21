@@ -3,7 +3,7 @@ import {
   ArrowLeft, AudioLines, Captions, Check, ChevronDown, ChevronRight, Heart, Info,
   ListVideo, Monitor, RotateCcw, Star,
 } from 'lucide-react';
-import { useLayoutEffect, useState } from 'react';
+import { useCallback, useLayoutEffect, useState } from 'react';
 import { type BrowseShellLayer } from '../components/BrowseShell';
 import { OrbitAction } from '../components/OrbitAction';
 import { artworkCandidates } from '../components/MediaCard';
@@ -67,6 +67,10 @@ export function DetailsPage({
   const [castIndex, setCastIndex] = useState(initialCast?.index ?? 0);
   const credits = peopleClient && onWork ? item.credits ?? [] : [];
   const person = credits[castIndex];
+  const [portraits, setPortraits] = useState(() => new Map<string, string>());
+  const rememberPortrait = useCallback((id: string, url: string) => {
+    setPortraits(previous => previous.get(id) === url ? previous : new Map(previous).set(id, url));
+  }, []);
   const [season, setSeason] = useState(seasonKey(item));
   const seasons = [...new Map(episodes.map(e => [seasonKey(e), e])).values()];
   const showEpisodes = item.type === 'Episode' && !!onEpisode && !!episodes.length;
@@ -251,7 +255,7 @@ export function DetailsPage({
                 {credits.map((credit, index) => (
                   <Focusable key={castKey(index)} focusKey={castKey(index)} aria-haspopup="dialog"
                     onSelect={() => { setCastIndex(index); setCastReturn(undefined); setPanel('cast'); }}>
-                    <CreditPortrait person={credit} />
+                    <CreditPortrait person={credit.portrait || !credit.id ? credit : { ...credit, portrait: portraits.get(credit.id) }} />
                     <span className="cast-name">{credit.name}</span>
                     <small>{creditRole(credit)}</small>
                   </Focusable>
@@ -263,7 +267,7 @@ export function DetailsPage({
           </FocusScope>
         </section>
       </div>
-      {panel === 'cast' && person && peopleClient && onWork && <CastPanel index={castIndex} person={person}
+      {panel === 'cast' && person && peopleClient && onWork && <CastPanel onPortrait={rememberPortrait} index={castIndex} person={person}
         item={item} client={peopleClient} initial={castReturn} close={close} onLayerChange={onLayerChange}
         onWork={(id, snapshot, signal) => onWork(id, { ...snapshot, selection }, signal)} />}
       {panel && panel !== 'cast' && <DetailsPanel key={panel} title={panelTitles[panel]} entries={entries()} close={close}>

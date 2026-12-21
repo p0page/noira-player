@@ -68,11 +68,13 @@ if(store) record('session-isolation',()=>{
 if(store || plan.cases.includes('native-matrix')) {
   record('media-transport',()=>{
     const output=command(root,'pwsh.exe',['-NoProfile','-File','tools/quality-run/run-http-media-input-test.ps1']);
-    if(!output.includes('Rejected 80072f0d') || !output.includes('HttpMediaInputTests passed.') ||
+    if(!output.includes('AudioOutputTests passed.') || !output.includes('stall-permanent passed') ||
+       !output.includes('stall-cancel passed') || !output.includes('stall-changed passed') ||
+       !output.includes('Rejected 80072f0d') || !output.includes('HttpMediaInputTests passed.') ||
        !output.includes('Media segments, validators and interrupted read passed.'))
       throw Error('Missing native media transport evidence');
     return {status:'pass',environment:'native-loopback',untrustedCa:'80072f0d',ranges:true,
-      boundedSegments:true,interruptedRead:true,versionChangeRejected:true};
+      boundedSegments:true,interruptedRead:true,versionChangeRejected:true,stalls:true,pcmLayouts:true};
   });
 }
 if(store) {

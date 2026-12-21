@@ -29,6 +29,7 @@ namespace
     using SteadyClock = std::chrono::steady_clock;
     constexpr int64_t OpenTimeoutMilliseconds = 30'000;
     constexpr int64_t ReadTimeoutMilliseconds = 20'000;
+    constexpr int64_t PacketRecoveryBudgetNs = 24'000'000'000;
     constexpr uint64_t MaxSwitchPacketCacheBytesPerStream = 8ULL * 1024ULL * 1024ULL;
     constexpr size_t MaxSwitchPacketCachePacketsPerStream = 4096;
     constexpr int64_t MaxSwitchPacketCacheDurationTicks = 30LL * 10'000'000LL;
@@ -512,6 +513,8 @@ namespace winrt::NoiraPlayer::Native::implementation
         m_isHttpSource = false;
         m_readRecoveryEnabled = IsDemuxReadRecoveryEnabled();
         m_interruptRequested.store(false, std::memory_order_release);
+        m_seekWaiting.store(false);
+        m_seekInterruptedRead = false;
 
         auto networkResult = avformat_network_init();
         if (networkResult < 0)
@@ -784,6 +787,14 @@ namespace winrt::NoiraPlayer::Native::implementation
             return 1;
         }
 
+        // Only the demux thread touches the interruption marker. The graph
+        // clears the request after joining the worker, before issuing the seek.
+        if (source->SeekWaiting() && source->m_isHttpSource && source->m_open)
+        {
+            source->m_seekInterruptedRead = true;
+            return 1;
+        }
+
         auto deadline = source->m_ioDeadlineNanoseconds.load(std::memory_order_acquire);
         return deadline > 0 && SteadyClockNanoseconds() >= deadline ? 1 : 0;
     }
@@ -797,7 +808,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             std::memory_order_release);
     }
 
-    bool FfmpegMediaSource::TryReopenHttpTransport(int& errorCode)
+    bool FfmpegMediaSource::TryReopenHttpTransport(int& errorCode, int64_t deadline)
     {
         errorCode = AVERROR(EIO);
         if (!m_isHttpSource ||
@@ -827,7 +838,7 @@ namespace winrt::NoiraPlayer::Native::implementation
 
         if (m_httpMediaInput != nullptr)
         {
-            BeginBlockingIo(OpenTimeoutMilliseconds);
+            m_ioDeadlineNanoseconds.store(deadline, std::memory_order_release);
             auto const reopened = m_httpMediaInput->ReopenAt(
                 bytePosition,
                 &options,
@@ -857,7 +868,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         avio_closep(&oldContext);
 
         AVIOContext* replacement = nullptr;
-        BeginBlockingIo(OpenTimeoutMilliseconds);
+        m_ioDeadlineNanoseconds.store(deadline, std::memory_order_release);
         auto result = avio_open2(
             &replacement,
             source.c_str(),
@@ -1089,6 +1100,18 @@ namespace winrt::NoiraPlayer::Native::implementation
         int64_t targetPositionTicks,
         int64_t currentPositionTicks)
     {
+        if (m_seekInterruptedRead)
+        {
+            // A partial packet cannot be resumed via the replay cache.
+            m_seekInterruptedRead = false;
+            if (m_formatContext && m_formatContext->pb)
+            {
+                auto io = m_formatContext->pb;
+                io->error = 0;
+                io->eof_reached = 0;
+            }
+            return { m_seekReplayCacheEnabled, false, 0, 0, 0, "read-interrupted" };
+        }
         auto replay = m_seekReplayCache.TryBuildReplay(
             targetPositionTicks,
             currentPositionTicks);
@@ -1190,14 +1213,24 @@ namespace winrt::NoiraPlayer::Native::implementation
         try
         {
             int readResult = 0;
+            // Include the first blocked read, every reopen and all retries in
+            // one budget. Pauses between packets do not consume that budget.
+            int64_t deadline = 0;
             while (true)
             {
-                BeginBlockingIo(ReadTimeoutMilliseconds);
+                if (!deadline) deadline = SteadyClockNanoseconds() + PacketRecoveryBudgetNs;
+                auto const attemptDeadline = SteadyClockNanoseconds() + ReadTimeoutMilliseconds * 1000000;
+                m_ioDeadlineNanoseconds.store((std::min)(deadline, attemptDeadline), std::memory_order_release);
                 auto const readStartedAt = SteadyClock::now();
                 readResult = av_read_frame(m_formatContext, scratchPacket);
                 m_readTiming.ReadFrameDurationMs +=
                     std::chrono::duration<double, std::milli>(
                         SteadyClock::now() - readStartedAt).count();
+                if (m_seekInterruptedRead)
+                {
+                    av_packet_free(&scratchPacket);
+                    return false;
+                }
                 if (readResult < 0)
                 {
                     auto effectiveReadResult = readResult;
@@ -1208,6 +1241,11 @@ namespace winrt::NoiraPlayer::Native::implementation
                         {
                             effectiveReadResult = transportError;
                         }
+                    }
+                    else if (m_httpMediaInput && m_httpMediaInput->PendingReadError() == AVERROR(ETIMEDOUT))
+                    {
+                        // Some containers report a truncated packet as invalid data.
+                        effectiveReadResult = AVERROR(ETIMEDOUT);
                     }
 
                     auto const recoveryBefore = m_readRecovery.Snapshot();
@@ -1224,7 +1262,8 @@ namespace winrt::NoiraPlayer::Native::implementation
                         transientReadError,
                         m_isHttpSource,
                         m_interruptRequested.load(std::memory_order_acquire),
-                        m_readRecoveryEnabled);
+                        m_readRecoveryEnabled && effectiveReadResult != AVERROR(ETIMEDOUT) &&
+                            SteadyClockNanoseconds() < deadline);
                     m_readTiming.Recovery = m_readRecovery.Snapshot();
                     if (disposition == FfmpegReadDisposition::Retry)
                     {
@@ -1239,8 +1278,13 @@ namespace winrt::NoiraPlayer::Native::implementation
                         if (m_isHttpSource && !transientReadError)
                         {
                             auto transportError = 0;
-                            if (!TryReopenHttpTransport(transportError))
+                            if (!TryReopenHttpTransport(transportError, deadline))
                             {
+                                if (m_seekInterruptedRead || m_interruptRequested.load(std::memory_order_acquire))
+                                {
+                                    av_packet_free(&scratchPacket);
+                                    return false;
+                                }
                                 readResult = transportError < 0 ? transportError : effectiveReadResult;
                                 m_readRecovery.ObserveError(
                                     readResult,
@@ -1263,9 +1307,11 @@ namespace winrt::NoiraPlayer::Native::implementation
                         return false;
                     }
 
+                    readResult = effectiveReadResult;
                     break;
                 }
 
+                deadline = 0;
                 auto const recoveryBeforePacket = m_readRecovery.Snapshot();
                 if (recoveryBeforePacket.ConsecutiveReadErrors > 0)
                 {
@@ -1310,6 +1356,12 @@ namespace winrt::NoiraPlayer::Native::implementation
 
             av_packet_free(&scratchPacket);
 
+            if (m_isHttpSource && (readResult == AVERROR(ETIMEDOUT) ||
+                (deadline && SteadyClockNanoseconds() >= deadline)))
+            {
+                throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_TIMEOUT),
+                    L"Network media read timed out. Check your connection and retry playback.");
+            }
             throw CreateFfmpegError("av_read_frame", readResult);
         }
         catch (...)

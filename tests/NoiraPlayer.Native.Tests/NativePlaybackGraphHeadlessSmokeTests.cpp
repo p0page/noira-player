@@ -224,7 +224,7 @@ namespace
             else if (std::wcscmp(argv[index], L"--scenario") == 0 && index + 1 < argc)
             {
                 auto scenario = std::wstring{argv[++index]};
-                if (scenario == L"playback" ||
+                if (scenario == L"stall-seek" || scenario == L"stall-stop" || scenario == L"playback" ||
                     scenario == L"timeline" ||
                     scenario == L"audio-switch" ||
                     scenario == L"subtitle-switch" ||
@@ -349,6 +349,28 @@ int wmain(int argc, wchar_t** argv)
         ReportStage("graph-open-started");
         graph.Open(request);
         ReportStage("graph-open-completed");
+        if (options.Scenario == L"stall-seek" || options.Scenario == L"stall-stop")
+        {
+            // The loopback fixture stops sending at ~2s. Do not query metrics
+            // before the command: a snapshot could itself wait for the graph lock.
+            std::this_thread::sleep_for(2800ms);
+            auto start = std::chrono::steady_clock::now();
+            bool seek = options.Scenario == L"stall-seek";
+            if (seek) graph.Seek(40'000'000);
+            else graph.Stop();
+            auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - start).count();
+            std::cout << "commandMs=" << elapsed;
+            if (seek)
+            {
+                std::this_thread::sleep_for(900ms);
+                auto position = graph.CurrentPositionTicks();
+                std::cout << " positionTicks=" << position;
+                graph.Stop();
+                if (position <= 40'000'000) return 2;
+            }
+            return elapsed < 1500 && !playbackFailed ? 0 : 2;
+        }
         auto const sampleStartedAt = std::chrono::steady_clock::now();
         auto excludedSampleDuration = std::chrono::steady_clock::duration::zero();
         auto sampleWindow = std::chrono::milliseconds(options.DurationSeconds * 1000);

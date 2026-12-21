@@ -139,9 +139,9 @@ namespace winrt::NoiraPlayer::Native::implementation
             AppendNativePlaybackDiagnostic(L"PlaybackGraph.Open AudioDecoder.Open end");
             AppendNativePlaybackDiagnostic(L"PlaybackGraph.Open AudioRenderer.Open begin");
             auto selectedAudioStreamIndex = m_audioDecoder.SelectedStreamIndex();
-            m_audioRenderer.Open(
+            m_audioDecoder.ConfigureOutput(m_audioRenderer.Open(
                 selectedAudioStreamIndex.value_or(0),
-                selectedAudioStreamIndex.has_value());
+                selectedAudioStreamIndex.has_value(), m_audioDecoder.InputChannelMask()));
             AppendNativePlaybackDiagnostic(L"PlaybackGraph.Open AudioRenderer.Open end");
             auto subtitleStreamIndex = request.HasSubtitleStreamIndex
                 ? std::optional<int32_t>{request.SubtitleStreamIndex}
@@ -353,6 +353,9 @@ namespace winrt::NoiraPlayer::Native::implementation
             throw winrt::hresult_invalid_argument(L"Seek position cannot be negative.");
         }
 
+        // A blocked network read can own the graph lock. Interrupt it before
+        // waiting for that lock, independently of the permanent stop signal.
+        m_mediaSource.RequestSeek();
         PlaybackGraphSeekTiming timing;
         auto const lockStartedAt = std::chrono::steady_clock::now();
         std::unique_lock lock(m_graphMutex);
@@ -362,6 +365,7 @@ namespace winrt::NoiraPlayer::Native::implementation
 
         auto const quiesceStartedAt = std::chrono::steady_clock::now();
         auto restartVideoDecodeWorker = StopVideoDecodeWorkerForMutation();
+        m_mediaSource.BeginSeek();
         timing.QuiesceDurationMs = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - quiesceStartedAt).count();
         ScopeExit restartVideoDecodeWorkerOnExit([this, restartVideoDecodeWorker, executionStartedAt, &timing]()
@@ -528,7 +532,8 @@ namespace winrt::NoiraPlayer::Native::implementation
         auto const decoderOpenedAt = std::chrono::steady_clock::now();
         timing.DecoderOpenDurationMs =
             std::chrono::duration<double, std::milli>(decoderOpenedAt - decoderStartedAt).count();
-        m_audioRenderer.Open(selectedAudioStreamIndex.value(), true);
+        m_audioDecoder.ConfigureOutput(m_audioRenderer.Open(
+            selectedAudioStreamIndex.value(), true, m_audioDecoder.InputChannelMask()));
         if (shouldResumeAudio)
         {
             m_audioRenderer.Start();
@@ -1053,7 +1058,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                         continue;
                     }
 
-                    if (!RenderNextFrame())
+                    if (!RenderNextFrame() && !m_mediaSource.SeekWaiting())
                     {
                         m_open = false;
                         m_stopRenderLoop = true;

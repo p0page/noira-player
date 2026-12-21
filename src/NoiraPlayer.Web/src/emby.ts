@@ -1,3 +1,4 @@
+import { PersonLookup } from './publicPerson';
 import { BrowseCache } from './catalog/browseCache';
 import { ArtworkCache } from './artworkCache';
 import { EmbyRequestError } from './embyError';
@@ -84,6 +85,7 @@ export class EmbyProtocolError extends Error {
 
 export class EmbyWebClient {
   readonly artwork = new ArtworkCache();
+  readonly publicPeople = new PersonLookup();
   readonly browse = new BrowseCache();
   private readonly serverUrl: string;
   private readonly fetcher: FetchLike;
@@ -378,10 +380,11 @@ export class EmbyWebClient {
 
   async getPerson(id: string) {
     const person = await this.getJson('detail',
-      `Users/${encodeURIComponent(this.session.userId)}/Items/${encodeURIComponent(id)}?Fields=Overview,ImageTags`,
+      `Users/${encodeURIComponent(this.session.userId)}/Items/${encodeURIComponent(id)}?Fields=Overview,ImageTags,ProviderIds`,
     );
     return {
       biography: person.Overview?.trim(),
+      providers: person.ProviderIds,
       portrait: person.ImageTags?.Primary ? this.getImageUrl(id) : undefined,
     };
   }

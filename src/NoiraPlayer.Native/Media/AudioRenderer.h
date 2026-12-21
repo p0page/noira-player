@@ -17,7 +17,7 @@ namespace winrt::NoiraPlayer::Native::implementation
     public:
         AudioRenderer();
 
-        void Open(int32_t selectedAudioStreamIndex, bool hasSelection);
+        AudioOutput Open(int32_t selectedAudioStreamIndex, bool hasSelection, uint64_t inputMask);
         void Start();
         void Pause() noexcept;
         void Resume() noexcept;
@@ -53,7 +53,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         void ResetClock() noexcept;
         bool SubmitAccumulatedBuffer(AccumulatedAudioBuffer buffer);
         uint64_t CurrentSamplesPlayed() const noexcept;
-        static WAVEFORMATEX CreateSourceVoiceFormat() noexcept;
+        AudioOutput m_output{};
 
         VoiceCallback m_voiceCallback;
         Microsoft::WRL::ComPtr<IXAudio2> m_audioEngine;

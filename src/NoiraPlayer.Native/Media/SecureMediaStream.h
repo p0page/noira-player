@@ -28,14 +28,14 @@ namespace winrt::NoiraPlayer::Native::implementation
         winrt::hstring m_strongTag;
         bool m_seekable{false};
 
-        template<typename Operation> auto Await(Operation operation)
+        template<typename Operation> auto Await(Operation operation, std::chrono::seconds timeout = std::chrono::seconds(20))
         {
             if (operation.Status() == Windows::Foundation::AsyncStatus::Started)
             {
                 auto done = std::make_shared<winrt::handle>(CreateEventExW(nullptr, nullptr, 0, EVENT_ALL_ACCESS));
                 if (!*done) winrt::throw_last_error();
                 operation.Completed([done](auto const&, auto) noexcept { SetEvent(done->get()); });
-                auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+                auto deadline = std::chrono::steady_clock::now() + timeout;
                 while (WaitForSingleObjectEx(done->get(), 50, FALSE) != WAIT_OBJECT_0)
                 {
                     if ((m_interrupt.callback && m_interrupt.callback(m_interrupt.opaque)) ||
@@ -122,6 +122,8 @@ namespace winrt::NoiraPlayer::Native::implementation
             m_seekable = status == HttpStatusCode::PartialContent;
         }
 
+        // A reconnect must not splice a different representation into the demuxer.
+        bool CanResume() const noexcept { return m_stream && m_seekable && !m_strongTag.empty(); }
         bool Seekable() const noexcept { return m_seekable; }
         int64_t Size() const noexcept { return m_size; }
         int64_t Position() const noexcept { return m_position; }
@@ -131,17 +133,45 @@ namespace winrt::NoiraPlayer::Native::implementation
             try
             {
                 if (m_position == m_size) return AVERROR_EOF;
+                // A second timeout is terminal at this offset. FFmpeg may
+                // call Read again for another stream before surfacing the error.
+                if (!m_stream) return AVERROR(ETIMEDOUT);
                 if (m_position == m_responseEnd) Open(m_position);
+                if (!m_buffer) m_buffer = Windows::Storage::Streams::Buffer(256 * 1024);
                 auto count = (std::min)(static_cast<uint32_t>(length), m_buffer.Capacity());
                 if (m_responseEnd >= 0 && m_responseEnd - m_position < count)
                     count = static_cast<uint32_t>(m_responseEnd - m_position);
-                auto chunk = Await(m_stream.ReadAsync(m_buffer, count,
-                    Windows::Storage::Streams::InputStreamOptions::Partial));
+                auto read = [&] {
+                    return Await(m_stream.ReadAsync(m_buffer, count,
+                        Windows::Storage::Streams::InputStreamOptions::Partial),
+                        std::chrono::seconds(CanResume() ? 4 : 20));
+                };
+                Windows::Storage::Streams::IBuffer chunk{nullptr};
+                try { chunk = read(); }
+                catch (winrt::hresult_canceled const&)
+                {
+                    // Cancellation is asynchronous. Never hand an outstanding read's
+                    // buffer to the replacement stream. User interruption wins.
+                    m_buffer = Windows::Storage::Streams::Buffer(256 * 1024);
+                    if (!CanResume() || (m_interrupt.callback && m_interrupt.callback(m_interrupt.opaque))) throw;
+                    // Cancel may have already invalidated the WinHTTP handle.
+                    m_stream = nullptr;
+                    m_response = nullptr;
+                    Open(m_position);
+                    chunk = read();
+                }
                 auto bytes = chunk.Length();
                 if (!bytes) return m_size > m_position ? AVERROR(EIO) : AVERROR_EOF;
                 std::memcpy(data, chunk.data(), bytes);
                 m_position += bytes;
                 return static_cast<int>(bytes);
+            }
+            catch (winrt::hresult_canceled const&)
+            {
+                m_buffer = nullptr;
+                m_stream = nullptr;
+                m_response = nullptr;
+                return AVERROR(ETIMEDOUT);
             }
             catch (...) { return AVERROR(EIO); }
         }
@@ -158,7 +188,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             if (position == m_size) return m_position = position;
             try
             {
-                if (position != m_position) Open(position);
+                if (position != m_position || !m_stream) Open(position);
                 return position;
             }
             catch (...) { return AVERROR(EIO); }

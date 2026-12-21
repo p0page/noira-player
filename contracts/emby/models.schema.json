@@ -210,6 +210,13 @@
           },
           "x-target": "ts"
         },
+        "ProviderIds": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "x-target": "ts"
+        },
         "ImageTags": {
           "type": "object",
           "additionalProperties": {

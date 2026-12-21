@@ -9,6 +9,17 @@ const validators=[];
 const server=createServer((req,res)=>{
   const offset=Number(/^bytes=(\d+)-$/.exec(req.headers.range??'')?.[1]);
   received.push(offset);
+  if(req.url.startsWith('/stall')){
+    validators.push(req.headers['if-range']);
+    const tag=req.url==='/stall-changed' && offset ? '"different"' : '"stable"';
+    res.writeHead(206,{'Content-Range':'bytes '+offset+'-262143/262144','Content-Length':media.length-offset,ETag:tag});
+    if(!offset){
+      res.write(media.subarray(0,65536));
+      if(req.url==='/stall-slow') setTimeout(()=>res.end(media.subarray(65536)),900);
+    }else if(req.url!=='/stall-permanent') res.end(media.subarray(offset));
+    else res.flushHeaders();
+    return;
+  }
   if(req.url!=='/media'){
     validators.push(req.headers['if-range']);
     const short=req.url==='/cut' && offset===0;
@@ -43,6 +54,16 @@ try {
     assert.equal(result.stdout.trim(),scenario+' passed');
     assert.deepEqual(received,offsets);
     assert.deepEqual(validators,offsets.map(offset=>offset?'"stable"':undefined));
+  }
+  for (const scenario of ['stall','stall-slow','stall-permanent','stall-cancel','stall-changed']) {
+    received.length=validators.length=0;
+    const url='http://127.0.0.1:'+server.address().port+'/'+scenario;
+    const {stdout}=await promisify(execFile)(process.argv[2],[scenario,url],{timeout:12000});
+    assert.ok(stdout.startsWith(scenario+' passed '));
+    const offsets=['stall-slow','stall-cancel'].includes(scenario)?[0]:[0,65536];
+    assert.deepEqual(received,offsets);
+    assert.deepEqual(validators,offsets.map(offset=>offset?'"stable"':undefined));
+    console.log(stdout.trim());
   }
   console.log('Media segments, validators and interrupted read passed.');
 } finally {server.close();}

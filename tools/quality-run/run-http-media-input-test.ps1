@@ -1,3 +1,4 @@
+param([switch]$AudioDevice)
 $ErrorActionPreference = 'Stop'
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -107,6 +108,13 @@ try {
     Copy-Item -Force -LiteralPath (Resolve-AppRuntimePath) -Destination (
         Join-Path $outputDirectory 'vcruntime140_app.dll')
     $env:PATH = $ffmpeg.NativePath + ';' + $outputDirectory + ';' + $env:PATH
+    $audioExe = Join-Path $outputDirectory 'AudioOutputTests.exe'
+    $audioCompile = ('call "{0}" >nul && cl /nologo /std:c++20 /EHsc /utf-8 /Gy /DWIN32_LEAN_AND_MEAN /DWINRT_LEAN_AND_MEAN /I src\NoiraPlayer.Native /I "{1}" /Fo:"{2}\\" tests\NoiraPlayer.Native.Tests\AudioOutputTests.cpp src\NoiraPlayer.Native\Media\AudioRenderer.cpp /Fe:"{3}" /link /OPT:REF /LIBPATH:"{4}" avformat.lib avcodec.lib avutil.lib swresample.lib xaudio2.lib windowsapp.lib' -f
+        $vcvars, $ffmpeg.IncludePath, $outputDirectory, $audioExe, $ffmpeg.NativePath)
+    & cmd.exe /d /c $audioCompile
+    if ($LASTEXITCODE) { throw 'AudioOutputTests compilation failed.' }
+    if ($AudioDevice) { & $audioExe --device } else { & $audioExe }
+    if ($LASTEXITCODE) { throw 'AudioOutputTests failed.' }
     & $outputExecutable
     if ($LASTEXITCODE -ne 0) {
         throw "HttpMediaInputTests execution failed with exit code $LASTEXITCODE."

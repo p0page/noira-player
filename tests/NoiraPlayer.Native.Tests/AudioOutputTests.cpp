@@ -1,0 +1,120 @@
+#include "pch.h"
+#include "Media/AudioResampler.h"
+#include "Media/AudioRenderer.h"
+#include <cassert>
+#include <iostream>
+#include <thread>
+
+using namespace winrt::NoiraPlayer::Native::implementation;
+using namespace winrt::NoiraPlayer::Native::implementation::audio;
+
+void CheckLayout(uint32_t mask, AudioOutput output)
+{
+    AVCodecContext codec{};
+    codec.sample_fmt = AV_SAMPLE_FMT_FLT;
+    codec.sample_rate = 48000;
+    assert(av_channel_layout_from_mask(&codec.ch_layout, mask) == 0);
+    auto resampler = CreateResampler(&codec, output);
+    auto channels = codec.ch_layout.nb_channels;
+    AVFrame frame{};
+    frame.nb_samples = 960;
+    frame.sample_rate = codec.sample_rate;
+    std::vector<float> input(frame.nb_samples * channels);
+    for (int i = 0; i < channels; ++i) input[i * channels + i] = 0.125f;
+    auto data = reinterpret_cast<uint8_t*>(input.data());
+    frame.extended_data = &data;
+    auto pcm = ConvertFrameToPcm(&frame, resampler, output.Channels);
+    auto wave = output.Format();
+    assert(wave.Format.nChannels == output.Channels && wave.Format.nSamplesPerSec == 48000);
+    assert(wave.Format.nBlockAlign == output.Channels * sizeof(float));
+    assert(pcm.size() == frame.nb_samples * wave.Format.nBlockAlign);
+    auto samples = reinterpret_cast<float const*>(pcm.data());
+    if (output.Channels > 2)
+    {
+        assert(wave.dwChannelMask == output.Mask && wave.Format.wFormatTag == WAVE_FORMAT_EXTENSIBLE);
+        assert(wave.Format.cbSize == 22 && wave.SubFormat.Data1 == WAVE_FORMAT_IEEE_FLOAT);
+    }
+    if (output.Channels == channels)
+    {
+        for (int i = 0; i < channels * channels; ++i) assert(samples[i] == input[i]);
+    }
+    else if (channels == 1) assert(samples[0] > 0 && samples[0] == samples[1]);
+    else
+    {
+        // Downmix preserves the center and the left/right surround pairs.
+        int n = output.Channels;
+        assert(samples[0] > 0 && samples[1] == 0 && samples[n] == 0 && samples[n+1] > 0);
+        if (n == 2) assert(samples[4] > 0 && samples[4] == samples[5]);
+        else assert(samples[2*n+2] > 0 && samples[3*n+3] > 0);
+        for (int i = 4; i < channels; i += 2)
+        {
+            int left = i*n + n-2;
+            assert(samples[left] > 0 && samples[left+1] == 0);
+            assert(samples[left+n] == 0 && samples[left+n+1] > 0);
+        }
+    }
+    swr_free(&resampler);
+    av_channel_layout_uninit(&codec.ch_layout);
+}
+
+void CheckDevice()
+{
+    Microsoft::WRL::ComPtr<IXAudio2> engine;
+    winrt::check_hresult(XAudio2Create(engine.GetAddressOf()));
+    IXAudio2MasteringVoice* master{};
+    winrt::check_hresult(engine->CreateMasteringVoice(&master));
+    DWORD mask{};
+    winrt::check_hresult(master->GetChannelMask(&mask));
+    XAUDIO2_VOICE_DETAILS details{};
+    master->GetVoiceDetails(&details);
+    std::cout << "Endpoint channels=" << details.InputChannels << " mask=" << mask << std::endl;
+    for (auto layout : { AudioOutput{0x3f,6}, AudioOutput{0x60f,6}, AudioOutput{0x63f,8} })
+    {
+        auto wave = layout.Format();
+        IXAudio2SourceVoice* voice{};
+        winrt::check_hresult(engine->CreateSourceVoice(&voice,&wave.Format));
+        voice->DestroyVoice();
+    }
+    master->DestroyVoice();
+    engine.Reset();
+    AudioRenderer renderer;
+    for (uint32_t input : { 3, 0x3f, 0x63f, 3 })
+    {
+        auto output = renderer.Open(0, true, input);
+        assert(output.Mask == AudioOutput::Select(input, mask, details.InputChannels).Mask);
+        DecodedAudioFrame frame{48000,output.Channels,480,AudioSampleFormat::Float,0};
+        frame.PcmData.resize(frame.SampleCount * output.Channels * sizeof(float));
+        renderer.Start();
+        renderer.Pause();
+        assert(renderer.SubmitFrame(frame));
+        assert(renderer.DrainPendingFrame());
+        renderer.Resume();
+        for (int i = 0; i < 100 && renderer.QueuedBufferCount(); ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        assert(!renderer.QueuedBufferCount());
+        assert(renderer.CurrentPositionTicks() == 100000);
+        renderer.Pause();
+        renderer.Flush();
+        assert(!renderer.CurrentPositionTicks());
+        renderer.Stop();
+    }
+}
+
+int main(int argc, char**)
+{
+    winrt::init_apartment();
+    using A = AudioOutput;
+    for (auto layout : { A{3,2}, A{0x3f,6}, A{0x60f,6}, A{0x63f,8} })
+    {
+        for (uint32_t input : { 4, 3, 0x3f, 0x60f, 0x63f })
+        {
+            auto result = A::Select(input, layout.Mask, layout.Channels);
+            assert(result.Channels == (std::min)(input < 5 ? 2 : input == 0x63f ? 8 : 6, int(layout.Channels)));
+            CheckLayout(input, result);
+        }
+    }
+    assert(A::Select(0,0x63f,8).Channels == 2 && A::Select(0x3f,0,6).Channels == 2);
+    assert(A::Select(0x3f,0x63f,6).Channels == 2);
+    if (argc > 1) CheckDevice();
+    std::cout << "AudioOutputTests passed." << std::endl;
+}

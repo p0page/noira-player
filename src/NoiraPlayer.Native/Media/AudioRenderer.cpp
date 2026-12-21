@@ -35,7 +35,7 @@ namespace winrt::NoiraPlayer::Native::implementation
     {
     }
 
-    void AudioRenderer::Open(int32_t selectedAudioStreamIndex, bool hasSelection)
+    AudioOutput AudioRenderer::Open(int32_t selectedAudioStreamIndex, bool hasSelection, uint64_t inputMask)
     {
         if (hasSelection && selectedAudioStreamIndex < 0)
         {
@@ -49,21 +49,30 @@ namespace winrt::NoiraPlayer::Native::implementation
             m_audioEngine->CreateMasteringVoice(&m_masteringVoice),
             L"Could not create XAudio2 mastering voice.");
 
-        auto sourceVoiceFormat = CreateSourceVoiceFormat();
-        CheckXAudioResult(
-            m_audioEngine->CreateSourceVoice(
-                &m_sourceVoice,
-                &sourceVoiceFormat,
-                0,
-                XAUDIO2_DEFAULT_FREQ_RATIO,
-                &m_voiceCallback),
-            L"Could not create XAudio2 source voice.");
+        DWORD speakers{};
+        XAUDIO2_VOICE_DETAILS details{};
+        m_masteringVoice->GetVoiceDetails(&details);
+        m_output = SUCCEEDED(m_masteringVoice->GetChannelMask(&speakers))
+            ? AudioOutput::Select(inputMask, speakers, details.InputChannels) : AudioOutput{};
+        auto createVoice = [&] {
+            auto wave = m_output.Format();
+            return m_audioEngine->CreateSourceVoice(&m_sourceVoice, &wave.Format,
+                0, XAUDIO2_DEFAULT_FREQ_RATIO, &m_voiceCallback);
+        };
+        auto result = createVoice();
+        if (FAILED(result) && m_output.Channels > 2)
+        {
+            m_output = {};
+            result = createVoice();
+        }
+        CheckXAudioResult(result, L"Could not create XAudio2 source voice.");
 
         m_selectedAudioStreamIndex = hasSelection ? selectedAudioStreamIndex : 0;
         m_hasSelection = hasSelection;
         m_open = true;
         m_started = false;
         m_paused = false;
+        return m_output;
     }
 
     void AudioRenderer::Start()
@@ -155,7 +164,10 @@ namespace winrt::NoiraPlayer::Native::implementation
 
     bool AudioRenderer::SubmitFrame(DecodedAudioFrame const& frame)
     {
-        if (!m_open || m_sourceVoice == nullptr || frame.PcmData.empty())
+        if (!m_open || m_sourceVoice == nullptr || frame.PcmData.empty() ||
+            frame.ChannelCount != m_output.Channels || frame.SampleRate != AudioOutput::SampleRate ||
+            frame.Format != AudioSampleFormat::Float ||
+            frame.PcmData.size() != static_cast<size_t>(frame.SampleCount) * m_output.Channels * sizeof(float))
         {
             return false;
         }
@@ -346,15 +358,4 @@ namespace winrt::NoiraPlayer::Native::implementation
         return state.SamplesPlayed;
     }
 
-    WAVEFORMATEX AudioRenderer::CreateSourceVoiceFormat() noexcept
-    {
-        WAVEFORMATEX format{};
-        format.wFormatTag = WAVE_FORMAT_IEEE_FLOAT;
-        format.nChannels = 2;
-        format.nSamplesPerSec = OutputSampleRate;
-        format.wBitsPerSample = 32;
-        format.nBlockAlign = format.nChannels * format.wBitsPerSample / 8;
-        format.nAvgBytesPerSec = format.nSamplesPerSec * format.nBlockAlign;
-        return format;
-    }
 }

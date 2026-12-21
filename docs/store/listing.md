@@ -6,7 +6,7 @@
 
 在电视上用手柄浏览个人媒体库、搜索影片、收藏喜欢的内容，或从上次停下的位置继续。查看剧名与当前单集，进入详情切换季和集。播放时可以调节进度，并在片源提供时切换音轨和字幕。界面支持简体中文和英语。
 
-可播放的格式取决于片源、设备及服务器。当前音频输出为双声道，不支持多声道直通或原生 Dolby Vision 输出。Noira 是独立客户端，并非 Emby 官方应用。
+可播放的格式取决于片源、设备及服务器。音频可按片源和设备输出双声道、5.1 或 7.1 PCM，不支持多声道直通或原生 Dolby Vision 输出。Noira 是独立客户端，并非 Emby 官方应用。
 
 ## en-US
 
@@ -14,7 +14,7 @@ Requires your own Emby server, a valid account and media you have permission to 
 
 Browse your own library with a controller, search for a movie, save favorites or pick up where you left off. See the show and current episode together, then open details to choose a season and episode. Seek during playback and switch audio tracks and subtitles when available. The interface supports Simplified Chinese and English.
 
-Playback depends on the file, device and server. Audio output is stereo. Multichannel passthrough and native Dolby Vision output are not supported. Noira is an independent client, not an official Emby app.
+Playback depends on the file, device and server. PCM audio output supports stereo, 5.1 and 7.1 depending on the source and device. Multichannel passthrough and native Dolby Vision output are not supported. Noira is an independent client, not an official Emby app.
 
 ## Feature fields / 功能亮点
 

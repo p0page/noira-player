@@ -1,0 +1,64 @@
+// Run against the isolated directory from run-native-headless-harness-smoke-test.ps1.
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { execFile } from 'node:child_process';
+
+const root = process.argv[2];
+const helper = join(root, 'native-helper/NativePlaybackGraphHeadlessSmokeTests.exe');
+const media = readFileSync(join(root, 'samples/native-headless-av-smoke.mp4'));
+const cut = Math.round(media.length / 3);
+for (const scenario of ['stall-seek', 'stall-stop', 'recover', 'permanent']) {
+  const permanent = scenario === 'permanent';
+  const command = scenario.startsWith('stall-');
+  const offsets = [];
+  let stalledAt;
+  const server = createServer((req, res) => {
+    const start = Number(/^bytes=(\d+)-$/.exec(req.headers.range)?.[1]);
+    assert.equal(req.url, '/windows-media.mp4');
+    if (!command || !offsets.length) assert.equal(start, offsets.length ? cut : 0);
+    if (start) assert.equal(req.headers['if-range'], '"same"');
+    offsets.push(start);
+    res.writeHead(206, { 'Content-Range': 'bytes ' + start + '-' + (media.length-1) + '/' + media.length,
+      'Content-Length': media.length-start, ETag: '"same"', 'Content-Type': 'video/mp4' });
+    if (!start) {
+      res.write(media.subarray(0, cut));
+      stalledAt = Date.now();
+    } else if (permanent) res.flushHeaders();
+    else res.end(media.subarray(start));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const url = 'http://127.0.0.1:' + server.address().port + '/windows-media.mp4';
+    const result = await new Promise(resolve => execFile(helper, [
+      '--stream-url',url,'--scenario',command ? scenario : 'end-of-stream','--duration-seconds','34',
+    ], { timeout: 39000, env: { ...process.env, NOIRAPLAYER_NATIVE_INSTRUMENTED_AVIO: '1' } },
+    (err, stdout, stderr) => resolve({ code: err?.code ?? 0, stdout, stderr })));
+    const ms = Date.now() - stalledAt;
+    const fields = Object.fromEntries(result.stdout.trim().split(/\s+/).map(pair=>pair.split('=')));
+    if (command) {
+      console.log({scenario,offsets,fields,code:result.code});
+      if(result.code) console.log(result.stderr.slice(-500));
+      assert.equal(result.code, 0);
+      assert.ok(+fields.commandMs < 1500);
+      if (scenario === 'stall-seek') assert.ok(+fields.positionTicks > 40_000_000 && offsets.length > 1);
+      else assert.equal(offsets.length, 1);
+      continue;
+    }
+    const { renderedVideoFrames, submittedAudioFrames, playbackFailed, endOfStreamObserved, endOfStreamPositionTicks } = fields;
+    console.log({ permanent, ms, offsets, code: result.code, renderedVideoFrames, submittedAudioFrames,
+      playbackFailed, endOfStreamObserved, endOfStreamPositionTicks });
+    if (permanent) assert.match(result.stderr, /Network media read timed out/);
+    assert.equal(result.code, permanent ? 2 : 0);
+    assert.equal(playbackFailed, permanent ? '1' : '0');
+    assert.equal(endOfStreamObserved, permanent ? '0' : '1');
+    if (!permanent) {
+      assert.ok(+renderedVideoFrames > 100 && +submittedAudioFrames > 150 && +endOfStreamPositionTicks >= 55_000_000);
+      assert.equal(offsets.length, 2);
+    } else assert.ok(ms < 30000 && offsets.length > 1);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+}

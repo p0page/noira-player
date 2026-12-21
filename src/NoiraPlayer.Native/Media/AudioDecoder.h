@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "AudioOutput.h"
 #include "AudioFramePreroll.h"
 #include "AudioFrameTimeline.h"
 #include "FfmpegMediaSource.h"
@@ -40,6 +41,8 @@ namespace winrt::NoiraPlayer::Native::implementation
             FfmpegMediaSource& mediaSource,
             int32_t selectedAudioStreamIndex,
             bool hasSelection);
+        uint64_t InputChannelMask() const noexcept;
+        void ConfigureOutput(AudioOutput output);
         std::optional<DecodedAudioFrame> TryReadFrame();
         void Flush(int64_t positionTicks);
         void Close() noexcept;
@@ -50,6 +53,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         FfmpegMediaSource* m_mediaSource{nullptr};
         AVCodecContext* m_codecContext{nullptr};
         SwrContext* m_resampler{nullptr};
+        AudioOutput m_output{};
         int32_t m_audioStreamIndex{-1};
         int64_t m_positionTicks{0};
         AudioFramePreroll m_preroll;

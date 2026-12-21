@@ -1,5 +1,6 @@
 ﻿#include "pch.h"
 #include "AudioDecoder.h"
+#include "AudioResampler.h"
 #include "DecoderEagainRecovery.h"
 #include "../NativePlaybackDiagnostics.h"
 
@@ -25,9 +26,7 @@ extern "C"
 namespace
 {
     constexpr AVRational HundredNanosecondTimeBase{1, 10000000};
-    constexpr int OutputSampleRate = 48000;
-    constexpr int OutputChannelCount = 2;
-    constexpr AVSampleFormat OutputSampleFormat = AV_SAMPLE_FMT_FLT;
+    using namespace winrt::NoiraPlayer::Native::implementation::audio;
 
     struct AvFrameDeleter
     {
@@ -44,91 +43,6 @@ namespace
             av_packet_free(&packet);
         }
     };
-
-    std::string GetFfmpegErrorMessage(int errorCode)
-    {
-        char buffer[AV_ERROR_MAX_STRING_SIZE]{};
-        if (av_strerror(errorCode, buffer, sizeof(buffer)) < 0)
-        {
-            return "Unknown FFmpeg error " + std::to_string(errorCode);
-        }
-
-        return buffer;
-    }
-
-    winrt::hresult_error CreateFfmpegError(char const* operation, int errorCode)
-    {
-        auto message = std::string(operation) + " failed: " + GetFfmpegErrorMessage(errorCode);
-        return winrt::hresult_error(E_FAIL, winrt::to_hstring(message));
-    }
-
-    SwrContext* CreateResampler(AVCodecContext const* codecContext)
-    {
-        if (codecContext == nullptr ||
-            codecContext->sample_rate <= 0 ||
-            codecContext->sample_fmt == AV_SAMPLE_FMT_NONE)
-        {
-            throw winrt::hresult_error(E_FAIL, L"FFmpeg audio stream does not have a usable sample format.");
-        }
-
-        AVChannelLayout inputLayout{};
-        AVChannelLayout outputLayout{};
-        SwrContext* resampler = nullptr;
-
-        try
-        {
-            if (codecContext->ch_layout.nb_channels > 0)
-            {
-                auto result = av_channel_layout_copy(&inputLayout, &codecContext->ch_layout);
-                if (result < 0)
-                {
-                    throw CreateFfmpegError("av_channel_layout_copy", result);
-                }
-            }
-            else
-            {
-                av_channel_layout_default(&inputLayout, OutputChannelCount);
-            }
-
-            av_channel_layout_default(&outputLayout, OutputChannelCount);
-
-            auto result = swr_alloc_set_opts2(
-                &resampler,
-                &outputLayout,
-                OutputSampleFormat,
-                OutputSampleRate,
-                &inputLayout,
-                codecContext->sample_fmt,
-                codecContext->sample_rate,
-                0,
-                nullptr);
-            if (result < 0)
-            {
-                throw CreateFfmpegError("swr_alloc_set_opts2", result);
-            }
-
-            result = swr_init(resampler);
-            if (result < 0)
-            {
-                throw CreateFfmpegError("swr_init", result);
-            }
-
-            av_channel_layout_uninit(&inputLayout);
-            av_channel_layout_uninit(&outputLayout);
-            return resampler;
-        }
-        catch (...)
-        {
-            av_channel_layout_uninit(&inputLayout);
-            av_channel_layout_uninit(&outputLayout);
-            if (resampler != nullptr)
-            {
-                swr_free(&resampler);
-            }
-
-            throw;
-        }
-    }
 
     winrt::NoiraPlayer::Native::implementation::AudioSampleFormat MapSampleFormat(AVSampleFormat sampleFormat)
     {
@@ -165,62 +79,23 @@ namespace
         return av_rescale_q(timestamp, stream->time_base, HundredNanosecondTimeBase);
     }
 
-    std::vector<uint8_t> ConvertFrameToPcm(AVFrame const* frame, SwrContext* resampler)
-    {
-        if (frame == nullptr || resampler == nullptr || frame->nb_samples <= 0)
-        {
-            return {};
-        }
-
-        auto inputSampleRate = frame->sample_rate > 0 ? frame->sample_rate : OutputSampleRate;
-        auto delayedSamples = swr_get_delay(resampler, inputSampleRate);
-        auto outputSampleCount = av_rescale_rnd(
-            delayedSamples + frame->nb_samples,
-            OutputSampleRate,
-            inputSampleRate,
-            AV_ROUND_UP);
-        if (outputSampleCount <= 0)
-        {
-            return {};
-        }
-
-        auto bytesPerSample = av_get_bytes_per_sample(OutputSampleFormat);
-        auto outputBytes = outputSampleCount * OutputChannelCount * bytesPerSample;
-        std::vector<uint8_t> pcmData(static_cast<size_t>(outputBytes));
-        uint8_t* outputPlanes[] = { pcmData.data() };
-        auto inputPlanes = const_cast<uint8_t const**>(frame->extended_data);
-
-        auto convertedSamples = swr_convert(
-            resampler,
-            outputPlanes,
-            static_cast<int>(outputSampleCount),
-            inputPlanes,
-            frame->nb_samples);
-        if (convertedSamples < 0)
-        {
-            throw CreateFfmpegError("swr_convert", convertedSamples);
-        }
-
-        pcmData.resize(static_cast<size_t>(convertedSamples) * OutputChannelCount * bytesPerSample);
-        return pcmData;
-    }
-
     winrt::NoiraPlayer::Native::implementation::DecodedAudioFrame CreateDecodedAudioFrame(
         AVFrame const* frame,
         AVStream const* stream,
         SwrContext* resampler,
+        uint32_t channels,
         winrt::NoiraPlayer::Native::implementation::FfmpegMediaSource const& mediaSource,
         winrt::NoiraPlayer::Native::implementation::AudioFrameTimeline& timeline)
     {
         winrt::NoiraPlayer::Native::implementation::DecodedAudioFrame decodedFrame;
-        decodedFrame.PcmData = ConvertFrameToPcm(frame, resampler);
+        decodedFrame.PcmData = ConvertFrameToPcm(frame, resampler, channels);
         decodedFrame.SampleRate = OutputSampleRate;
-        decodedFrame.ChannelCount = OutputChannelCount;
+        decodedFrame.ChannelCount = channels;
         decodedFrame.SampleCount = decodedFrame.PcmData.empty()
             ? 0
             : static_cast<uint32_t>(
                 decodedFrame.PcmData.size() /
-                (OutputChannelCount * av_get_bytes_per_sample(OutputSampleFormat)));
+                (channels * av_get_bytes_per_sample(OutputSampleFormat)));
         decodedFrame.Format = MapSampleFormat(OutputSampleFormat);
         auto framePositionTicks = GetFramePositionTicks(frame, stream);
         if (framePositionTicks)
@@ -239,6 +114,7 @@ namespace
         AVFrame* frame,
         AVStream const* stream,
         SwrContext* resampler,
+        uint32_t channels,
         winrt::NoiraPlayer::Native::implementation::FfmpegMediaSource const& mediaSource,
         winrt::NoiraPlayer::Native::implementation::AudioFrameTimeline& timeline,
         int* receiveResultOut = nullptr)
@@ -254,6 +130,7 @@ namespace
                 frame,
                 stream,
                 resampler,
+                channels,
                 mediaSource,
                 timeline);
             av_frame_unref(frame);
@@ -338,7 +215,8 @@ namespace winrt::NoiraPlayer::Native::implementation
                 throw CreateFfmpegError("avcodec_open2", result);
             }
 
-            resampler = CreateResampler(codecContext);
+            m_output = {};
+            resampler = CreateResampler(codecContext, m_output);
             mediaSource.RegisterStream(audioStreamIndex.value());
             m_mediaSource = &mediaSource;
             m_codecContext = codecContext;
@@ -368,6 +246,21 @@ namespace winrt::NoiraPlayer::Native::implementation
         m_timeline.Reset(0);
         m_decoderDraining = false;
         m_open = true;
+    }
+
+    uint64_t AudioDecoder::InputChannelMask() const noexcept
+    {
+        return m_codecContext && m_codecContext->ch_layout.order == AV_CHANNEL_ORDER_NATIVE &&
+            av_channel_layout_check(&m_codecContext->ch_layout) ? m_codecContext->ch_layout.u.mask : 0;
+    }
+
+    void AudioDecoder::ConfigureOutput(AudioOutput output)
+    {
+        if (!m_codecContext || output.Mask == m_output.Mask) return;
+        auto replacement = CreateResampler(m_codecContext, output);
+        swr_free(&m_resampler);
+        m_resampler = replacement;
+        m_output = output;
     }
 
     std::optional<DecodedAudioFrame> AudioDecoder::TryReadFrame()
@@ -420,6 +313,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                 frame.get(),
                 audioStream,
                 m_resampler,
+                m_output.Channels,
                 *m_mediaSource,
                 m_timeline));
             if (publication.first && !publication.second)
@@ -452,6 +346,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                         frame.get(),
                         audioStream,
                         m_resampler,
+                        m_output.Channels,
                         *m_mediaSource,
                         m_timeline,
                         &receiveResult);
@@ -509,6 +404,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                 frame.get(),
                 audioStream,
                 m_resampler,
+                m_output.Channels,
                 *m_mediaSource,
                 m_timeline);
             if (decodedFrame)
@@ -535,6 +431,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             frame.get(),
             audioStream,
             m_resampler,
+            m_output.Channels,
             *m_mediaSource,
             m_timeline));
         if (publication.first && !publication.second)

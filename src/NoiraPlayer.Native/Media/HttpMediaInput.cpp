@@ -164,6 +164,7 @@ namespace winrt::NoiraPlayer::Native::implementation
 
         if (m_secure)
         {
+            if (!m_secure->CanResume()) return false;
             try { m_secure->Open(byteOffset); }
             catch (...) { m_open = false; return false; }
         }
@@ -268,6 +269,7 @@ namespace winrt::NoiraPlayer::Native::implementation
 
         if (result >= 0 && !isSizeQuery)
         {
+            self->m_pendingReadError = 0;
             auto const distance = AbsoluteDistance(before, result);
             self->m_snapshot.SeekDistanceBytes += distance;
             self->m_snapshot.DataSeekDistanceBytes += distance;

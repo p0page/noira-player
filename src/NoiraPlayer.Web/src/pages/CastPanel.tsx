@@ -3,13 +3,16 @@ import { BookOpen, CirclePlus, RotateCcw } from 'lucide-react';
 import { ArtworkImage } from '../components/ArtworkImage';
 import type { BrowseShellLayer } from '../components/BrowseShell';
 import type { EmbyWebClient } from '../emby';
-import { bilingual } from '../i18n';
+import type { PublicProfile } from '../publicPerson';
+import { bilingual, currentLanguage } from '../i18n';
 import type { Credit, MediaItem } from '../types';
 import { DetailsPanel, type PanelEntry } from './DetailsPanel';
 
-export type PeopleClient = Pick<EmbyWebClient, 'getPerson' | 'getPersonWorks'>;
+export type PeopleClient = Pick<EmbyWebClient, 'getPerson' | 'getPersonWorks'> & Partial<Pick<EmbyWebClient, 'publicPeople'>>;
 
 interface Profile {
+  providers?: Awaited<ReturnType<EmbyWebClient['getPerson']>>['providers'];
+  extra?: PublicProfile;
   biography?: string;
   portrait?: string;
   works: MediaItem[];
@@ -32,6 +35,7 @@ interface Props {
   initial?: CastReturn;
   close: () => void;
   onLayerChange?: (layer?: BrowseShellLayer) => void;
+  onPortrait: (id: string, url: string) => void;
   onWork: (id: string, snapshot: CastReturn, signal: AbortSignal) => Promise<boolean>;
 }
 
@@ -62,7 +66,7 @@ export function castKey(index: number) {
   return 'details-action:cast:' + index;
 }
 
-export function CastPanel({ item, index, person, client, initial, close, onWork, onLayerChange }: Props) {
+export function CastPanel({ item, index, person, client, initial, close, onWork, onLayerChange, onPortrait }: Props) {
   const [profile, setProfile] = useState<Profile | undefined>(initial?.profile);
   const [workIndex, setWorkIndex] = useState(initial?.workIndex ?? 0);
   const [bio, setBio] = useState(false);
@@ -100,6 +104,23 @@ export function CastPanel({ item, index, person, client, initial, close, onWork,
     return () => { active = false; };
   }, [client, item.id, item.seriesId, person, start]);
 
+  const { providers, biography: original, portrait, extra } = profile ?? {};
+  useEffect(() => {
+    if (!providers || extra) return;
+    let active = true;
+    void client.publicPeople?.get(providers, currentLanguage().code === 'zh-CN' ? 'zh' : 'en', !original, !portrait && !person.portrait)
+      ?.then(result => {
+        if (active && result) setProfile(previous => previous?.providers === providers
+          ? { ...previous, extra: result } : previous);
+      });
+    return () => { active = false; };
+  }, [client, providers, original, portrait, person.portrait, extra]);
+
+  const face = portrait ?? person.portrait ?? extra?.portrait;
+  useEffect(() => {
+    if (person.id && !person.portrait && face) onPortrait(person.id, face);
+  }, [face, person, onPortrait]);
+
   useLayoutEffect(() => () => pending.current?.abort(), []);
 
   useLayoutEffect(() => {
@@ -113,9 +134,10 @@ export function CastPanel({ item, index, person, client, initial, close, onWork,
     return () => onLayerChange?.(undefined);
   }, [bio, workIndex, index, onLayerChange]);
 
-  const biography = profile?.biography;
+  const biography = original || extra?.biography;
   if (bio) return <DetailsPanel key="bio" title={person.name} entries={[]} close={() => setBio(false)}>
     <p className="credits-biography">{biography}</p>
+    {extra && <p className="credits-biography credits-sources">{extra.sources.join('\n\n')}</p>}
   </DetailsPanel>;
 
   async function openWork(id: string, i: number) {
@@ -131,7 +153,7 @@ export function CastPanel({ item, index, person, client, initial, close, onWork,
   }
 
   const entries: PanelEntry[] = [];
-  if (biography && biography.length > 150) {
+  if (original && original.length > 150) {
     entries.push({
       title: bilingual('完整介绍', 'Full biography'), artwork: <BookOpen />, keepOpen: true,
       choose: () => { setWorkIndex(0); setBio(true); },
@@ -160,16 +182,26 @@ export function CastPanel({ item, index, person, client, initial, close, onWork,
     });
   }
 
+  // Append late public results so the focused work keeps its original index.
+  if (extra && (!original || original.length <= 150)) {
+    const i = entries.length;
+    entries.push({
+      title: bilingual('资料与来源', 'Profile & sources'), artwork: <BookOpen />, keepOpen: true,
+      choose: () => { setWorkIndex(i); setBio(true); },
+    });
+  }
+
   return <DetailsPanel key={'works-' + revision} gallery="works" title={person.name}
     entries={entries} initialIndex={workIndex} close={close}>
     <section className="credits-intro">
-      {artwork(person.name, profile?.portrait ?? person.portrait)}
+      {artwork(person.name, face)}
       <div>
         <strong>{creditRole(person)}</strong>
         <p>{!person.id ? bilingual('媒体库未提供此人的标识。', 'No person ID in this library.')
           : !profile ? bilingual('正在加载影人资料…', 'Loading profile…')
           : biography ? biography.length > 150 ? biography.slice(0, 150) + '…' : biography
           : bilingual('暂无影人介绍', 'No biography available')}</p>
+        {extra && <small>{bilingual('补充资料来自维基媒体', 'Additional information from Wikimedia')}</small>}
       </div>
     </section>
     {profile && <div className="credits-heading">

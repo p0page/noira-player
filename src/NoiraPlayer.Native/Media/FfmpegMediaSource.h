@@ -138,6 +138,9 @@ namespace winrt::NoiraPlayer::Native::implementation
         void Open(winrt::hstring const& url);
         void Close() noexcept;
         void Interrupt() noexcept;
+        void RequestSeek() noexcept { m_seekWaiting.store(true); }
+        bool SeekWaiting() const noexcept { return m_seekWaiting.load(); }
+        void BeginSeek() noexcept { m_seekWaiting.store(false); }
 
         std::optional<int32_t> TryFindStream(int mediaType, int32_t selectedStreamIndex) const;
         int32_t FindRequiredStream(int mediaType, int32_t selectedStreamIndex) const;
@@ -168,7 +171,7 @@ namespace winrt::NoiraPlayer::Native::implementation
     private:
         static int InterruptCallback(void* opaque) noexcept;
         void BeginBlockingIo(int64_t timeoutMilliseconds) noexcept;
-        bool TryReopenHttpTransport(int& errorCode);
+        bool TryReopenHttpTransport(int& errorCode, int64_t deadline);
         void ClearPacketQueues() noexcept;
         bool TryTakeQueuedPacket(int32_t streamIndex, AVPacket* packet);
         bool ShouldQueueStream(int32_t streamIndex) const;
@@ -189,6 +192,8 @@ namespace winrt::NoiraPlayer::Native::implementation
         bool m_seekReplayCacheEnabled{false};
         uint32_t m_avformatVersion{0};
         std::atomic<bool> m_interruptRequested{false};
+        std::atomic<bool> m_seekWaiting{false};
+        bool m_seekInterruptedRead{false};
         std::atomic<int64_t> m_ioDeadlineNanoseconds{0};
         mutable std::mutex m_demuxMutex;
         MediaTimeline m_timeline;

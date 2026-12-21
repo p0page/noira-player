@@ -23,6 +23,7 @@ import { FocusProvider } from './focus/FocusProvider';
 import { createFocusNavigationPolicy } from './focus/focusPolicy';
 import { createEmbyFetchTransport } from './transport';
 import { App } from './App';
+import { PersonLookup } from './publicPerson';
 import { useLanguage } from './i18n';
 import appSource from './App.tsx?raw';
 import homePageSource from './pages/HomePage.tsx?raw';
@@ -92,6 +93,43 @@ describe('Packaged home verification', () => {
 });
 
 describe('Cast and filmography', () => {
+  it('keeps late public metadata behind the focused work and restores the cast row', async () => {
+    const extra = deferred<{ biography: string; sources: string[] }>();
+    const lookup = vi.spyOn(PersonLookup.prototype, 'get').mockReturnValue(extra.promise);
+    try {
+      mockBridge().mockResolvedValue({ session: {
+        serverUrl: 'https://media.invalid', userId: 'me', userName: 'viewer', nativeTransport: true,
+      } });
+      vi.mocked(loadHomeCatalog).mockResolvedValue({ rows: [{
+        key: 'latest', title: '电影', kind: 'latest',
+        items: [{ id: 'film', name: '电影甲', type: 'Movie', artwork: {} }],
+      }], failedKinds: [] });
+      vi.mocked(loadLibraryLatestCatalog).mockResolvedValue({ rows: [], failedRowKeys: [] });
+      vi.mocked(createEmbyFetchTransport).mockReturnValue(async input => {
+        const { pathname } = new URL(String(input));
+        if (pathname.endsWith('/Items/film')) return Response.json({
+          Id: 'film', Name: '电影甲', Type: 'Movie', People: [{ Name: '演员甲', Id: 'p2', PrimaryImageTag: 'p' }],
+        });
+        if (pathname.endsWith('/Items/p2')) return Response.json({ ProviderIds: { Tmdb: '123' } });
+        return Response.json({ Items: [{ Id: 'other', Name: '作品乙', Type: 'Movie' }], TotalRecordCount: 1 });
+      });
+      render(<FocusProvider><App /></FocusProvider>);
+      const click = async (name: string | RegExp) => fireEvent.click(await screen.findByRole('button', { name }));
+      await click('打开 电影甲');
+      await click(/演员甲/);
+      const work = await screen.findByRole('button', { name: /作品乙/ });
+      expect(lookup).toHaveBeenCalledWith({ Tmdb: '123' }, 'zh', true, false);
+      await act(async () => { extra.resolve({ biography: '补充介绍', sources: ['Wikipedia · CC BY-SA 4.0'] }); });
+      expect(await screen.findByText('补充介绍')).toBeTruthy();
+      expect(screen.getByRole('button', { name: /作品乙/ })).toBe(work);
+      await click('资料与来源');
+      expect(await screen.findByText(/CC BY-SA/)).toBeTruthy();
+      await click('关闭');
+      await click('关闭');
+      expect(screen.getByRole('button', { name: /演员甲/ })).toBeTruthy();
+    } finally { lookup.mockRestore(); }
+  });
+
   it('handles missing IDs, retry, paging, and a cancelled detail request', async () => {
     mockBridge().mockResolvedValue({ session: {
       serverUrl: 'https://media.invalid', userId: 'me', userName: 'viewer', nativeTransport: true,

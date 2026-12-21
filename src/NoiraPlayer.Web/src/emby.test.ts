@@ -677,6 +677,16 @@ describe('EmbyWebClient', () => {
     });
   });
 
+  it('requests only public provider identifiers alongside the library profile fields', async () => {
+    const client = new EmbyWebClient(session, async input => {
+      expect(new URL(String(input)).searchParams.get('Fields')).toBe('Overview,ImageTags,ProviderIds');
+      return jsonResponse({ Id: 'person', Overview: '  Library text  ', ProviderIds: { Imdb: 'nm0000001' } });
+    });
+    expect(await client.getPerson('person')).toMatchObject({
+      biography: 'Library text', providers: { Imdb: 'nm0000001' },
+    });
+  });
+
   it('uses the same host-approved artwork request for cast and profile photos', async () => {
     const person = { Id: 'p2', Name: 'Actor', PrimaryImageTag: 'photo' };
     const client = new EmbyWebClient({ ...session, nativeTransport: true }, async () =>

@@ -26,6 +26,37 @@ int main(int argc, char** argv)
         using winrt::NoiraPlayer::Native::implementation::SecureMediaStream;
         AVIOInterruptCB interrupt{};
         const std::string scenario(argv[1]);
+        if (scenario.starts_with("stall"))
+        {
+            using namespace std::chrono;
+            auto start = steady_clock::now();
+            if (scenario == "stall-cancel")
+            {
+                interrupt.opaque = &start;
+                interrupt.callback = [](void* ctx) -> int {
+                    return steady_clock::now() - *static_cast<steady_clock::time_point*>(ctx) >= milliseconds(400);
+                };
+            }
+            SecureMediaStream stream(argv[2], interrupt);
+            std::array<uint8_t, 8192> bytes{};
+            while (stream.Position() < stream.Size())
+            {
+                auto offset = stream.Position();
+                int n = stream.Read(bytes.data(), static_cast<int>(bytes.size()));
+                if (n <= 0)
+                {
+                    assert(stream.Position() == 65536);
+                    if (scenario == "stall-cancel") assert(steady_clock::now() - start < seconds(2));
+                    else if (scenario == "stall-permanent") assert(steady_clock::now() - start < seconds(10));
+                    else assert(scenario == "stall-changed" && n == AVERROR(EIO));
+                    break;
+                }
+                for (int i = 0; i < n; ++i) assert(bytes[i] == (offset + i) % 251);
+            }
+            assert((scenario == "stall" || scenario == "stall-slow") == (stream.Position() == stream.Size()));
+            std::cout << scenario << " passed " << duration_cast<milliseconds>(steady_clock::now()-start).count() << "ms\n";
+            return 0;
+        }
         if (scenario == "weak" || scenario == "bad-length")
         {
             try { SecureMediaStream stream(argv[2], interrupt); }

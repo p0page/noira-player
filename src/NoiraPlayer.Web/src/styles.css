@@ -2001,6 +2001,7 @@ input[data-native-editing]::placeholder { opacity: 0; }
 .credits-heading h3, .credits-grid p { margin: .3em 0; }
 .credits-grid p, .credits-biography { font-size: .94em; line-height: 1.6; }
 .credits-biography { white-space: pre-line; }
+.credits-sources { overflow-wrap: anywhere; opacity: .82; }
 .credits-grid--works .details-choice:has(> svg:only-of-type) {
   min-height: 6em;
   background-color: var(--detail-tint);

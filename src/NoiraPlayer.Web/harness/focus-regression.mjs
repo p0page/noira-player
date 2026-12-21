@@ -98,6 +98,7 @@ const paths={
   details:[right,['details',play],['ArrowRight','details-action:favorite'],['ArrowRight','details-action:played'],
     ['ArrowDown','details-action:info'],['ArrowDown','details-action:cast:0'],['ArrowRight','details-action:cast:1'],
     ['Enter','choice:0'],['Escape','details-action:cast:1'],['ArrowLeft','details-action:cast:0'],
+    ['Enter','choice:0'],['Enter','choice:close'],['Escape','choice:0'],['Escape','details-action:cast:0'],
     ['ArrowUp','details-action:info'],['Escape',resume(1)],['ArrowRight',resume(2)]],
   'scrolled-return':[...Array.from({length:8},(_,i)=>['ArrowRight',resume(i+1)]),
     ['ArrowLeft',resume(7)],['ArrowLeft',resume(6)],['details',play],['Escape',resume(6)],['ArrowRight',resume(7)]],
@@ -206,6 +207,8 @@ async function mount(page,id){
       (['favorites-error','guide-retry'].includes(id) && url.searchParams.get('Filters')==='IsFavorite') ||
       (id==='search-error' && url.searchParams.has('SearchTerm')));
     if(error) failed=true;
+    if(id==='details' && path.endsWith('/Items/p1'))
+      return route.fulfill({headers,json:{Id:'p1',Overview:'A library biography. '.repeat(10)}});
     const item=movies.find(m=>path.endsWith('/Items/'+m.Id));
     if(item) opened.push(item.Id);
     if(path.endsWith('/Resume') && ++loads>1 && id==='removal') movies.splice(1,1);

@@ -21,7 +21,9 @@ You need an account on a reachable Emby-compatible server. HTTPS is the default;
 - Leave **Port** empty to use the number shown as a placeholder. To change the protocol or port, move down from the address field or up from the username field. Use left and right to reach HTTP, HTTPS or Port and press A to select or edit. Switching a local address to HTTPS suggests 8920. Clearing a custom port restores the suggested value.
 - You can also enter a port with the host (`nas:8097`) or paste a URL (`https://media.example.org/emby`). A full URL without a port uses 80 for HTTP or 443 for HTTPS. Noira keeps the base path. Use HTTP only on trusted networks.
 
-Your server supplies the media, artwork, and available playback options.
+Your server supplies the media, artwork, and available playback options. Opening a cast profile can fill missing photos or biographies from Wikimedia using public person IDs. The list of related works stays within your library. See the [privacy notice](docs/store/privacy.md).
+
+Audio uses 48 kHz stereo, 5.1 or 7.1 PCM according to the track and output device. Stereo devices and unknown layouts use stereo. Encoded bitstream passthrough is unavailable.
 
 | In the library | Xbox controller | Keyboard |
 | --- | --- | --- |

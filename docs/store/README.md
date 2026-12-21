@@ -1,6 +1,6 @@
 # Noira 1.0 送审准备
 
-当前是本地候选，**不是可提交包**。商店素材见[中英介绍和审核步骤](listing.md)、[隐私说明草稿](privacy.md)。所有发行方式下，用户自行提供服务器，默认 HTTPS，可主动选 HTTP 或粘贴 HTTP 地址；不会因证书错误降级。HTTPS 连接要求受信任且匹配的证书。原生媒体由 Windows 负责 HTTPS 读取，不接受自动重定向。双声道 PCM 48 kHz 是 1.0 已知限制，多声道输出与直通留到后续。不能宣传原生 Dolby Vision；纯 Profile 5 不作为受支持格式。
+当前是本地候选，**不是可提交包**。商店素材见[中英介绍和审核步骤](listing.md)、[隐私说明草稿](privacy.md)。所有发行方式下，用户自行提供服务器，默认 HTTPS，可主动选 HTTP 或粘贴 HTTP 地址；不会因证书错误降级。HTTPS 连接要求受信任且匹配的证书。原生媒体由 Windows 负责 HTTPS 读取，不接受自动重定向。按音轨与设备扬声器布局选择 48 kHz 双声道、5.1 或 7.1 PCM，未知布局回退到双声道。未支持码流直通，实体环绕声仍需听测。不能宣传原生 Dolby Vision；纯 Profile 5 不作为受支持格式。
 
 审核待确认：[Microsoft Store 政策 10.5.4](https://learn.microsoft.com/en-us/windows/apps/publish/store-policies#105-personal-information) 要求安全传输个人信息。未找到对用户所选服务器的明确豁免，亦未找到全局禁用 HTTP 或强制弹窗的条款。HTTP 登录会明文传输凭据和令牌；在审核说明和隐私政策如实披露，不假设能通过。
 

@@ -60,5 +60,16 @@ export function runNative(root,revision) {
     result.issues.push('missing-windows-recovery');
     result.status='fail';
   }
-  return {folder,...result};
+  const extra = {};
+  for (const test of ['stalled-playback','surround-playback']) {
+    const run = spawnSync(process.execPath,['tools/harness/'+test+'.mjs',join(root,'artifacts','quality-run',folder)],
+      {cwd:root,encoding:'utf8',timeout:120000});
+    extra[test] = {exit:run.status, output:run.stdout?.slice(-3000)};
+    if (run.status!==0) {
+      extra[test].error=run.error?.code??run.stderr?.slice(-800);
+      result.issues.push(test);
+      result.status='fail';
+    }
+  }
+  return {folder,...result,extra};
 }

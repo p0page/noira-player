@@ -5,6 +5,8 @@
 
 ## 简体中文
 
+打开影人资料时，如果简介或头像缺失，应用可使用媒体库提供的公开 IMDb 或 TMDB 人物编号查询 Wikidata，再从维基百科和维基共享资源获取相应资料。维基媒体可看到你的 IP 地址、请求的公开编号和条目。查询不包含 Emby 服务器地址、登录凭据、片名或播放记录。查询结果仅在客户端内存中短时复用。详见[维基媒体隐私政策](https://foundation.wikimedia.org/wiki/Policy:Privacy_policy)。
+
 默认使用 HTTPS。手动选择 HTTP 或输入 HTTP 网址时，账号、密码、令牌和后续请求不受 TLS 加密保护。Noira 不会在 HTTPS 连接失败时自动切换到 HTTP。
 
 Noira 是一个连接你指定的 Emby 服务器的播放器，不提供媒体库。登录时，应用将账号、密码和客户端信息发送到该服务器以取得会话。浏览和播放时，它会按需发送搜索词、媒体与用户标识、设备与应用信息、选用的音轨和字幕、播放状态及进度，以读取内容、同步收藏及续播。服务器可看到你的网络地址。仅连接你信任的服务器；其运营者决定服务端数据的保存时间和其他用途。
@@ -16,6 +18,8 @@ Noira 是一个连接你指定的 Emby 服务器的播放器，不提供媒体�
 应用会在本机生成设备标识供 Emby 识别客户端，另用一个安装标识在凭据保管库中区分本机的登录。后者不发送给服务器。退出登录不会重置这些标识。如果应用提示清除失败，请重试，并在需要时联系服务器运营者撤销令牌。
 
 ## English
+
+When you open a person’s profile with a missing biography or photo, Noira may look up the public IMDb or TMDB person ID from your library on Wikidata and request matching Wikipedia and Wikimedia Commons content. Wikimedia can see your IP address and the public identifiers and pages requested. Noira excludes Emby server addresses, credentials, media titles and playback history from those requests. The client briefly reuses results in memory. See the [Wikimedia privacy policy](https://foundation.wikimedia.org/wiki/Policy:Privacy_policy).
 
 HTTPS is the default. If you select HTTP or enter an HTTP URL, credentials, tokens and subsequent requests are not protected by TLS. Noira does not fall back to HTTP when HTTPS fails.
 
