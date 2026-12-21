@@ -33,7 +33,8 @@ public sealed class GamepadWebReplayTests
         }
 
         Poll(0);
-        Poll(16, .86);
+        Poll(8, .49);
+        Poll(16, .50);
         Poll(32, .38, .61); // a single weak off-axis sample, not an upward push
         Poll(48);
         Poll(64, -.57);

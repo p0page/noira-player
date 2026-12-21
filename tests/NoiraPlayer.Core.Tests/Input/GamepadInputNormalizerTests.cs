@@ -178,7 +178,12 @@ public sealed class GamepadInputNormalizerTests
     }
 
     [Theory]
-    [InlineData(0.54, 0.54, InputButtonState.None)]
+    [InlineData(0.499, 0.499, InputButtonState.None)]
+    [InlineData(0.50, 0, InputButtonState.ThumbstickRight)]
+    [InlineData(-0.50, 0, InputButtonState.ThumbstickLeft)]
+    [InlineData(0, 0.50, InputButtonState.ThumbstickUp)]
+    [InlineData(0, -0.50, InputButtonState.ThumbstickDown)]
+    [InlineData(0.54, 0.54, InputButtonState.ThumbstickRight)]
     [InlineData(-0.80, 0.60, InputButtonState.ThumbstickLeft)]
     [InlineData(0.60, 0.80, InputButtonState.ThumbstickUp)]
     [InlineData(0.60, -0.80, InputButtonState.ThumbstickDown)]
@@ -200,6 +205,24 @@ public sealed class GamepadInputNormalizerTests
             y));
 
         Assert.Equal(expected, normalized);
+    }
+
+    [Fact]
+    public void Lighter_First_Push_Does_Not_Lower_Reversal_Or_Rearm_Thresholds()
+    {
+        var stick = new GamepadInputNormalizerState();
+        InputButtonState Poll(long t, double x) => stick.Normalize(Physical(x, 0), t);
+        Assert.Equal(InputButtonState.None, Poll(0, .49));
+        Assert.Equal(InputButtonState.ThumbstickRight, Poll(16, .50));
+        Assert.Equal(InputButtonState.ThumbstickRight, Poll(32, .49));
+        Assert.Equal(InputButtonState.None, Poll(48, .25));
+        Assert.Equal(InputButtonState.None, Poll(64, -.54));
+        Assert.Equal(InputButtonState.None, Poll(80, -.54));
+        Assert.Equal(InputButtonState.None, Poll(96, -.54));
+        Assert.Equal(InputButtonState.None, Poll(112, 0));
+        Assert.Equal(InputButtonState.None, Poll(144, .51));
+        Assert.Equal(InputButtonState.None, Poll(160, 0));
+        Assert.Equal(InputButtonState.ThumbstickLeft, Poll(208, -.50));
     }
 
     [Fact]

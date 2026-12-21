@@ -19,7 +19,7 @@ public readonly record struct GamepadPhysicalState(
 
 public static class GamepadInputNormalizer
 {
-    public const double ThumbstickThreshold = 0.55;
+    public const double ThumbstickThreshold = 0.50;
 
     public static InputButtonState Normalize(GamepadPhysicalState state)
     {
@@ -98,6 +98,8 @@ public static class GamepadInputNormalizer
 public sealed class GamepadInputNormalizerState
 {
     private const double NeutralThreshold = 0.25;
+    // A lighter first push must not make spring recoil count as a reversal.
+    private const double ReversalThreshold = 0.55;
     private const long RecenterMilliseconds = 48;
     private long? _neutralSince;
     private InputButtonState _lastPush;
@@ -151,7 +153,7 @@ public sealed class GamepadInputNormalizerState
         var direction = GamepadInputNormalizer.ThumbstickDirection(state);
         if (_lastPush != InputButtonState.None)
         {
-            if (direction != Opposite(_lastPush))
+            if (magnitude < ReversalThreshold || direction != Opposite(_lastPush))
             {
                 // Rolling onto the other axis or a brief return from center
                 // cannot start a new push or accumulate reversal time.
