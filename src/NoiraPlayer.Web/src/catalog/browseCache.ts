@@ -136,8 +136,11 @@ export class BrowseCache {
 
   resolvePosition(item: MediaItem, source = item.mediaSourceId) {
     const different = !!source && !!item.mediaSourceId && source !== item.mediaSourceId;
+    // Emby UserData is item-wide. Keep the server position across versions;
+    // a pending local stop may override only the version that produced it.
+    const server = item.resumeBase ? item.resumeBase.ticks : item.startPositionTicks;
     const resolved = this.withRecentStop(different
-      ? { ...item, mediaSourceId:source, startPositionTicks:undefined, resumeBase:undefined } : item);
+      ? { ...item, mediaSourceId:source, startPositionTicks:server, resumeBase:undefined } : item);
     const ticks = resolved.startPositionTicks;
     return ticks && Number.isSafeInteger(ticks) && ticks > 0 &&
       (!item.runtimeTicks || ticks < item.runtimeTicks) ? ticks : 0;

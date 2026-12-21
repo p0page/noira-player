@@ -111,7 +111,8 @@ it('keeps the latest rewind by actual source, never a signed URL or the previous
   c.recordStop(a, 200, true);
   expect(c.resolvePosition(a)).toBe(200);
   expect(c.resolvePosition(a,'two')).toBe(600);
-  expect(c.resolvePosition(a,'other')).toBe(0);
+  expect(c.resolvePosition(c.withRecentStop(a),'other')).toBe(800);
+  expect(c.resolvePosition(c.withRecentStop(b),'other')).toBe(0);
   expect(JSON.stringify(c.reconcileResume([],false))).not.toContain('private');
   c.recordStop(a,0,true);
   expect(c.resolvePosition(a)).toBe(0);
