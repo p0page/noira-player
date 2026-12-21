@@ -274,7 +274,8 @@ public sealed class ModernUwpSolutionContractTests
         Assert.Contains("resolveDetailsAtmosphereUrl", detailsPageSource, StringComparison.Ordinal);
         Assert.Contains("/Items/Resume?", embyClientSource, StringComparison.Ordinal);
         Assert.Contains("Shows/NextUp?", embyClientSource, StringComparison.Ordinal);
-        Assert.Contains("/Items/Latest?", embyClientSource, StringComparison.Ordinal);
+        Assert.Contains("const path = `Users/${encodeURIComponent(this.session.userId)}/Items`", embyClientSource, StringComparison.Ordinal);
+        Assert.Contains("${path}/Latest?", embyClientSource, StringComparison.Ordinal);
         Assert.Contains("/Views?", embyClientSource, StringComparison.Ordinal);
         Assert.Contains("StartIndex", embyClientSource, StringComparison.Ordinal);
         var mediaCardVisualIndex = mediaCardSource.IndexOf("media-card__visual", StringComparison.Ordinal);
