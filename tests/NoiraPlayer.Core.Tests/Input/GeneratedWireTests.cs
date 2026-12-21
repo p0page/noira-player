@@ -1,11 +1,33 @@
 using System.Text.Json;
 using NoiraPlayer.Core.Contracts;
 using Xunit;
+using NoiraPlayer.App.Web;
+using NoiraPlayer.Core.Input;
 
 namespace NoiraPlayer.Core.Tests.Input;
 
 public class GeneratedWireTests
 {
+    [Fact]
+    public void Dpad_omits_control_and_stick_is_explicit_without_changing_other_fields()
+    {
+        var input = new InputEnvelope(23, InputCommand.MoveLeft, InputPhase.Repeated, InputDeviceKind.Gamepad, 800);
+        Assert.Equal("""{"type":"host.input","version":1,"sequence":23,"command":"moveLeft","phase":"repeated","source":"gamepad","timestamp":800}""",
+            WebHostInputMessageSerializer.Serialize(input));
+        Assert.Equal("""{"type":"host.input","version":1,"sequence":23,"command":"moveLeft","phase":"repeated","source":"gamepad","control":"stick","timestamp":800}""",
+            WebHostInputMessageSerializer.Serialize(input with { ControlKind = InputControlKind.LeftThumbstick }));
+    }
+
+    [Fact]
+    public void Lifecycle_keeps_return_id_and_missing_version_is_never_ready()
+    {
+        Assert.Equal("""{"type":"host.lifecycle","event":"playback-returned","returnId":9}""",
+            JsonSerializer.Serialize(new Wire.HostPlaybackReturnedEvent { ReturnId = 9 }, BridgeJson.Default.HostPlaybackReturnedEvent));
+        Assert.True(WebHostControlMessage.TryParse("""{"type":"host.ready","returnId":9}""", out var message));
+        Assert.Equal(9, message.ReturnId);
+        Assert.Equal(0, message.InputVersion);
+    }
+
     [Fact]
     public void Legacy_playback_loads_zero_string_ticks_and_explicit_subtitle_off()
     {

@@ -67,10 +67,10 @@ public sealed class WebViewGamepadInputSourceTests
             "Web",
             "WebHostControlMessage.cs"));
 
-        Assert.Contains("host.ready", controlSource, StringComparison.Ordinal);
+        Assert.Contains("Wire.Ready", controlSource, StringComparison.Ordinal);
         Assert.Contains("_webInputReady", mainPageSource, StringComparison.Ordinal);
         Assert.Contains("WebHostInputMessageSerializer.Serialize", mainPageSource, StringComparison.Ordinal);
-        Assert.Contains("\\\"version\\\":1", serializerSource, StringComparison.Ordinal);
+        Assert.Contains("BridgeJson.Default.HostInputEvent", serializerSource, StringComparison.Ordinal);
         Assert.Contains("input.Sequence", serializerSource, StringComparison.Ordinal);
         Assert.Contains("input.TimestampMilliseconds", serializerSource, StringComparison.Ordinal);
         Assert.DoesNotContain("{\"type\":\"host.input\"", mainPageSource, StringComparison.Ordinal);
@@ -99,7 +99,7 @@ public sealed class WebViewGamepadInputSourceTests
 
         Assert.Contains("else if (rootFrame.Content is MainPage mainPage)", appSource, StringComparison.Ordinal);
         Assert.Contains("mainPage.NavigateHome();", appSource, StringComparison.Ordinal);
-        Assert.Contains("activated-home", mainPageSource, StringComparison.Ordinal);
+        Assert.Contains("new Wire.HostActivatedHomeEvent()", mainPageSource, StringComparison.Ordinal);
     }
 
     private static string FindRepositoryRoot()

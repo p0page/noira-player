@@ -74,7 +74,7 @@ function models(defs, isBridge) {
       if(p['x-target']==='ts')continue;
       const type=fieldType(p,'cs');
       const nullable=p['x-nullable'] || (isBridge && opt);
-      const init='const' in p ? quote(p.const) : (p['x-init'] ? (type==='string'?'""':'new()') : null);
+      const init=!opt && 'const' in p ? quote(p.const) : (p['x-init'] ? (type==='string'?'""':'new()') : null);
       const required=isBridge && !opt && init===null ? 'required ' : '';
       const preserveNull = isBridge && !opt && nullable ? '        [JsonIgnore(Condition = JsonIgnoreCondition.Never)]\n' : '';
       members.push(`${preserveNull}        public ${required}${type}${nullable?'?':''} ${upper(key)} { get; set; }${init===null?'':' = '+init+';'}`);
@@ -154,6 +154,17 @@ outputs.set(cs+'Bridge.g.cs',header+`namespace NoiraPlayer.Core.Contracts;
 public static partial class Wire
 {
 ${rpc.map(([key])=>`    public const string ${pascal(key)} = ${quote(key)};`).join('\n')}
+${manifest.events.map(n=>'    public static string Serialize('+n+' value) => JsonSerializer.Serialize(value, BridgeJson.Default.'+n+');').join('\n')}
+    public const string Ready = ${quote(bridge.HostReadyRequest.properties.type.const)};
+    public const string NativeBack = ${quote(bridge.HostNativeBackRequest.properties.type.const)};
+    public const string Stick = ${quote(input.control.const)};
+    public static HostReadyRequest ReadReady(JsonElement root) => new()
+    {
+${Object.entries(bridge.HostReadyRequest.properties).filter(([k])=>k!=='type').map(([k,p])=>{
+  assert.equal(p.type,'integer');
+  return '        '+upper(k)+' = ReadSize(root, '+quote(k)+'),';
+}).join('\n')}
+    };
     public const int InputVersion = ${input.version.const};
 ${enums.map(key=>`    public static class ${upper(key)}
     {

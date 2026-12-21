@@ -17,6 +17,19 @@ public static partial class Wire
     public const string EmbyGet = "emby.get";
     public const string EmbySetUserData = "emby.setUserData";
     public const string PlaybackNativePlayItem = "playback.nativePlayItem";
+    public static string Serialize(HostActivatedHomeEvent value) => JsonSerializer.Serialize(value, BridgeJson.Default.HostActivatedHomeEvent);
+    public static string Serialize(HostPlaybackReturnedEvent value) => JsonSerializer.Serialize(value, BridgeJson.Default.HostPlaybackReturnedEvent);
+    public static string Serialize(HostPresenceEvent value) => JsonSerializer.Serialize(value, BridgeJson.Default.HostPresenceEvent);
+    public const string Ready = "host.ready";
+    public const string NativeBack = "host.nativeBack";
+    public const string Stick = "stick";
+    public static HostReadyRequest ReadReady(JsonElement root) => new()
+    {
+        ReturnId = ReadSize(root, "returnId"),
+        InputVersion = ReadSize(root, "inputVersion"),
+        ViewportWidth = ReadSize(root, "viewportWidth"),
+        ViewportHeight = ReadSize(root, "viewportHeight"),
+    };
     public const int InputVersion = 1;
     public static class Command
     {
@@ -214,7 +227,7 @@ public static partial class Wire
         public required string Command { get; set; }
         public required string Phase { get; set; }
         public required string Source { get; set; }
-        public string? Control { get; set; } = "stick";
+        public string? Control { get; set; }
         public required long Timestamp { get; set; }
     }
 

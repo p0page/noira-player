@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using NoiraPlayer.Core.Contracts;
 using System.Threading.Tasks;
 using Microsoft.Web.WebView2.Core;
 using NoiraPlayer.App.Input;
@@ -30,11 +31,9 @@ namespace NoiraPlayer.App
         private const string PackagedWebAppHostName = "app.noira.local";
         private const string PackagedWebAppFolderName = "WebCode";
         private const string PackagedWebAppUrl = "https://app.noira.local/index.html";
-        private const string PlaybackReturnedMessage =
-            "{\"type\":\"host.lifecycle\",\"event\":\"playback-returned\"}";
-        private string _returnMessage = PlaybackReturnedMessage;
-        private const string ActivatedHomeMessage =
-            "{\"type\":\"host.lifecycle\",\"event\":\"activated-home\"}";
+        private Wire.HostPlaybackReturnedEvent _returnMessage = new();
+        private static readonly string ActivatedHomeMessage = Wire.Serialize(
+            new Wire.HostActivatedHomeEvent());
         private const int PlaybackReturnNotificationMaxAttempts = 5;
         private readonly NoiraWebBridge _webBridge = new NoiraWebBridge();
         private IDisposable? _browseInputRegistration;
@@ -155,7 +154,7 @@ namespace NoiraPlayer.App
             if (_initializing || RecoveryPanel.Visibility != Visibility.Visible) return;
             PlaybackPage.TeardownCompleted -= PlaybackPage_OnTeardownCompleted;
             _playbackNavigationPending = _playbackReturnObserved = _playbackTeardownCompleted = false;
-            _returnMessage = PlaybackReturnedMessage;
+            _returnMessage = new();
             RecoveryPanel.Visibility = Visibility.Collapsed;
             try
             {
@@ -603,8 +602,7 @@ namespace NoiraPlayer.App
         {
             if (!_webInputReady || AnalyticsInfo.VersionInfo.DeviceFamily != "Windows.Xbox") return;
             _webInput.Send(() => ShellWebView.CoreWebView2.PostWebMessageAsJson(
-                "{\"type\":\"host.lifecycle\",\"event\":\"gamepad-presence\",\"connected\":" +
-                (connected ? "true}" : "false}")), _ => ShowRecovery("input-transport"));
+                Wire.Serialize(new Wire.HostPresenceEvent { Connected = connected })), _ => ShowRecovery("input-transport"));
         }
 
         private void TryPostHomeNavigationRequested()
@@ -751,7 +749,7 @@ namespace NoiraPlayer.App
 
             if (message.Command == WebHostControlCommand.Ready)
             {
-                if (message.InputVersion != 1)
+                if (message.InputVersion != Wire.InputVersion)
                 {
                     ShowRecovery("web-input-version");
                     return true;
@@ -786,13 +784,11 @@ namespace NoiraPlayer.App
         private void PlaybackPage_OnTeardownCompleted(object? sender, EventArgs e)
         {
             PlaybackPage.TeardownCompleted -= PlaybackPage_OnTeardownCompleted;
-            _returnMessage = PlaybackReturnedMessage;
+            _returnMessage = new();
             if (sender is PlaybackPage page && page.ReturnProgress is { PositionTicks: > 0 } progress)
             {
-                var message = Windows.Data.Json.JsonObject.Parse(PlaybackReturnedMessage);
-                message.SetNamedValue("itemId", Windows.Data.Json.JsonValue.CreateStringValue(progress.ItemId));
-                message.SetNamedValue("positionTicks", Windows.Data.Json.JsonValue.CreateNumberValue(progress.PositionTicks));
-                _returnMessage = message.Stringify();
+                _returnMessage.ItemId = progress.ItemId;
+                _returnMessage.PositionTicks = progress.PositionTicks;
             }
             _playbackTeardownCompleted = true;
             TryPostPlaybackReturned();
@@ -831,11 +827,10 @@ namespace NoiraPlayer.App
                                 "CoreWebView2 is unavailable for playback return notification.");
                         }
 
-                        var notification = Windows.Data.Json.JsonObject.Parse(_returnMessage);
-                        notification.SetNamedValue("returnId",
-                            Windows.Data.Json.JsonValue.CreateNumberValue(AwaitWebReady(playbackReturn: true)));
-                        core.PostWebMessageAsJson(notification.Stringify());
-                        _returnMessage = PlaybackReturnedMessage;
+                        _returnMessage.ReturnId = AwaitWebReady(playbackReturn: true);
+                        core.PostWebMessageAsJson(Wire.Serialize(
+                            _returnMessage));
+                        _returnMessage = new();
                         _playbackNavigationPending = false;
                         _playbackReturnObserved = false;
                         _playbackTeardownCompleted = false;

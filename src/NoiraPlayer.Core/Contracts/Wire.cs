@@ -33,5 +33,9 @@ public static partial class Wire
         return value is >= int.MinValue and <= int.MaxValue ? (int?)value : null;
     }
 
+    private static int ReadSize(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number &&
+        value.TryGetInt32(out var size) ? size : 0;
+
     private static bool Flag(JsonElement root, string name) => Field(root, name).GetBoolean();
 }

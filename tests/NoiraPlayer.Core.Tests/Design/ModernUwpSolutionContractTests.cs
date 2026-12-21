@@ -117,9 +117,9 @@ public sealed class ModernUwpSolutionContractTests
         Assert.Contains("if (!NoiraWebBridge.IsAllowedSource(args.Uri, _webAppSource))", mainPageSource, StringComparison.Ordinal);
         Assert.DoesNotContain("sender != ShellWebView.CoreWebView2", mainPageSource, StringComparison.Ordinal);
         Assert.Contains("PostWebMessageAsJson", mainPageSource, StringComparison.Ordinal);
-        Assert.Contains("PlaybackReturnedMessage", mainPageSource, StringComparison.Ordinal);
-        Assert.Contains("host.lifecycle", mainPageSource, StringComparison.Ordinal);
-        Assert.Contains("playback-returned", mainPageSource, StringComparison.Ordinal);
+        Assert.Contains("Wire.HostPlaybackReturnedEvent", mainPageSource, StringComparison.Ordinal);
+        Assert.Contains("new Wire.HostPresenceEvent", mainPageSource, StringComparison.Ordinal);
+        Assert.Contains("_returnMessage.ReturnId = AwaitWebReady(playbackReturn: true)", mainPageSource, StringComparison.Ordinal);
         Assert.Contains("protected override void OnNavigatedTo", mainPageSource, StringComparison.Ordinal);
         Assert.Contains("PlaybackPage.TeardownCompleted +=", mainPageSource, StringComparison.Ordinal);
         Assert.Contains("_playbackReturnObserved", mainPageSource, StringComparison.Ordinal);
