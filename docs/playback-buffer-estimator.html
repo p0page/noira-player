@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Noira · 弱网预读估算</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;background:#0d111b;color:#edf2ff;font:16px/1.65 system-ui,"Microsoft YaHei",sans-serif}
+  main{max-width:1040px;margin:auto;padding:4vw 20px}
+  header{color:#83e1cd;font-weight:650;letter-spacing:.08em}
+  h1{font-size:clamp(26px,4vw,40px);margin:8px 0}
+  h2{font-size:18px;margin:0 0 20px}
+  p,small{color:#b5c0d5;margin:6px 0 18px}
+  .panels{display:grid;grid-template-columns: minmax(310px, 2fr) 3fr;gap:18px;margin:26px 0}
+  section,form{padding:24px;border-radius:18px;background:#171e2d;border:1px solid #29354c}
+  label{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:14px;margin-bottom:12px}
+  input,select,button{color:inherit;background:#101624;border:1px solid #4a5870;border-radius:8px;font:inherit;padding:7px 10px}
+  input{width:104px;text-align:right;font-variant-numeric:tabular-nums}
+  button{cursor:pointer;font-size:14px;margin:5px 4px 0 0}
+  button:hover,:focus-visible{border-color:#80e4cb;outline-color:#80e4cb}
+  strong{font-size:32px;display:block;color:#83e1cd;font-variant-numeric:tabular-nums}
+  .case{margin:24px 0}
+  .bar{height:16px;background:#0c1220;border-radius:5px;overflow:hidden;margin:9px 0}
+  .bar i{height:100%;background:#a8baff;display:block}
+  #proposal{background:#83e1cd}
+  output{font-weight:650;font-variant-numeric:tabular-nums}
+  small{font-size:14px;display:block}
+  #note{border-left:3px solid #83e1cd;padding-left:12px}
+  @media(max-width:760px){.panels{grid-template-columns:1fr}section,form{padding:18px}}
+</style>
+<main>
+  <header>NOIRA　/　播放器设计</header>
+  <h1>断网前，能攒下多少秒？</h1>
+  <p>单次策略估算 · 全部参数为假设值 · 本地计算，不连接设备或服务器</p>
+  <div class="panels">
+    <form id="settings">
+      <h2>片源与设备条件</h2>
+      <label>机型上限<select id="cap"><option value="128">128 MiB</option><option value="64">64 MiB</option><option value="32">32 MiB</option></select></label>
+      <label>应用配额 · MiB<input id="limit" type="number" min="32" max="65536" value="1024" required></label>
+      <label>应用已用 · MiB<input id="used" type="number" min="32" max="65536" value="640" required></label>
+      <label>影片码率 · Mbit/s<input id="rate" type="number" min="1" max="2000" value="80" required></label>
+      <label>有效带宽 · Mbit/s<input id="speed" type="number" min="0" max="10000" value="160" required></label>
+      <label>响应剩余 · MiB<input id="remaining" type="number" min="1" max="1000000" value="1024" required></label>
+      <label>停发前积累 · 秒<input id="lead" type="number" min="0" max="600" value="20" required></label>
+      <label>完全停发 · 秒<input id="gap" type="number" min="0.1" max="600" step="0.1" value="8" required></label>
+      <button type="button" data-preset="0">充足余量</button>
+      <button type="button" data-preset="1">内存收紧</button>
+      <button type="button" data-preset="2">带宽受限</button>
+      <button type="button" data-preset="3">短响应</button>
+    </form>
+    <section aria-live="polite">
+      <h2>预计停发覆盖</h2>
+      <div id="invalid" hidden>请在允许范围内输入完整参数。</div>
+      <div id="result">
+        <strong id="seconds"></strong>
+        <p id="note"></p>
+        <div class="case">
+          <output id="baseLabel"></output>
+          <div class="bar"><i id="base"></i></div>
+          <small id="baseDetail"></small>
+        </div>
+        <div class="case">
+          <output id="proposalLabel"></output>
+          <div class="bar"><i id="proposal"></i></div>
+          <small id="proposalDetail"></small>
+        </div>
+        <small>进度条铺满表示理论库存可覆盖本次停发。</small>
+        <p id="budget"></p>
+      </div>
+    </section>
+  </div>
+  <small>假设已经进入稳态，应用已用包含已计入的 32 MiB 预读块，初始有效库存为零。只估算剩余当前响应可贡献的库存。取额外预留为配额的 15% 与 128 MiB 中的较大值，压力等级正常。固定档仅供对照。未计入解码队列、码率尖峰、限速、重连延迟及分配成本。实际卡顿时间需由播放测试测量。</small>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const fields = ['cap','limit','used','rate','speed','remaining','lead','gap'];
+const presets = [[128,1024,640,80,160,1024,20,8],[128,1024,800,80,160,1024,20,8],
+  [128,1024,640,80,120,1024,10,8],[128,1024,640,80,160,8,20,8]];
+function estimate([cap,limit,used,rate,speed,remaining,lead,gap]) {
+  const reserve = Math.max(128,limit*.15);
+  const free = limit-used-reserve;
+  const budget = Math.max(0,32+Math.min(free,free*.5));
+  const tier = [128,64,32,16,8,0].find(n=>n<=Math.min(cap,budget));
+  const perSecond = rate*1e6/8/1048576;
+  const demand = [32,64,128].find(n=>n>=perSecond*20) ?? 128;
+  const gain = Math.max(0,speed/rate-1)*lead;
+  function scenario(max) {
+    const size = Math.min(remaining,max);
+    const full = size/perSecond;
+    const seconds = Math.min(gain,full);
+    return {size,full,seconds,coverage:Math.min(1,seconds/gap),shortfall:Math.max(0,gap-seconds)};
+  }
+  return {reserve,budget,tier,demand,gain,base:scenario(32),proposal:scenario(Math.min(demand,tier))};
+}
+function render() {
+  const valid = $('settings').checkValidity();
+  $('invalid').hidden = valid;
+  $('result').hidden = !valid;
+  if(!valid) return;
+  const r = estimate(fields.map(key=>Number($(key).value)));
+  const s = n => n.toFixed(2)+' 秒';
+  $('seconds').textContent = s(r.proposal.seconds);
+  $('note').textContent = r.gain===0 ? '没有积累出额外库存。' :
+    r.proposal.shortfall>0 ? '仍有 '+s(r.proposal.shortfall)+' 的停发没有库存覆盖。' : '理论库存可覆盖本次停发。';
+  for(const id of ['base','proposal']) {
+    const item = r[id];
+    $(id).style.width = item.coverage*100+'%';
+    $(id+'Label').textContent = (id==='base'?'固定 32 MiB':'动态方案')+' · 覆盖 '+(item.coverage*100).toFixed(1)+'%';
+    $(id+'Detail').textContent = '响应内可用 '+item.size+' MiB，填满约 '+s(item.full)+'，停发前预计已有 '+s(item.seconds)+'。';
+  }
+  $('budget').textContent = '预留 '+r.reserve.toFixed(1)+' MiB 后，内存预算允许 '+r.budget.toFixed(1)+' MiB。机型与内存共同限档 '+r.tier+' MiB，影片需求档 '+r.demand+' MiB。';
+}
+$('settings').addEventListener('input',render);
+$('settings').addEventListener('submit',e=>e.preventDefault());
+document.querySelectorAll('button[data-preset]').forEach(button=>button.addEventListener('click',()=>{
+  fields.forEach((name,i)=>$(name).value=presets[button.dataset.preset][i]);
+  render();
+}));
+render();
+</script>
+</html>

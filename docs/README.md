@@ -15,6 +15,7 @@ Noira 正在开发 1.0。首次使用请按[中文入门](../README.zh-CN.md)或
 ## 参考资料
 
 - [设计系统](DESIGN.md)定义界面颜色、组件、布局与焦点规则。
+- [播放器职责、弱网预读与即时续播设计](playback-buffering.md)说明内存预算、响应边界、进度冲突和验收方式，区分现状与拟议行为。
 - [指标契约](qa/software-playback-quality-metric-contract.md)定义报告有效性、失败分类和比较条件。
 - [Windows 测试工具](../tools/harness/README.md)说明合成样本、画面和声音观测的适用范围。第三方依赖许可见 [NOTICE](../NOTICE.md)。
 
