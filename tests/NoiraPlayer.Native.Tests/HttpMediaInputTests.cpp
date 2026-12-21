@@ -80,6 +80,23 @@ int main(int argc, char** argv)
         assert(policy.Pace(80,100) == 15 && policy.Pace(66,100) == 15);
         assert(policy.Pace(64,100) == 30 && policy.Pace(24,100) == 0);
     }
+    {
+        // 8 KiB at 1.5x 80 Mbit/s is only 0.546 ms. Per-read truncation
+        // would remove throttling completely. Real I/O time must count too.
+        ReadAheadPolicy policy;
+        auto now = ReadAheadPolicy::Clock::now();
+        uint32_t total = 0;
+        for (int i = 0; i < 100; ++i)
+        {
+            auto delay = policy.Delay(8192, 80000000, 15, now, now);
+            total += delay;
+            now += std::chrono::milliseconds(delay);
+        }
+        assert(total >= 50 && total <= 55);
+        assert(policy.Delay(8192, 80000000, 0, now, now) == 0);
+        assert(policy.Delay(65536, 80000000, 15, now, now+std::chrono::seconds(1)) == 0);
+        assert(policy.Delay(65536, 1000, 30, now, now) == 50);
+    }
     // Deterministic 120 s virtual-clock trials. This tests the actual policy,
     // not the decoder. No inference about real memory or display hardware.
     for (unsigned rate : {40u,80u,120u})

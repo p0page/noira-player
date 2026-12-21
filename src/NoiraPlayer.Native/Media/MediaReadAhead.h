@@ -142,15 +142,10 @@ namespace winrt::NoiraPlayer::Native::implementation
                         }
 #endif
                         auto rate = state->Signals->BitRate.load();
-                        if (pace && rate && state->Signals->Presented && state->Left)
-                        {
-                            auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-                                std::chrono::steady_clock::now() - started).count();
-                            auto interval = (std::min<uint64_t>)(50, uint64_t(n) * 80000 / rate / pace);
-                            if (elapsed >= 0 && interval > uint64_t(elapsed))
-                                delay = static_cast<uint32_t>(interval - elapsed);
-                            state->DelayedMs += delay;
-                        }
+                        delay = state->Flow.Delay(n, rate,
+                            state->Signals->Presented && state->Left ? pace : 0,
+                            started, std::chrono::steady_clock::now());
+                        state->DelayedMs += delay;
                     }
                     state->Ready.notify_one();
 #if defined(_DEBUG)

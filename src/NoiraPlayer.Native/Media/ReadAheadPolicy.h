@@ -92,7 +92,26 @@ namespace winrt::NoiraPlayer::Native::implementation
             return m_pace;
         }
 
+        // Partial reads often carry less than one millisecond of media.
+        // Accumulate the fractional deadlines, including time spent in I/O.
+        // Bound both the credit from timer overshoot and each individual wait.
+        uint32_t Delay(uint32_t bytes, uint64_t rate, uint32_t pace,
+            Clock::time_point started, Clock::time_point now) noexcept
+        {
+            using namespace std::chrono;
+            if (!pace || !rate || m_lastPace != pace || m_due < started - milliseconds(20))
+                m_due = started;
+            m_lastPace = pace;
+            if (!pace || !rate) return 0;
+            auto nanos = uint64_t(bytes) * 80000000000ull / rate / pace;
+            m_due += nanoseconds((std::min<uint64_t>)(50000000, nanos));
+            auto ms = duration_cast<milliseconds>(m_due - now).count();
+            return ms < 5 ? 0 : static_cast<uint32_t>((std::min<int64_t>)(50, ms));
+        }
+
     private:
+        Clock::time_point m_due{};
+        uint32_t m_lastPace{};
         uint32_t m_ceiling{32 * MB}, m_pace{};
         Clock::time_point m_since{};
         bool m_recovering{}, m_opened{}, m_constrained{};
