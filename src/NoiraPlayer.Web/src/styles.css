@@ -1673,6 +1673,7 @@ input[data-native-editing]::placeholder { opacity: 0; }
 .details-layout {
   position: relative;
   min-height: 100vh;
+  grid-template-columns: minmax(0, 1fr);
   padding: max(5vh, 2.15em) var(--page-inset) max(5vh, 2em);
   display: grid;
 }
@@ -1901,16 +1902,58 @@ input[data-native-editing]::placeholder { opacity: 0; }
   border-radius: .7em;
 }
 
+.cast-row { margin-top: 1.65em; }
+.cast-row h2 { margin: 0; font-size: 1.3em; line-height: 1.4; }
+.cast-track {
+  display: flex;
+  gap: .8em;
+  padding: .65em .42em;
+  margin-inline: -.42em;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  overflow-anchor: none;
+}
+.cast-track::-webkit-scrollbar { display: none; }
+.details-page .cast-track button {
+  flex: 0 0 clamp(7em, 9.2vw, 10.5em);
+  min-width: 0;
+  padding: .35em .2em .48em;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: .2em;
+  border-radius: .9em;
+  background: transparent;
+  text-align: center;
+  font-weight: 500;
+}
+.cast-track .credits-face { width: 70%; flex: none; margin-bottom: .68em; }
+.cast-track :is(.cast-name, small) {
+  width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.cast-track .cast-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+}
+.cast-track small { color: #aaa8ba; font-size: .9em; font-weight: 400; }
+.cast-track [data-focused="true"] .credits-face {
+  outline: .13em solid var(--violet-soft);
+  outline-offset: .15em;
+}
+.cast-track [data-focused="true"] small { color: #e3dffd; }
+
 .details-panel.credits-panel {
   --detail-glass: #16151f;
   width: min(100%, 71em);
 }
 .credits-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(7.45em, 100%), 1fr));
   gap: 1.1em .85em;
-}
-.credits-grid--works {
   grid-template-columns: repeat(auto-fill, minmax(min(8.25em, 100%), 1fr));
 }
 .credits-grid > :is(header, section, .credits-heading) { grid-column: 1 / -1; }
@@ -1948,7 +1991,7 @@ input[data-native-editing]::placeholder { opacity: 0; }
 .credits-face b, .credits-poster b { font-size: 2em; }
 .credits-poster { width: 95%; aspect-ratio: 2 / 3; border-radius: .55em; }
 .credits-grid .details-choice > svg { width: 2em; height: 2em; margin: auto 0; }
-.credits-grid :is(.credits-face, .credits-poster) img {
+:is(.credits-face, .credits-poster) img {
   position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 30%;
 }
 .credits-intro { display: flex; align-items: center; gap: 1.45em; padding: 0 .5em; }

@@ -22,7 +22,7 @@ function layout(seed: number): Lane[] {
 }
 
 describe('declared focus regions', () => {
-  it('keeps menus vertical and moves through a responsive cast grid with a partial final row', () => {
+  it('keeps menus vertical and moves through a responsive filmography grid with a partial final row', () => {
     const keys = ['choice:close', 'choice:0', 'choice:1', 'choice:2'];
     expect(panelLanes(keys).map(row => row.cells.length)).toEqual([1, 1, 1, 1]);
     const grid = panelLanes(keys, 2);

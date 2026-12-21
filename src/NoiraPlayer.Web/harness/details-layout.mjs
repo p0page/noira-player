@@ -35,8 +35,14 @@ try {
     ProductionYear: 2018, RunTimeTicks: 149 * 600000000, UserData: { PlaybackPositionTicks: 25 * 600000000 },
     OfficialRating: 'PG-13', CommunityRating: 8.4, Genres: ['动作', '冒险'], ImageTags: { Primary: 'p' },
     BackdropImageTags: ['b'], Overview: '为阻止灭霸集齐无限宝石，复仇者们和他们的盟友共同迎战。',
-    People: [{ Type: 'Director', Name: '安东尼·罗素' }, { Type: 'Director', Id: 'person2', Name: '乔·罗素', PrimaryImageTag: 'photo' },
-      { Type: 'Actor', Name: '小罗伯特·唐尼', Role: 'Tony Stark' }, { Type: 'Actor', Name: '克里斯·海姆斯沃斯' }],
+    People: [
+      { Type: 'Director', Name: '安东尼·罗素' },
+      { Type: 'Actor', Name: '小罗伯特·唐尼', Role: 'Tony Stark' },
+      { Type: 'Actor', Name: '克里斯·海姆斯沃斯' },
+      ...Array.from({ length: 12 }, (_, i) => ({ Type: 'Actor', Name: '演员 ' + (i + 1), Role: '角色 ' + (i + 1) })),
+      // A linked person beyond the first viewport exercises horizontal restoration.
+      { Type: 'Director', Id: 'person2', Name: '乔·罗素', PrimaryImageTag: 'photo' },
+    ],
     MediaSources: ['1080p 蓝光', '4K 原盘', ...Array.from({ length: 10 }, (_, i) => '备用片源 ' + i)].map((Name, i) => ({
       Id: 'version' + i, Name, Size: 20800000000, Container: 'mkv', DefaultSubtitleStreamIndex: 8,
       MediaStreams: [
@@ -172,11 +178,36 @@ try {
   await pointerInfo.click();
   await focus('play');
   const choice = i => page.locator('[data-focus-key="choice:' + i + '"]:focus[data-focused=true]').waitFor();
-  await page.locator('[data-focus-key="details-action:cast"]').click();
-  await choice(0);
-  await pad('moveRight', 'stick');
-  await choice(1);
+  const people = page.locator('.cast-track button');
+  assert.equal(await people.count(), item.People.length);
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  await pad('moveDown');
+  await focus('source');
+  await pad('moveDown');
+  await focus('cast:1');
+  await pad('moveLeft');
+  await focus('cast:0');
   await shot('cast');
+  const last = item.People.length - 1;
+  for (let i = 1; i <= last; i++) {
+    await pad('moveRight', i % 2 ? 'stick' : undefined);
+    await focus('cast:' + i);
+  }
+  const checkLastCredit = async () => {
+    await focus('cast:' + last);
+    await page.waitForFunction(el => {
+      const track = el.parentElement;
+      const box = el.getBoundingClientRect();
+      const frame = track.getBoundingClientRect();
+      return track.scrollLeft > 0 && getComputedStyle(track).scrollbarWidth === 'none' &&
+        box.left >= frame.left && box.right <= frame.right + 1 && box.top >= 0 && box.bottom <= innerHeight;
+    }, await people.last().elementHandle());
+  };
+  await checkLastCredit();
+  await pad('moveRight');
+  await checkLastCredit();
+  await people.last().locator('.credits-face img').waitFor();
+  await shot('cast-end');
   await pad('accept');
   await page.getByText('这位导演参与创作的其他作品可以在下方查看。').waitFor();
   await choice(0);
@@ -191,10 +222,8 @@ try {
   await choice(1);
   await page.locator('.credits-grid--works').waitFor();
   await pad('back');
-  await choice(1);
-  await page.locator('.credits-grid--cast').waitFor();
-  await pad('back');
-  await focus('cast');
+  await checkLastCredit();
+  assert.equal(await page.getByRole('dialog').count(), 0);
   console.log('cast-return passed');
   await key('Escape');
   await page.locator('[data-item-id="movie"].media-card:focus').waitFor();

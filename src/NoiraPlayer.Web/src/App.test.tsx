@@ -127,7 +127,9 @@ describe('Cast and filmography', () => {
     render(<FocusProvider><App /></FocusProvider>);
     const click = async (name: string | RegExp) => fireEvent.click(await screen.findByRole('button', { name }));
     await click('打开 电影甲');
-    await click('演职人员');
+    expect(await screen.findByRole('heading', { name: '演职人员' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '演职人员' })).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
     await click('无标识');
     expect(await screen.findByText('媒体库未提供此人的标识。')).toBeTruthy();
     expect(starts).toEqual([]);
@@ -144,7 +146,8 @@ describe('Cast and filmography', () => {
     await click(/电影乙/);
     await click('关闭');
     await act(async () => { finish(Response.json({ Id: 'other', Name: '电影乙', Type: 'Movie' })); await stalled; });
-    expect(screen.getByRole('dialog', { name: '演职人员' })).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('button', { name: /小燕/ })).toBeTruthy();
     expect(screen.getByRole('heading', { name: '电影甲' })).toBeTruthy();
   });
 });

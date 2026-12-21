@@ -81,7 +81,9 @@ function ensureVisible(el: HTMLElement, policy: FocusNavigationPolicy) {
   const scope = el.closest<HTMLElement>('[data-focus-viewport]');
   const mode = scope?.dataset.focusViewport;
   if (!scope || !mode || mode === 'fixed' || !el.getClientRects().length) return;
-  if (mode === 'rail') alignRail(el, scope, policy);
+  // A responsive action scope may contain a horizontally scrolling row.
+  const inRail = mode === 'rail' || (mode === 'control' && !!el.closest('[data-focus-track]'));
+  if (inRail) alignRail(el, scope, policy);
   const box = verticalBounds(el);
   if (mode === 'dialog') {
     const panel = el.closest<HTMLElement>('[role=dialog]');
@@ -96,7 +98,7 @@ function ensureVisible(el: HTMLElement, policy: FocusNavigationPolicy) {
     return;
   }
   const guide = visibleGuide(el);
-  const heading = mode === 'rail' ? scope.querySelector('[data-focus-heading]') : null;
+  const heading = inRail ? scope.querySelector('[data-focus-heading]') : null;
   const style = getComputedStyle(document.documentElement);
   const top = Math.max(guide?.getBoundingClientRect().bottom ?? 0, parseFloat(style.scrollPaddingTop) || 0);
   const bottom = innerHeight - (parseFloat(style.scrollPaddingBottom) || 0);

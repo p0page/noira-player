@@ -1,7 +1,7 @@
 import { t, bilingual } from '../i18n';
 import {
   ArrowLeft, AudioLines, Captions, Check, ChevronDown, ChevronRight, Heart, Info,
-  ListVideo, Monitor, RotateCcw, Star, Users,
+  ListVideo, Monitor, RotateCcw, Star,
 } from 'lucide-react';
 import { useLayoutEffect, useState } from 'react';
 import { type BrowseShellLayer } from '../components/BrowseShell';
@@ -13,7 +13,7 @@ import { FocusScope } from '../focus/FocusScope';
 import { restoreProps, useContentFocus } from '../focus/usePageFocus';
 import type { FocusRestoreRequest } from '../navigation/focusRequests';
 import type { MediaArtwork, MediaItem } from '../types';
-import { CastPanel, type CastReturn, type PeopleClient } from './CastPanel';
+import { CastPanel, castKey, CreditPortrait, creditRole, type CastReturn, type PeopleClient } from './CastPanel';
 import { DetailsPanel, type PanelEntry } from './DetailsPanel';
 import { episodeCaption, seasonKey } from '../episodes';
 import {
@@ -64,7 +64,9 @@ export function DetailsPage({
   const [selection, setSelection] = useState<TrackSelection>(initialCast?.selection ?? {});
   const [panel, setPanel] = useState<Panel | null>(initialCast ? 'cast' : null);
   const [castReturn, setCastReturn] = useState(initialCast);
-  const hasCast = !!item.credits?.length && peopleClient && onWork;
+  const [castIndex, setCastIndex] = useState(initialCast?.index ?? 0);
+  const credits = peopleClient && onWork ? item.credits ?? [] : [];
+  const person = credits[castIndex];
   const [season, setSeason] = useState(seasonKey(item));
   const seasons = [...new Map(episodes.map(e => [seasonKey(e), e])).values()];
   const showEpisodes = item.type === 'Episode' && !!onEpisode && !!episodes.length;
@@ -97,9 +99,9 @@ export function DetailsPage({
   const hasChapters = !!item.chapters?.length && !item.unavailable;
   const keys = [
     'play', ...(showEpisodes ? ['episodes'] : []), ...(resume ? ['restart'] : []), ...(onUpdate ? ['favorite', 'played'] : []),
-    ...(hasChapters ? ['chapters'] : []), ...(hasCast ? ['cast'] : []), ...options.map(option => option.key), 'info',
+    ...(hasChapters ? ['chapters'] : []), ...options.map(option => option.key), 'info',
     ...(onBack ? ['back'] : []),
-  ].map(actionKey);
+  ].map(actionKey).concat(credits.map((_, index) => castKey(index)));
 
   useLayoutEffect(() => {
     if (!panelOrigin || panelOrigin === 'cast') return;
@@ -113,7 +115,7 @@ export function DetailsPage({
   function close() {
     if (!panelOrigin) return;
     setPanel(null);
-    restoreFocus({ scopeKey: detailsActionsScopeKey, focusKey: actionKey(panelOrigin) });
+    restoreFocus({ scopeKey: detailsActionsScopeKey, focusKey: panelOrigin === 'cast' ? castKey(castIndex) : actionKey(panelOrigin) });
   }
 
   async function update(field: 'favorite' | 'played') {
@@ -198,7 +200,7 @@ export function DetailsPage({
           </div>
           {item.overview?.trim() && <p className="details-page__overview">{item.overview.trim()}</p>}
           {!!item.directors?.length && <div className="details-credit"><span>{t('导演')}</span>{item.directors.join('、')}</div>}
-          {!!item.cast?.length && <div className="details-credit"><span>{t('主演')}</span>{item.cast.slice(0, 4).join('、')}</div>}
+          {!credits.length && !!item.cast?.length && <div className="details-credit"><span>{t('主演')}</span>{item.cast.slice(0, 4).join('、')}</div>}
           {resume && !!runtime && <div className="details-progress">
             <progress value={position} max={runtime} />
             {bilingual(`已看 ${minutes(position)} 分钟　/　剩余 ${minutes(runtime - position)} 分钟`, `${minutes(position)} min watched · ${minutes(runtime - position)} min left`)}
@@ -230,10 +232,6 @@ export function DetailsPage({
               {hasChapters && <Focusable focusKey={actionKey('chapters')} onSelect={() => setPanel('chapters')}>
                 <ListVideo />{t('章节')}
               </Focusable>}
-              {hasCast && <Focusable focusKey={actionKey('cast')} aria-haspopup="dialog"
-                onSelect={() => { setCastReturn(undefined); setPanel('cast'); }}>
-                <Users />{panelTitles.cast}
-              </Focusable>}
             </div>
             {failure && <p role="alert">{failure}</p>}
             <div className="details-options">
@@ -247,12 +245,25 @@ export function DetailsPage({
                 <Info />{t('媒体信息')}<ChevronRight />
               </Focusable>
             </div>
+            {!!credits.length && <section className="cast-row" aria-labelledby="cast-title">
+              <h2 id="cast-title" data-focus-heading>{panelTitles.cast}</h2>
+              <div className="cast-track" data-focus-track>
+                {credits.map((credit, index) => (
+                  <Focusable key={castKey(index)} focusKey={castKey(index)} aria-haspopup="dialog"
+                    onSelect={() => { setCastIndex(index); setCastReturn(undefined); setPanel('cast'); }}>
+                    <CreditPortrait person={credit} />
+                    <span className="cast-name">{credit.name}</span>
+                    <small>{creditRole(credit)}</small>
+                  </Focusable>
+                ))}
+              </div>
+            </section>}
             {onBack && <Focusable focusKey={actionKey('back')} className="details-back" aria-label={t('返回')}
               onSelect={onBack}><ArrowLeft /></Focusable>}
           </FocusScope>
         </section>
       </div>
-      {panel === 'cast' && peopleClient && onWork && <CastPanel
+      {panel === 'cast' && person && peopleClient && onWork && <CastPanel index={castIndex} person={person}
         item={item} client={peopleClient} initial={castReturn} close={close} onLayerChange={onLayerChange}
         onWork={(id, snapshot, signal) => onWork(id, { ...snapshot, selection }, signal)} />}
       {panel && panel !== 'cast' && <DetailsPanel key={panel} title={panelTitles[panel]} entries={entries()} close={close}>

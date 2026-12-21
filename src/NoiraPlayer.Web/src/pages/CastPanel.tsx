@@ -27,13 +27,15 @@ export interface CastReturn {
 interface Props {
   item: MediaItem;
   client: PeopleClient;
+  index: number;
+  person: Credit;
   initial?: CastReturn;
   close: () => void;
   onLayerChange?: (layer?: BrowseShellLayer) => void;
   onWork: (id: string, snapshot: CastReturn, signal: AbortSignal) => Promise<boolean>;
 }
 
-function role(credit: Credit) {
+export function creditRole(credit: Credit) {
   if (credit.role) return credit.role;
   switch (credit.kind) {
     case 'Actor': return bilingual('演员', 'Actor');
@@ -51,20 +53,25 @@ function artwork(name: string, url?: string, poster = false) {
   </span>;
 }
 
-export function CastPanel({ item, client, initial, close, onWork, onLayerChange }: Props) {
-  const credits = item.credits ?? [];
-  const [index, setIndex] = useState(initial?.index ?? 0);
-  const [person, setPerson] = useState<Credit | undefined>(initial && credits[initial.index]);
+export function CreditPortrait({ person }: { person: Credit }) {
+  return artwork(person.name, person.portrait);
+}
+
+export function castKey(index: number) {
+  return 'details-action:cast:' + index;
+}
+
+export function CastPanel({ item, index, person, client, initial, close, onWork, onLayerChange }: Props) {
   const [profile, setProfile] = useState<Profile | undefined>(initial?.profile);
   const [workIndex, setWorkIndex] = useState(initial?.workIndex ?? 0);
   const [bio, setBio] = useState(false);
-  const [start, setStart] = useState<number | null>(initial ? null : 0);
+  const [start, setStart] = useState<number | null>(initial || !person.id ? null : 0);
   const [revision, setRevision] = useState(0);
   const [failedWork, setFailedWork] = useState(false);
   const pending = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    if (!person?.id || start == null) return;
+    if (!person.id || start == null) return;
     let active = true;
     const id = person.id;
     void Promise.allSettled([start ? Promise.resolve(undefined) : client.getPerson(id),
@@ -93,40 +100,17 @@ export function CastPanel({ item, client, initial, close, onWork, onLayerChange 
   }, [client, item.id, item.seriesId, person, start]);
 
   useLayoutEffect(() => () => pending.current?.abort(), []);
-  function leavePerson() {
-    pending.current?.abort();
-    pending.current = null;
-    setPerson(undefined);
-    setFailedWork(false);
-    setProfile(undefined);
-    setStart(null);
-    setWorkIndex(0);
-  }
 
   useLayoutEffect(() => {
-    if (!person) {
-      onLayerChange?.({
-        returnTarget: { scopeKey: 'details-actions', focusKey: 'details-action:cast' },
-        onClose: close,
-      });
-      return () => onLayerChange?.(undefined);
-    }
-    onLayerChange?.({
-      returnTarget: { scopeKey: 'details-panel', focusKey: `choice:${bio ? workIndex : index}` },
-      onClose: bio ? () => setBio(false) : leavePerson,
+    onLayerChange?.(bio ? {
+      returnTarget: { scopeKey: 'details-panel', focusKey: 'choice:' + workIndex },
+      onClose: () => setBio(false),
+    } : {
+      returnTarget: { scopeKey: 'details-actions', focusKey: castKey(index) },
+      onClose: close,
     });
     return () => onLayerChange?.(undefined);
-  }, [person, bio, workIndex, index, onLayerChange]);
-
-  if (!person) {
-    const entries = credits.map((credit, i) => ({
-      title: credit.name, detail: role(credit), artwork: artwork(credit.name, credit.portrait),
-      keepOpen: true,
-      choose: () => { setIndex(i); setPerson(credit); setStart(credit.id ? 0 : null); },
-    }));
-    return <DetailsPanel key="people" title={bilingual('演职人员', 'Cast & crew')} gallery="cast"
-      entries={entries} initialIndex={index} close={close} />;
-  }
+  }, [bio, workIndex, index, onLayerChange]);
 
   const biography = profile?.biography;
   if (bio) return <DetailsPanel key="bio" title={person.name} entries={[]} close={() => setBio(false)}>
@@ -176,11 +160,11 @@ export function CastPanel({ item, client, initial, close, onWork, onLayerChange 
   }
 
   return <DetailsPanel key={'works-' + revision} gallery="works" title={person.name}
-    entries={entries} initialIndex={workIndex} close={leavePerson}>
+    entries={entries} initialIndex={workIndex} close={close}>
     <section className="credits-intro">
       {artwork(person.name, profile?.portrait ?? person.portrait)}
       <div>
-        <strong>{role(person)}</strong>
+        <strong>{creditRole(person)}</strong>
         <p>{!person.id ? bilingual('媒体库未提供此人的标识。', 'No person ID in this library.')
           : !profile ? bilingual('正在加载影人资料…', 'Loading profile…')
           : biography ? biography.length > 150 ? biography.slice(0, 150) + '…' : biography

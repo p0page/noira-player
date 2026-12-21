@@ -20,7 +20,7 @@ export interface PanelEntry {
 interface Props {
   title: string;
   initialIndex?: number;
-  gallery?: 'cast' | 'works';
+  gallery?: 'works';
   entries: PanelEntry[];
   children?: ReactNode;
   close: () => void;
