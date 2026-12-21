@@ -62,6 +62,35 @@ afterEach(async () => {
   vi.resetAllMocks();
 });
 
+describe('Packaged home verification', () => {
+  it('reports normalized counts only after supplemental rows commit, without sending names or IDs', async () => {
+    mockBridge().mockResolvedValue({ reportHome: true, session: {
+      serverUrl: 'https://media.invalid', userId: 'me', userName: 'viewer', nativeTransport: true,
+    } });
+    const more = deferred<LibraryLatestCatalog>();
+    vi.mocked(loadLibraryLatestCatalog).mockReturnValue(more.promise);
+    vi.mocked(loadHomeCatalog).mockResolvedValue({ rows: [
+      { key: 'libraries', kind: 'libraries', title: '媒体库', items: [
+        { id: 'movies', name: '电影库', collectionType: 'movies' },
+      ] },
+    ], failedKinds: [] });
+    render(<FocusProvider><App /></FocusProvider>);
+    await screen.findByText('电影库');
+    expect(mockBridge()).toHaveBeenCalledTimes(1);
+    await act(async () => more.resolve({ rows: [
+      { key: 'latest:movies', kind: 'latest', title: '新片', items: [
+        { id: 'movie1', name: '测试电影', type: 'Movie', artwork: {} },
+      ] },
+    ], failedRowKeys: [] }));
+    expect(await screen.findByText('测试电影')).toBeTruthy();
+    expect(mockBridge()).toHaveBeenCalledTimes(2);
+    expect(mockBridge()).toHaveBeenLastCalledWith('diagnostics.homeRendered', {
+      page: 'Home', renderStage: 'supplemental', rowCount: 2, libraryCount: 1,
+      libraryWithIdCount: 1, continueItemCount: 0, nextUpItemCount: 0, latestItemCount: 1,
+    });
+  });
+});
+
 describe('Cast and filmography', () => {
   it('handles missing IDs, retry, paging, and a cancelled detail request', async () => {
     mockBridge().mockResolvedValue({ session: {

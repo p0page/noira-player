@@ -44,6 +44,9 @@
         "session": {
           "$ref": "#/$defs/SessionBootstrap",
           "x-nullable": true
+        },
+        "reportHome": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -513,6 +516,47 @@
         "id",
         "ok",
         "error"
+      ]
+    },
+    "HomeRenderPayload": {
+      "type": "object",
+      "properties": {
+        "page": {
+          "type": "string",
+          "const": "Home"
+        },
+        "renderStage": {
+          "type": "string",
+          "const": "supplemental"
+        },
+        "libraryCount": {
+          "type": "integer"
+        },
+        "libraryWithIdCount": {
+          "type": "integer"
+        },
+        "rowCount": {
+          "type": "integer"
+        },
+        "continueItemCount": {
+          "type": "integer"
+        },
+        "nextUpItemCount": {
+          "type": "integer"
+        },
+        "latestItemCount": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "page",
+        "renderStage",
+        "libraryCount",
+        "libraryWithIdCount",
+        "rowCount",
+        "continueItemCount",
+        "nextUpItemCount",
+        "latestItemCount"
       ]
     }
   }

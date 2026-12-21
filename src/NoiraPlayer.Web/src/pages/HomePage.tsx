@@ -77,7 +77,7 @@ export function HomePage({
   );
 }
 
-function getVisibleRows(rows: readonly HomeRow[]): HomeRow[] {
+export function getVisibleRows(rows: readonly HomeRow[]): HomeRow[] {
   const seenKeys = new Set<string>();
   const visibleRows: HomeRow[] = [];
 

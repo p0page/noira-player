@@ -35,6 +35,10 @@
     "playback.nativePlayItem": [
       "PlayPayload",
       "PlayResult"
+    ],
+    "diagnostics.homeRendered": [
+      "HomeRenderPayload",
+      "Empty"
     ]
   },
   "events": [

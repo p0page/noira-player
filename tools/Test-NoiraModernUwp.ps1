@@ -287,7 +287,9 @@ $homePageEvidenceCleanup = Remove-HomePageEvidenceFile $registerReport.packageFa
 
 $process = $null
 $pageEvidence = $null
+$evidenceRequest = $homePageEvidenceCleanup.evidencePath + '.requested'
 try {
+    [System.IO.File]::WriteAllText($evidenceRequest, 'home')
     Stop-NoiraAppProcess
     Start-Process "shell:AppsFolder\$appUserModelId"
     $process = Wait-ForNoiraProcess $WaitSeconds
@@ -299,6 +301,7 @@ try {
     $pageEvidence = Get-ScreenshotEvidence $ScreenshotPath $PostLaunchDelaySeconds $ScreenshotStabilizationSeconds $semanticEvidence
 }
 finally {
+    Remove-Item -LiteralPath $evidenceRequest -Force -ErrorAction SilentlyContinue
     if (-not $KeepRunning) {
         Stop-NoiraAppProcess
     }

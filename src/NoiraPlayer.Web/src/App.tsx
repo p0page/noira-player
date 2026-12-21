@@ -37,7 +37,7 @@ import {
   type BrowseRoute,
   type FocusTarget,
 } from './navigation/routes';
-import { HomePage } from './pages/HomePage';
+import { HomePage, getVisibleRows } from './pages/HomePage';
 import {
   DetailsPage,
   getDetailsActionsScopeKey,
@@ -46,7 +46,6 @@ import {
 import type { CastReturn } from './pages/CastPanel';
 import type { TrackSelection } from './pages/mediaChoices';
 
-type CastSnapshot = CastReturn & { selection: TrackSelection };
 import { LibraryPage } from './pages/LibraryPage';
 import { FavoritesPage } from './pages/FavoritesPage';
 import { SearchPage, type SearchSnapshot } from './pages/SearchPage';
@@ -57,6 +56,7 @@ import type {
   SessionBootstrap,
 } from './types';
 
+type CastSnapshot = CastReturn & { selection: TrackSelection };
 type AuthState = 'loading' | 'login' | 'browse';
 
 export function App() {
@@ -93,12 +93,31 @@ export function App() {
   const playbackItem = useRef<MediaItem | null>(null);
   const homeRowsRef = useRef<readonly HomeRow[]>([]);
   const homeGeneration = useRef(0);
+  const verifyHome = useRef(false);
+  const supplemental = useRef<readonly HomeRow[] | null>(null);
   const currentRoute: BrowseRoute = routeStack[routeStack.length - 1] ?? {
     kind: 'home',
   };
   const guideActiveRoute = resolveGuideActiveRoute(routeStack);
   const tabs = useTabHistory(routeStack);
   const [previewEntry, setPreviewEntry] = useState<FocusTarget | null>(null);
+
+  useEffect(() => {
+    if (!verifyHome.current || authState !== 'browse' || currentRoute.kind !== 'home' ||
+        supplemental.current !== homeRows) return;
+    // Only a committed supplemental Home render can satisfy the Windows package check.
+    verifyHome.current = false;
+    supplemental.current = null;
+    const rows = getVisibleRows(homeRows);
+    const items = (kind: HomeRow['kind']) => rows.filter(row => row.kind === kind).flatMap(row => row.items);
+    const libraries = items('libraries');
+    void requestBridge('diagnostics.homeRendered', {
+      page: 'Home', renderStage: 'supplemental', rowCount: rows.length,
+      libraryCount: libraries.length, libraryWithIdCount: libraries.filter(library => library.id.trim()).length,
+      continueItemCount: items('resume').length, nextUpItemCount: items('nextUp').length,
+      latestItemCount: items('latest').length,
+    }).catch(() => { /* The external verifier fails closed if the report is missing. */ });
+  }, [homeRows, authState, currentRoute.kind]);
 
   useEffect(() => {
     if (!routeStack.some(route => route.kind === 'search')) searchSnapshot.current = undefined;
@@ -192,6 +211,7 @@ export function App() {
         return;
       }
 
+      verifyHome.current = result.reportHome === true;
       if (result.language) useLanguage(result.language);
       setIsXbox(result.isXbox === true);
       if (!result.session) {
@@ -310,6 +330,7 @@ export function App() {
     // A tab change cancels navigation, not the remaining catalog downloads.
     // Do not roll back progress written while these requests were in flight.
     replaceHomeRows(mergeRows(homeRowsRef.current.filter(row => !isSupplementalRow(row)), supplementalRows));
+    if (verifyHome.current) supplemental.current = homeRowsRef.current;
   }
 
   async function reloadHome(intent: ReturnIntent) {

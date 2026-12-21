@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Text.Json;
 using System.Threading.Tasks;
 using NoiraPlayer.App.Navigation;
@@ -69,6 +70,17 @@ namespace NoiraPlayer.App.Web
 #endif
                         BindArtwork(saved);
                         return Result(Wire.ReplyAuthBootstrap(id, CreateBootstrap(saved)));
+
+                    case Wire.DiagnosticsHomeRendered:
+                        if (!HomeEvidenceRequested || _artworkContext == null)
+                            return Result(Error(id, "not-requested", "Home verification is inactive."));
+                        var evidence = Wire.ReadHomeRenderPayload(root);
+                        if (evidence.Page != "Home" || evidence.RenderStage != "supplemental" ||
+                            evidence.LibraryCount < 0 || evidence.RowCount < 0)
+                            return Result(Error(id, "invalid-evidence", "Unexpected home report."));
+                        await File.WriteAllTextAsync(HomeEvidencePath,
+                            JsonSerializer.Serialize(evidence, BridgeJson.Default.HomeRenderPayload));
+                        return Result(Wire.ReplyDiagnosticsHomeRendered(id, new Wire.Empty()));
 
                     case Wire.SettingsLanguage:
                         AppLanguage.Set(Wire.ReadSettingsPayload(root).Language);
@@ -272,12 +284,17 @@ namespace NoiraPlayer.App.Web
                     "The native playback page could not be opened."));
         }
 
+        private static string HomeEvidencePath => Path.Combine(
+            Windows.Storage.ApplicationData.Current.LocalFolder.Path, "home-page-evidence.json");
+        private static bool HomeEvidenceRequested => File.Exists(HomeEvidencePath + ".requested");
+
         private static Wire.BootstrapResult CreateBootstrap(EmbySession? session)
         {
             var xbox = Windows.System.Profile.AnalyticsInfo.VersionInfo.DeviceFamily == "Windows.Xbox";
             return new Wire.BootstrapResult
             {
                 Language = AppLanguage.Current, IsXbox = xbox,
+                ReportHome = HomeEvidenceRequested ? true : null,
                 Session = session == null ? null : new Wire.SessionBootstrap
                 {
                     ServerUrl = session.ServerUrl, UserId = session.UserId,

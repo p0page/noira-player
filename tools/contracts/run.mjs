@@ -110,6 +110,8 @@ const readers = [...new Set(rpc.map(([,p])=>p[0]))].filter(n=>n!=='Empty').map(n
       case 'boolean': value='Flag(root, '+field+')'; break;
       default: throw Error('Unsupported payload '+key);
     }
+    if(p.type==='integer' && bridge[n].required.includes(key) && !p['x-nullable'])
+      value += ' ?? throw new JsonException("Missing or invalid '+key+'")';
     return '            '+upper(key)+' = '+value+',';
   });
   return '    public static '+n+' Read'+n+'(JsonElement root) => new()\n        {\n'+assignments.join('\n')+'\n        };';
