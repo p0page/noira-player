@@ -25,6 +25,7 @@ interface PendingBridgeRequest {
 interface BridgeState {
   inputListeners: Set<(event: HostInputEvent) => void>;
   lastInputSequence: number | null;
+  latestPlaybackId?: string;
   lifecycleListeners: Set<(event: HostLifecycleEvent) => void>;
   pending: Map<string, PendingBridgeRequest>;
 }
@@ -92,6 +93,10 @@ export async function requestBridge<K extends BridgeCommandType>(
     });
 
     try {
+      if (type === 'playback.nativePlayItem') {
+        state.latestPlaybackId = 'playbackId' in payload && typeof payload.playbackId === 'string'
+          ? payload.playbackId : undefined;
+      }
       webview.postMessage(request);
     } catch (cause) {
       clearTimeout(timeout);
@@ -197,6 +202,10 @@ function getBridgeState(webview: WebViewHost): BridgeState {
   };
   webview.addEventListener?.('message', (event) => {
     if (isHostLifecycleEvent(event.data)) {
+      // Filter before *all* subscribers, including focus recovery. Repeated
+      // current returns must still be acknowledged if host.ready was lost.
+      if (event.data.event === 'playback-returned' && event.data.playbackId &&
+          state.latestPlaybackId && event.data.playbackId !== state.latestPlaybackId) return;
       for (const listener of [...state.lifecycleListeners]) {
         listener(event.data);
       }

@@ -147,6 +147,29 @@ describe('bridge', () => {
     expect(lifecycleListener).toHaveBeenCalledOnce();
   });
 
+  it('discards stale returns before focus recovery but keeps current handshake retries', async () => {
+    let receive: ((event: { data: unknown }) => void) | undefined;
+    const host = {
+      addEventListener: (_: string, handler: typeof receive) => { receive = handler; },
+      removeEventListener: vi.fn(),
+      postMessage: ({ id }: { id:string }) => receive?.({data:{id,ok:true,result:{started:true}}}),
+    };
+    (globalThis as {window?:unknown}).window = { chrome:{webview:host} };
+    const onReturn = vi.fn();
+    const unsubscribe = subscribeHostLifecycle(onReturn);
+    for (const playbackId of ['previous','current'])
+      await requestBridge('playback.nativePlayItem',{itemId:'example',playbackId});
+    const send = (playbackId:string) => receive?.({data:{
+      type:'host.lifecycle',event:'playback-returned',playbackId,returnId:4,
+    }});
+    send('previous');
+    expect(onReturn).not.toHaveBeenCalled();
+    send('current');
+    send('current');
+    expect(onReturn).toHaveBeenCalledTimes(2);
+    unsubscribe();
+  });
+
   it('routes validated host.input v1 events without resolving pending bridge requests', async () => {
     let messageHandler: ((event: { data: unknown }) => void) | undefined;
     const postMessage = vi.fn();
