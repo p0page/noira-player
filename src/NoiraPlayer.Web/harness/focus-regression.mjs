@@ -347,7 +347,8 @@ async function exercise([id,steps,width=1920]){
       const checkArt=id==='library' || id==='details';
       if(checkArt && expected===play) await page.evaluate(rememberArt);
       // A modal dismissal keeps the same details page and its underlying artwork.
-      const returnToCards = checkArt && action==='Escape' && !expected.startsWith('details-action:');
+      const returnToProfile = checkArt && action==='Escape' && expected.startsWith('choice:');
+      const returnToCards = checkArt && action==='Escape' && !returnToProfile && !expected.startsWith('details-action:');
       if(returnToCards) await page.evaluate(watchArtReturn);
       const trackScroll=(id==='generated-rails' || id==='generated-grid') && /^Arrow(Up|Down)$/.test(action);
       if(trackScroll) await page.evaluate(()=>{
@@ -420,6 +421,8 @@ async function exercise([id,steps,width=1920]){
         snapshot=await page.evaluate(collectFocus);
       }
       const issues=inspect(snapshot,expected);
+      if(returnToProfile && !(await page.locator('.details-page .credits-panel .credits-intro').isVisible()))
+        issues.push('missing-cast-profile-after-biography');
       if(returnToCards){
         snapshot.returnArt=await page.evaluate(()=>window.returnArt);
         if(!snapshot.returnArt || snapshot.returnArt.total<(id==='library'?11:2) ||
