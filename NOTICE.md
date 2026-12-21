@@ -5,7 +5,11 @@ compliance notes. It is not legal advice.
 
 ## Project License
 
-Noira source code is licensed under the MIT License. See `LICENSE`.
+Copyright (c) 2026 p0page and Noira contributors.
+
+Noira is free software. You may redistribute it and modify it under the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version (SPDX-License-Identifier: GPL-3.0-or-later). It comes without any warranty, including merchantability or fitness for a particular purpose. See `LICENSE`.
+
+Before distributing binaries, review dependency and distribution terms and provide corresponding source for the exact build, including build and installation scripts. Previously released MIT versions retain their original license.
 
 Third-party dependencies, tools, SDKs, generated files, and binary components
 remain under their own licenses.

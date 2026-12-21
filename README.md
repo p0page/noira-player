@@ -117,4 +117,4 @@ When [reporting a playback issue](https://github.com/p0page/noira-player/issues)
 
 ## License
 
-Noira is an independent project released under the [MIT License](LICENSE). See [NOTICE.md](NOTICE.md) for FFmpeg and other third-party licenses. Noira is unaffiliated with Emby or Microsoft. All trademarks belong to their respective owners.
+Noira is an independent project released under the [GNU General Public License v3.0 or later](LICENSE) (GPL-3.0-or-later). See [NOTICE.md](NOTICE.md) for FFmpeg and other third-party licenses. Noira is unaffiliated with Emby or Microsoft. All trademarks belong to their respective owners.

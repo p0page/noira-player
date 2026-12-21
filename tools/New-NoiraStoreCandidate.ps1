@@ -22,11 +22,8 @@ $dependencies = Get-NoiraStoreDependencies $root
 $ffmpegEntries = @(Get-NoiraFFmpegEntries $dependencies.FFmpeg)
 if ($ffmpegEntries.Count -ne 15) { throw 'Incomplete x64 FFmpeg archive' }
 Copy-Item -LiteralPath "$(Split-Path $dependencies.FFmpeg)\licenses" -Destination "$licenses\FFmpeg" -Recurse
-$mit = Get-Content -Raw -LiteralPath "$root\LICENSE"
-if ($mit -notmatch 'MIT License' -or $mit -notmatch 'Copyright \(c\) 2026 p0page and Noira contributors') { throw 'Check MIT terms' }
-$mit.Replace('Copyright (c) 2026 p0page and Noira contributors','Copyright (c) 2022 NoriginMedia') |
-    Set-Content -Encoding UTF8 -NoNewline -LiteralPath "$output\norigin-spatial-navigation.txt"
-$dependencies.Notices['Web/norigin-spatial-navigation.txt'] = "$output\norigin-spatial-navigation.txt"
+if ((Get-Content -Raw -LiteralPath "$root\LICENSE") -notmatch "GNU GENERAL PUBLIC LICENSE\s+Version 3, 29 June 2007") { throw "Check Noira GPLv3 terms" }
+$dependencies.Notices['Web/norigin-spatial-navigation.txt'] = "$root\licenses\Norigin-MIT.txt"
 foreach ($notice in $dependencies.Notices.GetEnumerator()) {
     Copy-Item -LiteralPath $notice.Value -Destination (Join-Path $licenses $notice.Key)
 }
