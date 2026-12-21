@@ -1105,11 +1105,6 @@ input[data-native-editing]::placeholder { opacity: 0; }
   margin-top: -.54em;
 }
 
-.app-root[data-device="desktop"] .tv-shell .media-row__track:hover {
-  scrollbar-width: thin;
-  scrollbar-color: #f7f5ff4d transparent;
-}
-
 .media-card {
   --media-card-width: var(--poster-width);
   --media-artwork-ratio: 2 / 3;

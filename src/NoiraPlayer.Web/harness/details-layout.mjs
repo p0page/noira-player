@@ -110,6 +110,23 @@ try {
   await page.locator('.media-card:focus-within').waitFor();
   await page.waitForTimeout(450);
   await shot('home');
+  // A desktop rail must stay scrollable without revealing a scrollbar on hover.
+  const desktopTrack = page.locator('[data-kind="resume"] .media-row__track');
+  const heightBeforeHover = await desktopTrack.evaluate(el => el.offsetHeight);
+  await desktopTrack.hover();
+  assert.deepEqual(await desktopTrack.evaluate(el => ({
+    hovered: el.matches(':hover'),
+    scrollbar: getComputedStyle(el).scrollbarWidth,
+    height: el.offsetHeight,
+    overflowing: el.scrollWidth > el.clientWidth,
+  })), { hovered: true, scrollbar: 'none', height: heightBeforeHover, overflowing: true });
+  const trackHandle = await desktopTrack.elementHandle();
+  const distance = await desktopTrack.evaluate(el => el.scrollWidth);
+  await page.mouse.wheel(distance, 0);
+  await page.waitForFunction(el => el.scrollLeft + el.clientWidth >= el.scrollWidth - 1, trackHandle);
+  await page.mouse.wheel(-distance, 0);
+  await page.waitForFunction(el => el.scrollLeft === 0, trackHandle);
+  await page.mouse.move(0, 0);
   // Resize the same window to catch layouts that only adapt on first load.
   const displays = [[1280, 720, 7], [1600, 900, 8], [1920, 1080, 10], [2559, 1359, 13], [3838, 2038, 20]];
   const measurements = [];
