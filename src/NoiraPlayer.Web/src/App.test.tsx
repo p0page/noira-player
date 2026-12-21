@@ -226,6 +226,7 @@ describe('App authentication surfaces', () => {
     fireEvent.change(await screen.findByLabelText('Server address'), { target: { value: 'nas/emby' } });
     expect(screen.getByRole('button', { pressed: true }).textContent).toBe('HTTPS');
     fireEvent.click(screen.getByRole('button', { name: 'HTTP' }));
+    expect(screen.getByText('HTTP sends credentials unencrypted. Use a trusted LAN.')).toBeTruthy();
     expect(screen.getByLabelText('Port').getAttribute('placeholder')).toBe('8096');
     fireEvent.change(screen.getByLabelText('Port'), { target: { value: '9001' } });
     fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'viewer' } });
@@ -235,6 +236,7 @@ describe('App authentication surfaces', () => {
     fireEvent.click(screen.getByRole('button', { name: '简体中文', pressed: false }));
     await screen.findByRole('button', { name: '语言 · 简体中文' });
     expect(requestBridge).toHaveBeenLastCalledWith('settings.language', { language: 'zh-CN' });
+    expect(screen.getByText('HTTP 不加密登录信息，仅建议在可信局域网使用')).toBeTruthy();
     expect(screen.getByRole('button', { pressed: true }).textContent).toBe('HTTP');
     expect(screen.queryByRole('alert')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '登录 Emby' }));

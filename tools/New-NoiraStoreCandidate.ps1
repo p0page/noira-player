@@ -1,6 +1,19 @@
 # Stages a local unsigned review artifact. Does not install, sign, or submit.
-param([string]$MakeAppx = '')
+param([string]$MakeAppx = '', [string]$IdentityPath = '')
 $ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSVersion.Major -lt 7) {
+    # Package lockfiles have an empty key, unsupported in Windows PowerShell 5.
+    $pwsh = Get-Command pwsh.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (!$pwsh) { throw 'Install PowerShell 7 for Store packaging.' }
+    $options = @()
+    if ($MakeAppx) { $options += @('-MakeAppx', $MakeAppx) }
+    if ($IdentityPath) { $options += @('-IdentityPath', $IdentityPath) }
+    & $pwsh.Source -NoProfile -File $PSCommandPath @options
+    if ($LASTEXITCODE) { throw 'PowerShell 7 Store packaging failed' }
+    return
+}
+. "$PSScriptRoot\StoreIdentity.ps1"
+$identity = if ($IdentityPath) { Read-NoiraStoreIdentity $IdentityPath }
 $root = Split-Path -Parent $PSScriptRoot
 $id = [guid]::NewGuid().ToString('N')
 $layout = Join-Path $root "src\NoiraPlayer.App\bin\Modern\AppxLayouts\Release\x64\RC-$id"
@@ -14,6 +27,14 @@ if (!$MakeAppx) { throw 'Windows SDK MakeAppx missing' }
 $staged = & "$PSScriptRoot\Register-NoiraModernUwp.ps1" -Configuration Release -LayoutDirectory $layout -SkipBuild -Candidate -ValidateOnly
 $report = $staged | ConvertFrom-Json
 if ($report.registered -or $report.packageVersion -notmatch '^\d+\.\d+\.\d+\.0$') { throw 'Invalid candidate version or registration' }
+$stagedManifest = Join-Path $layout 'AppxManifest.xml'
+$document = [xml](Get-Content -LiteralPath $stagedManifest -Raw -Encoding UTF8)
+if ($identity) {
+    Set-NoiraCandidateIdentity $document $identity
+    $document.Save($stagedManifest)
+    $report.packageVersion = $identity.Version
+}
+Assert-NoiraCandidateManifest $document $identity
 New-Item -ItemType Directory -Path $output | Out-Null
 $licenses = New-Item -ItemType Directory -Path "$layout\Licenses"
 New-Item -ItemType Directory -Path "$licenses\Web" | Out-Null
@@ -33,7 +54,9 @@ if ($LASTEXITCODE) { throw 'MakeAppx pack failed' }
 & $MakeAppx unpack /p $package /d "$output\verify" /no | Out-Null
 if ($LASTEXITCODE) { throw 'MakeAppx unpack failed' }
 $verify = "$output\verify"
-$manifest = ([xml](Get-Content -LiteralPath "$verify\AppxManifest.xml" -Raw)).Package
+$unpacked = [xml](Get-Content -LiteralPath "$verify\AppxManifest.xml" -Encoding UTF8 -Raw)
+Assert-NoiraCandidateManifest $unpacked $identity
+$manifest = $unpacked.Package
 if (($manifest.Resources.Resource.Language | Sort-Object) -join ',' -ne 'en-US,zh-CN') { throw 'Unexpected languages' }
 $capabilities = @($manifest.Capabilities.ChildNodes | Where-Object NodeType -eq Element)
 if (($capabilities.Name | Sort-Object) -join ',' -ne 'hevcPlayback,internetClient,privateNetworkClientServer' -or
@@ -60,6 +83,9 @@ $inventory | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "$output\depende
     version = $manifest.Identity.Version
     node = (& node --version)
     partnerIdentity = if ($manifest.Identity.Publisher -eq 'CN=NoiraPlayer') { 'placeholder' } else { 'verify-in-partner-center' }
+    partnerCenterVerified = $false
+    xboxOptInVerified = $false
+    publishable = $false
     wack = 'unverified'
     xbox = 'unverified'
     status = 'local-package-only'

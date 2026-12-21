@@ -77,6 +77,16 @@ try {
         document.querySelector('[data-focus-key="auth:language"]')?.innerText===(lang==='zh-CN'?'简体中文':'English'),language))
       throw Error('Unexpected login state');
     await capture('sign-in-'+language+'.png','web-preview',{language});
+    // Exercise the actual Release bundle, with no network or login attempt.
+    const http = page.locator('[data-focus-key="auth:http"]');
+    await http.click();
+    await page.waitForFunction(() =>
+      document.querySelector('[data-focus-key="auth:http"]')?.getAttribute('aria-pressed') === 'true' &&
+      document.querySelector('#address-help')?.textContent.includes('HTTP'));
+    const help = await page.locator('#address-help').evaluate(el =>
+      el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1);
+    if (!help) throw Error('Clipped LAN connection note');
+    await page.locator('[data-focus-key="auth:https"]').click();
     if(language==='zh-CN'){
       // Isolate a copy only after the unmodified login view has been captured.
       await page.evaluate(()=>{

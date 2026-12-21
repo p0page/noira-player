@@ -121,6 +121,7 @@ const english = {
   '连接服务器': 'Connect to Emby',
   '服务器地址': 'Server address',
   '192.168.1.10 或 media.example': '192.168.1.10 or media.example',
+  'HTTP 不加密登录信息，仅建议在可信局域网使用': 'HTTP sends credentials unencrypted. Use a trusted LAN.',
   '只需填写 IP 或域名，也可粘贴完整网址': 'Enter an IP, domain or full URL.',
   '连接协议': 'Connection protocol',
   '协议': 'Protocol',

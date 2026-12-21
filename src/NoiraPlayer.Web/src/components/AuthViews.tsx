@@ -279,7 +279,9 @@ export function LoginView({
               value={draft.host} aria-describedby="address-help"
               onChange={event => setDraft({ ...draft, host: event.currentTarget.value })}
               spellCheck={false} autoCapitalize="none" required inputMode="url" />
-            <p id="address-help">{t('只需填写 IP 或域名，也可粘贴完整网址')}</p>
+            <p id="address-help" aria-live="polite">{fields.protocol === 'http'
+              ? t('HTTP 不加密登录信息，仅建议在可信局域网使用')
+              : t('只需填写 IP 或域名，也可粘贴完整网址')}</p>
           </div>
           <div className="login-connection">
             <div className="login-protocols" role="group" aria-label={t('连接协议')}>
