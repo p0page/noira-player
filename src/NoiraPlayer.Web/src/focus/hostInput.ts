@@ -73,8 +73,17 @@ class PressPairs {
 interface NativeKeyboardEventLike {
   readonly isTrusted: boolean;
   readonly key: string;
+  readonly code?: string;
+  readonly keyCode?: number;
   readonly type: string;
   readonly repeat?: boolean;
+}
+
+// After Xbox native text entry, WebView can send a trusted arrow without
+// an Arrow* key name. Norigin also recognizes physical codes and VK_LEFT..VK_DOWN.
+function isDirectionEvent(event: NativeKeyboardEventLike): boolean {
+  return directionKeys.has(event.key) || directionKeys.has(event.code ?? '') ||
+    (event.keyCode !== undefined && event.keyCode >= 37 && event.keyCode <= 40);
 }
 
 export class HostInputKeyDeduper {
@@ -191,7 +200,7 @@ export class HostInputKeyDeduper {
 
     // Xbox may project a single stick gesture onto several ordinary arrows,
     // before or after the physical samples. Only the pump knows its real edges.
-    if (this.gamepadConnected && directionKeys.has(event.key) && this.xbox()) return true;
+    if (this.gamepadConnected && this.xbox() && isDirectionEvent(event)) return true;
     const command = singlePressKeys.get(event.key);
     if (command && this.xbox()) {
       return this.presses.suppress(command, 'dom',
@@ -255,7 +264,7 @@ export function installHostInputDedupeCapture(
   onKeyDown?: (event: KeyboardEvent) => void,
 ): () => void {
   const handleKeyboardEvent = (event: KeyboardEvent) => {
-    if (event.type === 'keydown' && directionKeys.has(event.key) &&
+    if (event.type === 'keydown' && isDirectionEvent(event) &&
         event.target instanceof HTMLInputElement && !event.target.readOnly) return;
     if (!deduper.shouldSuppressNativeEvent(event)) {
       if (event.type === 'keydown') onKeyDown?.(event);

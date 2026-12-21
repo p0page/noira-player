@@ -248,6 +248,10 @@ try {
     await focused(port);
     await press('moveUp');
     await focused(fields.first());
+    // The real controller is already connected when the native login editor opens.
+    const presence = connected => page.evaluate(connected => window.chrome.webview.dispatchEvent(
+      new MessageEvent('message', { data: { type:'host.lifecycle', event:'gamepad-presence', connected } })), connected);
+    await presence(true);
     await press('accept');
     await focused(fields.nth(2));
     // A native edit can restore focus before React commits the controlled inputs.
@@ -348,6 +352,33 @@ try {
     await highlighted(resume.first());
     await checkTab('home', false);
     await checkSurface();
+    // After the Xbox native editor, WebView projects trusted virtual-key
+    // arrows without the Arrow* key name. Synthetic DOM events aren't trusted.
+    const cdp = await page.context().newCDPSession(page);
+    const projectedArrow = async windowsVirtualKeyCode => {
+      for (const type of ['rawKeyDown', 'keyUp']) {
+        await cdp.send('Input.dispatchKeyEvent', { type, key: 'Unidentified', windowsVirtualKeyCode });
+      }
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    };
+    await send('moveRight', 'pressed', 'stick');
+    await checkResume(1);
+    await projectedArrow(39);
+    await send('moveRight', 'released', 'stick');
+    assert.equal(await resume.nth(1).getAttribute('data-focused'), 'true', 'Late Xbox keyCode 39 skipped a card after sign-in');
+    await checkResume(1);
+    await projectedArrow(39);
+    assert.equal(await resume.nth(1).getAttribute('data-focused'), 'true', 'Early Xbox keyCode 39 changed focus');
+    await send('moveRight', 'pressed', 'stick');
+    await send('moveRight', 'released', 'stick');
+    await checkResume(2);
+    await projectedArrow(38);
+    await checkResume(2);
+    await cdp.detach();
+    await page.keyboard.press('Shift+Tab');
+    await checkResume(1);
+    await page.keyboard.press('Shift+Tab');
+    await checkResume(0);
     // One Xbox target per title, even if platform navigation bypasses key capture.
     assert.deepEqual(await resume.evaluateAll(cards => cards.map(card =>
       card.matches('button[data-focus-key]') && !card.querySelector('button, [tabindex], [data-focus-key]'))),
@@ -358,9 +389,6 @@ try {
       const targets = [1,1,2,3,4,4,3,2,1,1,0,0, 1,1,0,0,1,1,0,0];
       assert.equal(replay.length, targets.length);
       const base = sequence;
-      const presence = connected => page.evaluate(connected => window.chrome.webview.dispatchEvent(
-        new MessageEvent('message', { data: { type:'host.lifecycle', event:'gamepad-presence', connected } })), connected);
-      await presence(true);
       await page.keyboard.down('ArrowRight');
       await page.waitForTimeout(110);
       await page.keyboard.up('ArrowRight');
@@ -386,9 +414,9 @@ try {
       }
       await page.waitForTimeout(150);
       await checkResume(0);
-      await presence(false);
       console.log(`gamepad-replay: ${targets.length} passed`);
     }
+    await presence(false);
     await press('moveLeft');
     await checkResume(0);
     await press('moveRight');

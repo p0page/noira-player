@@ -13,6 +13,24 @@ afterEach(() => {
 });
 
 describe('host input adapter', () => {
+  it.each([37, 38, 39, 40])('filters Xbox editor echoes with virtual key %i in either order', keyCode => {
+    const deduper = new HostInputKeyDeduper(() => 0, undefined, () => true);
+    const echo = { isTrusted: true, type: 'keydown', key: 'Unidentified', keyCode };
+    const desktop = new HostInputKeyDeduper(() => 0, undefined, () => false);
+    desktop.setGamepadConnected(true);
+    expect(desktop.shouldSuppressNativeEvent(echo)).toBe(false);
+    expect(deduper.shouldSuppressNativeEvent(echo)).toBe(false);
+    deduper.setGamepadConnected(true);
+    expect(deduper.shouldSuppressNativeEvent(echo)).toBe(true);
+    expect(deduper.shouldSuppressNativeEvent({ ...echo, repeat: true })).toBe(true);
+    expect(deduper.shouldSuppressNativeEvent({ ...echo, key: '', type: 'keyup' })).toBe(true);
+    expect(deduper.shouldSuppressNativeEvent({ ...echo, isTrusted: false })).toBe(false);
+    expect(deduper.shouldSuppressNativeEvent({ ...echo, keyCode: 0, code: 'ArrowRight' })).toBe(true);
+    expect(deduper.shouldSuppressNativeEvent({ ...echo, keyCode: 9, key: 'Tab' })).toBe(false);
+    deduper.setGamepadConnected(false);
+    expect(deduper.shouldSuppressNativeEvent(echo)).toBe(false);
+  });
+
   it('only Xbox with an attached pad takes directions exclusively from host input', () => {
     for (const xbox of [false, true]) {
       const deduper = new HostInputKeyDeduper(() => 100, undefined, () => xbox);
