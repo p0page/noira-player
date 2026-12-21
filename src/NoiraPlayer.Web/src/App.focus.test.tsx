@@ -39,7 +39,7 @@ function setup(failure = false) {
         items: [{ id: 'movies', name: 'Movies', collectionType: 'movies' }] },
     ],
   });
-  vi.mocked(requestBridge).mockResolvedValueOnce({
+  mockBridge().mockResolvedValueOnce({
     session: { serverUrl: 'https://fixture.invalid', userId: 'me', accessToken: 'test', authorization: 'test' },
   });
   vi.mocked(loadHomeCatalog).mockResolvedValue(catalog());
@@ -204,3 +204,8 @@ describe('route handoff without measured layout', () => {
     if (tab === 'search') expect(target('search-input')).toHaveProperty('value', 'Title');
   });
 });
+
+// Fixtures include standalone sessions and deliberately malformed or late replies.
+function mockBridge() {
+  return vi.mocked(requestBridge as (...args: Parameters<typeof requestBridge>) => Promise<unknown>);
+}

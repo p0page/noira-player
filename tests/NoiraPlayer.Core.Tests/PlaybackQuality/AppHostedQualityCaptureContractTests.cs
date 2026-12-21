@@ -18,15 +18,15 @@ public sealed class AppHostedQualityCaptureContractTests
         var qualityCli = File.ReadAllText(Path.Combine(root, "tools", "NoiraPlayer.PlaybackQuality.Cli", "Program.cs"));
 
         Assert.Contains("PostWebMessageAsJson", mainPage, StringComparison.Ordinal);
-        Assert.Contains("case \"playback.nativePlayItem\":", webBridge, StringComparison.Ordinal);
+        Assert.Contains("case Wire.PlaybackNativePlayItem:", webBridge, StringComparison.Ordinal);
         Assert.Contains("Frame.Navigate(", mainPage, StringComparison.Ordinal);
         Assert.Contains("typeof(PlaybackPage)", mainPage, StringComparison.Ordinal);
         Assert.Contains("new PlaybackLaunchRequest(", webBridge, StringComparison.Ordinal);
-        Assert.Contains("ReadPayloadString(root, \"itemId\", \"\")", webBridge, StringComparison.Ordinal);
-        Assert.Contains("ReadPayloadString(root, \"itemName\", \"\")", webBridge, StringComparison.Ordinal);
-        Assert.Contains("ReadPayloadLong(root, \"startPositionTicks\", 0)", webBridge, StringComparison.Ordinal);
-        Assert.Contains("ReadPayloadString(root, \"mediaSourceId\", \"\")", webBridge, StringComparison.Ordinal);
-        Assert.Contains("ReadPayloadLong(root, \"runtimeTicks\", 0)", webBridge, StringComparison.Ordinal);
+        Assert.Contains("play.ItemId", webBridge, StringComparison.Ordinal);
+        Assert.Contains("play.ItemName", webBridge, StringComparison.Ordinal);
+        Assert.Contains("play.StartPositionTicks", webBridge, StringComparison.Ordinal);
+        Assert.Contains("play.MediaSourceId", webBridge, StringComparison.Ordinal);
+        Assert.Contains("play.RuntimeTicks", webBridge, StringComparison.Ordinal);
         Assert.DoesNotContain("playback.getDirectStream", webBridge, StringComparison.Ordinal);
         Assert.DoesNotContain("<video", File.ReadAllText(Path.Combine(root, "src", "NoiraPlayer.Web", "src", "App.tsx")), StringComparison.Ordinal);
         Assert.Contains("command.Route != \"quality-run\"", mainPage, StringComparison.Ordinal);

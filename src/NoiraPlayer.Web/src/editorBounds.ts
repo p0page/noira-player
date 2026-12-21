@@ -23,7 +23,7 @@ export async function editWithHost(input: HTMLInputElement, field: string, value
   const bounds = editorBounds(input);
   input.dataset.nativeEditing = 'true';
   try {
-    return await requestBridge<{ value: string | null }>(
+    return await requestBridge(
       field === 'search' ? 'search.editQuery' : 'auth.editField',
       { ...(field === 'search' ? {} : { field }), value, ...bounds },
       { timeoutMs: 600_000 },

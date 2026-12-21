@@ -68,7 +68,7 @@ describe('App authentication surfaces', () => {
       serverUrl: protocol + '://media.example:9443/emby', userName: 'viewer', userId: 'user-1',
       accessToken: 'do-not-restore', authorization: 'do-not-copy',
     };
-    vi.mocked(requestBridge).mockResolvedValueOnce({ session });
+    mockBridge().mockResolvedValueOnce({ session });
     vi.mocked(createEmbyFetchTransport).mockReturnValue(vi.fn(async () =>
       new Response(null, { status: 401 })));
     vi.mocked(loadHomeCatalog).mockImplementationOnce(async client => {
@@ -83,7 +83,7 @@ describe('App authentication surfaces', () => {
     expect(screen.getByLabelText('用户名')).toHaveProperty('value', 'viewer');
     expect(document.body.innerHTML).not.toContain('do-not-');
     await waitFor(() => expect(document.activeElement).toBe(password));
-    vi.mocked(requestBridge).mockReturnValueOnce(new Promise(() => undefined));
+    mockBridge().mockReturnValueOnce(new Promise(() => undefined));
     fireEvent.change(password, { target: { value: 'new-password' } });
     fireEvent.click(screen.getByRole('button', { name: '登录 Emby' }));
     expect(requestBridge).toHaveBeenLastCalledWith('auth.login', {
@@ -92,7 +92,7 @@ describe('App authentication surfaces', () => {
   });
 
   it('switches language without losing the HTTP choice, custom port or credentials', async () => {
-    vi.mocked(requestBridge).mockResolvedValueOnce({ session: null, language: 'en-US' })
+    mockBridge().mockResolvedValueOnce({ session: null, language: 'en-US' })
       .mockResolvedValueOnce({}).mockReturnValueOnce(new Promise(() => undefined));
     render(<FocusProvider><App /></FocusProvider>);
     fireEvent.change(await screen.findByLabelText('Server address'), { target: { value: 'nas/emby' } });
@@ -116,7 +116,7 @@ describe('App authentication surfaces', () => {
   });
 
   it('keeps the original language and allows retry after a failed language save', async () => {
-    vi.mocked(requestBridge).mockResolvedValueOnce({ session: null })
+    mockBridge().mockResolvedValueOnce({ session: null })
       .mockRejectedValueOnce(new Error('storage')).mockResolvedValueOnce({});
     render(<FocusProvider><App /></FocusProvider>);
     fireEvent.click(await screen.findByRole('button', { name: '语言 · 简体中文' }));
@@ -129,7 +129,7 @@ describe('App authentication surfaces', () => {
   });
 
   it('does not write settings on open, cancel or confirming the current language', async () => {
-    vi.mocked(requestBridge).mockResolvedValueOnce({session:null});
+    mockBridge().mockResolvedValueOnce({session:null});
     render(<FocusProvider><App /></FocusProvider>);
     const trigger = await screen.findByRole('button', {name:'语言 · 简体中文'});
     fireEvent.click(trigger);
@@ -143,7 +143,7 @@ describe('App authentication surfaces', () => {
   });
 
   it('honors a pasted HTTP URL in English without probing or rewriting it', async () => {
-    vi.mocked(requestBridge).mockResolvedValueOnce({ language: 'en-US', session: null });
+    mockBridge().mockResolvedValueOnce({ language: 'en-US', session: null });
     render(<FocusProvider><App /></FocusProvider>);
     const server = await screen.findByLabelText('Server address');
     expect(document.documentElement.lang).toBe('en-US');
@@ -153,7 +153,7 @@ describe('App authentication surfaces', () => {
     fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'viewer' } });
     expect(screen.getByRole('button', { pressed: true }).textContent).toBe('HTTP');
     expect(requestBridge).toHaveBeenCalledTimes(1);
-    vi.mocked(requestBridge).mockReturnValueOnce(new Promise(() => undefined));
+    mockBridge().mockReturnValueOnce(new Promise(() => undefined));
     fireEvent.click(screen.getByRole('button', { name: 'Sign in to Emby' }));
     expect(requestBridge).toHaveBeenLastCalledWith('auth.login', expect.objectContaining({ serverUrl:'http://nas:8096' }), expect.anything());
   });
@@ -177,7 +177,7 @@ describe('App authentication surfaces', () => {
 
     const canceled = deferred<{ value: null }>();
     let editCount = 0;
-    vi.mocked(requestBridge).mockImplementation(async (type, payload) => {
+    mockBridge().mockImplementation(async (type, payload) => {
       if (type === 'auth.bootstrap') return { isXbox: true, session: null };
       if (type === 'auth.editField' && ++editCount === 2) return canceled.promise;
       if (type === 'auth.editField') return {
@@ -261,7 +261,7 @@ describe('App authentication surfaces', () => {
   });
 
   it('moves initial spatial focus into login after bootstrap finds no session', async () => {
-    vi.mocked(requestBridge).mockResolvedValue({ session: null });
+    mockBridge().mockResolvedValue({ session: null });
 
     render(
       <FocusProvider>
@@ -276,7 +276,7 @@ describe('App authentication surfaces', () => {
   });
 
   it('renders custom couch-safe validation instead of browser constraint UI', async () => {
-    vi.mocked(requestBridge).mockResolvedValue({ session: null });
+    mockBridge().mockResolvedValue({ session: null });
 
     render(
       <FocusProvider>
@@ -308,7 +308,7 @@ describe('App authentication surfaces', () => {
   });
 
   it('blocks malformed server addresses before sending credentials, then accepts a corrected host', async () => {
-    vi.mocked(requestBridge).mockResolvedValueOnce({ session: null }).mockRejectedValueOnce(new Error('offline'));
+    mockBridge().mockResolvedValueOnce({ session: null }).mockRejectedValueOnce(new Error('offline'));
     render(<FocusProvider><App /></FocusProvider>);
     const server = await screen.findByRole('textbox', { name: '服务器地址' });
     fireEvent.change(server, { target: { value: 'nas:65536' } });
@@ -331,7 +331,7 @@ describe('App authentication surfaces', () => {
   });
 
   it('distinguishes a local sign-in storage error from invalid credentials', async () => {
-    vi.mocked(requestBridge).mockResolvedValueOnce({ session: null })
+    mockBridge().mockResolvedValueOnce({ session: null })
       .mockRejectedValueOnce(Object.assign(new Error('sensitive detail'), { code: 'session-unavailable' }));
     render(<FocusProvider><App /></FocusProvider>);
     fireEvent.change(await screen.findByLabelText('服务器地址'), {target:{value:'https://media.test'}});
@@ -341,7 +341,7 @@ describe('App authentication surfaces', () => {
   });
 
   it('keeps the default port empty, validates custom ports, and returns credential errors to password', async () => {
-    vi.mocked(requestBridge).mockResolvedValueOnce({ session: null })
+    mockBridge().mockResolvedValueOnce({ session: null })
       .mockRejectedValueOnce(Object.assign(new Error('401'), { code: 'login-credentials' }));
     render(<FocusProvider><App /></FocusProvider>);
     const server = await screen.findByLabelText('服务器地址');
@@ -372,7 +372,7 @@ describe('App authentication surfaces', () => {
   });
 
   it('shows a couch-safe bootstrap error and gives Retry default focus', async () => {
-    vi.mocked(requestBridge).mockRejectedValue(
+    mockBridge().mockRejectedValue(
       new TypeError('Failed to fetch because of CORS and a certificate error'),
     );
 
@@ -392,7 +392,7 @@ describe('App authentication surfaces', () => {
   });
 
   it('keeps login failures actionable without exposing native bridge details', async () => {
-    vi.mocked(requestBridge)
+    mockBridge()
       .mockResolvedValueOnce({ session: null })
       .mockRejectedValueOnce(
         new Error('Native login completed without a saved Emby session at bridge.cs:118'),
@@ -428,7 +428,7 @@ describe('App authentication surfaces', () => {
 
 describe('App Home orchestration', () => {
   it('bootstraps once in StrictMode and defaults focus to media rendered after the Guide', async () => {
-    vi.mocked(requestBridge).mockResolvedValue({
+    mockBridge().mockResolvedValue({
       session: {
         serverUrl: 'https://anonymous.invalid',
         userId: 'anonymous-user',
@@ -475,14 +475,14 @@ describe('App Home orchestration', () => {
       expect(document.activeElement).toBe(card);
     });
     expect(document.activeElement).not.toBe(screen.getByRole('button', { name: '首页' }));
-    expect(vi.mocked(requestBridge)).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(requestBridge)).toHaveBeenCalledWith('auth.bootstrap');
+    expect(mockBridge()).toHaveBeenCalledTimes(1);
+    expect(mockBridge()).toHaveBeenCalledWith('auth.bootstrap');
     expect(vi.mocked(loadHomeCatalog)).toHaveBeenCalledTimes(1);
   });
 
   it('ignores stale supplemental results after a newer Home generation completes', async () => {
     const staleSupplemental = deferred<LibraryLatestCatalog>();
-    vi.mocked(requestBridge).mockResolvedValue({
+    mockBridge().mockResolvedValue({
       session: {
         serverUrl: 'https://anonymous.invalid',
         userId: 'anonymous-user',
@@ -568,7 +568,7 @@ describe('App Home orchestration', () => {
   });
 
   it('retains only rejected supplemental rows, removes successful empty rows, and preserves library order', async () => {
-    vi.mocked(requestBridge).mockResolvedValue({
+    mockBridge().mockResolvedValue({
       session: {
         serverUrl: 'https://anonymous.invalid',
         userId: 'anonymous-user',
@@ -712,7 +712,7 @@ describe('App Home orchestration', () => {
   it('keeps Home controls focusable while a newer Home action supersedes stale work', async () => {
     const staleCore = deferred<HomeCatalog>();
     const currentCore = deferred<HomeCatalog>();
-    vi.mocked(requestBridge).mockResolvedValue({
+    mockBridge().mockResolvedValue({
       session: {
         serverUrl: 'https://anonymous.invalid',
         userId: 'anonymous-user',
@@ -813,7 +813,7 @@ describe('App Home orchestration', () => {
   });
 
   it('retains Home content and focus policy memory when logout fails', async () => {
-    vi.mocked(requestBridge).mockImplementation(async (type) => {
+    mockBridge().mockImplementation(async (type) => {
       if (type === 'auth.bootstrap') {
         return {
           session: {
@@ -891,7 +891,7 @@ describe('App Home orchestration', () => {
         authorization: string;
       };
     }>();
-    vi.mocked(requestBridge).mockReturnValue(bootstrapRequest.promise);
+    mockBridge().mockReturnValue(bootstrapRequest.promise);
 
     const view = render(
       <FocusProvider>
@@ -919,7 +919,7 @@ describe('App Home orchestration', () => {
 
 describe('App browse route integration', () => {
   it('keeps one persistent BrowseShell Guide across browse route changes', async () => {
-    vi.mocked(requestBridge).mockResolvedValue({
+    mockBridge().mockResolvedValue({
       session: {
         serverUrl: 'https://anonymous.invalid',
         userId: 'anonymous-user',
@@ -984,7 +984,7 @@ describe('App browse route integration', () => {
   it.each([401, 403])(
     'distinguishes expired sessions from denied library access on HTTP %s',
     async (status) => {
-      vi.mocked(requestBridge).mockResolvedValue({
+      mockBridge().mockResolvedValue({
         session: {
           serverUrl: 'https://anonymous.invalid',
           userId: 'anonymous-user',
@@ -1050,7 +1050,7 @@ describe('App browse route integration', () => {
   );
 
   it('opens a mapped blank collection type as mixed through the real client', async () => {
-    vi.mocked(requestBridge).mockResolvedValue({
+    mockBridge().mockResolvedValue({
       session: {
         serverUrl: 'https://anonymous.invalid',
         userId: 'anonymous-user',
@@ -1126,7 +1126,7 @@ describe('App browse route integration', () => {
   });
 
   it('backs Home to library to Details with exact source restoration through the real client', async () => {
-    vi.mocked(requestBridge).mockResolvedValue({
+    mockBridge().mockResolvedValue({
       session: {
         serverUrl: 'https://anonymous.invalid',
         userId: 'anonymous-user',
@@ -1268,7 +1268,7 @@ describe('App browse route integration', () => {
         },
       },
     });
-    vi.mocked(requestBridge).mockResolvedValue({
+    mockBridge().mockResolvedValue({
       session: {
         serverUrl: 'https://anonymous.invalid',
         userId: 'anonymous-user',
@@ -1384,7 +1384,7 @@ describe('App browse route integration', () => {
     const staleHome = new Promise<HomeCatalog>((resolve) => {
       resolveStaleHome = resolve;
     });
-    vi.mocked(requestBridge).mockResolvedValue({
+    mockBridge().mockResolvedValue({
       session: {
         serverUrl: 'https://anonymous.invalid',
         userId: 'anonymous-user',
@@ -1454,7 +1454,7 @@ describe('App browse route integration', () => {
     const pendingDetails = new Promise<Response>((resolve) => {
       resolveDetails = resolve;
     });
-    vi.mocked(requestBridge).mockResolvedValue({
+    mockBridge().mockResolvedValue({
       session: {
         serverUrl: 'https://anonymous.invalid',
         userId: 'anonymous-user',
@@ -1568,4 +1568,9 @@ interface Deferred<T> {
   promise: Promise<T>;
   reject(reason?: unknown): void;
   resolve(value: T | PromiseLike<T>): void;
+}
+
+// Fixtures include standalone sessions and deliberately malformed or late replies.
+function mockBridge() {
+  return vi.mocked(requestBridge as (...args: Parameters<typeof requestBridge>) => Promise<unknown>);
 }

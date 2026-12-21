@@ -99,7 +99,7 @@ afterEach(() => {
 
 describe('App native playback handoff', () => {
   it('finishes loading episode choices across a quick play and return on the same details page', async () => {
-    vi.mocked(requestBridge).mockResolvedValueOnce(bootstrapResult()).mockResolvedValue({started:true});
+    mockBridge().mockResolvedValueOnce(bootstrapResult()).mockResolvedValue({started:true});
     let finish!: (r: Response) => void;
     const pending = new Promise<Response>(resolve => { finish = resolve; });
     const episode = { Id:'playback-details-item-anonymous', Name:'Day', Type:'Episode',
@@ -123,7 +123,7 @@ describe('App native playback handoff', () => {
   });
 
   it('keeps the show focused but resumes the last played episode even before Emby catches up', async () => {
-    vi.mocked(requestBridge).mockResolvedValueOnce(bootstrapResult()).mockResolvedValue({ started: true });
+    mockBridge().mockResolvedValueOnce(bootstrapResult()).mockResolvedValue({ started: true });
     const episodes = ['Day', 'Night'].map((Name, i) => ({
       Id: 'ep'+i, Type: 'Episode', Name, SeriesName: 'North', SeriesId: 'show',
       ParentIndexNumber: i+1, SeasonId: 'season'+i, IndexNumber: 1,
@@ -171,7 +171,7 @@ describe('App native playback handoff', () => {
 
   it('keeps bootstrapping when reactivated before auth returns', async () => {
     let finish!: (result: unknown) => void;
-    vi.mocked(requestBridge).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    mockBridge().mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
     render(<FocusProvider><App /></FocusProvider>);
     act(() => {
       for (const listener of [...lifecycleListeners]) {
@@ -185,7 +185,7 @@ describe('App native playback handoff', () => {
 
   it('does not resurrect the account when reactivated during logout', async () => {
     let finish!: (result: unknown) => void;
-    vi.mocked(requestBridge).mockResolvedValueOnce(bootstrapResult())
+    mockBridge().mockResolvedValueOnce(bootstrapResult())
       .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
     render(<FocusProvider><App /></FocusProvider>);
     fireEvent.click(await screen.findByRole('button', { name: /^账户 ·/ }));
@@ -202,7 +202,7 @@ describe('App native playback handoff', () => {
   });
 
   it('returns an already-running Details route to Home when the host is launched again', async () => {
-    vi.mocked(requestBridge).mockResolvedValueOnce(bootstrapResult());
+    mockBridge().mockResolvedValueOnce(bootstrapResult());
 
     render(
       <FocusProvider>
@@ -233,7 +233,7 @@ describe('App native playback handoff', () => {
     const playback = new Promise((resolve) => {
       resolvePlayback = resolve;
     });
-    vi.mocked(requestBridge)
+    mockBridge()
       .mockResolvedValueOnce(bootstrapResult())
       .mockReturnValueOnce(playback);
     const policy = createFocusNavigationPolicy();
@@ -258,8 +258,8 @@ describe('App native playback handoff', () => {
     });
 
     expect(policy.isPaused()).toBe(true);
-    expect(vi.mocked(requestBridge)).toHaveBeenCalledTimes(2);
-    expect(vi.mocked(requestBridge).mock.calls[1]).toEqual([
+    expect(mockBridge()).toHaveBeenCalledTimes(2);
+    expect(mockBridge().mock.calls[1]).toEqual([
       'playback.nativePlayItem',
       {
         itemId: 'playback-details-item-anonymous',
@@ -289,15 +289,15 @@ describe('App native playback handoff', () => {
 
     expect(policy.isPaused()).toBe(false);
     await waitFor(() => expect(document.activeElement).toBe(resume));
-    vi.mocked(requestBridge).mockReturnValueOnce(new Promise(() => undefined));
+    mockBridge().mockReturnValueOnce(new Promise(() => undefined));
     fireEvent.click(resume);
-    expect(vi.mocked(requestBridge)).toHaveBeenCalledTimes(3);
-    expect(vi.mocked(requestBridge).mock.calls[2][1]).toMatchObject({ startPositionTicks: 2200000000 });
+    expect(mockBridge()).toHaveBeenCalledTimes(3);
+    expect(mockBridge().mock.calls[2][1]).toMatchObject({ startPositionTicks: 2200000000 });
     outside.remove();
   });
 
   it('resumes input immediately and restores Resume when native launch rejects', async () => {
-    vi.mocked(requestBridge)
+    mockBridge()
       .mockResolvedValueOnce(bootstrapResult())
       .mockRejectedValueOnce(new Error('Native launch rejected anonymous'));
     const policy = createFocusNavigationPolicy();
@@ -318,9 +318,9 @@ describe('App native playback handoff', () => {
     await screen.findByRole('alert');
     expect(policy.isPaused()).toBe(false);
     await waitFor(() => expect(document.activeElement).toBe(resume));
-    vi.mocked(requestBridge).mockReturnValueOnce(new Promise(() => undefined));
+    mockBridge().mockReturnValueOnce(new Promise(() => undefined));
     fireEvent.click(resume);
-    expect(vi.mocked(requestBridge)).toHaveBeenCalledTimes(3);
+    expect(mockBridge()).toHaveBeenCalledTimes(3);
   });
 });
 
@@ -334,4 +334,9 @@ function bootstrapResult() {
       authorization: 'Anonymous authorization',
     },
   };
+}
+
+// Fixtures include standalone sessions and deliberately malformed or late replies.
+function mockBridge() {
+  return vi.mocked(requestBridge as (...args: Parameters<typeof requestBridge>) => Promise<unknown>);
 }

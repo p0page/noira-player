@@ -88,8 +88,8 @@ describe('bridge', () => {
       },
     };
 
-    const firstPromise = requestBridge<{ value: string }>('auth.bootstrap');
-    const secondPromise = requestBridge<{ value: string }>('auth.bootstrap');
+    const firstPromise = requestBridge('auth.bootstrap');
+    const secondPromise = requestBridge('auth.bootstrap');
     const firstRequest = postMessage.mock.calls[0][0] as { id: string };
     const secondRequest = postMessage.mock.calls[1][0] as { id: string };
 
@@ -123,7 +123,7 @@ describe('bridge', () => {
     };
     const lifecycleListener = vi.fn();
     const unsubscribe = subscribeHostLifecycle(lifecycleListener);
-    const request = requestBridge<{ value: string }>('auth.bootstrap');
+    const request = requestBridge('auth.bootstrap');
     const requestId = (postMessage.mock.calls[0]?.[0] as { id: string }).id;
 
     messageHandler?.({
@@ -165,7 +165,7 @@ describe('bridge', () => {
     };
     const inputListener = vi.fn();
     const unsubscribe = subscribeHostInput(inputListener);
-    const request = requestBridge<{ value: string }>('auth.bootstrap');
+    const request = requestBridge('auth.bootstrap');
     const requestId = (postMessage.mock.calls[0]?.[0] as { id: string }).id;
 
     messageHandler?.({

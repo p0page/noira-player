@@ -1,21 +1,12 @@
+import type { NativeEmbyGetResult, GetPayload } from './generated/bridge.generated';
 import { isWebViewBridgeAvailable, requestBridge } from './bridge';
 import type { SessionBootstrap } from './types';
 
 type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 type BridgeRequestLike = (
   type: 'emby.get',
-  payload: unknown,
+  payload: GetPayload,
 ) => Promise<NativeEmbyGetResult>;
-
-interface NativeEmbyGetResult {
-  status: number;
-  statusText: string;
-  body: string;
-  timing?: {
-    networkMs: number;
-    bodyBytes: number;
-  };
-}
 
 interface EmbyFetchTransportOptions {
   directFetch?: FetchLike;
@@ -31,7 +22,7 @@ export function createEmbyFetchTransport(
   const directFetch = options.directFetch ?? ((input, init) => fetch(input, init));
   const bridgeRequest =
     options.bridgeRequest ??
-    ((type, payload) => requestBridge<NativeEmbyGetResult>(type, payload));
+    ((type, payload) => requestBridge(type, payload));
   const canUseNativeBridge = options.canUseNativeBridge ?? isWebViewBridgeAvailable;
   const now = options.now ?? monotonicNow;
   const serverBase = new URL(session.serverUrl.trim().replace(/\/+$/, '') + '/');

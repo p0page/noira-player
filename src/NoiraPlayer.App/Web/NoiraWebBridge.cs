@@ -1,6 +1,6 @@
 using System;
 using System.Globalization;
-using System.Text;
+using NoiraPlayer.Core.Contracts;
 using System.Text.Json;
 using System.Threading.Tasks;
 using NoiraPlayer.App.Navigation;
@@ -63,7 +63,7 @@ namespace NoiraPlayer.App.Web
 
                 switch (ReadString(root, "type"))
                 {
-                    case "auth.bootstrap":
+                    case Wire.AuthBootstrap:
                         var saved = await _sessionStore.LoadAsync();
 #if DEBUG
                         if (HarnessSession.Remote) HarnessSession.Mark(saved == null ? "session-missing" : "session-loaded");
@@ -71,41 +71,42 @@ namespace NoiraPlayer.App.Web
                         BindArtwork(saved);
                         return Result(Ok(id, CreateBootstrapJson(saved)));
 
-                    case "settings.language":
-                        AppLanguage.Set(ReadPayloadString(root, "language", ""));
+                    case Wire.SettingsLanguage:
+                        AppLanguage.Set(Wire.ReadSettingsPayload(root).Language);
                         return Result(Ok(id, "{}"));
 
-                    case "auth.login":
+                    case Wire.AuthLogin:
                         return await LoginAsync(id, root);
 
-                    case "auth.editField":
-                    case "search.editQuery":
+                    case Wire.AuthEditField:
+                    case Wire.SearchEditQuery:
                         if (EditTextField == null)
                             return Result(Error(id, "editor-unavailable", "The text editor is unavailable."));
-                        var field = ReadString(root, "type") == "search.editQuery"
-                            ? "search" : ReadPayloadString(root, "field", "");
-                        double Fraction(string key) => Math.Clamp(ReadPayloadLong(root, key, 0), 0, 10000) / 10000d;
-                        var bounds = new EditorBounds(Fraction("x"), Fraction("y"), Fraction("width"),
-                            Fraction("height"), Fraction("fontSize"), ReadPayloadString(root, "placeholder", ""));
-                        var value = await EditTextField(field, ReadPayloadString(root, "value", ""), bounds);
-                        return Result(Ok(id, "{\"value\":" + (value == null ? "null" : Quote(value)) + "}"));
+                        var editor = Wire.ReadEditorPayload(root);
+                        var field = ReadString(root, "type") == Wire.SearchEditQuery
+                            ? "search" : editor.Field ?? "";
+                        double Fraction(long? value) => Math.Clamp(value ?? 0, 0, 10000) / 10000d;
+                        var bounds = new EditorBounds(Fraction(editor.X), Fraction(editor.Y), Fraction(editor.Width),
+                            Fraction(editor.Height), Fraction(editor.FontSize), editor.Placeholder ?? "");
+                        var value = await EditTextField(field, editor.Value, bounds);
+                        return Result(Ok(id, JsonSerializer.Serialize(new Wire.EditorResult { Value = value }, BridgeJson.Default.EditorResult)));
 
-                    case "auth.logout":
+                    case Wire.AuthLogout:
                         try { await _sessionStore.ClearAsync(); }
                         catch (Exception)
                         {
                             return Result(Error(id, "logout-incomplete", "Could not clear the saved sign-in."));
                         }
                         BindArtwork(null);
-                        return Result(Ok(id, "{\"signedOut\":true}"));
+                        return Result(Ok(id, JsonSerializer.Serialize(new Wire.LogoutResult { SignedOut = true }, BridgeJson.Default.LogoutResult)));
 
-                    case "emby.get":
+                    case Wire.EmbyGet:
                         return await GetEmbyAsync(id, root);
 
-                    case "emby.setUserData":
+                    case Wire.EmbySetUserData:
                         return await SetUserDataAsync(id, root);
 
-                    case "playback.nativePlayItem":
+                    case Wire.PlaybackNativePlayItem:
                         return CreatePlaybackResult(id, root);
 
                     default:
@@ -140,14 +141,15 @@ namespace NoiraPlayer.App.Web
 
         private async Task<NoiraWebBridgeResult> LoginAsync(string id, JsonElement root)
         {
-            var server = ReadPayloadString(root, "serverUrl", "");
+            var credentials = Wire.ReadLoginPayload(root);
+            var server = credentials.ServerUrl;
             if (!ApplicationDataSessionStore.Allowed(server))
                 return Result(Error(id, "login-tls", "Invalid server endpoint."));
             var login = new LoginViewModel(_sessionStore)
             {
                 ServerUrl = server,
-                UserName = ReadPayloadString(root, "username", ""),
-                Password = ReadPayloadString(root, "password", "")
+                UserName = credentials.Username,
+                Password = credentials.Password
             };
 
             if (!await login.ConnectAsync())
@@ -188,7 +190,7 @@ namespace NoiraPlayer.App.Web
                 return Result(Error(id, "not-authenticated", "Sign in before requesting Emby data."));
             }
 
-            var path = ReadPayloadString(root, "path", "");
+            var path = Wire.ReadGetPayload(root).Path;
             if (!EmbyWebPathPolicy.IsAllowed(session, path))
             {
                 return Result(Error(id, "invalid-emby-path", "The requested Emby path is not allowed."));
@@ -204,14 +206,16 @@ namespace NoiraPlayer.App.Web
 #endif
             if (response.StatusCode == 401 && ReferenceEquals(artworkSession, _artworkContext?.Session))
                 BindArtwork(null);
-            var resultJson =
-                "{\"status\":" + response.StatusCode.ToString(CultureInfo.InvariantCulture) + "," +
-                "\"statusText\":" + Quote(response.ReasonPhrase) + "," +
-                "\"body\":" + Quote(response.Body) + "," +
-                "\"timing\":{" +
-                "\"networkMs\":" + response.NetworkDurationMilliseconds.ToString("0.###", CultureInfo.InvariantCulture) + "," +
-                "\"bodyBytes\":" + response.BodyLengthBytes.ToString(CultureInfo.InvariantCulture) + "}}";
-            return Result(Ok(id, resultJson));
+            var result = new Wire.NativeEmbyGetResult
+            {
+                Status = response.StatusCode, StatusText = response.ReasonPhrase, Body = response.Body,
+                Timing = new Wire.Timing
+                {
+                    NetworkMs = Math.Round(response.NetworkDurationMilliseconds, 3),
+                    BodyBytes = response.BodyLengthBytes
+                }
+            };
+            return Result(Ok(id, JsonSerializer.Serialize(result, BridgeJson.Default.NativeEmbyGetResult)));
         }
 
         private async Task<NoiraWebBridgeResult> SetUserDataAsync(string id, JsonElement root)
@@ -222,34 +226,28 @@ namespace NoiraPlayer.App.Web
                 return Result(Error(id, "not-authenticated", "Sign in before updating Emby data."));
             }
 
-            var itemId = ReadPayloadString(root, "itemId", "");
-            var field = ReadPayloadString(root, "field", "");
-            if (string.IsNullOrWhiteSpace(itemId) || itemId == "." || itemId == ".." ||
-                (field != "favorite" && field != "played") ||
-                !root.GetProperty("payload").TryGetProperty("value", out var value) ||
-                (value.ValueKind != JsonValueKind.True && value.ValueKind != JsonValueKind.False))
-            {
+            if (!root.TryGetProperty("payload", out var payload) || payload.ValueKind != JsonValueKind.Object ||
+                !payload.TryGetProperty("value", out var value) ||
+                value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
                 return Result(Error(id, "invalid-user-data", "Invalid item or flag."));
-            }
+            var update = Wire.ReadUpdatePayload(root);
+            var itemId = update.ItemId;
+            var field = update.Field;
+            if (string.IsNullOrWhiteSpace(itemId) || itemId == "." || itemId == ".." ||
+                (field != "favorite" && field != "played"))
+                return Result(Error(id, "invalid-user-data", "Invalid item or flag."));
 
             var data = await _metadataTransport.SetUserDataAsync(
-                EmbyClientFactory.CreateOptions(session), session, itemId, field, value.GetBoolean());
-            var result = field == "favorite"
-                ? "{\"favorite\":" + (data.IsFavorite ? "true" : "false") + "}"
-                : "{\"played\":" + (data.Played ? "true" : "false") +
-                    ",\"startPositionTicks\":" + data.PlaybackPositionTicks.ToString(CultureInfo.InvariantCulture) + "}";
-            return Result(Ok(id, result));
-        }
-
-        private static int? ReadStreamIndex(JsonElement root, string name, bool allowOff = false)
-        {
-            var index = ReadPayloadLong(root, name, -2);
-            return index >= (allowOff ? -1 : 0) && index <= int.MaxValue ? (int?)index : null;
+                EmbyClientFactory.CreateOptions(session), session, itemId, field, update.Value);
+            var result = field == "favorite" ? new Wire.UpdateResult { Favorite = data.IsFavorite }
+                : new Wire.UpdateResult { Played = data.Played, StartPositionTicks = data.PlaybackPositionTicks };
+            return Result(Ok(id, JsonSerializer.Serialize(result, BridgeJson.Default.UpdateResult)));
         }
 
         private static NoiraWebBridgeResult CreatePlaybackResult(string id, JsonElement root)
         {
-            var itemId = ReadPayloadString(root, "itemId", "");
+            var play = Wire.ReadPlayPayload(root);
+            var itemId = play.ItemId;
             if (string.IsNullOrWhiteSpace(itemId))
             {
                 return Result(Error(id, "invalid-playback-request", "Playback requires an item id."));
@@ -257,15 +255,15 @@ namespace NoiraPlayer.App.Web
 
             var request = new PlaybackLaunchRequest(
                 itemId,
-                ReadPayloadString(root, "itemName", ""),
-                ReadPayloadLong(root, "startPositionTicks", 0),
-                ReadPayloadString(root, "mediaSourceId", ""),
-                ReadPayloadLong(root, "runtimeTicks", 0),
-                audioStreamIndex: ReadStreamIndex(root, "audioStreamIndex"),
-                subtitleStreamIndex: ReadStreamIndex(root, "subtitleStreamIndex", allowOff: true),
-                subtitleLanguage: ReadPayloadString(root, "subtitleLanguage", ""));
+                play.ItemName ?? "",
+                play.StartPositionTicks ?? 0,
+                play.MediaSourceId ?? "",
+                play.RuntimeTicks ?? 0,
+                audioStreamIndex: play.AudioStreamIndex >= 0 ? play.AudioStreamIndex : null,
+                subtitleStreamIndex: play.SubtitleStreamIndex >= -1 ? play.SubtitleStreamIndex : null,
+                subtitleLanguage: play.SubtitleLanguage ?? "");
             return new NoiraWebBridgeResult(
-                Ok(id, "{\"started\":true,\"surface\":\"native\"}"),
+                Ok(id, JsonSerializer.Serialize(new Wire.PlayResult { Started = true }, BridgeJson.Default.PlayResult)),
                 request,
                 Error(
                     id,
@@ -276,58 +274,15 @@ namespace NoiraPlayer.App.Web
         private static string CreateBootstrapJson(EmbySession? session)
         {
             var xbox = Windows.System.Profile.AnalyticsInfo.VersionInfo.DeviceFamily == "Windows.Xbox";
-            var prefix = "{\"language\":" + Quote(AppLanguage.Current) +
-                ",\"isXbox\":" + (xbox ? "true" : "false") + ",\"session\":";
-            if (session == null)
+            return JsonSerializer.Serialize(new Wire.BootstrapResult
             {
-                return prefix + "null}";
-            }
-
-            return
-                prefix + "{" +
-                "\"serverUrl\":" + Quote(session.ServerUrl) + "," +
-                "\"userId\":" + Quote(session.UserId) + "," +
-                "\"userName\":" + Quote(session.UserName) + "," +
-                "\"nativeTransport\":true" +
-                "}}";
-        }
-
-        private static string ReadPayloadString(JsonElement root, string propertyName, string fallback)
-        {
-            if (root.TryGetProperty("payload", out var payload) &&
-                payload.ValueKind == JsonValueKind.Object)
-            {
-                var value = ReadString(payload, propertyName);
-                if (!string.IsNullOrWhiteSpace(value))
+                Language = AppLanguage.Current, IsXbox = xbox,
+                Session = session == null ? null : new Wire.SessionBootstrap
                 {
-                    return value;
+                    ServerUrl = session.ServerUrl, UserId = session.UserId,
+                    UserName = session.UserName, NativeTransport = true
                 }
-            }
-
-            return fallback;
-        }
-
-        private static long ReadPayloadLong(JsonElement root, string propertyName, long fallback)
-        {
-            if (!root.TryGetProperty("payload", out var payload) ||
-                payload.ValueKind != JsonValueKind.Object ||
-                !payload.TryGetProperty(propertyName, out var value))
-            {
-                return fallback;
-            }
-
-            if (value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var numericValue))
-            {
-                return numericValue;
-            }
-
-            if (value.ValueKind == JsonValueKind.String &&
-                long.TryParse(value.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var stringValue))
-            {
-                return stringValue;
-            }
-
-            return fallback;
+            }, BridgeJson.Default.BootstrapResult);
         }
 
         private static string ReadString(JsonElement root, string propertyName)
@@ -355,55 +310,6 @@ namespace NoiraPlayer.App.Web
                 ",\"message\":" + Quote(message) + "}}";
         }
 
-        private static string Quote(string value)
-        {
-            var builder = new StringBuilder((value == null ? 0 : value.Length) + 2);
-            builder.Append('"');
-            if (value != null)
-            {
-                foreach (var character in value)
-                {
-                    switch (character)
-                    {
-                        case '\\':
-                            builder.Append("\\\\");
-                            break;
-                        case '"':
-                            builder.Append("\\\"");
-                            break;
-                        case '\b':
-                            builder.Append("\\b");
-                            break;
-                        case '\f':
-                            builder.Append("\\f");
-                            break;
-                        case '\n':
-                            builder.Append("\\n");
-                            break;
-                        case '\r':
-                            builder.Append("\\r");
-                            break;
-                        case '\t':
-                            builder.Append("\\t");
-                            break;
-                        default:
-                            if (character < ' ')
-                            {
-                                builder.Append("\\u");
-                                builder.Append(((int)character).ToString("x4", CultureInfo.InvariantCulture));
-                            }
-                            else
-                            {
-                                builder.Append(character);
-                            }
-
-                            break;
-                    }
-                }
-            }
-
-            builder.Append('"');
-            return builder.ToString();
-        }
+        private static string Quote(string value) => JsonSerializer.Serialize(value, BridgeJson.Default.String);
     }
 }

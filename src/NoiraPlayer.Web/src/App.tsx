@@ -48,7 +48,6 @@ import { FavoritesPage } from './pages/FavoritesPage';
 import { SearchPage, type SearchSnapshot } from './pages/SearchPage';
 import { createEmbyFetchTransport } from './transport';
 import type {
-  BootstrapResult,
   LibraryView,
   MediaItem,
   SessionBootstrap,
@@ -182,7 +181,7 @@ export function App() {
     setAuthState('loading');
 
     try {
-      const result = await requestBridge<BootstrapResult>('auth.bootstrap');
+      const result = await requestBridge('auth.bootstrap');
       if (!isCurrentOperation(generation)) {
         return;
       }
@@ -228,7 +227,7 @@ export function App() {
     setError('');
 
     try {
-      const result = await requestBridge<BootstrapResult>(
+      const result = await requestBridge(
         'auth.login',
         {
           serverUrl: address.url,
@@ -527,7 +526,7 @@ export function App() {
   async function updateUserData(field: 'favorite' | 'played', value: boolean) {
     if (!selectedItem) return;
     const itemId = selectedItem.id;
-    const updated = await requestBridge<Pick<MediaItem, 'favorite' | 'played' | 'startPositionTicks'>>(
+    const updated = await requestBridge(
       'emby.setUserData', { itemId, field, value },
     );
     if (!mountedRef.current || activeClient.current !== client) return;

@@ -1,94 +1,6 @@
-export type BridgeCommandType =
-  | 'auth.bootstrap'
-  | 'settings.language'
-  | 'auth.login'
-  | 'auth.editField'
-  | 'search.editQuery'
-  | 'auth.logout'
-  | 'emby.get'
-  | 'emby.setUserData'
-  | 'playback.nativePlayItem';
-
-export interface BridgeRequest<TPayload = unknown> {
-  id: string;
-  type: BridgeCommandType;
-  payload: TPayload;
-}
-
-export type BridgeResponse<TResult = unknown> =
-  | {
-      id: string;
-      ok: true;
-      result: TResult;
-    }
-  | {
-      id: string;
-      ok: false;
-      error: {
-        code: string;
-        message: string;
-      };
-    };
-
-export interface HostPlaybackReturnedEvent {
-  type: 'host.lifecycle';
-  event: 'playback-returned';
-  returnId?: number;
-  itemId?: string;
-  positionTicks?: number;
-}
-
-export interface HostActivatedHomeEvent {
-  type: 'host.lifecycle';
-  event: 'activated-home';
-}
-
-export type HostLifecycleEvent =
-  | { type: 'host.lifecycle'; event: 'gamepad-presence'; connected: boolean }
-  | HostActivatedHomeEvent
-  | HostPlaybackReturnedEvent;
-
-export const hostInputVersion = 1 as const;
-
-export type HostInputCommand =
-  | 'accept'
-  | 'back'
-  | 'menu'
-  | 'moveDown'
-  | 'moveLeft'
-  | 'moveRight'
-  | 'moveUp'
-  | 'details'
-  | 'leftShoulder'
-  | 'rightShoulder'
-  | 'view';
-
-export type HostInputPhase = 'pressed' | 'released' | 'repeated';
-
-export type HostInputSource = 'gamepad' | 'keyboard' | 'remote';
-
-export interface HostInputEvent {
-  type: 'host.input';
-  version: typeof hostInputVersion;
-  sequence: number;
-  command: HostInputCommand;
-  phase: HostInputPhase;
-  source: HostInputSource;
-  control?: 'stick';
-  timestamp: number;
-}
-
-export interface HostReadyRequest {
-  type: 'host.ready';
-  returnId?: number;
-  inputVersion: typeof hostInputVersion;
-  viewportWidth: number;
-  viewportHeight: number;
-}
-
-export interface HostNativeBackRequest {
-  type: 'host.nativeBack';
-}
+import { hostInputVersion, isHostInputCommand, isHostInputPhase, isHostInputSource } from './generated/bridge.generated';
+import type { BridgeCommandType, BridgeRequest, BridgeResponse, Commands, HostInputEvent, HostLifecycleEvent, HostReadyRequest, HostNativeBackRequest } from './generated/bridge.generated';
+export * from './generated/bridge.generated';
 
 interface WebViewMessageEvent {
   data: unknown;
@@ -128,11 +40,11 @@ declare global {
   }
 }
 
-export function createBridgeRequest<TPayload>(
-  type: BridgeCommandType,
-  payload: TPayload,
+export function createBridgeRequest<K extends BridgeCommandType>(
+  type: K,
+  payload: Commands[K]["payload"],
   id = createRequestId(),
-): BridgeRequest<TPayload> {
+): BridgeRequest<K> {
   return {
     id,
     type,
@@ -144,11 +56,14 @@ export function isWebViewBridgeAvailable(): boolean {
   return typeof window !== 'undefined' && typeof window.chrome?.webview?.postMessage === 'function';
 }
 
-export async function requestBridge<TResult = unknown, TPayload = unknown>(
-  type: BridgeCommandType,
-  payload = {} as TPayload,
-  options: BridgeRequestOptions = {},
-): Promise<TResult> {
+export async function requestBridge<K extends BridgeCommandType>(
+  type: K,
+  ...args: Commands[K]['payload'] extends Commands['auth.bootstrap']['payload']
+    ? [payload?: Commands[K]['payload'], options?: BridgeRequestOptions]
+    : [payload: Commands[K]['payload'], options?: BridgeRequestOptions]
+): Promise<Commands[K]['result']> {
+  type TResult = Commands[K]['result'];
+  const [payload = {}, options = {}] = args;
   if (!isWebViewBridgeAvailable()) {
     throw new Error('Noira catalog requires the WebView2 host.');
   }
@@ -347,30 +262,6 @@ function isHostInputEvent(value: unknown): value is HostInputEvent {
     Number.isSafeInteger(value.timestamp) &&
     (value.timestamp as number) >= 0
   );
-}
-
-function isHostInputCommand(value: unknown): value is HostInputCommand {
-  return (
-    value === 'accept' ||
-    value === 'back' ||
-    value === 'menu' ||
-    value === 'moveDown' ||
-    value === 'moveLeft' ||
-    value === 'moveRight' ||
-    value === 'moveUp' ||
-    value === 'details' ||
-    value === 'leftShoulder' ||
-    value === 'rightShoulder' ||
-    value === 'view'
-  );
-}
-
-function isHostInputPhase(value: unknown): value is HostInputPhase {
-  return value === 'pressed' || value === 'released' || value === 'repeated';
-}
-
-function isHostInputSource(value: unknown): value is HostInputSource {
-  return value === 'gamepad' || value === 'keyboard' || value === 'remote';
 }
 
 function isBridgeResponse(value: unknown): value is BridgeResponse {

@@ -76,7 +76,8 @@ function models(defs, isBridge) {
       const nullable=p['x-nullable'] || (isBridge && opt);
       const init='const' in p ? quote(p.const) : (p['x-init'] ? (type==='string'?'""':'new()') : null);
       const required=isBridge && !opt && init===null ? 'required ' : '';
-      members.push(`        public ${required}${type}${nullable?'?':''} ${upper(key)} { get; set; }${init===null?'':' = '+init+';'}`);
+      const preserveNull = isBridge && !opt && nullable ? '        [JsonIgnore(Condition = JsonIgnoreCondition.Never)]\n' : '';
+      members.push(`${preserveNull}        public ${required}${type}${nullable?'?':''} ${upper(key)} { get; set; }${init===null?'':' = '+init+';'}`);
     }
     web.push(props.length?`export interface ${id} {\n${props.join('\n')}\n}`:`export type ${id} = Record<string, never>;`);
     native.push(`    ${isBridge?'public':'private'} sealed class ${id}\n    {\n${members.join('\n')}\n    }`);
@@ -90,6 +91,22 @@ for(const [cmd,pair] of rpc) {
   ident(pascal(cmd));
 }
 for(const event of manifest.events)assert(bridge[event]?.properties.event.const);
+// Readers retain the bridge's permissive v1 integer and missing-value behavior.
+const readers = [...new Set(rpc.map(([,p])=>p[0]))].filter(n=>n!=='Empty').map(n=>{
+  const assignments=Object.entries(bridge[n].properties).map(([key,p])=>{
+    const field=quote(key);
+    let value;
+    switch(p.type) {
+      case 'string': value='Text(root, '+field+')'; break;
+      case 'integer': value=p.format==='int64'?'Number(root, '+field+')':
+        'Int32Value(root, '+field+')'; break;
+      case 'boolean': value='Flag(root, '+field+')'; break;
+      default: throw Error('Unsupported payload '+key);
+    }
+    return '            '+upper(key)+' = '+value+',';
+  });
+  return '    public static '+n+' Read'+n+'(JsonElement root) => new()\n        {\n'+assignments.join('\n')+'\n        };';
+}).join('\n\n');
 const header=banner+'#nullable enable\nusing System.Collections.Generic;\nusing System.Text.Json;\nusing System.Text.Json.Serialization;\n\n';
 outputs.set(cs+'Emby.g.cs',header+`namespace NoiraPlayer.Core.Emby;
 
@@ -134,7 +151,7 @@ export function isHostInput${upper(key)}(v: unknown): v is HostInput${upper(key)
 `);
 outputs.set(cs+'Bridge.g.cs',header+`namespace NoiraPlayer.Core.Contracts;
 
-public static class Wire
+public static partial class Wire
 {
 ${rpc.map(([key])=>`    public const string ${pascal(key)} = ${quote(key)};`).join('\n')}
     public const int InputVersion = ${input.version.const};
@@ -143,13 +160,13 @@ ${enums.map(key=>`    public static class ${upper(key)}
 ${input[key].enum.map(v=>`        public const string ${upper(ident(v))} = ${quote(v)};`).join('\n')}
     }`).join('\n')}
 
-${msg.native}
+${readers}\n\n${msg.native}
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 ${Object.keys(bridge).map(n=>'[JsonSerializable(typeof(Wire.'+n+'))]').join('\n')}
-public sealed partial class BridgeJson : JsonSerializerContext { }
+[JsonSerializable(typeof(string))]\npublic sealed partial class BridgeJson : JsonSerializerContext { }
 `);
 const mode=process.argv[2];
 assert(['generate','check'].includes(mode),'Use generate or check');

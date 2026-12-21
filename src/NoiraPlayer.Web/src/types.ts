@@ -1,16 +1,10 @@
-export interface SessionBootstrap {
-  serverUrl: string;
-  userId: string;
-  userName: string;
-  nativeTransport?: boolean;
+import type { SessionBootstrap as HostSession } from './generated/bridge.generated';
+export type { BootstrapResult } from './generated/bridge.generated';
+
+// Only the standalone HTTP adapter accepts credentials.
+export interface SessionBootstrap extends HostSession {
   accessToken?: string;
   authorization?: string;
-}
-
-export interface BootstrapResult {
-  language?: import('./i18n').Locale;
-  isXbox?: boolean;
-  session: SessionBootstrap | null;
 }
 
 export interface LibraryView {

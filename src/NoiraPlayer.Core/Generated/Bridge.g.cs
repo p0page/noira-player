@@ -6,7 +6,7 @@ using System.Text.Json.Serialization;
 
 namespace NoiraPlayer.Core.Contracts;
 
-public static class Wire
+public static partial class Wire
 {
     public const string AuthBootstrap = "auth.bootstrap";
     public const string SettingsLanguage = "settings.language";
@@ -45,6 +45,54 @@ public static class Wire
         public const string Remote = "remote";
     }
 
+    public static SettingsPayload ReadSettingsPayload(JsonElement root) => new()
+        {
+            Language = Text(root, "language"),
+        };
+
+    public static LoginPayload ReadLoginPayload(JsonElement root) => new()
+        {
+            ServerUrl = Text(root, "serverUrl"),
+            Username = Text(root, "username"),
+            Password = Text(root, "password"),
+        };
+
+    public static EditorPayload ReadEditorPayload(JsonElement root) => new()
+        {
+            Field = Text(root, "field"),
+            Value = Text(root, "value"),
+            X = Number(root, "x"),
+            Y = Number(root, "y"),
+            Width = Number(root, "width"),
+            Height = Number(root, "height"),
+            FontSize = Number(root, "fontSize"),
+            Placeholder = Text(root, "placeholder"),
+        };
+
+    public static GetPayload ReadGetPayload(JsonElement root) => new()
+        {
+            Path = Text(root, "path"),
+        };
+
+    public static UpdatePayload ReadUpdatePayload(JsonElement root) => new()
+        {
+            ItemId = Text(root, "itemId"),
+            Field = Text(root, "field"),
+            Value = Flag(root, "value"),
+        };
+
+    public static PlayPayload ReadPlayPayload(JsonElement root) => new()
+        {
+            ItemId = Text(root, "itemId"),
+            ItemName = Text(root, "itemName"),
+            StartPositionTicks = Number(root, "startPositionTicks"),
+            MediaSourceId = Text(root, "mediaSourceId"),
+            AudioStreamIndex = Int32Value(root, "audioStreamIndex"),
+            SubtitleStreamIndex = Int32Value(root, "subtitleStreamIndex"),
+            SubtitleLanguage = Text(root, "subtitleLanguage"),
+            RuntimeTicks = Number(root, "runtimeTicks"),
+        };
+
     public sealed class Empty
     {
 
@@ -62,6 +110,7 @@ public static class Wire
     {
         public string? Language { get; set; }
         public bool? IsXbox { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
         public required SessionBootstrap? Session { get; set; }
     }
 
@@ -81,16 +130,17 @@ public static class Wire
     {
         public string? Field { get; set; }
         public required string Value { get; set; }
-        public int? X { get; set; }
-        public int? Y { get; set; }
-        public int? Width { get; set; }
-        public int? Height { get; set; }
-        public int? FontSize { get; set; }
+        public long? X { get; set; }
+        public long? Y { get; set; }
+        public long? Width { get; set; }
+        public long? Height { get; set; }
+        public long? FontSize { get; set; }
         public string? Placeholder { get; set; }
     }
 
     public sealed class EditorResult
     {
+        [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
         public required string? Value { get; set; }
     }
 
@@ -229,4 +279,5 @@ public static class Wire
 [JsonSerializable(typeof(Wire.HostActivatedHomeEvent))]
 [JsonSerializable(typeof(Wire.HostPlaybackReturnedEvent))]
 [JsonSerializable(typeof(Wire.HostPresenceEvent))]
+[JsonSerializable(typeof(string))]
 public sealed partial class BridgeJson : JsonSerializerContext { }

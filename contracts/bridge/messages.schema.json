@@ -95,23 +95,23 @@
         },
         "x": {
           "type": "integer",
-          "format": "int32"
+          "format": "int64"
         },
         "y": {
           "type": "integer",
-          "format": "int32"
+          "format": "int64"
         },
         "width": {
           "type": "integer",
-          "format": "int32"
+          "format": "int64"
         },
         "height": {
           "type": "integer",
-          "format": "int32"
+          "format": "int64"
         },
         "fontSize": {
           "type": "integer",
-          "format": "int32"
+          "format": "int64"
         },
         "placeholder": {
           "type": "string"
