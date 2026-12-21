@@ -49,7 +49,8 @@ export function creditRole(credit: Credit) {
 
 function artwork(name: string, url?: string, poster = false) {
   return <span className={poster ? 'credits-poster' : 'credits-face'} aria-hidden="true">
-    {url ? <ArtworkImage portrait candidates={[url]} priority="deferred" /> : <b>{Array.from(name)[0]}</b>}
+    {(!poster || !url) && <b>{Array.from(name)[0]}</b>}
+    {url && <ArtworkImage portrait={poster} candidates={[url]} priority="deferred" />}
   </span>;
 }
 

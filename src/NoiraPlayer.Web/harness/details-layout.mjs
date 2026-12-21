@@ -68,6 +68,10 @@ try {
     const path = new URL(route.request().url()).pathname;
     if (path.includes('/Images/')) {
       const id = path.split('/')[2].replace(/-extra$/, '');
+      if (id === 'person2') return route.fulfill({
+        headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'image/svg+xml',
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400"><rect width="400" height="400" fill="#59465f"/></svg>',
+      });
       const file = process.env.NOIRA_TEST_ART && poster && ids.includes(id)
         ? resolve(dirname(poster), id + '.jpg') : path.endsWith('Primary') ? poster : backdrop;
       return route.fulfill({ headers: { 'Access-Control-Allow-Origin': '*' }, ...(file ? { path: file } : { contentType: 'image/svg+xml',

@@ -365,7 +365,7 @@ export class EmbyWebClient {
         const id = person.Id?.trim();
         return [{
           name, id, kind: person.Type, role: person.Role?.trim(),
-          portrait: id && person.PrimaryImageTag ? this.getImageUrl(id, 'Primary', 320) : undefined,
+          portrait: id && person.PrimaryImageTag ? this.getImageUrl(id) : undefined,
         }];
       }),
       favorite: response.UserData?.IsFavorite,
@@ -382,7 +382,7 @@ export class EmbyWebClient {
     );
     return {
       biography: person.Overview?.trim(),
-      portrait: person.ImageTags?.Primary ? this.getImageUrl(id, 'Primary', 480) : undefined,
+      portrait: person.ImageTags?.Primary ? this.getImageUrl(id) : undefined,
     };
   }
 
@@ -399,7 +399,7 @@ export class EmbyWebClient {
     return info.MediaSources ? mapVersions(info.MediaSources) : undefined;
   }
 
-  getImageUrl(itemId: string, imageType = 'Primary', maxWidth = 480): string {
+  getImageUrl(itemId: string, imageType = 'Primary', maxWidth: 480 | 1440 = 480): string {
     const query = new URLSearchParams({
       maxWidth: String(maxWidth),
       quality: '90',

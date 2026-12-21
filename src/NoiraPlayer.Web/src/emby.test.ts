@@ -677,6 +677,15 @@ describe('EmbyWebClient', () => {
     });
   });
 
+  it('uses the same host-approved artwork request for cast and profile photos', async () => {
+    const person = { Id: 'p2', Name: 'Actor', PrimaryImageTag: 'photo' };
+    const client = new EmbyWebClient({ ...session, nativeTransport: true }, async () =>
+      jsonResponse({ Id: 'film', Name: 'Title', People: [person], ImageTags: { Primary: 'photo' } }));
+    const credit = (await client.getItem('film')).credits?.[0];
+    expect(credit?.portrait).toBe('https://art.noira.local/Items/p2/Images/Primary?maxWidth=480&quality=90');
+    expect((await client.getPerson('p2')).portrait).toBe(credit?.portrait);
+  });
+
   it('loads one item with image metadata and maps own and parent-owned artwork', async () => {
     const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
       jsonResponse({

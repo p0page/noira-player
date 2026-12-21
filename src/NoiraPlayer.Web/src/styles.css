@@ -1988,6 +1988,7 @@ input[data-native-editing]::placeholder { opacity: 0; }
   background: linear-gradient(145deg, #55456c, #262036);
   color: #f1e9ff;
 }
+.credits-face:has(img) b, .credits-face .media-card__fallback { display: none; }
 .credits-face b, .credits-poster b { font-size: 2em; }
 .credits-poster { width: 95%; aspect-ratio: 2 / 3; border-radius: .55em; }
 .credits-grid .details-choice > svg { width: 2em; height: 2em; margin: auto 0; }
