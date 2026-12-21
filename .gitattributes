@@ -1,0 +1,4 @@
+contracts/** text eol=lf
+src/NoiraPlayer.Core/Generated/** text eol=lf
+src/NoiraPlayer.Web/src/generated/** text eol=lf
+LICENSE text eol=lf

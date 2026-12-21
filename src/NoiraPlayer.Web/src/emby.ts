@@ -45,37 +45,9 @@ interface LibraryItemsQueryStrategy {
 
 type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
-interface EmbyItemsResponse {
-  Items?: EmbyItemDto[];
-  StartIndex?: number | null;
-  TotalRecordCount?: number | null;
-}
+import type { ItemDto as EmbyItemDto, MediaSourceDto as SourceDto, EmbyResponseMap } from './generated/emby.generated';
 
-interface SourceDto {
-  Id?: string;
-  Name?: string;
-  Container?: string;
-  Size?: number;
-  Bitrate?: number;
-  RunTimeTicks?: number;
-  DefaultAudioStreamIndex?: number;
-  DefaultSubtitleStreamIndex?: number;
-  MediaStreams?: {
-    Index?: number;
-    Type?: string;
-    DisplayTitle?: string;
-    Title?: string;
-    Language?: string;
-    Codec?: string;
-    Channels?: number;
-    Width?: number;
-    Height?: number;
-    IsExternal?: boolean;
-    IsForced?: boolean;
-    IsTextSubtitleStream?: boolean;
-    IsDefault?: boolean;
-  }[];
-}
+type EmbyItemsResponse = EmbyResponseMap['items'];
 
 function mapVersions(sources: SourceDto[]): MediaVersion[] {
   const versions = new Map<string, MediaVersion>();
@@ -101,45 +73,6 @@ function mapVersions(sources: SourceDto[]): MediaVersion[] {
     });
   }
   return [...versions.values()];
-}
-
-interface EmbyItemDto {
-  OriginalTitle?: string;
-  Genres?: string[];
-  OfficialRating?: string;
-  CommunityRating?: number;
-  People?: { Type?: string; Name?: string }[];
-  Chapters?: { Name?: string; StartPositionTicks?: number }[];
-  Id?: string;
-  Name?: string;
-  Type?: string;
-  CollectionType?: string;
-  Overview?: string;
-  ProductionYear?: number;
-  RunTimeTicks?: number;
-  SeriesName?: string;
-  SeriesId?: string;
-  SeasonId?: string;
-  ParentId?: string;
-  IndexNumber?: number;
-  ParentIndexNumber?: number;
-  UserData?: {
-    PlaybackPositionTicks?: number;
-    IsFavorite?: boolean;
-    Played?: boolean;
-  };
-  MediaSources?: SourceDto[];
-  ImageTags?: {
-    Primary?: string;
-    Thumb?: string;
-    Banner?: string;
-  };
-  BackdropImageTags?: string[];
-  PrimaryImageItemId?: string;
-  ParentThumbItemId?: string;
-  ParentBannerItemId?: string;
-  ParentBackdropItemId?: string;
-  ParentThumbImageTag?: string;
 }
 
 export class EmbyProtocolError extends Error {
@@ -176,7 +109,7 @@ export class EmbyWebClient {
     const query = new URLSearchParams({
       Fields: 'PrimaryImageAspectRatio,ImageTags',
     });
-    const response = await this.getJson<EmbyItemsResponse>(
+    const response = await this.getJson('views',
       `Users/${encodeURIComponent(this.session.userId)}/Views?${query}`,
     );
 
@@ -197,7 +130,7 @@ export class EmbyWebClient {
       Limit: String(normalizeLimit(limit, 20)),
     });
     this.addImageQueryParameters(query);
-    const response = await this.getJson<EmbyItemsResponse>(
+    const response = await this.getJson('items',
       `Users/${encodeURIComponent(this.session.userId)}/Items/Resume?${query}`,
     );
 
@@ -213,7 +146,7 @@ export class EmbyWebClient {
     this.addImageQueryParameters(query);
     let response: EmbyItemsResponse;
     try {
-      response = await this.getJson<EmbyItemsResponse>(`Shows/NextUp?${query}`);
+      response = await this.getJson('items',`Shows/NextUp?${query}`);
     } catch (cause) {
       if (isUnsupportedGlobalNextUp(cause)) {
         return [];
@@ -241,7 +174,7 @@ export class EmbyWebClient {
     query.set('GroupItems', String(!collectEpisodes));
     this.addImageQueryParameters(query);
     const path = `Users/${encodeURIComponent(this.session.userId)}/Items`;
-    const response = await this.getJson<EmbyItemDto[] | null>(`${path}/Latest?${query}`) ?? [];
+    const response = await this.getJson('latest', `${path}/Latest?${query}`) ?? [];
     const items = !collectEpisodes ? response : response.filter(item =>
       (!tvOnly && item.Type === 'Movie') || item.Type === 'Series' || item.Type === 'Episode' || item.Type === 'Season');
     const cards = await this.latestCards(items, path);
@@ -255,7 +188,7 @@ export class EmbyWebClient {
       query.set('Recursive', 'true');
       query.set('SortBy', 'DateCreated');
       query.set('SortOrder', 'Descending');
-      const extra = await optionalLatest(() => this.getJson<EmbyItemsResponse>(`${path}?${query}`));
+      const extra = await optionalLatest(() => this.getJson('items',`${path}?${query}`));
       for (const item of extra?.Items ?? []) {
         if (cards.size >= limit) break;
         if (!item.Id || cards.has(item.Id) || (item.Type !== 'Series' && (tvOnly || item.Type !== 'Movie'))) continue;
@@ -283,7 +216,7 @@ export class EmbyWebClient {
         Ids: [...missing].join(','), Fields: 'ParentId,SeriesName,ImageTags',
         Recursive: 'true', Limit: String(missing.size),
       });
-      const details = await optionalLatest(() => this.getJson<EmbyItemsResponse>(`${path}?${query}`));
+      const details = await optionalLatest(() => this.getJson('items',`${path}?${query}`));
       for (const item of details?.Items ?? []) {
         if (item.Id && missing.has(item.Id)) known.set(item.Id, { ...known.get(item.Id), ...item });
       }
@@ -358,7 +291,7 @@ export class EmbyWebClient {
       query.set('EnableImages', 'false');
       query.set('EnableUserData', 'true');
     } else this.addImageQueryParameters(query);
-    const response = await this.getJson<EmbyItemsResponse>(
+    const response = await this.getJson('items',
       `Users/${encodeURIComponent(this.session.userId)}/Items?${query}`,
     );
     const items = this.mapItems(response.Items);
@@ -408,7 +341,7 @@ export class EmbyWebClient {
       Fields: [itemFields, 'OriginalTitle', 'Genres', 'People', 'Chapters', 'MediaStreams'].join(','),
     });
     this.addImageQueryParameters(query);
-    const response = await this.getJson<EmbyItemDto>(
+    const response = await this.getJson('detail',
       `Users/${encodeURIComponent(this.session.userId)}/Items/${encodeURIComponent(itemId)}?${query}`,
     );
     const people = (type: string) => (response.People ?? [])
@@ -431,7 +364,7 @@ export class EmbyWebClient {
 
   async getPlaybackVersions(itemId: string): Promise<MediaVersion[] | undefined> {
     const query = new URLSearchParams({ UserId: this.session.userId });
-    const info = await this.getJson<{ MediaSources?: SourceDto[] }>(
+    const info = await this.getJson('playback',
       `Items/${encodeURIComponent(itemId)}/PlaybackInfo?${query}`,
     );
     return info.MediaSources ? mapVersions(info.MediaSources) : undefined;
@@ -453,7 +386,7 @@ export class EmbyWebClient {
     query.set('ImageTypeLimit', '1');
   }
 
-  private async getJson<TResult>(path: string): Promise<TResult> {
+  private async getJson<K extends keyof EmbyResponseMap>(_operation: K, path: string): Promise<EmbyResponseMap[K]> {
     const response = await this.fetcher(this.createUrl(path), {
       method: 'GET',
       headers: {
@@ -475,7 +408,7 @@ export class EmbyWebClient {
       );
     }
 
-    return (await response.json()) as TResult;
+    return (await response.json()) as EmbyResponseMap[K];
   }
 
   private mapItems(items: EmbyItemDto[] | undefined): MediaItem[] {

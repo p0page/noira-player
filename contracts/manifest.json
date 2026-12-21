@@ -1,0 +1,52 @@
+{
+  "rpc": {
+    "auth.bootstrap": [
+      "Empty",
+      "BootstrapResult"
+    ],
+    "settings.language": [
+      "SettingsPayload",
+      "Empty"
+    ],
+    "auth.login": [
+      "LoginPayload",
+      "BootstrapResult"
+    ],
+    "auth.editField": [
+      "EditorPayload",
+      "EditorResult"
+    ],
+    "search.editQuery": [
+      "EditorPayload",
+      "EditorResult"
+    ],
+    "auth.logout": [
+      "Empty",
+      "LogoutResult"
+    ],
+    "emby.get": [
+      "GetPayload",
+      "NativeEmbyGetResult"
+    ],
+    "emby.setUserData": [
+      "UpdatePayload",
+      "UpdateResult"
+    ],
+    "playback.nativePlayItem": [
+      "PlayPayload",
+      "PlayResult"
+    ]
+  },
+  "events": [
+    "HostActivatedHomeEvent",
+    "HostPlaybackReturnedEvent",
+    "HostPresenceEvent"
+  ],
+  "responses": {
+    "views": "ItemListDto<ViewDto>",
+    "items": "ItemListDto<ItemDto>",
+    "latest": "ItemDto[] | null",
+    "detail": "ItemDto",
+    "playback": "PlaybackInfoDto"
+  }
+}

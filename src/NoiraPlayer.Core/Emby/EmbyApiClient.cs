@@ -1194,27 +1194,6 @@ namespace NoiraPlayer.Core.Emby
             public string Name { get; set; } = "";
         }
 
-        private sealed class ItemListDto<T>
-        {
-            public List<T> Items { get; set; } = new List<T>();
-            public int TotalRecordCount { get; set; }
-        }
-
-        private sealed class ViewDto
-        {
-            public string Id { get; set; } = "";
-            public string Name { get; set; } = "";
-            public string CollectionType { get; set; } = "";
-            public Dictionary<string, string> ImageTags { get; set; } = new Dictionary<string, string>();
-            public List<string> BackdropImageTags { get; set; } = new List<string>();
-            public string PrimaryImageItemId { get; set; } = "";
-            public string ParentBackdropItemId { get; set; } = "";
-            public string ParentThumbItemId { get; set; } = "";
-            public string ParentBannerItemId { get; set; } = "";
-            public string ParentLogoItemId { get; set; } = "";
-            public string ParentThumbImageTag { get; set; } = "";
-        }
-
         private sealed class HomeSectionDto
         {
             public string Id { get; set; } = "";
@@ -1233,14 +1212,6 @@ namespace NoiraPlayer.Core.Emby
             public string ParentLogoItemId { get; set; } = "";
             public string ParentThumbImageTag { get; set; } = "";
             public ItemDto? ParentItem { get; set; }
-        }
-
-        private sealed class UserDataDto
-        {
-            public bool IsFavorite { get; set; }
-            public bool Played { get; set; }
-            public long PlaybackPositionTicks { get; set; }
-            public double? PlayedPercentage { get; set; }
         }
 
         private sealed class LiveTvInfoDto
@@ -1281,110 +1252,11 @@ namespace NoiraPlayer.Core.Emby
             public string ChannelId { get; set; } = "";
         }
 
-        private sealed class ItemDto
-        {
-            public string Id { get; set; } = "";
-            public string Name { get; set; } = "";
-            public string Type { get; set; } = "";
-            public string Overview { get; set; } = "";
-            public int? ProductionYear { get; set; }
-            public long? RunTimeTicks { get; set; }
-            public string ParentId { get; set; } = "";
-            public string SeriesId { get; set; } = "";
-            public int? IndexNumber { get; set; }
-            public int? ParentIndexNumber { get; set; }
-            public int? ChildCount { get; set; }
-            public UserDataDto UserData { get; set; } = new UserDataDto();
-            public Dictionary<string, string> ImageTags { get; set; } = new Dictionary<string, string>();
-            public List<string> BackdropImageTags { get; set; } = new List<string>();
-            public string PrimaryImageItemId { get; set; } = "";
-            public string ParentBackdropItemId { get; set; } = "";
-            public string ParentThumbItemId { get; set; } = "";
-            public string ParentBannerItemId { get; set; } = "";
-            public string ParentLogoItemId { get; set; } = "";
-            public string ParentThumbImageTag { get; set; } = "";
-            public string AlbumArtist { get; set; } = "";
-            public List<string>? Artists { get; set; } = new List<string>();
-            public List<NameIdPairDto>? ArtistItems { get; set; } = new List<NameIdPairDto>();
-            public List<NameIdPairDto>? AlbumArtists { get; set; } = new List<NameIdPairDto>();
-            public List<PersonDto> People { get; set; } = new List<PersonDto>();
-            public List<NameIdPairDto>? GenreItems { get; set; } = new List<NameIdPairDto>();
-            public List<NameIdPairDto>? Studios { get; set; } = new List<NameIdPairDto>();
-            public List<NameIdPairDto>? TagItems { get; set; } = new List<NameIdPairDto>();
-            public List<string>? Tags { get; set; } = new List<string>();
-        }
-
-        private sealed class NameIdPairDto
-        {
-            public JsonElement Id { get; set; }
-            public string Name { get; set; } = "";
-        }
-
-        private sealed class PersonDto
-        {
-            public string Id { get; set; } = "";
-            public string Name { get; set; } = "";
-            public string Role { get; set; } = "";
-            public string Type { get; set; } = "";
-            public string PrimaryImageTag { get; set; } = "";
-        }
-
         private sealed class AddToPlaylistResultDto
         {
             public string Id { get; set; } = "";
             public int ItemAddedCount { get; set; }
         }
 
-        private sealed class PlaybackInfoDto
-        {
-            public string PlaySessionId { get; set; } = "";
-            public List<MediaSourceDto> MediaSources { get; set; } = new List<MediaSourceDto>();
-        }
-
-        private sealed class MediaSourceDto
-        {
-            public int? DefaultSubtitleStreamIndex { get; set; }
-            public string Id { get; set; } = "";
-            public string Name { get; set; } = "";
-            public string Container { get; set; } = "";
-            public long Bitrate { get; set; }
-            public long RunTimeTicks { get; set; }
-            public string DirectStreamUrl { get; set; } = "";
-            public bool AddApiKeyToDirectStreamUrl { get; set; }
-            public string PlaySessionId { get; set; } = "";
-            public List<MediaStreamDto> MediaStreams { get; set; } = new List<MediaStreamDto>();
-            public List<ChapterDto>? Chapters { get; set; }
-        }
-
-        private sealed class MediaStreamDto
-        {
-            public string? Title { get; set; }
-            public bool? IsTextSubtitleStream { get; set; }
-            public int Index { get; set; }
-            public string Type { get; set; } = "";
-            public string Codec { get; set; } = "";
-            public string Language { get; set; } = "";
-            public string ChannelLayout { get; set; } = "";
-            public int Channels { get; set; }
-            public string DisplayTitle { get; set; } = "";
-            public bool IsExternal { get; set; }
-            public bool? IsDefault { get; set; }
-            public bool? IsForced { get; set; }
-            public int Width { get; set; }
-            public int Height { get; set; }
-            public double RealFrameRate { get; set; }
-            public double AverageFrameRate { get; set; }
-            public string VideoRange { get; set; } = "";
-            public string ColorPrimaries { get; set; } = "";
-            public string ColorTransfer { get; set; } = "";
-            public string ColorSpace { get; set; } = "";
-        }
-
-        private sealed class ChapterDto
-        {
-            public string Name { get; set; } = "";
-            public long StartPositionTicks { get; set; }
-            public string ImageTag { get; set; } = "";
-        }
     }
 }

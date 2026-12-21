@@ -1,0 +1,479 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Empty": {
+      "type": "object",
+      "properties": {},
+      "required": []
+    },
+    "SessionBootstrap": {
+      "type": "object",
+      "properties": {
+        "serverUrl": {
+          "type": "string"
+        },
+        "userId": {
+          "type": "string"
+        },
+        "userName": {
+          "type": "string"
+        },
+        "nativeTransport": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "serverUrl",
+        "userId",
+        "userName"
+      ]
+    },
+    "BootstrapResult": {
+      "type": "object",
+      "properties": {
+        "language": {
+          "type": "string",
+          "enum": [
+            "zh-CN",
+            "en-US"
+          ]
+        },
+        "isXbox": {
+          "type": "boolean"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionBootstrap",
+          "x-nullable": true
+        }
+      },
+      "required": [
+        "session"
+      ]
+    },
+    "LoginPayload": {
+      "type": "object",
+      "properties": {
+        "serverUrl": {
+          "type": "string"
+        },
+        "username": {
+          "type": "string"
+        },
+        "password": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "serverUrl",
+        "username",
+        "password"
+      ]
+    },
+    "SettingsPayload": {
+      "type": "object",
+      "properties": {
+        "language": {
+          "type": "string",
+          "enum": [
+            "zh-CN",
+            "en-US"
+          ]
+        }
+      },
+      "required": [
+        "language"
+      ]
+    },
+    "EditorPayload": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        },
+        "x": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "y": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "width": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "height": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "fontSize": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "placeholder": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "value"
+      ]
+    },
+    "EditorResult": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "string",
+          "x-nullable": true
+        }
+      },
+      "required": [
+        "value"
+      ]
+    },
+    "LogoutResult": {
+      "type": "object",
+      "properties": {
+        "signedOut": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "signedOut"
+      ]
+    },
+    "GetPayload": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "Timing": {
+      "type": "object",
+      "properties": {
+        "networkMs": {
+          "type": "number"
+        },
+        "bodyBytes": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "networkMs",
+        "bodyBytes"
+      ]
+    },
+    "NativeEmbyGetResult": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "statusText": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "timing": {
+          "$ref": "#/$defs/Timing"
+        }
+      },
+      "required": [
+        "status",
+        "statusText",
+        "body"
+      ]
+    },
+    "UpdatePayload": {
+      "type": "object",
+      "properties": {
+        "itemId": {
+          "type": "string"
+        },
+        "field": {
+          "type": "string",
+          "enum": [
+            "favorite",
+            "played"
+          ]
+        },
+        "value": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "itemId",
+        "field",
+        "value"
+      ]
+    },
+    "UpdateResult": {
+      "type": "object",
+      "properties": {
+        "favorite": {
+          "type": "boolean"
+        },
+        "played": {
+          "type": "boolean"
+        },
+        "startPositionTicks": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": []
+    },
+    "PlayPayload": {
+      "type": "object",
+      "properties": {
+        "itemId": {
+          "type": "string"
+        },
+        "itemName": {
+          "type": "string"
+        },
+        "startPositionTicks": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "mediaSourceId": {
+          "type": "string"
+        },
+        "audioStreamIndex": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "subtitleStreamIndex": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "subtitleLanguage": {
+          "type": "string"
+        },
+        "runtimeTicks": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "itemId"
+      ]
+    },
+    "PlayResult": {
+      "type": "object",
+      "properties": {
+        "started": {
+          "type": "boolean"
+        },
+        "surface": {
+          "type": "string",
+          "const": "native"
+        }
+      },
+      "required": [
+        "started",
+        "surface"
+      ]
+    },
+    "Failure": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ]
+    },
+    "HostInputEvent": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "host.input"
+        },
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "sequence": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "command": {
+          "type": "string",
+          "enum": [
+            "accept",
+            "back",
+            "menu",
+            "moveDown",
+            "moveLeft",
+            "moveRight",
+            "moveUp",
+            "details",
+            "leftShoulder",
+            "rightShoulder",
+            "view"
+          ]
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "pressed",
+            "released",
+            "repeated"
+          ]
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "gamepad",
+            "keyboard",
+            "remote"
+          ]
+        },
+        "control": {
+          "type": "string",
+          "const": "stick"
+        },
+        "timestamp": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "type",
+        "version",
+        "sequence",
+        "command",
+        "phase",
+        "source",
+        "timestamp"
+      ]
+    },
+    "HostReadyRequest": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "host.ready"
+        },
+        "returnId": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "inputVersion": {
+          "type": "integer",
+          "const": 1
+        },
+        "viewportWidth": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "viewportHeight": {
+          "type": "integer",
+          "format": "int32"
+        }
+      },
+      "required": [
+        "type",
+        "inputVersion",
+        "viewportWidth",
+        "viewportHeight"
+      ]
+    },
+    "HostNativeBackRequest": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "host.nativeBack"
+        }
+      },
+      "required": [
+        "type"
+      ]
+    },
+    "HostActivatedHomeEvent": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "host.lifecycle"
+        },
+        "event": {
+          "type": "string",
+          "const": "activated-home"
+        }
+      },
+      "required": [
+        "type",
+        "event"
+      ]
+    },
+    "HostPlaybackReturnedEvent": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "host.lifecycle"
+        },
+        "event": {
+          "type": "string",
+          "const": "playback-returned"
+        },
+        "returnId": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "itemId": {
+          "type": "string"
+        },
+        "positionTicks": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "type",
+        "event"
+      ]
+    },
+    "HostPresenceEvent": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "host.lifecycle"
+        },
+        "event": {
+          "type": "string",
+          "const": "gamepad-presence"
+        },
+        "connected": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "event",
+        "connected"
+      ]
+    }
+  }
+}

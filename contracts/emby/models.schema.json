@@ -1,0 +1,567 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "ItemDto": {
+      "type": "object",
+      "properties": {
+        "Id": {
+          "type": "string",
+          "x-init": true
+        },
+        "Name": {
+          "type": "string",
+          "x-init": true
+        },
+        "Type": {
+          "type": "string",
+          "x-init": true
+        },
+        "Overview": {
+          "type": "string",
+          "x-init": true
+        },
+        "ProductionYear": {
+          "type": "integer",
+          "format": "int32",
+          "x-nullable": true
+        },
+        "RunTimeTicks": {
+          "type": "integer",
+          "format": "int64",
+          "x-nullable": true
+        },
+        "ParentId": {
+          "type": "string",
+          "x-init": true
+        },
+        "SeriesId": {
+          "type": "string",
+          "x-init": true
+        },
+        "IndexNumber": {
+          "type": "integer",
+          "format": "int32",
+          "x-nullable": true
+        },
+        "ParentIndexNumber": {
+          "type": "integer",
+          "format": "int32",
+          "x-nullable": true
+        },
+        "ChildCount": {
+          "type": "integer",
+          "format": "int32",
+          "x-nullable": true,
+          "x-target": "cs"
+        },
+        "UserData": {
+          "$ref": "#/$defs/UserDataDto",
+          "x-init": true
+        },
+        "BackdropImageTags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "x-init": true
+        },
+        "PrimaryImageItemId": {
+          "type": "string",
+          "x-init": true
+        },
+        "ParentBackdropItemId": {
+          "type": "string",
+          "x-init": true
+        },
+        "ParentThumbItemId": {
+          "type": "string",
+          "x-init": true
+        },
+        "ParentBannerItemId": {
+          "type": "string",
+          "x-init": true
+        },
+        "ParentLogoItemId": {
+          "type": "string",
+          "x-init": true,
+          "x-target": "cs"
+        },
+        "ParentThumbImageTag": {
+          "type": "string",
+          "x-init": true
+        },
+        "AlbumArtist": {
+          "type": "string",
+          "x-init": true,
+          "x-target": "cs"
+        },
+        "Artists": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "x-nullable": true,
+          "x-init": true,
+          "x-target": "cs"
+        },
+        "ArtistItems": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NameIdPairDto"
+          },
+          "x-nullable": true,
+          "x-init": true,
+          "x-target": "cs"
+        },
+        "AlbumArtists": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NameIdPairDto"
+          },
+          "x-nullable": true,
+          "x-init": true,
+          "x-target": "cs"
+        },
+        "People": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PersonDto"
+          },
+          "x-init": true
+        },
+        "GenreItems": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NameIdPairDto"
+          },
+          "x-nullable": true,
+          "x-init": true,
+          "x-target": "cs"
+        },
+        "Studios": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NameIdPairDto"
+          },
+          "x-nullable": true,
+          "x-init": true,
+          "x-target": "cs"
+        },
+        "TagItems": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NameIdPairDto"
+          },
+          "x-nullable": true,
+          "x-init": true,
+          "x-target": "cs"
+        },
+        "Tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "x-nullable": true,
+          "x-init": true,
+          "x-target": "cs"
+        },
+        "OriginalTitle": {
+          "type": "string",
+          "x-target": "ts"
+        },
+        "Genres": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "x-target": "ts"
+        },
+        "OfficialRating": {
+          "type": "string",
+          "x-target": "ts"
+        },
+        "CommunityRating": {
+          "type": "number",
+          "x-target": "ts"
+        },
+        "Chapters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChapterDto"
+          },
+          "x-target": "ts"
+        },
+        "CollectionType": {
+          "type": "string",
+          "x-target": "ts"
+        },
+        "SeriesName": {
+          "type": "string",
+          "x-target": "ts"
+        },
+        "SeasonId": {
+          "type": "string",
+          "x-target": "ts"
+        },
+        "MediaSources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MediaSourceDto"
+          },
+          "x-target": "ts"
+        },
+        "ImageTags": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "x-init": true
+        }
+      },
+      "required": []
+    },
+    "ViewDto": {
+      "type": "object",
+      "properties": {
+        "Id": {
+          "type": "string",
+          "x-init": true
+        },
+        "Name": {
+          "type": "string",
+          "x-init": true
+        },
+        "CollectionType": {
+          "type": "string",
+          "x-init": true
+        },
+        "BackdropImageTags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "x-init": true,
+          "x-target": "cs"
+        },
+        "PrimaryImageItemId": {
+          "type": "string",
+          "x-init": true,
+          "x-target": "cs"
+        },
+        "ParentBackdropItemId": {
+          "type": "string",
+          "x-init": true,
+          "x-target": "cs"
+        },
+        "ParentThumbItemId": {
+          "type": "string",
+          "x-init": true,
+          "x-target": "cs"
+        },
+        "ParentBannerItemId": {
+          "type": "string",
+          "x-init": true,
+          "x-target": "cs"
+        },
+        "ParentLogoItemId": {
+          "type": "string",
+          "x-init": true,
+          "x-target": "cs"
+        },
+        "ParentThumbImageTag": {
+          "type": "string",
+          "x-init": true,
+          "x-target": "cs"
+        },
+        "ImageTags": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "x-init": true
+        }
+      },
+      "required": []
+    },
+    "PersonDto": {
+      "type": "object",
+      "properties": {
+        "Id": {
+          "type": "string",
+          "x-init": true
+        },
+        "Name": {
+          "type": "string",
+          "x-init": true
+        },
+        "Role": {
+          "type": "string",
+          "x-init": true
+        },
+        "Type": {
+          "type": "string",
+          "x-init": true
+        },
+        "PrimaryImageTag": {
+          "type": "string",
+          "x-init": true
+        }
+      },
+      "required": []
+    },
+    "ChapterDto": {
+      "type": "object",
+      "properties": {
+        "Name": {
+          "type": "string",
+          "x-init": true
+        },
+        "StartPositionTicks": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "ImageTag": {
+          "type": "string",
+          "x-init": true,
+          "x-target": "cs"
+        }
+      },
+      "required": []
+    },
+    "PlaybackInfoDto": {
+      "type": "object",
+      "properties": {
+        "PlaySessionId": {
+          "type": "string",
+          "x-init": true,
+          "x-target": "cs"
+        },
+        "MediaSources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MediaSourceDto"
+          },
+          "x-init": true
+        }
+      },
+      "required": []
+    },
+    "MediaSourceDto": {
+      "type": "object",
+      "properties": {
+        "DefaultSubtitleStreamIndex": {
+          "type": "integer",
+          "format": "int32",
+          "x-nullable": true
+        },
+        "Id": {
+          "type": "string",
+          "x-init": true
+        },
+        "Name": {
+          "type": "string",
+          "x-init": true
+        },
+        "Container": {
+          "type": "string",
+          "x-init": true
+        },
+        "Bitrate": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "RunTimeTicks": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "DirectStreamUrl": {
+          "type": "string",
+          "x-init": true,
+          "x-target": "cs"
+        },
+        "AddApiKeyToDirectStreamUrl": {
+          "type": "boolean",
+          "x-target": "cs"
+        },
+        "PlaySessionId": {
+          "type": "string",
+          "x-init": true,
+          "x-target": "cs"
+        },
+        "MediaStreams": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MediaStreamDto"
+          },
+          "x-init": true
+        },
+        "Chapters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChapterDto"
+          },
+          "x-nullable": true,
+          "x-target": "cs"
+        },
+        "Size": {
+          "type": "integer",
+          "x-target": "ts"
+        },
+        "DefaultAudioStreamIndex": {
+          "type": "integer",
+          "x-target": "ts"
+        }
+      },
+      "required": []
+    },
+    "MediaStreamDto": {
+      "type": "object",
+      "properties": {
+        "Title": {
+          "type": "string",
+          "x-nullable": true
+        },
+        "IsTextSubtitleStream": {
+          "type": "boolean",
+          "x-nullable": true
+        },
+        "Index": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "Type": {
+          "type": "string",
+          "x-init": true
+        },
+        "Codec": {
+          "type": "string",
+          "x-init": true
+        },
+        "Language": {
+          "type": "string",
+          "x-init": true
+        },
+        "ChannelLayout": {
+          "type": "string",
+          "x-init": true,
+          "x-target": "cs"
+        },
+        "Channels": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "DisplayTitle": {
+          "type": "string",
+          "x-init": true
+        },
+        "IsExternal": {
+          "type": "boolean"
+        },
+        "IsDefault": {
+          "type": "boolean",
+          "x-nullable": true
+        },
+        "IsForced": {
+          "type": "boolean",
+          "x-nullable": true
+        },
+        "Width": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "Height": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "RealFrameRate": {
+          "type": "number",
+          "x-target": "cs"
+        },
+        "AverageFrameRate": {
+          "type": "number",
+          "x-target": "cs"
+        },
+        "VideoRange": {
+          "type": "string",
+          "x-init": true,
+          "x-target": "cs"
+        },
+        "ColorPrimaries": {
+          "type": "string",
+          "x-init": true,
+          "x-target": "cs"
+        },
+        "ColorTransfer": {
+          "type": "string",
+          "x-init": true,
+          "x-target": "cs"
+        },
+        "ColorSpace": {
+          "type": "string",
+          "x-init": true,
+          "x-target": "cs"
+        }
+      },
+      "required": []
+    },
+    "UserDataDto": {
+      "type": "object",
+      "properties": {
+        "IsFavorite": {
+          "type": "boolean"
+        },
+        "Played": {
+          "type": "boolean"
+        },
+        "PlaybackPositionTicks": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "PlayedPercentage": {
+          "type": "number",
+          "x-nullable": true,
+          "x-target": "cs"
+        }
+      },
+      "required": []
+    },
+    "ItemListDto": {
+      "type": "object",
+      "properties": {
+        "Items": {
+          "type": "array",
+          "items": {
+            "x-generic": "T"
+          },
+          "x-init": true
+        },
+        "TotalRecordCount": {
+          "type": "integer",
+          "format": "int32",
+          "x-web-null": true
+        },
+        "StartIndex": {
+          "type": "integer",
+          "x-target": "ts",
+          "x-web-null": true
+        }
+      },
+      "required": []
+    },
+    "NameIdPairDto": {
+      "type": "object",
+      "properties": {
+        "Id": {
+          "x-json-element": true,
+          "x-target": "cs"
+        },
+        "Name": {
+          "type": "string",
+          "x-init": true,
+          "x-target": "cs"
+        }
+      },
+      "required": []
+    }
+  }
+}
