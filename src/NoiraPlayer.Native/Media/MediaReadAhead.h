@@ -7,7 +7,7 @@
 #include <condition_variable>
 #include <memory>
 #include <mutex>
-#include <vector>
+#include <cstdint>
 
 namespace winrt::NoiraPlayer::Native::implementation
 {
@@ -17,15 +17,19 @@ namespace winrt::NoiraPlayer::Native::implementation
     {
         using Stream = Windows::Storage::Streams::IInputStream;
         static constexpr uint32_t Chunk = 64 * 1024;
-        static constexpr uint32_t Capacity = 8 * 1024 * 1024;
+        // About 6.7 s for a 40 Mbit/s title. No startup wait for a full ring.
+        static constexpr uint32_t MaxCapacity = 32 * 1024 * 1024;
 
         struct State
         {
-            explicit State(int64_t remaining) : Left(remaining), Ring(Capacity) {}
+            explicit State(int64_t remaining) : Left(remaining),
+                Capacity(static_cast<uint32_t>((std::min<int64_t>)(MaxCapacity, remaining))),
+                Ring(std::make_unique_for_overwrite<uint8_t[]>(Capacity)) {}
             std::mutex Mutex;
             std::condition_variable Ready;
             int64_t Left;
-            std::vector<uint8_t> Ring;
+            uint32_t const Capacity;
+            std::unique_ptr<uint8_t[]> Ring;
             uint32_t Head{0};
             uint32_t Used{0};
             bool Running{false};
@@ -47,7 +51,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                     uint32_t count;
                     {
                         std::lock_guard lock(state->Mutex);
-                        if (state->Stopped || !state->Left || Capacity - state->Used < Chunk)
+                        if (state->Stopped || !state->Left || state->Capacity - state->Used < (std::min<int64_t>)(Chunk, state->Left))
                         {
                             state->Running = false;
                             co_return;
@@ -72,10 +76,10 @@ namespace winrt::NoiraPlayer::Native::implementation
                         std::lock_guard lock(state->Mutex);
                         state->Pending = nullptr;
                         if (state->Stopped) co_return;
-                        auto tail = (state->Head + state->Used) % Capacity;
-                        auto first = (std::min)(n, Capacity - tail);
-                        std::memcpy(state->Ring.data() + tail, part.data(), first);
-                        std::memcpy(state->Ring.data(), part.data() + first, n - first);
+                        auto tail = (state->Head + state->Used) % state->Capacity;
+                        auto first = (std::min)(n, state->Capacity - tail);
+                        std::memcpy(state->Ring.get() + tail, part.data(), first);
+                        std::memcpy(state->Ring.get(), part.data() + first, n - first);
                         state->Used += n;
                         state->Left -= n;
                     }
@@ -110,7 +114,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             auto& state = *m_state;
             auto deadline = std::chrono::steady_clock::now() + timeout;
             std::unique_lock lock(state.Mutex);
-            if (!state.Running && !state.Failed && state.Left && Capacity - state.Used >= Chunk)
+            if (!state.Running && !state.Failed && state.Left && state.Capacity - state.Used >= (std::min<int64_t>)(Chunk, state.Left))
             {
                 state.Running = true;
                 lock.unlock();
@@ -126,10 +130,10 @@ namespace winrt::NoiraPlayer::Native::implementation
                 state.Ready.wait_for(lock, std::chrono::milliseconds(50));
             }
             auto n = (std::min)(length, state.Used);
-            auto first = (std::min)(n, Capacity - state.Head);
-            std::memcpy(data, state.Ring.data() + state.Head, first);
-            std::memcpy(data + first, state.Ring.data(), n - first);
-            state.Head = (state.Head + n) % Capacity;
+            auto first = (std::min)(n, state.Capacity - state.Head);
+            std::memcpy(data, state.Ring.get() + state.Head, first);
+            std::memcpy(data + first, state.Ring.get(), n - first);
+            state.Head = (state.Head + n) % state.Capacity;
             state.Used -= n;
             return n;
         }

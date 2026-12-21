@@ -4,7 +4,7 @@ import { promisify } from 'node:util';
 import assert from 'node:assert/strict';
 
 const media=Buffer.from(Array.from({length:262144},(_,i)=>i%251));
-const large=Buffer.alloc(17*1024*1024+133);
+const large=Buffer.alloc(65*1024*1024+133);
 for(let i=0;i<large.length;i++) large[i]=i%251;
 const received=[];
 const validators=[];

@@ -61,7 +61,7 @@ export function runNative(root,revision) {
     result.status='fail';
   }
   const extra = {};
-  for (const test of ['stalled-playback','surround-playback']) {
+  for (const test of ['stalled-playback','burst-playback','surround-playback']) {
     const run = spawnSync(process.execPath,['tools/harness/'+test+'.mjs',join(root,'artifacts','quality-run',folder)],
       {cwd:root,encoding:'utf8',timeout:120000});
     extra[test] = {exit:run.status, output:run.stdout?.slice(-3000)};
