@@ -30,24 +30,20 @@ describe('MediaRow artwork priority contract', () => {
     );
 
     await screen.findByRole('button', { name: '打开 first item 0' });
-    const firstImages = document.querySelectorAll<HTMLImageElement>(
-      '[data-row-key="first"] img',
+    const firstImages = document.querySelectorAll(
+      '[data-row-key="first"] .artwork-slot',
     );
-    const secondImages = document.querySelectorAll<HTMLImageElement>(
-      '[data-row-key="second"] img',
+    const secondImages = document.querySelectorAll(
+      '[data-row-key="second"] .artwork-slot',
     );
 
     expect(firstImages).toHaveLength(initialHomeArtworkPriorityCount + 2);
     firstImages.forEach((image, index) => {
       const prioritized = index < initialHomeArtworkPriorityCount;
-      expect(image.getAttribute('loading')).toBe(prioritized ? 'eager' : 'lazy');
-      expect(image.getAttribute('fetchpriority')).toBe(
-        prioritized ? 'high' : 'auto',
-      );
+      expect(image.getAttribute('data-priority')).toBe(prioritized ? 'initial-viewport' : 'deferred');
     });
     secondImages.forEach((image) => {
-      expect(image.getAttribute('loading')).toBe('lazy');
-      expect(image.getAttribute('fetchpriority')).toBe('auto');
+      expect(image.getAttribute('data-priority')).toBe('deferred');
     });
   });
 });

@@ -15,9 +15,9 @@ Browse your personal media library on the TV, see which episode is next, and res
 
 ## Using Noira
 
-You need an account on a reachable Emby-compatible server. Release requires HTTPS with a trusted certificate matching the address. The HTTP examples below are for development builds only.
+You need an account on a reachable Emby-compatible server. HTTPS is the default; HTTP is available by explicit choice. Press Up from the address field, then A or Enter to open the language list before signing in.
 
-- Private LAN addresses, single-label hosts, and names ending in `.local` or `.lan` default to HTTP on port 8096. Other domains default to HTTPS on port 443.
+- Private LAN addresses, single-label hosts, and names ending in `.local` or `.lan` default to HTTPS on port 8920. Other domains default to HTTPS on port 443. Selecting HTTP suggests 8096 unless you supplied a port.
 - Leave **Port** empty to use the number shown as a placeholder. To change the protocol or port, move down from the address field or up from the username field. Use left and right to reach HTTP, HTTPS or Port and press A to select or edit. Switching a local address to HTTPS suggests 8920. Clearing a custom port restores the suggested value.
 - You can also enter a port with the host (`nas:8097`) or paste a URL (`https://media.example.org/emby`). A full URL without a port uses 80 for HTTP or 443 for HTTPS. Noira keeps the base path. Use HTTP only on trusted networks.
 
@@ -41,10 +41,10 @@ With the playback controls hidden, use these shortcuts.
 | Playback action | Xbox controller | Keyboard |
 | --- | --- | --- |
 | Pause or resume | A | Space or Enter |
-| Skip back or forward 10 seconds | Tap D-pad left/right or LB / RB | Tap Left / Right |
-| Preview a time | Hold D-pad left/right or tilt the left stick horizontally | Hold Left / Right or press Shift + Left / Right |
+| Skip back or forward 10 seconds | Tap left/right on the D-pad or left stick, or tap LB / RB | Tap Left / Right |
+| Preview a time | Hold left/right on the D-pad or left stick | Hold Left / Right or press Shift + Left / Right |
 | Confirm or cancel preview | A / B | Enter / Esc |
-| Show controls | X or D-pad up/down | X or Up / Down |
+| Show controls | X or up/down on the D-pad or left stick | X or Up / Down |
 | Hide controls | B or X | Esc or X |
 | Open playback options | Menu | M |
 

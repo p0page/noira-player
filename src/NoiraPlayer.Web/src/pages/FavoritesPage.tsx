@@ -119,7 +119,7 @@ export function FavoritesPage({ client, onOpenMedia }: FavoritesPageProps) {
       ) : null}
 
       {status === 'loading' ? (
-        <p className="library-page__status" role="status">
+        <p className="loading-status" role="status">
           {t('正在加载收藏…')}
         </p>
       ) : null}

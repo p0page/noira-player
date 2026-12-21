@@ -50,26 +50,8 @@ public sealed class InputRepeatState
                         timestampMilliseconds + InitialRepeatDelayMilliseconds;
                 }
             }
-            else if (
-                pressed &&
-                held &&
-                _heldControls[command] != pressedControl)
-            {
-                transitions.Add(new InputTransition(
-                    command,
-                    InputPhase.Released,
-                    _heldControls[command]));
-                _heldControls[command] = pressedControl;
-                transitions.Add(new InputTransition(
-                    command,
-                    InputPhase.Pressed,
-                    pressedControl));
-                if (CanRepeat(command))
-                {
-                    _nextRepeatAt[command] =
-                        timestampMilliseconds + InitialRepeatDelayMilliseconds;
-                }
-            }
+            // A held direction has one clock. Changing the physical source
+            // without lifting that direction is not a second press.
             else if (
                 pressed &&
                 CanRepeat(command) &&

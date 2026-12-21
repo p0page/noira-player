@@ -12,7 +12,7 @@ using NoiraPlayer.Core.Storage;
 
 namespace NoiraPlayer.App.Web
 {
-    internal readonly record struct EditorBounds(double X, double Y, double Width, double Height, string Placeholder);
+    internal readonly record struct EditorBounds(double X, double Y, double Width, double Height, double FontSize, string Placeholder);
 
     internal sealed class NoiraWebBridge
     {
@@ -86,7 +86,7 @@ namespace NoiraPlayer.App.Web
                             ? "search" : ReadPayloadString(root, "field", "");
                         double Fraction(string key) => Math.Clamp(ReadPayloadLong(root, key, 0), 0, 10000) / 10000d;
                         var bounds = new EditorBounds(Fraction("x"), Fraction("y"), Fraction("width"),
-                            Fraction("height"), ReadPayloadString(root, "placeholder", ""));
+                            Fraction("height"), Fraction("fontSize"), ReadPayloadString(root, "placeholder", ""));
                         var value = await EditTextField(field, ReadPayloadString(root, "value", ""), bounds);
                         return Result(Ok(id, "{\"value\":" + (value == null ? "null" : Quote(value)) + "}"));
 
@@ -140,14 +140,12 @@ namespace NoiraPlayer.App.Web
 
         private async Task<NoiraWebBridgeResult> LoginAsync(string id, JsonElement root)
         {
-#if !DEBUG
-            if (!Uri.TryCreate(ReadPayloadString(root, "serverUrl", ""), UriKind.Absolute, out var server) ||
-                server.Scheme != Uri.UriSchemeHttps || server.UserInfo.Length != 0)
-                return Result(Error(id, "login-tls", "HTTPS required."));
-#endif
+            var server = ReadPayloadString(root, "serverUrl", "");
+            if (!ApplicationDataSessionStore.Allowed(server))
+                return Result(Error(id, "login-tls", "Invalid server endpoint."));
             var login = new LoginViewModel(_sessionStore)
             {
-                ServerUrl = ReadPayloadString(root, "serverUrl", ""),
+                ServerUrl = server,
                 UserName = ReadPayloadString(root, "username", ""),
                 Password = ReadPayloadString(root, "password", "")
             };
@@ -279,9 +277,6 @@ namespace NoiraPlayer.App.Web
         {
             var xbox = Windows.System.Profile.AnalyticsInfo.VersionInfo.DeviceFamily == "Windows.Xbox";
             var prefix = "{\"language\":" + Quote(AppLanguage.Current) +
-#if !DEBUG
-                ",\"requireHttps\":true" +
-#endif
                 ",\"isXbox\":" + (xbox ? "true" : "false") + ",\"session\":";
             if (session == null)
             {

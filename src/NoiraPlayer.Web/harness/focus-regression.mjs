@@ -7,21 +7,30 @@ import { collectFocus, inspect, regions, region, coverage, projectedTarget } fro
 const resume=i=>'home-card:resume:media:id'+i;
 const showCard='home-card:resume:media:series:show';
 const latest=i=>'home-card:latest:media:id'+i;
+const latestShow='home-card:latest:media:show';
 const grid=i=>'library-card:movies:media:id'+i;
 const library='home-card:libraries:library:movies';
 const up=['ArrowUp','guide:home'], right=['ArrowRight',resume(1)];
 const search=[up,['ArrowRight','guide:libraries'],['ArrowRight','guide:favorites'],['ArrowRight','guide:search']];
-const changeLanguage=[...search,['ArrowRight','guide:logout'],['Enter','choice:0'],
-  ['ArrowDown','choice:1'],['Enter',resume(0)]];
+const changeLanguage=[...search,['ArrowRight','guide:logout'],['Enter','choice:0'],['ArrowDown','choice:1']];
 const tab=['rightShoulder',library], play='details-action:play';
 // An independent path oracle. Every pair specifies exactly ONE input and its destination.
 // Never use click(), focus() or the app's own "nearest" function to obtain an expected key.
 const paths={
-  language:[...changeLanguage,...changeLanguage],
+  language:[...changeLanguage,['Enter','choice:0'],['ArrowDown','choice:1'],['Enter',resume(0)],
+    ...changeLanguage,['Enter','choice:1'],['ArrowUp','choice:0'],['Enter',resume(0)]],
   'expired-session':[['start','auth:password'],['ArrowUp','auth:username'],
     ['ArrowDown','auth:password'],['ArrowDown','auth:submit']],
-  'login-store-en':[['start','auth:server-url'],['ArrowDown','auth:https'],['ArrowLeft','auth:https'],
-    ['ArrowRight','auth:port'],['ArrowDown','auth:username'],['ArrowDown','auth:password']],
+  'login-store-en':[['start','auth:server-url'],['ArrowDown','auth:https'],['ArrowLeft','auth:http'],
+    ['Enter','auth:http'],['ArrowRight','auth:https'],['ArrowRight','auth:port'],
+    ['ArrowDown','auth:username'],['ArrowDown','auth:password']],
+  'login-language':[['start','auth:server-url'],['ArrowUp','auth:language'],
+    ['Enter','choice:0'],['ArrowDown','choice:1'],['Escape','auth:language'],
+    ['accept','choice:0'],['moveDown','choice:1'],['back','auth:language'],
+    ['Enter','choice:0'],['ArrowDown','choice:1'],['Enter','auth:language'],
+    ['ArrowDown','auth:server-url'],['ArrowDown','auth:https'],['ArrowLeft','auth:http'],['Enter','auth:http'],
+    ['ArrowUp','auth:server-url'],['ArrowUp','auth:language'],['Enter','choice:1'],['ArrowUp','choice:0'],['Enter','auth:language'],
+    ['ArrowDown','auth:server-url'],['ArrowDown','auth:http']],
   episodes:[['start',showCard],['details',play],['ArrowRight','details-action:episodes'],['Enter','choice:1'],
     ['ArrowUp','choice:0'],['Enter','choice:0'],['ArrowDown','choice:1'],['Enter','choice:0'],
     ['ArrowDown','choice:1'],['Enter',play],['play-return',play],['Escape',showCard],
@@ -49,6 +58,11 @@ const paths={
   resume:[['ArrowLeft',resume(0)],...Array.from({length:12},(_,i)=>['ArrowRight',resume(i+1)]),
     ['ArrowRight',resume(12)],['ArrowLeft',resume(11)]],
   rows:[right,['ArrowDown',latest(3)],['ArrowUp',resume(1)]],
+  'latest-series':[['start',latestShow],['ArrowRight',latest(2)],['ArrowLeft',latestShow],
+    ['accept','choice:1'],
+    ['Escape','details-action:episodes'],['Escape',latestShow]],
+  'latest-wrap':[['start',latest(0)],...Array.from({length:10},(_,i)=>['ArrowRight',latest(i+1)]),
+    ['ArrowRight',latestShow],['ArrowLeft',latest(10)],['ArrowRight',latestShow]],
   'viewport-tall':[['ArrowDown'],['ArrowDown'],['ArrowUp'],['ArrowUp',resume(0)]],
   'viewport-offset':[['ArrowDown'],['ArrowUp',resume(0)]],
   'viewport-resize':[right,['ArrowDown'],['resize',latest(3)],['ArrowUp',resume(1)]],
@@ -101,7 +115,7 @@ async function mount(page,id){
       if(type==='host.ready' && inputVersion===1) window.readyId=returnId??0;
       if(type==='host.nativeBack') window.nativeBackCount=(window.nativeBackCount??0)+1;
       if(!request) return;
-      if(id==='language' && type==='settings.language') sessionStorage.setItem('hostLanguage',payload.language);
+      if(type==='settings.language') sessionStorage.setItem('hostLanguage',payload.language);
       if(type==='playback.nativePlayItem') {
         window.playedItem=payload.itemId;
         window.playedName=payload.itemName;
@@ -111,7 +125,7 @@ async function mount(page,id){
         accessToken:'fixture',authorization:'fixture'};
       const ok=!(id==='bootstrap-error' && type==='auth.bootstrap' && !booted);
       if(type==='auth.bootstrap') booted=true;
-      const result=type==='auth.bootstrap'?{session,isXbox:true,requireHttps:id==='login-store-en'||id==='expired-session',
+      const result=type==='auth.bootstrap'?{session,isXbox:true,
         language:id==='login-store-en'||id==='episodes'?'en-US':sessionStorage.getItem('hostLanguage')??'zh-CN'}:type==='search.editQuery'?{value:'movie'}:{};
       setTimeout(()=>host.dispatchEvent(new MessageEvent('message',{data:{
         id:request,ok,result,error:ok?undefined:{code:'test',message:'test'},
@@ -120,7 +134,7 @@ async function mount(page,id){
     window.chrome.webview=host;
   },id);
   const movies=Array.from({length:13},(_,i)=>({Name:'Movie '+i,Id:'id'+i,Type:'Movie'}));
-  if(id==='episodes') for(const i of [0,1]) Object.assign(movies[i],{
+  if(id==='episodes'||id==='latest-series') for(const i of [0,1]) Object.assign(movies[i],{
     Type:'Episode', SeriesId:'show', SeriesName:'North', Name:i?'Night':'Day',
     ParentIndexNumber:i+1, IndexNumber:1, SeasonId:'season'+i,
     RunTimeTicks:36000000000, UserData:{PlaybackPositionTicks:0},
@@ -139,7 +153,36 @@ async function mount(page,id){
       if(path.endsWith('/Items') && url.searchParams.get('Filters')==='IsFavorite') requests.favorites++;
       if(path.endsWith('/Items') && url.searchParams.get('ParentId')==='movies') requests.library++;
     }
-    if(id==='episodes' && url.searchParams.get('ParentId')==='show')
+    if(id==='latest-wrap'){
+      if(path.endsWith('/Resume')) return route.fulfill({headers,json:{Items:[]}});
+      if(path.endsWith('/Latest') && !url.searchParams.has('ParentId'))
+        return route.fulfill({headers,json:[
+          ...movies.slice(0,11),
+          ...[101,103,105,107,110,112,114,118,120,126,128,135,140].map((n,i)=>({
+            Id:'ep'+n, Type:'Episode', SeriesId:'show', SeriesName:'南城故事：消失在雨夜的最后一班列车',
+            ParentIndexNumber:i<8?12:11,IndexNumber:n,
+          })),
+        ]});
+      if(path.endsWith('/Items') && url.searchParams.get('IncludeItemTypes')==='Movie,Series')
+        return route.fulfill({headers,json:{Items:[]}});
+    }
+    if(id==='latest-series'){
+      if(path.endsWith('/Resume')) return route.fulfill({headers,json:{Items:[]}});
+      if(path.endsWith('/Latest') && !url.searchParams.has('ParentId'))
+        return route.fulfill({headers,json:Array.from({length:24},(_,i)=>({
+          Id:'ep'+i, Type:'Episode', Name:'第'+(101-i)+'集', SeriesId:'show',
+          ParentIndexNumber:2, IndexNumber:24-i,
+        }))});
+      const series={Id:'show',Name:'North',Type:'Series',ProductionYear:2025};
+      if(url.searchParams.get('Ids')==='show') return route.fulfill({headers,json:{Items:[series]}});
+      if(path.endsWith('/Items') && url.searchParams.get('IncludeItemTypes')==='Movie,Series')
+        return route.fulfill({headers,json:{Items:[series,...movies.slice(2).map(m=>({...m,ImageTags:{Primary:'cover'}}))]}});
+      if(path.endsWith('/Items/show')) return route.fulfill({headers,json:series});
+      if(path.includes('/Images/')) return route.fulfill({headers,contentType:'image/svg+xml',
+        body:'<svg xmlns="http://www.w3.org/2000/svg" width="200" height="300"><rect width="200" height="300" fill="'+
+          (path.includes('/show/')?'#cf9483':'#384967')+'"/></svg>'});
+    }
+    if((id==='episodes'||id==='latest-series') && url.searchParams.get('ParentId')==='show')
       return route.fulfill({headers,json:{Items:movies.slice(0,2),TotalRecordCount:2}});
     if(path.includes('/Images/')) return route.fulfill({headers,contentType:'image/svg+xml',
       body:'<svg xmlns="http://www.w3.org/2000/svg" width="200" height="300"/>'});
@@ -208,7 +251,8 @@ async function blockedDomFocus() {
         const glow=play && getComputedStyle(play.querySelector('.play-orbit')).boxShadow;
         const lens=document.querySelector('.guide__lens');
         const lit=[...document.querySelectorAll('.resume-action,.guide__button,.guide__lens')].filter(n=>
-          ['rgb(46, 40, 86)','rgb(68, 57, 111)'].includes(getComputedStyle(n).backgroundColor));
+          getComputedStyle(n).backgroundColor==='rgb(46, 40, 86)' &&
+          getComputedStyle(n).boxShadow.includes('146, 121, 255'));
         const aligned=lens && getComputedStyle(lens).opacity==='1' &&
           Math.abs(lens.getBoundingClientRect().left-box.left)<.5 &&
           Math.abs(lens.getBoundingClientRect().width-box.width)<.5;
@@ -262,7 +306,7 @@ async function exercise([id,steps]){
       // Use the expected card, not the last control on the detail page or the response under test.
       if(expected===play && (action==='details' || action==='Enter')){
         const from=trace.at(-1)?.expected;
-        detailsId=id==='episodes' ? (from==='choice:1'?'id1':'id0') : from?.split(':').at(-1);
+        detailsId=id==='latest-series' ? 'id0' : id==='episodes' ? (from==='choice:1'?'id1':'id0') : from?.split(':').at(-1);
       }
       if(id==='viewport-offset' && action==='ArrowUp'){
         await page.evaluate(()=>window.scrollTo(0,240));
@@ -290,9 +334,15 @@ async function exercise([id,steps]){
         await page.locator('[data-focus-scope="home-row:latest%3Amovies"]').waitFor();
       } else if(action==='start') {
         await page.waitForFunction(()=>document.activeElement?.dataset.focusKey);
+        // Sample the first settled frame after finite ancestor entrance animations,
+        // not a hidden frame while concurrent pages are waiting for their first paint.
+        await page.waitForFunction(() => !document.getAnimations().some(animation =>
+          animation.playState === 'running' && animation.effect?.target?.contains(document.activeElement) &&
+          animation.effect.getTiming().iterations !== Infinity));
         if(await page.evaluate(()=>window.readyId)!==0) errors.push('missing-start-ack');
-      } else if(id==='language' && action==='Enter' && origin==='choice:1'){
-        expectedLanguage=expectedLanguage==='zh-CN'?'en-US':'zh-CN';
+      } else if(action==='Enter' && ((id==='language' && expected===resume(0)) ||
+          (id==='login-language' && expected==='auth:language'))){
+        expectedLanguage=origin==='choice:1'?'en-US':'zh-CN';
         await page.keyboard.press('Enter');
         await page.waitForFunction(lang=>document.documentElement.lang===lang &&
           document.activeElement?.dataset.focusKey,expectedLanguage);
@@ -315,9 +365,55 @@ async function exercise([id,steps]){
         snapshot=await page.evaluate(collectFocus);
       }
       const issues=inspect(snapshot,expected);
+      if(id==='latest-series' && expected==='choice:1' &&
+          (fixture.opened.at(-1)!=='id1' || !await page.locator('.details-choice[aria-pressed=true]').innerText().then(t=>t.includes('S2 E1'))))
+        issues.push('latest-wrong-episode');
+      if(id==='latest-wrap' && expected===latestShow){
+        const pass=await page.locator('.media-card[data-focused=true]').evaluate(card=>{
+          const copy=card.querySelector('.media-card__copy');
+          const box=child=>copy.querySelector(child).getBoundingClientRect();
+          const title=box('.media-card__title'), list=box('.latest-episodes__list'), footer=box('.latest-episodes__footer');
+          const area=copy.getBoundingClientRect();
+          return area.right<innerWidth*.96 && title.height>70 && list.height>70 && title.bottom<=list.top &&
+            list.bottom<=footer.top && footer.bottom<=area.bottom && copy.innerText.includes('新增 13 集') &&
+            copy.querySelectorAll('.latest-episodes__season').length===2;
+        });
+        if(!pass) issues.push('latest-wrap-or-crop');
+        await page.screenshot({path:join(dir,'latest-wrap-card.png')});
+      }
+      if(id==='latest-series' && expected===latestShow){
+        const rail=page.locator('[data-row-key="latest"]');
+        const card=rail.locator('.media-card[data-focused=true]');
+        if(await rail.locator('.media-card').count()!==12 ||
+           await card.locator('.latest-episodes__range').innerText()!=='1–24 集' ||
+           !(await card.locator('.latest-episodes__footer').innerText()).includes('新增 24 集') ||
+           await card.locator('button,[tabindex],[data-focus-key]').count()!==0 ||
+           !await card.evaluate(el=>Math.abs(el.offsetWidth-3*el.nextElementSibling.offsetWidth-
+             2*parseFloat(getComputedStyle(el.parentElement).columnGap))<2) ||
+           await card.locator('.media-card__title').innerText()!=='North' ||
+           await card.locator('img[data-shape=poster][data-art-path*="/show/Images/Primary"]').count()!==1 ||
+           await card.locator('.media-card__artwork').evaluate(el=>getComputedStyle(el).boxShadow)!=='none')
+          issues.push('latest-series-card');
+        if(action==='start') await page.screenshot({path:join(dir,'latest-series-card.png')});
+      }
       if(id==='library-forbidden' && expected==='library-retry:movies' && (
          fixture.requests.library!==1 || await page.locator('[role=alert]').innerText()!=='服务器拒绝访问，请检查账户权限。'))
         issues.push('permission-recovery');
+      if((id==='login-language'||id==='language') && expected.startsWith('choice:')){
+        const en=expectedLanguage==='en-US';
+        const dialog=page.locator('[role=dialog]');
+        const picker=await dialog.getAttribute('aria-label')===(en?'Language':'语言');
+        if(picker){
+          const selected=dialog.locator('[aria-pressed=true]');
+          if(await selected.count()!==1 || await selected.innerText()!==(en?'English':'简体中文') ||
+             await dialog.locator('.details-choice').count()!==2 || await page.locator('html').getAttribute('lang')!==expectedLanguage)
+            issues.push('wrong-language-selection');
+          if(id==='login-language' && action==='moveDown')
+            await page.screenshot({path:join(dir,'language-picker.png')});
+        } else if(id==='login-language'|| (expected==='choice:1' &&
+          await page.locator('[data-focus-key="choice:1"]').innerText()!==(en?'Language · English':'语言 · 简体中文')))
+          issues.push('wrong-language-action');
+      }
       if(id==='language'){
         const en=expectedLanguage==='en-US';
         snapshot.locale=await page.locator('html').getAttribute('lang');
@@ -328,8 +424,6 @@ async function exercise([id,steps]){
           await page.locator('.media-card[data-focused=true]').getAttribute('aria-label')!==(en?'Resume Movie 0':'继续播放 Movie 0') ||
           await page.locator('[data-focus-key="home-card:latest:media:id0"]').getAttribute('aria-label')!==(en?'Open Movie 0':'打开 Movie 0')
         )) issues.push('wrong-home-language');
-        if(expected==='choice:1' && await page.locator('[data-focus-key="choice:1"]').innerText()!==
-            (en?'Language · 简体中文':'语言 · English')) issues.push('wrong-language-action');
       }
       if(id==='expired-session' && action==='start' &&
           (await page.locator('[data-focus-key="auth:server-url"]').inputValue()!=='media.test' ||
@@ -338,7 +432,15 @@ async function exercise([id,steps]){
            await page.locator('[role=alert]').innerText()!=='登录已过期，请重新登录。')) issues.push('sign-in-recovery');
       if(id==='login-store-en' && action==='start' &&
           (await page.locator('h1').innerText()!=='Connect to Emby' ||
-           !await page.locator('[data-focus-key="auth:http"]').isDisabled())) issues.push('store-login');
+           !await page.locator('[data-focus-key="auth:http"]').isEnabled() ||
+           await page.locator('.login-protocol[aria-pressed=true]').innerText()!=='HTTPS')) issues.push('store-login');
+      if(id==='login-store-en' && action==='Enter' &&
+          await page.locator('.login-protocol[aria-pressed=true]').innerText()!=='HTTP') issues.push('store-http');
+      if(id==='login-language' && expected==='auth:language' && action==='Enter' &&
+          (await page.evaluate(()=>sessionStorage.getItem('hostLanguage'))!==expectedLanguage ||
+           await page.locator('h1').innerText()!==(expectedLanguage==='en-US'?'Connect to Emby':'连接服务器') ||
+           await page.locator('.login-protocol[aria-pressed=true]').innerText()!==(expectedLanguage==='en-US'?'HTTPS':'HTTP')))
+        issues.push('login-language-state');
       if(id==='episodes' && expected==='details-action:episodes' &&
           await page.locator('[data-focus-key="details-action:episodes"]').innerText()!=='Episodes') issues.push('episodes-language');
       if(id==='episodes' && expected===showCard){
@@ -388,7 +490,7 @@ async function exercise([id,steps]){
       if(expected===play){
         const target=detailsId;
         if(target!==fixture.opened.at(-1) ||
-          await page.locator('#details-title').textContent()!==(id==='episodes'?'North':'Movie '+target?.slice(2)))
+          await page.locator('#details-title').textContent()!==(['episodes','latest-series'].includes(id)?'North':'Movie '+target?.slice(2)))
           issues.push('wrong-details-item');
         if(id==='episodes' && await page.locator('.details-original').last().textContent()!==
           (target==='id0'?'S1 E1 · Day':'S2 E1 · Night')) issues.push('wrong-episode');

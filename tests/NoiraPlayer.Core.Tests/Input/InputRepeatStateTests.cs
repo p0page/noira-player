@@ -95,15 +95,10 @@ public sealed class InputRepeatStateTests
         var state = new InputRepeatState();
         state.Update(InputButtonState.ThumbstickRight, 0);
 
-        var transitions = state.Update(InputButtonState.MoveRight, 10);
-
-        Assert.Equal(
-            [
-                new InputTransition(InputCommand.MoveRight, InputPhase.Released, InputControlKind.LeftThumbstick),
-                new InputTransition(InputCommand.MoveRight, InputPhase.Pressed, InputControlKind.DPad),
-            ],
-            transitions);
-        Assert.Empty(state.Update(InputButtonState.MoveRight, 409));
-        Assert.Equal(InputPhase.Repeated, Assert.Single(state.Update(InputButtonState.MoveRight, 410)).Phase);
+        Assert.Empty(state.Update(InputButtonState.MoveRight, 10));
+        Assert.Empty(state.Update(InputButtonState.MoveRight, 399));
+        Assert.Equal(InputPhase.Repeated, Assert.Single(state.Update(InputButtonState.MoveRight, 400)).Phase);
+        Assert.Empty(state.Update(InputButtonState.ThumbstickRight, 410));
+        Assert.Equal(InputPhase.Repeated, Assert.Single(state.Update(InputButtonState.ThumbstickRight, 520)).Phase);
     }
 }

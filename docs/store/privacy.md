@@ -5,6 +5,8 @@
 
 ## 简体中文
 
+默认使用 HTTPS。手动选择 HTTP 或输入 HTTP 网址时，账号、密码、令牌和后续请求不受 TLS 加密保护。Noira 不会在 HTTPS 连接失败时自动切换到 HTTP。
+
 Noira 是一个连接你指定的 Emby 服务器的播放器，不提供媒体库。登录时，应用将账号、密码和客户端信息发送到该服务器以取得会话。浏览和播放时，它会按需发送搜索词、媒体与用户标识、设备与应用信息、选用的音轨和字幕、播放状态及进度，以读取内容、同步收藏及续播。服务器可看到你的网络地址。仅连接你信任的服务器；其运营者决定服务端数据的保存时间和其他用途。
 
 应用在本机保存语言选择、服务器地址、用户名和用户标识，使用 Windows 凭据保管库保存访问令牌，不将密码作为登录设置保存。为加快页面切换，Noira 在本次登录期间将媒体列表和封面临时保存在内存中，退出登录会清空这些缓存。系统凭据保管库和 WebView 可能按平台设置同步凭据或缓存数据。Noira 不提供自己的广告或用户画像服务。系统诊断与商店服务由平台提供方管理。
@@ -14,6 +16,8 @@ Noira 是一个连接你指定的 Emby 服务器的播放器，不提供媒体�
 应用会在本机生成设备标识供 Emby 识别客户端，另用一个安装标识在凭据保管库中区分本机的登录。后者不发送给服务器。退出登录不会重置这些标识。如果应用提示清除失败，请重试，并在需要时联系服务器运营者撤销令牌。
 
 ## English
+
+HTTPS is the default. If you select HTTP or enter an HTTP URL, credentials, tokens and subsequent requests are not protected by TLS. Noira does not fall back to HTTP when HTTPS fails.
 
 Noira connects to the Emby server you choose. It does not supply a media library. To sign in, Noira sends your username, password and client information to that server for a session. Browsing and playback send search terms, user and media identifiers, device and app information, track and subtitle choices, playback state and position as needed to fetch media and sync favorites and progress. The server can see your network address. Only connect to a server you trust. Its operator controls retention and further use of server records.
 

@@ -99,9 +99,11 @@ try {
     }
     const https = page.getByRole('button', { name: 'HTTPS' });
     const port = fields.nth(1);
-    await page.waitForFunction(() => document.querySelector('[name="port"]').placeholder === '8096');
+    await page.waitForFunction(() => document.querySelector('[name="port"]').placeholder === '8920');
     await sample('address');
     if (!isXbox) {
+      await page.getByRole('button', { name: 'HTTP', exact: true }).click();
+      if (await port.inputValue() || await port.getAttribute('placeholder') !== '8096') throw Error('HTTP switch failed');
       await https.click();
       if (await port.inputValue() || await port.getAttribute('placeholder') !== '8920') throw Error('Protocol switch failed');
       await serverInput.press('Enter');

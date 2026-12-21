@@ -61,7 +61,8 @@ describe('TV visual contracts', () => {
     expect(lens).toContain('transition: transform var(--guide-slide)');
     expect(lens).toContain('background: var(--guide-rest-fill)');
     expect(stylesSource).not.toContain('.guide__lens::after');
-    expect(stylesSource).toMatch(/\.guide__destinations:has\(\[data-focused="true"\]\) \.guide__lens[^{]*{[^}]*background: var\(--guide-focus-fill\)/);
+    expect(stylesSource).not.toContain('--guide-focus-');
+    expect(stylesSource).toMatch(/\.guide__lens,[^{}]*\.resume-action,[^{}]*button\[data-focus-key\][^{}]*{[^}]*background: var\(--pill-fill\);[^}]*box-shadow: var\(--pill-shadow\);/);
   });
 
   it('lifts the artwork independently of the resume action and its label', async () => {
@@ -73,7 +74,7 @@ describe('TV visual contracts', () => {
     expect(readRule(posters + ' .media-card[data-focused="true"] .media-card__artwork'))
       .toContain('scale(var(--poster-focus-scale))');
     expect(stylesSource).not.toMatch(/\.media-card[^{}]*img\s*{[^}]*brightness\(/);
-    const detailsFocus = readRule('.app-root button[data-focus-key]:where(:not(.guide__button, .media-card)):enabled[data-focused="true"]');
+    const detailsFocus = readRule('.app-root button[data-focus-key]:where(:not(.guide__destinations > button, .media-card)):enabled[data-focused="true"]');
     expect(detailsFocus).toContain('background: var(--pill-fill);');
     expect(detailsFocus).toContain('box-shadow: var(--pill-shadow);');
     expect(detailsFocus).not.toMatch(/(?:transform|padding|margin|outline)\s*:/);

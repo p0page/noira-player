@@ -33,7 +33,7 @@ try {
         if(type==='host.ready') return;
         if(type!=='auth.bootstrap') throw Error('unexpected bridge command');
         queueMicrotask(()=>host.dispatchEvent(new MessageEvent('message',{data:{id,ok:true,
-          result:{session:null,isXbox:true,requireHttps:true,language}}})));
+          result:{session:null,isXbox:true,language}}})));
       };
       window.chrome.webview = host;
     },language);
@@ -70,9 +70,11 @@ try {
     };
     if (!await page.evaluate(lang=>document.documentElement.lang===lang &&
         [...document.querySelectorAll('.login-form input')].every(i=>!i.value) &&
+        document.querySelector('#address-help').clientHeight <= parseFloat(getComputedStyle(document.querySelector('#address-help')).lineHeight)+1 &&
         document.querySelector('.login-form h1')?.innerText===(lang==='zh-CN'?'连接服务器':'Connect to Emby') &&
-        document.querySelector('[data-focus-key="auth:http"]').disabled &&
-        document.querySelector('[data-focus-key="auth:https"]').getAttribute('aria-pressed')==='true',language))
+        document.querySelector('[data-focus-key="auth:http"]:enabled') &&
+        document.querySelector('[data-focus-key="auth:https"]:enabled')?.getAttribute('aria-pressed')==='true' &&
+        document.querySelector('[data-focus-key="auth:language"]')?.innerText===(lang==='zh-CN'?'简体中文':'English'),language))
       throw Error('Unexpected login state');
     await capture('sign-in-'+language+'.png','web-preview',{language});
     if(language==='zh-CN'){
@@ -101,6 +103,9 @@ try {
       for (const [file,width,height] of [['poster.png',720,1080],['box.png',1080,1080],['tile.png',300,300]]) {
         await page.setViewportSize({width,height});
         await page.waitForFunction(size=>innerWidth===size.width && innerHeight===size.height,{width,height});
+        await page.waitForFunction(size=>Math.abs(parseFloat(getComputedStyle(document.querySelector('.login-brand')).fontSize)
+          - Math.min(size.width*.10,size.height*.09)) < .1,{width,height});
+        await page.evaluate(()=>document.fonts.ready);
         await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
         const title = await page.evaluate(()=>{
           const el=document.querySelector('.login-brand span:last-child');

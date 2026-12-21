@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { StrictMode } from 'react';
+import { setFocus } from '@noriginmedia/norigin-spatial-navigation';
 import {
   act,
   cleanup,
@@ -52,20 +53,22 @@ vi.mock('./transport', async (importOriginal) => {
   };
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  // Each boot starts in a new WebView; do not inherit the last test's editor.
+  await setFocus('unmounted-test-root');
   useLanguage('zh-CN');
   Reflect.deleteProperty(window, 'chrome');
   vi.resetAllMocks();
 });
 
 describe('App authentication surfaces', () => {
-  it('restores only the HTTPS address and username after a cold-start 401', async () => {
+  it.each(['http', 'https'])('restores only the %s address and username after a cold-start 401', async protocol => {
     const session = {
-      serverUrl: 'https://media.example:9443/emby', userName: 'viewer', userId: 'user-1',
+      serverUrl: protocol + '://media.example:9443/emby', userName: 'viewer', userId: 'user-1',
       accessToken: 'do-not-restore', authorization: 'do-not-copy',
     };
-    vi.mocked(requestBridge).mockResolvedValueOnce({ session, requireHttps: true });
+    vi.mocked(requestBridge).mockResolvedValueOnce({ session });
     vi.mocked(createEmbyFetchTransport).mockReturnValue(vi.fn(async () =>
       new Response(null, { status: 401 })));
     vi.mocked(loadHomeCatalog).mockImplementationOnce(async client => {
@@ -88,8 +91,59 @@ describe('App authentication surfaces', () => {
     }, expect.anything());
   });
 
-  it('shows English store login and refuses HTTP before sending credentials', async () => {
-    vi.mocked(requestBridge).mockResolvedValueOnce({ language: 'en-US', requireHttps: true, session: null });
+  it('switches language without losing the HTTP choice, custom port or credentials', async () => {
+    vi.mocked(requestBridge).mockResolvedValueOnce({ session: null, language: 'en-US' })
+      .mockResolvedValueOnce({}).mockReturnValueOnce(new Promise(() => undefined));
+    render(<FocusProvider><App /></FocusProvider>);
+    fireEvent.change(await screen.findByLabelText('Server address'), { target: { value: 'nas/emby' } });
+    expect(screen.getByRole('button', { pressed: true }).textContent).toBe('HTTPS');
+    fireEvent.click(screen.getByRole('button', { name: 'HTTP' }));
+    expect(screen.getByLabelText('Port').getAttribute('placeholder')).toBe('8096');
+    fireEvent.change(screen.getByLabelText('Port'), { target: { value: '9001' } });
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'viewer' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'fixture' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Language · English' }));
+    expect(screen.getByRole('button', { name: 'English', pressed: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '简体中文', pressed: false }));
+    await screen.findByRole('button', { name: '语言 · 简体中文' });
+    expect(requestBridge).toHaveBeenLastCalledWith('settings.language', { language: 'zh-CN' });
+    expect(screen.getByRole('button', { pressed: true }).textContent).toBe('HTTP');
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '登录 Emby' }));
+    expect(requestBridge).toHaveBeenLastCalledWith('auth.login', {
+      serverUrl: 'http://nas:9001/emby', username: 'viewer', password: 'fixture',
+    }, expect.anything());
+  });
+
+  it('keeps the original language and allows retry after a failed language save', async () => {
+    vi.mocked(requestBridge).mockResolvedValueOnce({ session: null })
+      .mockRejectedValueOnce(new Error('storage')).mockResolvedValueOnce({});
+    render(<FocusProvider><App /></FocusProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: '语言 · 简体中文' }));
+    const button = await screen.findByRole('button', { name: 'English' });
+    fireEvent.click(button);
+    expect((await screen.findByRole('alert')).textContent).toContain('未能切换语言');
+    fireEvent.click(button);
+    await screen.findByRole('button', { name: 'Language · English' });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('does not write settings on open, cancel or confirming the current language', async () => {
+    vi.mocked(requestBridge).mockResolvedValueOnce({session:null});
+    render(<FocusProvider><App /></FocusProvider>);
+    const trigger = await screen.findByRole('button', {name:'语言 · 简体中文'});
+    fireEvent.click(trigger);
+    expect(screen.getByRole('dialog', {name:'语言'})).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', {name:'关闭'}));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('button', {name:'简体中文', pressed:true}));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(requestBridge).not.toHaveBeenCalledWith('settings.language', expect.anything());
+  });
+
+  it('honors a pasted HTTP URL in English without probing or rewriting it', async () => {
+    vi.mocked(requestBridge).mockResolvedValueOnce({ language: 'en-US', session: null });
     render(<FocusProvider><App /></FocusProvider>);
     const server = await screen.findByLabelText('Server address');
     expect(document.documentElement.lang).toBe('en-US');
@@ -97,18 +151,16 @@ describe('App authentication surfaces', () => {
     expect(screen.getByLabelText('Port').getAttribute('placeholder')).toBe('8920');
     fireEvent.change(server, { target: { value: 'http://nas:8096' } });
     fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'viewer' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Sign in to Emby' }));
-    expect(screen.getByRole('alert').textContent).toContain('HTTPS required');
+    expect(screen.getByRole('button', { pressed: true }).textContent).toBe('HTTP');
     expect(requestBridge).toHaveBeenCalledTimes(1);
     vi.mocked(requestBridge).mockReturnValueOnce(new Promise(() => undefined));
-    fireEvent.change(server, { target: { value: 'https://192.168.1.10' } });
     fireEvent.click(screen.getByRole('button', { name: 'Sign in to Emby' }));
-    expect(requestBridge).toHaveBeenLastCalledWith('auth.login', expect.objectContaining({ serverUrl:'https://192.168.1.10' }), expect.anything());
+    expect(requestBridge).toHaveBeenLastCalledWith('auth.login', expect.objectContaining({ serverUrl:'http://nas:8096' }), expect.anything());
   });
 
   it.each(['gamepad', 'keyboard'])('handles Xbox login from boot to home using %s and native text edits', async (device) => {
     const values = { serverUrl: device === 'gamepad' ? '192.168.1.10' : 'emby.example', username: 'viewer', password: 'secret' };
-    const resolved = device === 'gamepad' ? 'http://192.168.1.10:8096' : 'https://emby.example';
+    const resolved = device === 'gamepad' ? 'https://192.168.1.10:8920' : 'https://emby.example';
     const session = {
       serverUrl: resolved, userId: 'viewer-id', userName: values.username,
       accessToken: 'fixture-session', authorization: 'fixture-authorization',
@@ -298,6 +350,8 @@ describe('App authentication surfaces', () => {
     const submit = screen.getByRole('button', { name: '登录 Emby' });
     expect([port.value, port.placeholder]).toEqual(['', '443']);
     fireEvent.change(server, { target: { value: 'nas' } });
+    expect([port.value, port.placeholder]).toEqual(['', '8920']);
+    fireEvent.click(screen.getByRole('button', { name: 'HTTP' }));
     expect([port.value, port.placeholder]).toEqual(['', '8096']);
     fireEvent.change(screen.getByLabelText('用户名'), { target: { value: 'viewer' } });
     fireEvent.change(port, { target: { value: '65536' } });
@@ -1381,11 +1435,12 @@ describe('App browse route integration', () => {
       name: '打开 Busy route library anonymous',
     });
     fireEvent.click(screen.getByRole('button', { name: '首页' }));
-    expect(screen.getByText('处理中…')).toBeTruthy();
+    expect(screen.getByText('正在加载…').getAttribute('role')).toBe('status');
+    expect(document.querySelector('.app-notices')).toBeNull();
     fireEvent.click(library);
 
     await screen.findByRole('heading', { name: 'Busy route library anonymous' });
-    await waitFor(() => expect(screen.queryByText('处理中…')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('正在加载…')).toBeNull());
 
     await act(async () => {
       resolveStaleHome({ rows: [], failedKinds: [] });
@@ -1472,13 +1527,14 @@ describe('App browse route integration', () => {
       name: '打开 Pending details item anonymous',
     });
     fireEvent.click(item);
-    expect(screen.getByText('处理中…')).toBeTruthy();
+    expect(screen.getByText('正在加载…').getAttribute('role')).toBe('status');
+    expect(document.querySelector('.app-notices')).toBeNull();
     fireEvent.keyDown(item, { key: 'Escape' });
 
     await screen.findByRole('button', {
       name: '打开 Pending details library anonymous',
     });
-    await waitFor(() => expect(screen.queryByText('处理中…')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('正在加载…')).toBeNull());
 
     await act(async () => {
       resolveDetails(

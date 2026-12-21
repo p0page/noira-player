@@ -109,10 +109,12 @@ public sealed class GamepadInputNormalizerState
     public const double ThumbstickReleaseThreshold = 0.50;
     private const double NeutralThreshold = 0.25;
     private const double AxisMargin = 0.15;
-    private const double StrongTurnThreshold = 0.80;
     private const long RecenterMilliseconds = 48;
+    private const long TurnConfirmationMilliseconds = 48;
     private long? _neutralSince;
     private InputButtonState _pending;
+    private long _pendingSince;
+    private long _directionSince;
     private bool _released;
 
     private const InputButtonState DirectionMask =
@@ -164,13 +166,12 @@ public sealed class GamepadInputNormalizerState
             return actions;
         }
 
-        // Release immediately but don't arm on a single zero sample. A spring
-        // rebound or a missed reading must not generate a second press. A new
-        // sustained push is accepted when the short settling period expires.
+        // Only time spent in the centre counts. A rebound that leaves it
+        // early must not arm another press while still outside the centre.
         if (_neutralSince is long since)
         {
-            if (timestampMilliseconds - since < RecenterMilliseconds) return actions;
             _neutralSince = null;
+            if (timestampMilliseconds - since < RecenterMilliseconds) return actions;
             _thumbstickDirection = InputButtonState.None;
             _released = false;
         }
@@ -188,14 +189,17 @@ public sealed class GamepadInputNormalizerState
                 return _released ? actions : actions | _thumbstickDirection;
             }
 
-            // A light cross-axis roll or spring recoil can skip the centre
-            // between polls. Confirm two consecutive samples before changing
-            // direction, but keep a decisive turn and the initial push immediate.
-            if (Math.Max(x, y) < StrongTurnThreshold && _pending != candidate)
+            // Even a full-scale sample can be a passing diagonal or recoil.
+            // A rolling turn must settle, never generate a burst of fresh
+            // presses. A separate push after recentering remains immediate.
+            if (_pending != candidate)
             {
                 _pending = candidate;
-                return _released ? actions : actions | _thumbstickDirection;
+                _pendingSince = timestampMilliseconds;
             }
+            if (timestampMilliseconds - _pendingSince < TurnConfirmationMilliseconds ||
+                timestampMilliseconds - _directionSince < InputRepeatState.RepeatIntervalMilliseconds)
+                return _released ? actions : actions | _thumbstickDirection;
         }
 
         // One sample of a near-diagonal can precede a clean cardinal push.
@@ -209,6 +213,7 @@ public sealed class GamepadInputNormalizerState
         _pending = InputButtonState.None;
         _released = false;
         _thumbstickDirection = candidate;
+        _directionSince = timestampMilliseconds;
         return actions | candidate;
     }
 

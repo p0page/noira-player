@@ -19,6 +19,7 @@ import { coreRowOrder } from './focus/regionNavigation';
 import { EmbyRequestError, EmbyWebClient } from './emby';
 import { episodeList, playbackTitle, preferredEpisode } from './episodes';
 import { BrowseShell, type BrowseShellProps } from './components/BrowseShell';
+import { ArtworkContext } from './components/ArtworkImage';
 import { LoadingSessionView, LoginView } from './components/AuthViews';
 import { resolveSection, type ReturnIntent } from './focus/entryPolicy';
 import { firstHomeTarget, getHomeRowScopeKey } from './components/MediaRow';
@@ -57,7 +58,6 @@ type AuthState = 'loading' | 'login' | 'browse';
 export function App() {
   const focusPolicy = useFocusNavigationPolicy();
   const [isXbox, setIsXbox] = useState(false);
-  const [requireHttps, setRequireHttps] = useState(false);
   const searchSnapshot = useRef<SearchSnapshot | undefined>(undefined);
   const [openSearchKeyboard, setOpenSearchKeyboard] = useState(false);
   const [authState, setAuthState] = useState<AuthState>('loading');
@@ -70,6 +70,7 @@ export function App() {
   const [activeLibrary, setActiveLibrary] = useState<LibraryView | null>(null);
   const [selectedItem, setSelectedItem] = useState<MediaItem | null>(null);
   const [episodes, setEpisodes] = useState<MediaItem[]>([]);
+  const [startInEpisodes, setStartInEpisodes] = useState(false);
   const [restoreRequest, setRestoreRequest] =
     useState<FocusRestoreRequest | null>(null);
   const [detailsLayer, setDetailsLayer] = useState<BrowseShellProps['modalLayer']>();
@@ -105,6 +106,7 @@ export function App() {
 
     return () => {
       mountedRef.current = false;
+      activeClient.current?.artwork.dispose();
     };
   }, []);
 
@@ -184,7 +186,6 @@ export function App() {
       }
 
       if (result.language) useLanguage(result.language);
-      setRequireHttps(result.requireHttps === true);
       setIsXbox(result.isXbox === true);
       if (!result.session) {
         resetAuthenticatedState();
@@ -394,7 +395,7 @@ export function App() {
     setRouteStack(nextStack);
   }
 
-  async function loadDetails(itemId: string, origin: FocusTarget, chosen?: MediaItem) {
+  async function loadDetails(itemId: string, origin: FocusTarget, chosen?: MediaItem, seriesPreview?: MediaItem) {
     if (logoutPendingRef.current) {
       return;
     }
@@ -419,7 +420,11 @@ export function App() {
         const candidates = root.type === 'Season'
           ? list.filter(e => e.seasonId ? e.seasonId === root.id : e.parentIndexNumber === root.indexNumber)
           : list;
-        const target = client.browse.lastPartialEpisode(candidates) ?? preferredEpisode(candidates);
+        const recent = seriesPreview?.latestEpisodes?.seasons[0];
+        const firstNew = recent?.ranges[0].start;
+        const target = (recent && candidates.find(e =>
+          e.parentIndexNumber === recent.season && e.indexNumber === firstNew))
+          ?? client.browse.lastPartialEpisode(candidates) ?? preferredEpisode(candidates);
         if (!target) {
           setError(t('该剧暂无可播放的单集，请检查媒体库。'));
           return;
@@ -448,6 +453,8 @@ export function App() {
         return;
       }
 
+      const openEpisodes = !!seriesPreview && root.type === 'Series' && list.length > 0;
+      setStartInEpisodes(openEpisodes);
       setEpisodes(list);
       setSelectedItem(item);
       if (item.type === 'Episode' && item.seriesId && !list.length) {
@@ -473,7 +480,7 @@ export function App() {
           // Native playback can still resolve a default source at launch.
         });
       }
-      setRestoreRequest(chosen ? createFocusRestoreRequest({
+      setRestoreRequest(chosen && !openEpisodes ? createFocusRestoreRequest({
         scopeKey: getDetailsActionsScopeKey(), focusKey: getDetailsPlayFocusKey(),
       }) : null);
       setRouteStack(nextStack);
@@ -618,6 +625,7 @@ export function App() {
         requireAuthentication();
       return response;
     });
+    activeClient.current?.artwork.dispose();
     activeClient.current = nextClient;
     setClient(nextClient);
     return nextClient;
@@ -626,6 +634,7 @@ export function App() {
   function requireAuthentication() {
     if (!activeClient.current) return;
     const previous = activeClient.current.loginHint;
+    activeClient.current.artwork.dispose();
     activeClient.current = null;
     const generation = beginOperation();
     window.setTimeout(() => {
@@ -659,6 +668,7 @@ export function App() {
   }
 
   function resetAuthenticatedState() {
+    activeClient.current?.artwork.dispose();
     activeClient.current = null;
     setReauth(undefined);
     setCredentialError(false);
@@ -678,10 +688,12 @@ export function App() {
 
   return (
     <div className="app-root" data-device={isXbox ? 'xbox' : 'desktop'} data-auth={authState}>
-      {authState === 'browse' && (error || busy) ? (
+      {authState === 'browse' && busy ? (
+        <span className="loading-status" role="status">{bilingual('正在加载…', 'Loading…')}</span>
+      ) : null}
+      {authState === 'browse' && error ? (
         <div className="app-notices">
-          {error ? <p role="alert">{error}</p> : null}
-          {busy ? <p aria-live="polite">{bilingual('处理中…', 'Working…')}</p> : null}
+          <p role="alert">{error}</p>
         </div>
       ) : null}
 
@@ -702,7 +714,6 @@ export function App() {
           credentialError={credentialError}
           onClearError={() => setError('')}
           nativeTextEntry={isXbox}
-          requireHttps={requireHttps}
           onSubmit={login}
         />
       ) : null}
@@ -737,6 +748,7 @@ export function App() {
           restoreRequest={restoreRequest}
           routeStack={routeStack}
         >
+          <ArtworkContext.Provider value={client?.artwork}>
           {currentRoute.kind === 'home' || currentRoute.kind === 'libraries' ? (
             <HomePage
               key={currentRoute.kind}
@@ -749,6 +761,7 @@ export function App() {
               onOpenLibrary={openLibrary}
               onResume={(item, origin) => void playNatively(item, origin)}
               onOpenMedia={(item, origin) => void loadDetails(item.id, origin)}
+              onOpenEpisodes={(item, origin) => void loadDetails(item.id, origin, undefined, item)}
             />
           ) : null}
 
@@ -784,6 +797,7 @@ export function App() {
           {currentRoute.kind === 'details' && selectedItem ? (
             <DetailsPage
               key={selectedItem.id}
+              startInEpisodes={startInEpisodes}
               episodes={episodes}
               onEpisode={episode => {
                 if (episode.id !== selectedItem.id && !busy)
@@ -798,6 +812,7 @@ export function App() {
               onPlay={(item) => void playNatively(item)}
             />
           ) : null}
+          </ArtworkContext.Provider>
         </BrowseShell>
       ) : null}
     </div>

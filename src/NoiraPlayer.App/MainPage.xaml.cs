@@ -62,11 +62,25 @@ namespace NoiraPlayer.App
             if (AnalyticsInfo.VersionInfo.DeviceFamily == "Windows.Xbox")
             {
                 _webBridge.EditTextField = EditTextFieldAsync;
+                PreviewKeyDown += SuppressMappedDirection;
+                PreviewKeyUp += SuppressMappedDirection;
             }
             PlaybackDiagnosticsLog.WriteBuildMarker(typeof(MainPage));
             NavigationCacheMode = NavigationCacheMode.Required;
             Loaded += MainPage_OnLoaded;
             Unloaded += MainPage_OnUnloaded;
+        }
+
+        // The physical pump owns navigation. Stop the platform's second
+        // representation before WebView can translate it to an ordinary arrow.
+        private void SuppressMappedDirection(object sender, KeyRoutedEventArgs args)
+        {
+            if (!_webInputReady || _activeEdit != null || RecoveryPanel.Visibility == Visibility.Visible) return;
+            if (args.OriginalKey is VirtualKey.GamepadDPadLeft or VirtualKey.GamepadDPadRight or
+                VirtualKey.GamepadDPadUp or VirtualKey.GamepadDPadDown or
+                VirtualKey.GamepadLeftThumbstickLeft or VirtualKey.GamepadLeftThumbstickRight or
+                VirtualKey.GamepadLeftThumbstickUp or VirtualKey.GamepadLeftThumbstickDown)
+                args.Handled = true;
         }
 
         protected override void OnNavigatedTo(NavigationEventArgs e)
@@ -211,6 +225,9 @@ namespace NoiraPlayer.App
                 if (ReferenceEquals(owner, ShellWebView)) ShellWebView_OnWebMessageReceived(sender, args);
             };
             core.AddWebResourceRequestedFilter("https://art.noira.local/*", CoreWebView2WebResourceContext.Image);
+            // WebView2 reports fetch() as XmlHttpRequest on some runtimes.
+            core.AddWebResourceRequestedFilter("https://art.noira.local/*", CoreWebView2WebResourceContext.XmlHttpRequest);
+            core.AddWebResourceRequestedFilter("https://art.noira.local/*", CoreWebView2WebResourceContext.Fetch);
             core.WebResourceRequested += (sender, args) =>
             {
                 if (ReferenceEquals(owner, ShellWebView)) OnArtworkRequested(sender, args);
@@ -258,17 +275,26 @@ namespace NoiraPlayer.App
         private async void OnArtworkRequested(CoreWebView2 sender, CoreWebView2WebResourceRequestedEventArgs args)
         {
             var deferral = args.GetDeferral();
+            var headers = "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nAccess-Control-Allow-Origin: " +
+                _webAppSource.GetLeftPart(UriPartial.Authority);
             try
             {
                 var image = await _webBridge.GetArtworkAsync(args.Request.Uri);
                 var stream = new System.IO.MemoryStream(image.Bytes, writable: false);
                 args.Response = sender.Environment.CreateWebResourceResponse(
                     System.IO.WindowsRuntimeStreamExtensions.AsRandomAccessStream(stream), 200, "OK",
-                    "Content-Type: " + image.Mime + "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff");
+                    "Content-Type: " + image.Mime + "\r\n" + headers);
             }
-            catch (Exception)
+            catch (Exception error)
             {
-                try { args.Response = sender.Environment.CreateWebResourceResponse(null, 404, "Not Found", "Cache-Control: no-store"); }
+                var status = error switch
+                {
+                    System.Net.Http.HttpRequestException { StatusCode: { } code } => (int)code,
+                    ArgumentException => 400,
+                    OperationCanceledException => 504,
+                    _ => 502,
+                };
+                try { args.Response = sender.Environment.CreateWebResourceResponse(null, status, "Artwork unavailable", headers); }
                 catch (Exception) { /* WebView may have closed. */ }
             }
             finally
@@ -389,9 +415,22 @@ namespace NoiraPlayer.App
             editor.MinWidth = editor.MinHeight = 0;
             editor.Width = bounds.Width * ShellWebView.ActualWidth;
             editor.Height = bounds.Height * ShellWebView.ActualHeight;
-            editor.FontSize = editor.Height / 2.85;
-            editor.VerticalContentAlignment = VerticalAlignment.Center;
-            editor.Padding = new Thickness(0);
+            editor.FontSize = bounds.FontSize > 0
+                ? Math.Min(editor.Height, bounds.FontSize * ShellWebView.ActualHeight)
+                : editor.Height / 2.85;
+            editor.IsTextScaleFactorEnabled = false; // WebView already supplied the rendered size.
+            // UWP TextBox and PasswordBox templates bind both ContentElement and
+            // PlaceholderTextContentPresenter to Padding, not VerticalContentAlignment.
+            var line = new TextBlock
+            {
+                Text = "Ag",
+                FontFamily = editor.FontFamily,
+                FontWeight = editor.FontWeight,
+                FontSize = editor.FontSize,
+                IsTextScaleFactorEnabled = false
+            };
+            line.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+            editor.Padding = new Thickness(0, InputPaneLayout.CenteredTextInset(editor.Height, line.DesiredSize.Height), 0, 0);
             editor.UseSystemFocusVisuals = false;
             editor.BorderThickness = new Thickness(0);
             var clear = new SolidColorBrush(Windows.UI.Colors.Transparent);

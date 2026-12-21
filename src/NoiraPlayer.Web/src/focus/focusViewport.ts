@@ -25,9 +25,12 @@ function alignRail(card: HTMLElement, scope: HTMLElement, policy: FocusNavigatio
   const bounds = card.getBoundingClientRect();
   if (region?.slots && track.closest('[data-device="xbox"]')) {
     const index = Array.prototype.indexOf.call(track.children, card);
-    const first = policy.visibleStart(id, index, track.childElementCount, region.slots);
-    const width = railSlotWidth(track, bounds);
-    track.scrollLeft = first * (width + (parseFloat(styles.columnGap) || 0));
+    // The focused member may occupy several regular slots, but is one stop.
+    const span = Math.min(region.slots, Number(card.dataset.focusSpan) || 1);
+    const capacity = region.slots - span + 1;
+    const first = policy.visibleStart(id, index, track.childElementCount, capacity);
+    const pitch = (railSlotWidth(track, bounds) + (parseFloat(styles.columnGap) || 0)) / span;
+    track.scrollLeft = first * pitch;
   } else {
     const frame = track.getBoundingClientRect();
     track.scrollLeft += reveal(bounds.left, bounds.right,

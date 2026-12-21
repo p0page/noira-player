@@ -1,17 +1,19 @@
 import { t, bilingual } from '../i18n';
-import { ImageOff, Info, Play } from 'lucide-react';
-import { useState } from 'react';
+import { Info, Play } from 'lucide-react';
+import { ArtworkFallback, ArtworkImage, type ArtworkPriority } from './ArtworkImage';
 import type { LibraryView, MediaItem } from '../types';
 import { Focusable } from '../focus/Focusable';
 import { episodeCaption, playbackTitle } from '../episodes';
+import { LatestEpisodes } from './LatestEpisodes';
 
 export type MediaCardItem = MediaItem | LibraryView;
 export type MediaCardVariant = 'poster' | 'wide';
-export type ArtworkPriority = 'deferred' | 'initial-viewport';
 export const initialGridArtworkPriorityCount = 10;
 
 export interface MediaCardProps {
   artworkPriority: ArtworkPriority;
+  preloadWide?: boolean;
+  latest?: boolean;
   disabled?: boolean;
   showResumeInfo?: boolean;
   focusKey: string;
@@ -23,6 +25,8 @@ export interface MediaCardProps {
 
 export function MediaCard({
   artworkPriority,
+  preloadWide,
+  latest,
   disabled,
   showResumeInfo = true,
   focusKey,
@@ -42,13 +46,15 @@ export function MediaCard({
   const remaining = !isLibraryView(item) && item.runtimeTicks && item.startPositionTicks
     ? Math.ceil((item.runtimeTicks - item.startPositionTicks) / 600_000_000) : 0;
   const progress = isLibraryView(item) ? null : resolveProgress(item);
+  const series = latest && !isLibraryView(item) && item.type === 'Series' ? item : undefined;
 
   const visual = (
     <span className="media-card__visual" data-focus-bounds>
       <span className="media-card__artwork" data-media-artwork data-focus-bounds>
         {images.length ? (
           <ArtworkImage
-            key={JSON.stringify([variant, ...images])}
+            key={item.id}
+            preload={preloadWide ? artworkCandidates(item, 'wide') : undefined}
             candidates={images}
             portrait={variant === 'poster'}
             priority={artworkPriority}
@@ -71,6 +77,7 @@ export function MediaCard({
       </span>
       <span className="media-card__copy" data-focus-bounds data-focus-expanded-width={variant === 'wide' || undefined}>
         <span className="media-card__title">{title}</span>
+        {series && <LatestEpisodes id={focusKey + ':updates'} updates={series.latestEpisodes} />}
         <span className="media-card__metadata">{episode?.seriesName ? episodeCaption(episode) : caption}</span>
         {remaining > 0 && <span className="media-card__remaining">
           {variant === 'wide' && <span className="resume-meter" aria-hidden="true"><span style={{ width: `${progress}%` }} /></span>}
@@ -98,6 +105,8 @@ export function MediaCard({
         ? bilingual(`继续播放 ${label}`, `Resume ${label}`)
         : bilingual(`打开 ${label}`, `Open ${label}`)}
       className="media-card"
+      data-focus-span={series ? 3 : undefined}
+      aria-describedby={series ? focusKey + ':updates' : undefined}
       data-card-variant={variant}
       data-item-id={item.id}
       disabled={disabled}
@@ -110,42 +119,6 @@ export function MediaCard({
   );
 }
 
-// Primary can be a 16:9 episode still. Keep it invisible until the browser
-// decodes its intrinsic dimensions, including when focus changes the slot.
-export function ArtworkImage({ candidates, portrait = false, priority }: {
-  candidates: string[];
-  portrait?: boolean;
-  priority: ArtworkPriority;
-}) {
-  const [index, setIndex] = useState(0);
-  const url = candidates[index];
-  if (!url) return <ArtworkFallback />;
-  return (
-    <img
-      key={url}
-      src={url}
-      alt=""
-      fetchPriority={priority === 'initial-viewport' ? 'high' : 'auto'}
-      loading={priority === 'initial-viewport' ? 'eager' : 'lazy'}
-      onLoad={({ currentTarget: image }) => {
-        const aspect = image.naturalWidth / image.naturalHeight;
-        const isPoster = aspect >= .53 && aspect <= .82;
-        if (portrait && !isPoster) setIndex(index + 1);
-        else image.dataset.shape = isPoster ? 'poster' : 'wide';
-      }}
-      onError={() => setIndex(index + 1)}
-    />
-  );
-}
-
-function ArtworkFallback() {
-  return (
-    <span className="media-card__fallback" aria-hidden="true">
-      <ImageOff size={28} strokeWidth={1.7} />
-    </span>
-  );
-}
-
 export function isLibraryView(item: MediaCardItem): item is LibraryView {
   return 'collectionType' in item;
 }
@@ -154,7 +127,7 @@ export function artworkCandidates(item: MediaCardItem, variant: MediaCardVariant
   if (isLibraryView(item)) return item.imageUrl ? [item.imageUrl] : [];
   const { primary, backdrop, thumb, banner, seriesPoster, seasonPoster } = item.artwork;
   const posters = [seriesPoster, seasonPoster, primary, item.imageUrl];
-  const urls = variant === 'wide' ? [backdrop, thumb, primary, banner, ...posters] : posters;
+  const urls = variant === 'wide' ? [backdrop, thumb, banner, primary, ...posters] : posters;
   return [...new Set(urls.filter((url): url is string => !!url?.trim()))];
 }
 

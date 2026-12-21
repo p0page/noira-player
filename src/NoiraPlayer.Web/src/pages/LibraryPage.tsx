@@ -344,7 +344,7 @@ export function LibraryPage({
         ) : null}
 
         {loadStatus === 'loading' && renderedIdentity === identity ? (
-          <p className="library-page__status" role="status">
+          <p className="loading-status" role="status">
             {t('正在加载媒体库…')}
           </p>
         ) : null}

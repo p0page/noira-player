@@ -94,6 +94,7 @@ export function MediaRow({
           {entries.map(({ focusKey, item }, itemIndex) => (
             <MediaCard
               key={focusKey}
+              preloadWide={row.kind === 'resume' && Math.abs(itemIndex - current) === 1}
               artworkPriority={
                 rowIndex === 0 && itemIndex < initialHomeArtworkPriorityCount
                   ? 'initial-viewport'
@@ -103,6 +104,7 @@ export function MediaRow({
               showResumeInfo={showResumeInfo}
               focusKey={focusKey}
               item={item}
+              latest={row.kind === 'latest'}
               onResume={onResume && !isLibraryView(item)
                 ? () => onResume(item, { focusKey, scopeKey }) : undefined}
               onSelect={() => {

@@ -112,6 +112,8 @@ describe('transient input owners', () => {
     expect(formInput(press, { ...outside, blocked: true })).toBe('consume');
     expect(formInput(press, { ...outside, editing: true })).toBe('consume');
     expect(formInput({ ...press, command: 'back' }, { ...outside, editing: true })).toBe('cancel');
+    expect(formInput(press, { ...outside, modal: true })).toBe('spatial');
+    expect(formInput({ ...press, command: 'back' }, { ...outside, modal: true })).toBe('closeModal');
   });
 
   it('reserves composition and caret movement without swallowing search result navigation', () => {

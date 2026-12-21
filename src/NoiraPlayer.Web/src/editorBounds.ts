@@ -6,11 +6,13 @@ export function editorBounds(input: HTMLInputElement) {
   const style = getComputedStyle(input);
   const inset = parseFloat(style.paddingLeft) || 0;
   const right = parseFloat(style.paddingRight) || 0;
+  const fontSize = parseFloat(style.fontSize);
   return {
     x: Math.round((left + inset) * 10000 / window.innerWidth),
     y: Math.round(top * 10000 / window.innerHeight),
     width: Math.round(Math.max(0, width - inset - right) * 10000 / window.innerWidth),
     height: Math.round(height * 10000 / window.innerHeight),
+    fontSize: Number.isFinite(fontSize) ? Math.round(fontSize * 10000 / window.innerHeight) : 0,
     placeholder: input.placeholder,
   };
 }

@@ -57,9 +57,8 @@ public sealed class SessionIsolationTests
     [InlineData("https://name:pass@server.test")]
     [InlineData("https://server.test?token=sample")]
     [InlineData("https://server.test/#secret")]
-#if !DEBUG
-    [InlineData("http://server.test")]
-#endif
+    [InlineData("http://name:pass@nas")]
+    [InlineData("ftp://nas")]
     public async Task Invalid_credentials_or_endpoint_cannot_replace_the_current_session(string url)
     {
         await Store.SaveAsync(Account("first"));
@@ -67,6 +66,20 @@ public sealed class SessionIsolationTests
         changed.ServerUrl = url;
         await Assert.ThrowsAsync<InvalidOperationException>(() => Store.SaveAsync(changed));
         Assert.Equal("first-token", (await Store.LoadAsync())?.AccessToken);
+    }
+
+    [Fact]
+    public async Task Explicit_HTTP_session_cannot_be_reused_for_HTTPS()
+    {
+        var account = Account("nas");
+        account.ServerUrl = "http://nas:8096/emby";
+        await Store.SaveAsync(account);
+        Assert.Equal(account.ServerUrl, (await Store.LoadAsync())?.ServerUrl);
+        var current = Assert.IsType<ApplicationDataCompositeValue>(_settings.Values["Session.Current"]);
+        current["Session.ServerUrl"] = "https://nas:8096/emby";
+        Assert.Null(await Store.LoadAsync());
+        await Store.ClearAsync();
+        Assert.Null(await Store.LoadAsync());
     }
 
     [Fact]

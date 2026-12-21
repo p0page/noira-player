@@ -6,6 +6,18 @@ namespace NoiraPlayer.Core.Tests.Input;
 public sealed class InputPaneLayoutTests
 {
     [Theory]
+    [InlineData(37, 17)]
+    [InlineData(74, 35)]
+    [InlineData(65, 35)]
+    [InlineData(148, 69)]
+    public void Text_and_hint_share_the_field_center_at_each_scale(double height, double line)
+    {
+        var inset = InputPaneLayout.CenteredTextInset(height, line);
+        Assert.Equal(height / 2, inset + line / 2);
+        Assert.Equal(0, InputPaneLayout.CenteredTextInset(height, height + 2));
+    }
+
+    [Theory]
     [InlineData(540, 0.40)]
     [InlineData(720, 0.50)]
     [InlineData(1080, 0.55)]

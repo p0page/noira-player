@@ -60,7 +60,7 @@ if(store) record('session-isolation',()=>{
     '-c','Release','--filter','FullyQualifiedName~Storage.SessionIsolationTests','--logger','console;verbosity=normal'],
     {env:{...process.env,DOTNET_CLI_UI_LANGUAGE:'en-US',VSLANG:'1033'}});
   const passed=Number(log.match(/Passed:\s*(\d+)/)?.[1]);
-  if (!(passed>=9) || !log.includes('http://server.test') || log.includes('Skipped:'))
+  if (!(passed>=11) || !log.includes('Explicit_HTTP_session_cannot_be_reused_for_HTTPS') || log.includes('Skipped:'))
     throw Error('Missing Release session isolation coverage');
   return {status:'pass',environment:'release-fake-vault',passed};
 });

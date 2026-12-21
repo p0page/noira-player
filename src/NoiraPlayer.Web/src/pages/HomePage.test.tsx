@@ -55,12 +55,24 @@ function HomePage({
   );
 }
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  await setFocus('unmounted-test-root');
   vi.restoreAllMocks();
 });
 
 describe('HomePage', () => {
+  it('waits for a completed request before announcing an empty catalog', () => {
+    const home = (busy: boolean) => <FocusProvider>
+      <HomePage rows={[]} busy={busy} onHome={vi.fn()} onLogout={vi.fn()}
+        onOpenLibrary={vi.fn()} onOpenMedia={vi.fn()} onResume={vi.fn()} />
+    </FocusProvider>;
+    const { rerender } = render(home(true));
+    expect(screen.queryByText('暂无可用媒体。')).toBeNull();
+    rerender(home(false));
+    expect(screen.getByText('暂无可用媒体。').getAttribute('role')).toBe('status');
+  });
+
   it('binds pointer and secondary commands to the same rail member without another focus stop', async () => {
     const open = vi.fn(), resume = vi.fn();
     render(<FocusProvider>
@@ -199,7 +211,8 @@ describe('HomePage', () => {
     expect(card.getAttribute('data-card-variant')).toBe('wide');
   });
 
-  it('replaces a failed image with the matte fallback and retries when its URL changes', () => {
+  it('replaces a missing image with the matte fallback and retries when its URL changes', async () => {
+    const requests = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(null, { status: 404 }));
     const view = render(
       <FocusProvider>
         <HomePage
@@ -227,9 +240,8 @@ describe('HomePage', () => {
     );
 
     const card = screen.getByRole('button', { name: '打开 Image item anonymous' });
-    const firstImage = card.querySelector('img');
-    expect(firstImage?.getAttribute('src')).toBe('/anonymous-one.jpg');
-    fireEvent.error(firstImage as HTMLImageElement);
+    await waitFor(() => expect(card.querySelector('.media-card__fallback')).not.toBeNull());
+    expect(requests).toHaveBeenCalledWith('/anonymous-one.jpg', expect.anything());
     expect(card.querySelector('img')).toBeNull();
     expect(card.querySelector('.media-card__fallback')).not.toBeNull();
 
@@ -259,12 +271,7 @@ describe('HomePage', () => {
       </FocusProvider>,
     );
 
-    expect(
-      screen
-        .getByRole('button', { name: '打开 Image item anonymous' })
-        .querySelector('img')
-        ?.getAttribute('src'),
-    ).toBe('/anonymous-two.jpg');
+    await waitFor(() => expect(requests).toHaveBeenCalledWith('/anonymous-two.jpg', expect.anything()));
   });
 
   it('omits empty rows and defaults an empty Home page to the Guide', async () => {

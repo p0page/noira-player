@@ -1,4 +1,6 @@
 import { BrowseCache } from './catalog/browseCache';
+import { episodeUpdates } from './catalog/latestEpisodes';
+import { ArtworkCache } from './artworkCache';
 import { EmbyRequestError } from './embyError';
 export { EmbyRequestError } from './embyError';
 import type {
@@ -119,8 +121,10 @@ interface EmbyItemDto {
   SeriesName?: string;
   SeriesId?: string;
   SeasonId?: string;
+  ParentId?: string;
   IndexNumber?: number;
   ParentIndexNumber?: number;
+  IndexNumberEnd?: number;
   UserData?: {
     PlaybackPositionTicks?: number;
     IsFavorite?: boolean;
@@ -148,6 +152,7 @@ export class EmbyProtocolError extends Error {
 }
 
 export class EmbyWebClient {
+  readonly artwork = new ArtworkCache();
   readonly browse = new BrowseCache();
   private readonly serverUrl: string;
   private readonly fetcher: FetchLike;
@@ -165,7 +170,7 @@ export class EmbyWebClient {
   get loginHint() {
     // Never copy the session or its credentials into a login form.
     const url = new URL(this.serverUrl);
-    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) return undefined;
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) return undefined;
     return { serverUrl: this.serverUrl, userName: this.userName };
   }
 
@@ -227,15 +232,108 @@ export class EmbyWebClient {
     if (options.parentId?.trim()) {
       query.set('ParentId', options.parentId);
     }
-    query.set('IncludeItemTypes', options.includeItemTypes ?? 'Movie,Series,Episode');
-    query.set('Fields', itemFields);
-    query.set('Limit', String(normalizeLimit(options.limit ?? 50, 50)));
+    const types = options.includeItemTypes ?? 'Movie,Series,Episode';
+    const tvOnly = types === 'Series,Episode';
+    const collectEpisodes = !options.includeItemTypes || tvOnly;
+    const limit = normalizeLimit(options.limit ?? 50, 50);
+    query.set('IncludeItemTypes', types);
+    query.set('Fields', itemFields + ',ParentId');
+    query.set('Limit', String(limit));
+    // The first ungrouped Latest window defines "new". Server grouping
+    // can replace every episode with a container and lose the episode numbers.
+    query.set('GroupItems', String(!collectEpisodes));
     this.addImageQueryParameters(query);
-    const response = await this.getJson<EmbyItemDto[] | null>(
-      `Users/${encodeURIComponent(this.session.userId)}/Items/Latest?${query}`,
-    );
+    const path = `Users/${encodeURIComponent(this.session.userId)}/Items`;
+    const response = await this.getJson<EmbyItemDto[] | null>(`${path}/Latest?${query}`) ?? [];
+    const items = !collectEpisodes ? response : response.filter(item =>
+      (!tvOnly && item.Type === 'Movie') || item.Type === 'Series' || item.Type === 'Episode' || item.Type === 'Season');
+    const cards = await this.latestCards(items, path);
 
-    return (response ?? []).map((item) => this.mapItem(item));
+    // A bulk import can consume the entire window.
+    // Backfill once with containers and movies, never scan the episode history.
+    const needsFill = cards.size < response.length || items.some(item => item.Type !== 'Movie');
+    if (collectEpisodes && needsFill && cards.size < limit) {
+      query.set('IncludeItemTypes', tvOnly ? 'Series' : 'Movie,Series');
+      query.delete('GroupItems');
+      query.set('Recursive', 'true');
+      query.set('SortBy', 'DateCreated');
+      query.set('SortOrder', 'Descending');
+      const extra = await optionalLatest(() => this.getJson<EmbyItemsResponse>(`${path}?${query}`));
+      for (const item of extra?.Items ?? []) {
+        if (cards.size >= limit) break;
+        if (!item.Id || cards.has(item.Id) || (item.Type !== 'Series' && (tvOnly || item.Type !== 'Movie'))) continue;
+        cards.set(item.Id, this.latestCard(item));
+      }
+    }
+    return [...cards.values()].slice(0, limit);
+  }
+
+  private async latestCards(items: EmbyItemDto[], path: string) {
+    // A Latest response may mix series, seasons and individual episodes.
+    // Resolve sparse rows in one batch, matching by ID, never response order.
+    const known = new Map<string, EmbyItemDto>();
+    for (const item of items) if (item.Id) known.set(item.Id, item);
+    const missing = new Set<string>();
+    for (const item of items) {
+      if (item.Type !== 'Episode' && item.Type !== 'Season') continue;
+      const id = item.SeriesId || item.SeasonId || item.ParentId || item.Id;
+      if (id && (!item.SeriesId || (!item.SeriesName?.trim() && !known.has(item.SeriesId)))) {
+        missing.add(id);
+      }
+    }
+    if (missing.size) {
+      const query = new URLSearchParams({
+        Ids: [...missing].join(','), Fields: 'ParentId,SeriesName,ImageTags',
+        Recursive: 'true', Limit: String(missing.size),
+      });
+      const details = await optionalLatest(() => this.getJson<EmbyItemsResponse>(`${path}?${query}`));
+      for (const item of details?.Items ?? []) {
+        if (item.Id && missing.has(item.Id)) known.set(item.Id, { ...known.get(item.Id), ...item });
+      }
+    }
+
+    const cards = new Map<string, MediaItem>();
+    const updates = new Map<string, EmbyItemDto[]>();
+    for (const raw of items) {
+      if (!raw.Id) continue;
+      const item = known.get(raw.Id) ?? raw;
+      if (item.Type !== 'Episode' && item.Type !== 'Season') {
+        if (!cards.has(raw.Id)) cards.set(raw.Id, this.latestCard(item));
+        continue;
+      }
+      const parent = known.get(item.SeasonId || item.ParentId || '');
+      const seriesId = item.SeriesId || (parent?.Type === 'Series' ? parent.Id : parent?.SeriesId);
+      const series = known.get(seriesId ?? '');
+      const name = series?.Name?.trim() || item.SeriesName?.trim() || parent?.SeriesName?.trim() || raw.SeriesName?.trim();
+      if (!seriesId) continue;
+      if (item.Type === 'Episode') {
+        const episodes = updates.get(seriesId) ?? [];
+        episodes.push(item);
+        updates.set(seriesId, episodes);
+      }
+      if (!name || cards.has(seriesId)) continue;
+      // Use the series route and poster, not the newest episode's progress/year.
+      const card = this.latestCard({ ...series, Type: 'Series', Id: seriesId, Name: name });
+      const season = item.SeasonId || (parent?.Type === 'Season' ? parent.Id : undefined);
+      if (season) {
+        card.artwork.seriesPoster = card.artwork.primary;
+        card.artwork.seasonPoster = this.getImageUrl(season);
+      }
+      cards.set(seriesId, card);
+    }
+    for (const [id, episodes] of updates) {
+      const card = cards.get(id);
+      if (card?.type === 'Series') card.latestEpisodes = episodeUpdates(episodes);
+    }
+    return cards;
+  }
+
+  private latestCard(item: EmbyItemDto): MediaItem {
+    const card = this.mapItem(item);
+    if (item.Type === 'Series' && !card.artwork.primary) {
+      card.artwork.primary = this.getImageUrl(card.id);
+    }
+    return card;
   }
 
   async getItemsPage(
@@ -469,6 +567,15 @@ export class EmbyWebClient {
 
   private createUrl(path: string): string {
     return `${this.serverUrl}/${path.replace(/^\/+/, '')}`;
+  }
+}
+
+async function optionalLatest<T>(request: () => Promise<T>): Promise<T | undefined> {
+  try {
+    return await request();
+  } catch (error) {
+    if (error instanceof EmbyRequestError && [401, 403].includes(error.status)) throw error;
+    return undefined;
   }
 }
 

@@ -332,9 +332,150 @@ describe('EmbyWebClient', () => {
     expect(url.pathname).toBe('/emby/Users/user%201%2Fslash/Items/Latest');
     expect(url.searchParams.get('ParentId')).toBe('view /1');
     expect(url.searchParams.get('IncludeItemTypes')).toBe('Movie,Episode');
-    expect(url.searchParams.get('Fields')).toBe(mappedItemFields.join(','));
+    expect(url.searchParams.get('GroupItems')).toBe('true');
+    expect(url.searchParams.get('Fields')).toBe([...mappedItemFields, 'ParentId'].join(','));
     expect(url.searchParams.get('Limit')).toBe('16');
     expectImageQuery(url);
+  });
+
+  it.each([false, true])('summarizes only the first ungrouped window, tv library: %s', async tv => {
+    const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith('/Latest')) return jsonResponse([19, 17, 18, 16, 15, 17].map((n,i) => ({
+        Id: 'e'+i, Type:'Episode', SeriesId:'s', SeriesName:'North', ParentIndexNumber:3, IndexNumber:n,
+      })));
+      return jsonResponse({Items:[{Id:'s',Type:'Series'}, {Id:'t',Type:'Series',ChildCount:100}]});
+    });
+    const cards = await new EmbyWebClient(session, fetcher).getLatestItems({
+      limit:6, ...(tv ? {parentId:'tv',includeItemTypes:'Series,Episode'} : {}),
+    });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    const queries = fetcher.mock.calls.map(([url]) => new URL(String(url)).searchParams);
+    expect(queries[0].get('GroupItems')).toBe('false');
+    expect(queries[1].get('IncludeItemTypes')).toBe(tv ? 'Series' : 'Movie,Series');
+    expect(queries.every(q => !q.has('StartIndex') && q.get('ParentId') === (tv ? 'tv' : null))).toBe(true);
+    expect(cards[0].latestEpisodes).toEqual({count:5,seasons:[{season:3,ranges:[{start:15,end:19}]}]});
+    expect(cards[1].latestEpisodes).toBeUndefined();
+  });
+
+  it('keeps season boundaries, gaps and specials; merges multi-episode versions by series ID', async () => {
+    const client = new EmbyWebClient(session, async () => jsonResponse([
+      {Id:'s',Type:'Series',Name:'North',ChildCount:89},
+      ...[[1,3,5],[1,5,6],[1,8],[2,1],[0,1],[1,0],[1,-3],[]].map(([season,n,end],i) => ({
+        Id:'e'+i, Type:'Episode',SeriesId:'s',ParentIndexNumber:season,IndexNumber:n,IndexNumberEnd:end,
+      })),
+      {Id:'a',Type:'Episode',SeriesId:'other',SeriesName:'North',ParentIndexNumber:2,IndexNumber:1},
+    ]));
+    const cards = await client.getLatestItems({limit:2});
+    expect(cards[0].latestEpisodes).toEqual({count:7,seasons:[
+      {season:2,ranges:[{start:1,end:1}]},
+      {season:1,ranges:[{start:3,end:6},{start:8,end:8}]},
+      {season:0,ranges:[{start:1,end:1}]},
+    ]});
+    expect(cards[1].latestEpisodes?.count).toBe(1);
+  });
+
+  it('keeps first appearance order, not episode progress, without conflating same-name shows or films', async () => {
+    const fetcher = vi.fn(async () => jsonResponse([
+      { Id:'e2', Type:'Episode', SeriesId:'s', SeriesName:'North', UserData:{ PlaybackPositionTicks:42 } },
+      { Id:'m', Type:'Movie', Name:'North' },
+      { Id:'e1', Type:'Episode', SeriesId:'s', SeriesName:'North' },
+      { Id:'s2', Type:'Series', Name:'North' },
+      { Id:'s', Type:'Series', Name:'North', ProductionYear:2020 },
+    ]));
+    const cards = await new EmbyWebClient(session, fetcher).getLatestItems({limit:3});
+    expect(cards.map(c => c.id)).toEqual(['s','m','s2']);
+    expect(cards[0]).toMatchObject({ type:'Series', name:'North', productionYear:2020 });
+    expect(cards[0].startPositionTicks).toBeUndefined();
+    expect(cards[0].artwork.primary).toContain('/Items/s/Images/Primary');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('recovers missing shows from series, season and episode IDs in a single unordered batch', async () => {
+    const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith('/Latest')) return jsonResponse([
+        { Id:'a', Type:'Episode', SeriesId:'s' }, { Id:'b', Type:'Episode', SeriesId:'s' },
+        { Id:'c', Type:'Episode', ParentId:'season' }, { Id:'d', Type:'Episode', Name:'第 19 集' },
+      ]);
+      return jsonResponse({Items:[
+        { Id:'d', Type:'Episode', SeriesId:'east', SeriesName:'East' },
+        { Id:'season', Type:'Season', SeriesId:'west', SeriesName:'West' },
+        { Id:'s', Type:'Series', Name:'North' },
+      ]});
+    });
+    const cards = await new EmbyWebClient(session, fetcher).getLatestItems({limit:3});
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(new URL(String(fetcher.mock.calls[1][0])).searchParams.get('Ids')).toBe('s,season,d');
+    expect(cards.map(c => [c.id,c.name])).toEqual([['s','North'],['west','West'],['east','East']]);
+    expect(cards[1].artwork.seasonPoster).toContain('/Items/season/Images/Primary');
+  });
+
+  it('backfills a full batch of episodes once without duplicating the show or reordering the row', async () => {
+    const fetcher = vi.fn(async (input: RequestInfo | URL) =>
+      new URL(String(input)).searchParams.get('IncludeItemTypes') === 'Movie,Series'
+        ? jsonResponse({Items:[{Id:'m',Type:'Movie'}, {Id:'s',Type:'Series'}, {Id:'t',Type:'Series'}]})
+        : jsonResponse(Array.from({length:24}, (_,i)=>({
+          Id:'e'+i, Type:'Episode', SeriesId:'s', SeriesName:'North', Name:'Episode '+i,
+        }))));
+    const cards = await new EmbyWebClient(session, fetcher).getLatestItems({limit:24});
+    expect(cards.map(c=>c.id)).toEqual(['s','m','t']);
+    expect(cards[0]).toMatchObject({type:'Series',name:'North'});
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    const fill = new URL(String(fetcher.mock.calls[1][0]));
+    expect(fill.pathname).toBe('/emby/Users/user%201%2Fslash/Items');
+    expect(Object.fromEntries(fill.searchParams)).toMatchObject({
+      IncludeItemTypes:'Movie,Series', SortBy:'DateCreated', SortOrder:'Descending', Recursive:'true', Limit:'24',
+    });
+  });
+
+  it('fills a single server-grouped result without switching to individual episodes', async () => {
+    const series = {Id:'s', Type:'Series', Name:'North', ChildCount:24};
+    const client = new EmbyWebClient(session, async input =>
+      new URL(String(input)).pathname.endsWith('/Latest') ? jsonResponse([series])
+        : jsonResponse({Items:[series, {Id:'m',Type:'Movie',Name:'Next'}]}));
+    const cards = await client.getLatestItems({limit:24});
+    expect(cards.map(c=>c.id)).toEqual(['s','m']);
+  });
+
+  it.each(['repeat','error','same-show'])('never switches to episode cards when backfill returns %s', async mode => {
+    const episodes = Array.from({length:24}, (_,i)=>({
+      Id:'e'+i, Type:'Episode', SeriesId:'s', Name:'第 '+(101-i)+' 集', IndexNumber:101-i, ParentIndexNumber:1,
+    }));
+    const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+      const query = new URL(String(input)).searchParams;
+      const series = {Id:'s', Type:'Series', Name:'North'};
+      if (query.has('Ids')) return jsonResponse({Items:[series]});
+      if (query.get('IncludeItemTypes') === 'Movie,Series') {
+        if (mode === 'error') return new Response(null, {status:400});
+        return jsonResponse({Items:mode === 'same-show' ? [series] : episodes});
+      }
+      return jsonResponse(episodes);
+    });
+    const cards = await new EmbyWebClient(session, fetcher).getLatestItems({limit:24});
+    expect(cards).toMatchObject([{id:'s',type:'Series',name:'North'}]);
+    expect(cards[0].artwork.primary).toContain('/Items/s/Images/Primary');
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+
+  it('replaces unidentifiable episodes with available containers when lookup is unsupported', async () => {
+    const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+      const query = new URL(String(input)).searchParams;
+      if (query.has('Ids')) return new Response(null, {status:400});
+      return jsonResponse(query.get('IncludeItemTypes') === 'Movie,Series'
+        ? {Items:[{Id:'s', Type:'Series', Name:'North'}]}
+        : [{Id:'a', Type:'Episode', Name:'第 19 集'}, {Id:'b', Type:'Episode', SeriesName:'East'}]);
+    });
+    const cards = await new EmbyWebClient(session, fetcher).getLatestItems();
+    expect(cards).toMatchObject([{id:'s',type:'Series',name:'North'}]);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([401,403])('propagates %i during optional latest lookups', async status => {
+    const client = new EmbyWebClient(session, async input =>
+      new URL(String(input)).searchParams.has('Ids')
+        ? new Response(null, {status}) : jsonResponse([{Id:'a', Type:'Episode'}]));
+    await expect(client.getLatestItems()).rejects.toMatchObject({status});
   });
 
   it('maps a null latest response to an empty list', async () => {

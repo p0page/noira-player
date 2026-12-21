@@ -6,6 +6,32 @@ namespace NoiraPlayer.Core.Tests.Input;
 public sealed class GamepadInputNormalizerTests
 {
     [Fact]
+    public void One_Continuous_Push_Cannot_Send_A_Burst_Of_New_Presses()
+    {
+        var stick = new GamepadInputNormalizerState();
+        var coordinator = new GamepadInputCoordinator<string>();
+        var presses = new System.Collections.Generic.List<InputCommand>();
+        void Poll(long t, double x, double y)
+        {
+            var buttons = stick.Normalize(Physical(x,y), t);
+            foreach (var input in coordinator.Update([new("pad",buttons)], t))
+                if (input.Phase != InputPhase.Released) presses.Add(input.Command);
+        }
+        Poll(0, .96, .05);
+        Poll(16, .41, .88);
+        Poll(32, .91, .33);
+        Poll(48, .32, .87);
+        Poll(64, .07, .92);
+        Poll(80, .98, .02);
+        Poll(96, 0, 0);
+        Poll(112, .35, .01);
+        Poll(128, .39, .01);
+        Poll(144, .62, .01);
+        Poll(160, 0, 0);
+        Assert.Equal(new[] { InputCommand.MoveRight }, presses);
+    }
+
+    [Fact]
     public void Crossing_Dpad_Corner_Keeps_One_Axis_Until_Release()
     {
         var normalizer = new GamepadInputNormalizerState();
@@ -80,6 +106,7 @@ public sealed class GamepadInputNormalizerTests
         Assert.Equal(
             InputButtonState.None,
             normalizer.Normalize(Physical(x: 0.44, y: 0.54), tick += 64));
+        Assert.Equal(InputButtonState.None, normalizer.Normalize(Physical(.46, .88), tick += 64));
         Assert.Equal(
             InputButtonState.ThumbstickUp,
             normalizer.Normalize(Physical(x: 0.46, y: 0.88), tick += 64));
@@ -151,6 +178,7 @@ public sealed class GamepadInputNormalizerTests
         Assert.Equal(InputButtonState.None, stick.Normalize(Physical(.54, .56), tick += 64));
         Assert.Equal(InputButtonState.ThumbstickRight, stick.Normalize(Physical(.76, .44), tick += 64));
         Assert.Equal(InputButtonState.ThumbstickRight, stick.Normalize(Physical(.65, .65), tick += 64));
+        Assert.Equal(InputButtonState.None, stick.Normalize(Physical(.46, .88), tick += 64));
         Assert.Equal(InputButtonState.ThumbstickUp, stick.Normalize(Physical(.46, .88), tick += 64));
         Assert.Equal(InputButtonState.None, stick.Normalize(Physical(0, 0), tick += 64));
         Assert.Equal(InputButtonState.None, stick.Normalize(Physical(.57, .58), tick += 64));
@@ -194,15 +222,51 @@ public sealed class GamepadInputNormalizerTests
     }
 
     [Fact]
-    public void Weak_Turn_Needs_Consecutive_Samples_And_Strong_Turn_Is_Immediate()
+    public void Turns_Need_Stable_Direction_Even_At_Full_Deflection()
     {
         var stick = new GamepadInputNormalizerState();
         Assert.Equal(InputButtonState.ThumbstickRight, stick.Normalize(Physical(.65, 0), 0));
         Assert.Equal(InputButtonState.None, stick.Normalize(Physical(.28, .63), 16));
         Assert.Equal(InputButtonState.None, stick.Normalize(Physical(.31, .31), 32));
         Assert.Equal(InputButtonState.None, stick.Normalize(Physical(.28, .63), 48));
-        Assert.Equal(InputButtonState.ThumbstickUp, stick.Normalize(Physical(.28, .63), 64));
-        Assert.Equal(InputButtonState.ThumbstickLeft, stick.Normalize(Physical(-.91, .10), 80));
+        Assert.Equal(InputButtonState.None, stick.Normalize(Physical(.28, .63), 64));
+        Assert.Equal(InputButtonState.None, stick.Normalize(Physical(.28, .63), 112));
+        Assert.Equal(InputButtonState.ThumbstickUp, stick.Normalize(Physical(.28, .63), 128));
+        Assert.Equal(InputButtonState.None, stick.Normalize(Physical(-.91, .10), 224));
+        Assert.Equal(InputButtonState.None, stick.Normalize(Physical(-.91, .10), 256));
+        Assert.Equal(InputButtonState.ThumbstickLeft, stick.Normalize(Physical(-.91, .10), 272));
+    }
+
+    [Theory]
+    [InlineData(1,0)]
+    [InlineData(-1,0)]
+    [InlineData(0,1)]
+    [InlineData(0,-1)]
+    public void Noisy_Hold_Release_And_Second_Push_Match_Dpad(int x, int y)
+    {
+        var stick = new GamepadInputNormalizerState();
+        var pad = new GamepadInputNormalizerState();
+        var stickEvents = new GamepadInputCoordinator<int>();
+        var padEvents = new GamepadInputCoordinator<int>();
+        var moves = new System.Collections.Generic.List<long>();
+        for (long t = 0; t <= 960; t += 16)
+        {
+            var held = t < 720 || t is >= 816 and < 912;
+            double magnitude = held ? (t % 64 == 16 ? .53 : .85) : .04;
+            double drift = held && t % 64 == 16 ? .61 : .12;
+            var stickState = Physical(x * magnitude - y * drift, y * magnitude + x * drift);
+            var padState = Physical(0,0) with { DPadUp = held && y > 0, DPadDown = held && y < 0,
+                DPadLeft = held && x < 0, DPadRight = held && x > 0 };
+            var a = stickEvents.Update([new(1,stick.Normalize(stickState,t))], t);
+            var b = padEvents.Update([new(1,pad.Normalize(padState,t))], t);
+            Assert.Equal(b.Count, a.Count);
+            for (int i = 0; i < a.Count; i++)
+            {
+                Assert.Equal(b[i], a[i] with { ControlKind = InputControlKind.DPad });
+                if (a[i].Phase != InputPhase.Released) moves.Add(t);
+            }
+        }
+        Assert.Equal(new long[] { 0,400,528,656,816 }, moves);
     }
 
     private static GamepadPhysicalState Physical(double x, double y) => new(

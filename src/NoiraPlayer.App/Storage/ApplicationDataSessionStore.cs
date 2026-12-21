@@ -49,15 +49,11 @@ namespace NoiraPlayer.App.Storage
             return VaultResource + "." + name;
         }
 
-        private static bool Allowed(string server) =>
+        internal static bool Allowed(string server) =>
             Uri.TryCreate(server, UriKind.Absolute, out var uri) &&
             uri.UserInfo.Length == 0 && uri.Host.Length > 0 && uri.Query.Length == 0 &&
             uri.Fragment.Length == 0 && !server.Contains('\\') &&
-#if DEBUG
-            (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
-#else
-            uri.Scheme == Uri.UriSchemeHttps;
-#endif
+            (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp);
 
         private static string CredentialName(string server, string user, string nonce) =>
             Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(server + "\n" + user + "\n" + nonce)));

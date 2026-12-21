@@ -9,6 +9,7 @@ import { createFocusRestoreRequest } from '../navigation/focusRequests';
 
 export interface PanelEntry {
   title: string;
+  lang?: string;
   detail?: string;
   selected?: boolean;
   keepOpen?: boolean;
@@ -17,12 +18,13 @@ export interface PanelEntry {
 
 interface Props {
   title: string;
+  initialIndex?: number;
   entries: PanelEntry[];
   children?: ReactNode;
   close: () => void;
 }
 
-export function DetailsPanel({ title, entries, children, close }: Props) {
+export function DetailsPanel({ title, entries, children, close, initialIndex }: Props) {
   const panel = useRef<HTMLElement>(null);
   const [overflow, setOverflow] = useState(false);
   useEffect(() => {
@@ -41,7 +43,7 @@ export function DetailsPanel({ title, entries, children, close }: Props) {
   const keys = entries.map((_, index) => `choice:${index}`);
   const [request] = useState(() => createFocusRestoreRequest({
     scopeKey: 'details-panel',
-    focusKey: panelEntry(entries.findIndex(entry => entry.selected), keys),
+    focusKey: panelEntry(initialIndex ?? entries.findIndex(entry => entry.selected), keys),
   }));
 
   useEffect(() => {
@@ -79,7 +81,7 @@ export function DetailsPanel({ title, entries, children, close }: Props) {
               aria-pressed={entry.selected}
               onSelect={() => { if (!entry.keepOpen) close(); entry.choose(); }}
             >
-              <span>{entry.title}{entry.detail && <small>{entry.detail}</small>}</span>
+              <span lang={entry.lang}>{entry.title}{entry.detail && <small>{entry.detail}</small>}</span>
               {entry.selected && <Check aria-hidden="true" />}
             </Focusable>
           ))}

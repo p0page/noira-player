@@ -49,8 +49,8 @@ interface LibrarySnapshot {
 const rowLimit = 24;
 const supplementalConcurrency = 4;
 
-// Only the resume rail groups episodes. A show's focus identity survives an
-// episode change; artwork, stream selection and seek position belong to the episode.
+// Unlike Latest's series cards, Resume retains the playable episode, its
+// artwork and position. Only its focus identity survives an episode change.
 export function resumeSeries(item: MediaItem | LibraryView) {
   return 'type' in item && item.type === 'Episode' ? item.seriesId?.trim() : undefined;
 }
@@ -241,7 +241,7 @@ function getLatestItemTypes(collectionType: string): string | undefined {
     case 'movies':
       return 'Movie';
     case 'tvshows':
-      return 'Series';
+      return 'Series,Episode';
     case 'boxsets':
       return 'BoxSet';
     case 'playlists':

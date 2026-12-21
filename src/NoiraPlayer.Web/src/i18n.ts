@@ -1,5 +1,15 @@
-export type Locale = 'zh-CN' | 'en-US';
+import { requestBridge } from './bridge';
+
+export const languages = [
+  { code: 'zh-CN', name: '简体中文' },
+  { code: 'en-US', name: 'English' },
+] as const;
+export type Locale = typeof languages[number]['code'];
 let language: Locale = 'zh-CN';
+
+export function currentLanguage() {
+  return languages.find(item => item.code === language) ?? languages[0];
+}
 
 export function useLanguage(locale: Locale) {
   language = locale;
@@ -10,7 +20,15 @@ export function bilingual(zh: string, en: string) {
   return language === 'zh-CN' ? zh : en;
 }
 
+export async function switchLanguage(next: Locale) {
+  if (next === language) return;
+  await requestBridge('settings.language', { language: next });
+  useLanguage(next);
+}
+
 const english = {
+  '语言': 'Language',
+  '未能切换语言，请重试。': 'Could not change language. Try again.',
   '请填写服务器地址和用户名。': 'Enter a server address and username.',
   '请输入有效的 IP 或域名，端口范围为 1–65535。': 'Enter a valid IP or domain and a port from 1 to 65535.',
   '该剧暂无可播放的单集，请检查媒体库。': 'No episodes available. Check your library.',
@@ -103,7 +121,7 @@ const english = {
   '连接服务器': 'Connect to Emby',
   '服务器地址': 'Server address',
   '192.168.1.10 或 media.example': '192.168.1.10 or media.example',
-  '只需填写 IP 或域名，也可粘贴完整网址': 'Use your own Emby server. Enter its IP, domain or URL.',
+  '只需填写 IP 或域名，也可粘贴完整网址': 'Enter an IP, domain or full URL.',
   '连接协议': 'Connection protocol',
   '协议': 'Protocol',
   '端口': 'Port',

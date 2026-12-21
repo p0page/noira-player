@@ -71,8 +71,9 @@ export function isGuideReturn(key: string) {
 }
 
 export function formInput({command, phase}: Pick<HostInputEvent, 'command' | 'phase'>,
-  state: {blocked: boolean; editing: boolean; inside: boolean}) {
+  state: {blocked: boolean; editing: boolean; inside: boolean; modal?: boolean}) {
   if (state.blocked) return 'consume';
+  if (state.modal) return command === 'back' && phase === 'pressed' ? 'closeModal' : 'spatial';
   if (state.editing) return command === 'back' && phase === 'pressed' ? 'cancel' : 'consume';
   if (!state.inside && phase === 'pressed' && ['accept','moveUp','moveDown','moveLeft','moveRight'].includes(command))
     return 'enter';

@@ -48,8 +48,7 @@ function parseAddress(input: string, override?: ServerProtocol) {
     if (/^\d+\.\d+\.\d+\.\d+$/.test(url.hostname) &&
         url.hostname !== host.split(':')[0]) return null;
     const local = isLocalHost(url.hostname);
-    const protocol = (scheme?.[1].toLowerCase() as ServerProtocol | undefined) ?? override ??
-      (local && port !== 443 && port !== 8920 ? 'http' : 'https');
+    const protocol = (scheme?.[1].toLowerCase() as ServerProtocol | undefined) ?? override ?? 'https';
     const resolvedPort = port ?? suggestedPort(protocol, local, !!scheme);
     url.protocol = protocol + ':';
     url.port = String(resolvedPort);

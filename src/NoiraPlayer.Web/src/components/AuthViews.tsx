@@ -1,6 +1,7 @@
-import { bilingual, t } from '../i18n';
+import { t } from '../i18n';
+import { useLanguagePicker } from './LanguagePicker';
 import { useFormFocus } from '../focus/useFormFocus';
-import { loginFocusOrder, loginLanes } from '../focus/regionNavigation';
+import { loginLanes } from '../focus/regionNavigation';
 import {
   useCallback,
   useEffect,
@@ -12,7 +13,7 @@ import type {
   InputHTMLAttributes,
 } from 'react';
 import { OrbitAction } from './OrbitAction';
-import { ArrowRight, Hash, LockKeyhole, Server, UserRound, type LucideIcon } from 'lucide-react';
+import { ArrowRight, ChevronDown, Globe, Hash, LockKeyhole, Server, UserRound, type LucideIcon } from 'lucide-react';
 import { editWithHost } from '../editorBounds';
 import { connectionFields, type ConnectionDraft, type ServerAddress, type ServerProtocol } from '../serverAddress';
 import { Focusable, useFocusableInput } from '../focus/Focusable';
@@ -94,7 +95,6 @@ export function LoadingSessionView({
 
 export interface LoginViewProps {
   initialAccount?: { serverUrl: string; userName: string };
-  requireHttps?: boolean;
   busy: boolean;
   error: string;
   errorRequestId: number;
@@ -106,7 +106,6 @@ export interface LoginViewProps {
 
 export function LoginView({
   initialAccount,
-  requireHttps = false,
   busy,
   error,
   errorRequestId,
@@ -119,10 +118,11 @@ export function LoginView({
   const [engagedFocusKey, setEngagedFocusKey] = useState<string | null>(null);
   const nativeEditorPending = useRef(false);
   const [draft, setDraft] = useState<ConnectionDraft>(() => connectionFields({
-    host: initialAccount?.serverUrl ?? '', port: '', protocol: requireHttps ? 'https' : undefined,
+    host: initialAccount?.serverUrl ?? '', port: '', protocol: 'https',
   }).normalized);
-  const httpsError = bilingual('需要 HTTPS。请确认服务器地址和证书。', 'HTTPS required. Check your server address and certificate.');
   const fields = connectionFields(draft);
+  const lanes = loginLanes(fields.protocol);
+  const language = useLanguagePicker(() => recover('auth:language'));
   const [editorError, setEditorError] = useState('');
   const beforeEdit = useRef<{ draft: ConnectionDraft; value: string } | null>(null);
 
@@ -142,6 +142,7 @@ export function LoginView({
   const focus = useFormFocus({
     root: formRef, scopeKey: loginScopeKey, defaultFocusKey: serverUrlFocusKey,
     editing: !!engagedFocusKey, blocked: () => busy || nativeEditorPending.current, cancel: cancelEdit,
+    closeModal: language.open ? language.close : undefined,
     next: {
       [serverUrlFocusKey]: usernameFocusKey, [portFocusKey]: usernameFocusKey,
       [usernameFocusKey]: passwordFocusKey, [passwordFocusKey]: submitFocusKey,
@@ -167,7 +168,6 @@ export function LoginView({
       const next = connectionFields(key === serverUrlFocusKey
         ? { ...draft, host: value } : { ...fields.normalized, port: value });
       setDraft(next.normalized);
-      if (requireHttps && next.protocol === 'http') return httpsError;
       if (key === serverUrlFocusKey && !next.validHost) return t('请填写有效的域名、IP 或完整网址。');
       if (key === portFocusKey && !next.validPort) return t('端口请留空或填写 1–65535。');
     }
@@ -208,13 +208,8 @@ export function LoginView({
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || nativeEditorPending.current) return;
+    if (busy || language.open || nativeEditorPending.current) return;
     const data = new FormData(event.currentTarget);
-    if (requireHttps && fields.protocol !== 'https') {
-      setEditorError(httpsError);
-      recover(serverUrlFocusKey);
-      return;
-    }
     const failed = !fields.validHost ? serverUrlFocusKey : !fields.validPort ? portFocusKey
       : !String(data.get('username') ?? '').trim() ? usernameFocusKey : null;
     if (failed) {
@@ -247,14 +242,15 @@ export function LoginView({
   }
 
   return (
-    <main className="auth-page auth-page--login">
+    <>
+    <main className="auth-page auth-page--login" inert={language.open}>
       <LoginBrand />
       <FocusScope
         boundaryDirections={['left', 'right']}
         {...focus.scopeProps}
         scopeKey={loginScopeKey}
-        lanes={loginLanes(requireHttps ? 'https' : fields.protocol)}
-        orderedKeys={loginFocusOrder}
+        lanes={lanes}
+        orderedKeys={lanes.flatMap(row => row.cells.map(cell => cell.key))}
       >
         <form
           ref={formRef}
@@ -264,25 +260,33 @@ export function LoginView({
           onChange={clearError}
           onSubmit={handleSubmit}
         >
-          <h1>{t('连接服务器')}</h1>
+          <div className="login-heading">
+            <h1>{t('连接服务器')}</h1>
+            <Focusable className="login-language" focusKey="auth:language" type="button"
+              disabled={busy} aria-haspopup="dialog" aria-expanded={language.open}
+              aria-label={t('语言') + ' · ' + language.current.name}
+              onSelect={() => {
+                if (nativeEditorPending.current) return;
+                clearError();
+                language.show();
+              }}>
+              <Globe aria-hidden="true" /><span>{language.current.name}</span><ChevronDown aria-hidden="true" />
+            </Focusable>
+          </div>
           <div className="login-server">
             <AuthTextInput {...binding(serverUrlFocusKey)} autoComplete="url" icon={Server}
-              label={t('服务器地址')} placeholder={requireHttps ? 'media.example.com' : t('192.168.1.10 或 media.example')}
+              label={t('服务器地址')} placeholder={t('192.168.1.10 或 media.example')}
               value={draft.host} aria-describedby="address-help"
               onChange={event => setDraft({ ...draft, host: event.currentTarget.value })}
               spellCheck={false} autoCapitalize="none" required inputMode="url" />
-            <p id="address-help">{requireHttps
-              ? bilingual('需自备 Emby 账户及 HTTPS 服务器。', 'Use your own Emby account and HTTPS server.')
-              : fields.protocol === 'http'
-                ? bilingual('HTTP 不加密账号和密码，仅供本地测试。', 'HTTP sends credentials in clear text. Local tests only.')
-                : t('只需填写 IP 或域名，也可粘贴完整网址')}</p>
+            <p id="address-help">{t('只需填写 IP 或域名，也可粘贴完整网址')}</p>
           </div>
           <div className="login-connection">
             <div className="login-protocols" role="group" aria-label={t('连接协议')}>
               <span>{t('协议')}</span>
               {(['http', 'https'] as const).map(protocol => (
                 <Focusable key={protocol} focusKey={'auth:' + protocol}
-                  className="login-protocol" disabled={busy || (requireHttps && protocol === 'http')}
+                  className="login-protocol" disabled={busy}
                   aria-pressed={fields.protocol === protocol}
                   onSelect={() => chooseProtocol(protocol)}>
                   {protocol.toUpperCase()}
@@ -320,6 +324,8 @@ export function LoginView({
         </form>
       </FocusScope>
     </main>
+    {language.open && <div {...focus.pageProps}>{language.panel}</div>}
+    </>
   );
 }
 

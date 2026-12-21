@@ -24,6 +24,7 @@ try {
         const reply = result => queueMicrotask(() =>
           host.dispatchEvent(new MessageEvent('message', { data: { id, ok: true, result } })));
         if (type === 'auth.editField') {
+          checkTextGeometry(payload, document.querySelector('input[name="' + payload.field + '"]'));
           window.lastField = payload;
           reply({ value: { port: window.portResult, serverUrl: '192.168.1.10', username: 'me', password: 'fixture' }[payload.field] });
         } else if (type === 'auth.login') {
@@ -36,27 +37,41 @@ try {
           window.playedItem = payload.itemId;
           reply({});
         } else if (type === 'search.editQuery') {
+          checkTextGeometry(payload, document.querySelector('.search-page__input'));
           window.editRequests.push(payload.value);
           window.finishSearch = value => reply({ value });
         } else if (type === 'auth.bootstrap') {
           reply({ isXbox: true, session: null });
         } else reply({});
       };
+      function checkTextGeometry(payload, input) {
+        const rect = input.getBoundingClientRect();
+        const size = parseFloat(getComputedStyle(input).fontSize);
+        const scale = innerHeight / 10000;
+        const center = (payload.y + payload.height / 2) * scale;
+        if (!(Math.abs(center - rect.top - rect.height / 2) <= scale &&
+              Math.abs(payload.fontSize * scale - size) <= scale && payload.fontSize > 0))
+          throw Error('Editor geometry mismatch: ' + input.name);
+      }
       window.chrome.webview = host;
     });
     const terms = [];
     const detailRequests = [];
-    await page.route('https://media.test/**', route => {
+    const detailsGate = Promise.withResolvers();
+    await page.route('https://media.test/**', async route => {
       const url = new URL(route.request().url());
       if (url.searchParams.has('SearchTerm')) terms.push(url.searchParams.get('SearchTerm'));
       if (url.pathname.includes('/Images/')) {
-        return route.fulfill({ contentType: 'image/svg+xml',
+        return route.fulfill({ headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'image/svg+xml',
           body: '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="300"><rect width="200" height="300" fill="#424557"/></svg>' });
       }
       const movies = Array.from({ length: 13 }, (_, i) =>
         ({ Name: 'Movie ' + i, Id: 'id' + i, Type: 'Movie' }));
       const detail = movies.find(movie => url.pathname.endsWith('/Items/' + movie.Id));
-      if (detail) detailRequests.push(detail.Id);
+      if (detail) {
+        detailRequests.push(detail.Id);
+        if (detailRequests.length === 1) await detailsGate.promise;
+      }
       const json = detail ?? (url.pathname.endsWith('/Resume') ? {
         Items: movies.map(movie => ({ ...movie, ImageTags: { Primary: 'cover' }, RunTimeTicks: 36000000000, UserData: { PlaybackPositionTicks: 1200000000 } })),
       } : url.pathname.endsWith('/Latest') ? movies
@@ -65,10 +80,10 @@ try {
       return route.fulfill({ json, headers: { 'Access-Control-Allow-Origin': '*' } });
     });
     let sequence = 0;
-    const send = (command, phase) => page.evaluate(data =>
+    const send = (command, phase, control) => page.evaluate(data =>
       window.chrome.webview.dispatchEvent(new MessageEvent('message', { data })), {
       type: 'host.input', version: 1, sequence: ++sequence, command, phase,
-      source: 'gamepad', timestamp: Date.now(),
+      source: 'gamepad', control, timestamp: Date.now(),
     });
     const focused = async locator => {
       await locator.waitFor();
@@ -115,6 +130,27 @@ try {
     await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Shift+Tab');
     await focused(fields.first());
+    // A hold crosses one region immediately and exactly one more at the
+    // first repeat, including when the platform also sends arrow keys.
+    for (const control of ['stick', undefined]) {
+      await send('moveDown', 'pressed', control);
+      await page.waitForTimeout(130);
+      await send('moveDown', 'repeated', control);
+      await page.keyboard.press('ArrowRight');
+      await page.keyboard.press('ArrowDown');
+      await focused(https);
+      await page.waitForTimeout(285);
+      await send('moveDown', 'repeated', control);
+      await send('moveDown', 'repeated', control);
+      await send('moveDown', 'released', control);
+      await page.keyboard.press('ArrowDown');
+      await focused(fields.nth(2));
+      for (const target of [port, fields.first()]) {
+        await send('moveUp', 'pressed', control);
+        await send('moveUp', 'released', control);
+        await focused(target);
+      }
+    }
     await send('moveDown', 'pressed');
     await page.waitForTimeout(110);
     await page.keyboard.down('ArrowDown');
@@ -147,11 +183,16 @@ try {
     await press('accept');
     await focused(fields.nth(2));
     // A native edit can restore focus before React commits the controlled inputs.
-    await page.locator('input[name="port"][placeholder="8096"]').waitFor();
-    assert.equal(await port.getAttribute('placeholder'), '8096');
+    await page.locator('input[name="port"][placeholder="8920"]').waitFor();
     await press('moveUp');
     await focused(port);
     await press('moveLeft');
+    await press('moveLeft');
+    await focused(http);
+    await press('accept');
+    await page.locator('input[name="port"][placeholder="8096"]').waitFor();
+    assert.equal(await port.getAttribute('placeholder'), '8096');
+    await press('moveRight');
     await focused(https);
     await press('accept');
     await page.locator('input[name="port"][placeholder="8920"]').waitFor();
@@ -228,7 +269,9 @@ try {
         const box = lens.getBoundingClientRect();
         const target = tab.getBoundingClientRect();
         return (tab.dataset.focused === 'true') === focused && style.opacity === '1' &&
-          style.backgroundColor === (focused ? 'rgb(68, 57, 111)' : 'rgb(27, 26, 41)') &&
+          style.backgroundColor === (focused ? 'rgb(46, 40, 86)' : 'rgb(27, 26, 41)') &&
+          style.boxShadow.includes('146, 121, 255') === focused &&
+          getComputedStyle(tab).textShadow.includes('151, 120, 255') === focused &&
           getComputedStyle(tab).backgroundColor === 'rgba(0, 0, 0, 0)' &&
           Math.abs(box.left - target.left) < .5 && Math.abs(box.width - target.width) < .5;
       }, { name, focused });
@@ -256,6 +299,12 @@ try {
         sequence = base + event.sequence;
         await page.evaluate(data => window.chrome.webview.dispatchEvent(
           new MessageEvent('message', { data })), { ...event, sequence });
+        if (i === 2 || i === 6) {
+          // Neither a cross-axis system echo nor a second down/up pair is a
+          // new physical press. Test both the left stick and D-pad.
+          await page.keyboard.press('ArrowDown');
+          await page.keyboard.press(i === 2 ? 'ArrowRight' : 'ArrowLeft');
+        }
         if (i === 5) await page.keyboard.press('ArrowRight'); // platform echo after host release
         await checkResume(targets[i]);
       }
@@ -325,8 +374,34 @@ try {
     await page.keyboard.press('ArrowLeft');
     await checkResume(6);
     await highlighted(resume.nth(6));
+    const reduced = width === 960;
+    if (reduced) await page.emulateMedia({ reducedMotion: 'reduce' });
     await press('details');
+    try {
+      await page.waitForFunction(() =>
+        Number(getComputedStyle(document.querySelector('.app-root'), '::after').opacity) === 1 &&
+        document.querySelector('.loading-status[role=status]'));
+      const signal = await page.locator('.app-root').evaluate(root => {
+        const style = getComputedStyle(root, '::after');
+        return {
+          delayed: style.animationDelay.split(',')[0] === '0.22s',
+          moving: style.animationName.includes('loading-sweep'),
+          nonBlocking: style.pointerEvents === 'none' && style.position === 'fixed',
+          toast: !!root.querySelector('.app-notices'),
+        };
+      });
+      assert.deepEqual(signal, { delayed: true, moving: !reduced, nonBlocking: true, toast: false });
+      await focused(resume.nth(6));
+      if (width === 1920 && replay) await page.screenshot({
+        path: join(process.argv[3], 'browse-loading.png'), clip: { x: 0, y: 0, width, height: 200 },
+      });
+    } finally {
+      detailsGate.resolve();
+      if (reduced) await page.emulateMedia({ reducedMotion: 'no-preference' });
+    }
     await page.locator('.details-page').waitFor();
+    await page.locator('.loading-status').waitFor({ state: 'detached' });
+    assert.equal(await page.locator('.app-root').evaluate(root => getComputedStyle(root, '::after').content), 'none');
     assert.deepEqual(detailRequests, ['id6']);
     await checkSurface();
     await press('rightShoulder');
@@ -380,6 +455,9 @@ try {
     await page.keyboard.press('ArrowUp');
     await page.locator('.guide :focus').waitFor();
     await checkTab('home', true);
+    if (width === 1920 && replay) await page.screenshot({
+      path: join(process.argv[3], 'browse-tab.png'), clip: { x: 0, y: 0, width, height: 200 },
+    });
     await press('moveRight');
     await focused(page.locator('[data-focus-key="guide:libraries"]'));
     await checkTab('libraries', true);
@@ -407,23 +485,33 @@ try {
       await page.waitForTimeout(35);
     }
     await focused(search);
+    await checkSurface();
     await page.waitForTimeout(100); // Separate the physical Right key from the next gamepad press.
     const account = page.locator('[data-focus-key="guide:logout"]');
     await press('moveRight');
     await focused(account);
+    await checkSurface();
     await press('accept');
     const signOut = page.getByRole('button', {name:'退出登录', exact:true});
     await focused(signOut);
     await press('rightShoulder');
     await focused(signOut);
     await press('moveDown');
-    await focused(page.getByRole('button', {name:'语言 · English', exact:true}));
+    const language = page.getByRole('button', {name:'语言 · 简体中文', exact:true});
+    await focused(language);
+    await press('accept');
+    await focused(page.getByRole('button', {name:'简体中文', exact:true, pressed:true}));
     await press('moveDown');
-    await focused(page.getByRole('button', {name:'隐私与许可', exact:true}));
+    await focused(page.getByRole('button', {name:'English', exact:true, pressed:false}));
+    await press('back');
+    await focused(language);
+    await press('moveDown');
+    const privacy = page.getByRole('button', {name:'隐私与许可', exact:true});
+    await focused(privacy);
     await press('accept');
     await focused(page.locator('.account-panel [data-focus-key="choice:close"]'));
     await press('back');
-    await focused(signOut);
+    await focused(privacy);
     await press('back');
     await focused(account);
     await press('moveLeft');

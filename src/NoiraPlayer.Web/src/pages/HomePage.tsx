@@ -17,6 +17,7 @@ export interface HomePageProps {
   showResumeInfo?: boolean;
   onOpenLibrary: (library: LibraryView, origin: FocusTarget) => void;
   onOpenMedia: (item: MediaItem, origin: FocusTarget) => void;
+  onOpenEpisodes?: (item: MediaItem, origin: FocusTarget) => void;
   onResume?: (item: MediaItem, origin: FocusTarget) => void;
   restoreRequest?: FocusRestoreRequest | null;
   rows: readonly HomeRow[];
@@ -27,6 +28,7 @@ export function HomePage({
   showResumeInfo,
   onOpenLibrary,
   onOpenMedia,
+  onOpenEpisodes,
   onResume,
   restoreRequest,
   rows,
@@ -54,7 +56,9 @@ export function HomePage({
                 defaultFocus={index === 0}
                 onOpenLibrary={onOpenLibrary}
                 onOpenMedia={(item, origin) => {
-                  if (!busy) onOpenMedia(item, origin);
+                  if (busy) return;
+                  if (row.kind === 'latest' && item.type === 'Series' && onOpenEpisodes) onOpenEpisodes(item, origin);
+                  else onOpenMedia(item, origin);
                 }}
                 showResumeInfo={showResumeInfo}
                 onResume={row.kind === 'resume' ? onResume : undefined}
@@ -67,7 +71,7 @@ export function HomePage({
           })}
         </div>
 
-        {visibleRows.length === 0 ? (
+        {!busy && visibleRows.length === 0 ? (
           <p className="home-page__empty" role="status">
             {bilingual('暂无可用媒体。', 'No media available.')}
           </p>

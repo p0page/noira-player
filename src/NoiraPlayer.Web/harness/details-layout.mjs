@@ -64,8 +64,8 @@ try {
       const id = path.split('/')[2].replace(/-extra$/, '');
       const file = process.env.NOIRA_TEST_ART && poster && ids.includes(id)
         ? resolve(dirname(poster), id + '.jpg') : path.endsWith('Primary') ? poster : backdrop;
-      return route.fulfill(file ? { path: file } : { contentType: 'image/svg+xml',
-        body: '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="600"><rect width="400" height="600" fill="#58395d"/></svg>' });
+      return route.fulfill({ headers: { 'Access-Control-Allow-Origin': '*' }, ...(file ? { path: file } : { contentType: 'image/svg+xml',
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="600"><rect width="400" height="600" fill="#58395d"/></svg>' }) });
     }
     const detail = resume.find(entry => path.endsWith('/Items/' + entry.Id));
     const json = path.endsWith('/Items/movie') ? item : detail ?? (path.endsWith('/Resume') ? { Items: resume }
@@ -386,12 +386,12 @@ try {
   resume[2] = { ...resume[2], Id: 'still', ProductionYear: 2001, Genres: ['动画'] };
   resume[3] = { ...resume[3], ProductionYear: 2023, Genres: ['剧情'], ImageTags: { Thumb: 't' } };
   resume[4] = { ...resume[4], ProductionYear: 2015, Genres: ['动作'], ImageTags: {} };
-  await page.route('**/Items/still/Images/**', route => route.fulfill(backdrop ?
-    { path: backdrop } : { contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"/>' }));
+  await page.route('**/Items/still/Images/**', route => route.fulfill({ headers: { 'Access-Control-Allow-Origin': '*' }, ...(backdrop ?
+    { path: backdrop } : { contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"/>' }) }));
   await page.reload();
   const portraits = page.locator('[data-kind="resume"] [data-card-variant="poster"]');
   await portraits.first().locator('img[data-shape="poster"]').waitFor();
-  assert.match(await portraits.first().locator('img').getAttribute('src'), /Items\/inter\/Images\/Primary/);
+  assert.match(await portraits.first().locator('img').getAttribute('data-art-path'), /Items\/inter\/Images\/Primary/);
   for (const index of [1, 2, 3]) {
     await portraits.nth(index).locator('.media-card__fallback').waitFor({ state: 'attached' });
     assert.equal(await portraits.nth(index).locator('img').count(), 0);
@@ -421,6 +421,64 @@ try {
   await page.locator('[data-device="xbox"] .media-card:focus-within').waitFor();
   const tv = await page.locator('[data-kind="resume"] .media-card').first().evaluate(el => el.offsetWidth);
   assert(tv > 630, 'TV scale must not inherit the desktop cap');
+  // Keep browser HTTP caching disabled. Simulate a slow retry on the next
+  // card, and a genuinely missing backdrop on the one after it.
+  const rail = page.locator('[data-kind="resume"] .media-card');
+  const attempts = new Map();
+  const slow = Promise.withResolvers();
+  const entered = Promise.withResolvers();
+  const headers = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' };
+  const [first, second, third, fourth] = resume;
+  third.Id = 'missing-backdrop';
+  for (const entry of [first, second, third, fourth]) {
+    entry.BackdropImageTags = ['fixture'];
+    entry.ImageTags = { Primary: 'p' };
+  }
+  await page.route('**/Items/*/Images/Backdrop**', async route => {
+    const id = new URL(route.request().url()).pathname.split('/')[2];
+    const count = (attempts.get(id) ?? 0) + 1;
+    attempts.set(id, count);
+    if (id === second.Id) {
+      if (count === 1) return route.fulfill({ headers, status: 503 });
+      entered.resolve();
+      await slow.promise;
+    }
+    if (id === third.Id) return route.fulfill({ headers, status: 404 });
+    return route.fulfill({ headers, contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="450"><rect width="800" height="450" fill="#306397"/></svg>' });
+  });
+  await page.reload();
+  const wide = i => rail.nth(i).locator('img[data-shape=wide]');
+  const vertical = i => rail.nth(i).locator('img[data-shape=poster]');
+  await wide(0).waitFor();
+  await vertical(1).waitFor();
+  await Promise.race([entered.promise, page.waitForTimeout(3000)]);
+  assert.equal(attempts.get(second.Id), 2, 'adjacent wide prefetch must retry 503');
+  assert(!attempts.has(third.Id));
+  await wide(0).evaluate(el => window.firstArt = el);
+  await pad('moveRight');
+  await vertical(1).waitFor();
+  await pad('moveLeft');
+  slow.resolve();
+  await page.waitForTimeout(120);
+  await vertical(1).waitFor();
+  assert(await wide(0).evaluate(el => el === window.firstArt && el.complete && el.naturalWidth === 800));
+  await pad('moveRight');
+  await wide(1).waitFor();
+  await pad('moveRight');
+  await vertical(2).waitFor();
+  assert.equal(attempts.get(third.Id), 1, '404 must fall back without retries');
+  await pad('moveLeft');
+  await wide(1).waitFor();
+  await pad('moveLeft');
+  await wide(0).waitFor();
+  await pad('rightShoulder');
+  await page.locator('[data-kind=libraries]').first().waitFor();
+  await pad('leftShoulder');
+  await wide(0).waitFor();
+  assert.equal(attempts.get(first.Id), 1, 'return from another tab must reuse wide artwork');
+  assert.equal(attempts.get(second.Id), 2);
+  await shot('artwork-return');
   assert.deepEqual(errors, []);
   console.log({ before, launch, evidence });
 } catch (error) {

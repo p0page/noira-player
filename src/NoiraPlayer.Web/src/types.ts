@@ -8,8 +8,7 @@ export interface SessionBootstrap {
 }
 
 export interface BootstrapResult {
-  requireHttps?: boolean;
-  language?: 'zh-CN' | 'en-US';
+  language?: import('./i18n').Locale;
   isXbox?: boolean;
   session: SessionBootstrap | null;
 }
@@ -58,6 +57,7 @@ export interface MediaVersion {
 }
 
 export interface MediaItem {
+  latestEpisodes?: import('./catalog/latestEpisodes').EpisodeUpdates;
   originalTitle?: string;
   genres?: string[];
   communityRating?: number;

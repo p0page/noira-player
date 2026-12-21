@@ -4,6 +4,11 @@ namespace NoiraPlayer.Core.Input;
 
 public static class InputPaneLayout
 {
+    // Both the placeholder and the text viewport bind to Control.Padding.
+    // Leave the bottom unconstrained for caret and IME composition rounding.
+    public static double CenteredTextInset(double fieldHeight, double measuredLineHeight) =>
+        measuredLineHeight > 0 ? Math.Max(0, (fieldHeight - measuredLineHeight) / 2) : 0;
+
     // Measurements are in client DIPs. Null leaves focus avoidance to Windows.
     public static double? GetLift(
         double viewHeight, double fieldTop, double fieldHeight, double keyboardTop)

@@ -57,14 +57,14 @@ export function move(lanes: readonly Lane[], key: string, direction: Direction,
 
 export const connectionRow = ['auth:http', 'auth:https', 'auth:port'];
 export function loginLanes(protocol: string): Lane[] {
-  return [['auth:server-url'], connectionRow, ['auth:username'], ['auth:password'], ['auth:submit']]
+  return [['auth:language'], ['auth:server-url'], connectionRow,
+    ['auth:username'], ['auth:password'], ['auth:submit']]
     .map(keys => ({
       id: keys[0],
       cells: keys.map((key, center) => ({ key, center })),
       ...(keys === connectionRow ? { fromAbove: 'auth:' + protocol, fromBelow: 'auth:port' } : {}),
     }));
 }
-export const loginFocusOrder = loginLanes('https').flatMap(row => row.cells.map(c => c.key));
 
 // A regular CSS grid keeps its column even if a control is disabled.
 export function gridLaneRange(index: number, columns: number, count: number) {

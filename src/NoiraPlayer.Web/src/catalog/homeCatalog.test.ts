@@ -12,7 +12,7 @@ import type { LatestItemsOptions, LibraryView, MediaItem } from '../types';
 
 const latestItemTypeCases = [
   { collectionType: 'movies', includeItemTypes: 'Movie' },
-  { collectionType: 'tvshows', includeItemTypes: 'Series' },
+  { collectionType: 'tvshows', includeItemTypes: 'Series,Episode' },
   { collectionType: 'boxsets', includeItemTypes: 'BoxSet' },
   { collectionType: 'playlists', includeItemTypes: 'Playlist' },
   { collectionType: 'music', includeItemTypes: 'MusicAlbum,Audio' },
@@ -358,7 +358,7 @@ describe('loadLibraryLatestRows', () => {
     ]);
     expect(getLatestItems.mock.calls.map(([options]) => options)).toEqual([
       { parentId: 'anonymous-library-a', includeItemTypes: 'Movie', limit: 24 },
-      { parentId: 'anonymous-library-b', includeItemTypes: 'Series', limit: 24 },
+      { parentId: 'anonymous-library-b', includeItemTypes: 'Series,Episode', limit: 24 },
       {
         parentId: 'anonymous-library-c',
         includeItemTypes: 'MusicAlbum,Audio',
@@ -440,7 +440,7 @@ describe('loadLibraryLatestRows', () => {
 
     expect(getLatestItems.mock.calls.map(([options]) => options)).toEqual([
       { parentId: 'anonymous-library-a', includeItemTypes: 'Movie', limit: 24 },
-      { parentId: 'anonymous-library-b', includeItemTypes: 'Series', limit: 24 },
+      { parentId: 'anonymous-library-b', includeItemTypes: 'Series,Episode', limit: 24 },
     ]);
 
     firstLibrary.id = 'mutated-library-a';

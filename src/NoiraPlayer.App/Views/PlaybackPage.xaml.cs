@@ -663,21 +663,13 @@ namespace NoiraPlayer.App.Views
                 case InputCommand.Menu:
                     return VirtualKey.GamepadMenu;
                 case InputCommand.MoveLeft:
-                    return input.ControlKind == InputControlKind.LeftThumbstick
-                        ? VirtualKey.GamepadLeftThumbstickLeft
-                        : VirtualKey.GamepadDPadLeft;
+                    return VirtualKey.GamepadDPadLeft;
                 case InputCommand.MoveRight:
-                    return input.ControlKind == InputControlKind.LeftThumbstick
-                        ? VirtualKey.GamepadLeftThumbstickRight
-                        : VirtualKey.GamepadDPadRight;
+                    return VirtualKey.GamepadDPadRight;
                 case InputCommand.MoveUp:
-                    return input.ControlKind == InputControlKind.LeftThumbstick
-                        ? VirtualKey.GamepadLeftThumbstickUp
-                        : VirtualKey.GamepadDPadUp;
+                    return VirtualKey.GamepadDPadUp;
                 case InputCommand.MoveDown:
-                    return input.ControlKind == InputControlKind.LeftThumbstick
-                        ? VirtualKey.GamepadLeftThumbstickDown
-                        : VirtualKey.GamepadDPadDown;
+                    return VirtualKey.GamepadDPadDown;
                 default:
                     return null;
             }
@@ -835,10 +827,9 @@ namespace NoiraPlayer.App.Views
                 };
                 if (direction != 0)
                 {
-                    var stick = key is VirtualKey.GamepadLeftThumbstickLeft or VirtualKey.GamepadLeftThumbstickRight;
-                    if ((stick && !_playbackPreferences.IsThumbstickSeekPreviewEnabled()) || !IsPlaybackSeekable()) return true;
+                    if (!IsPlaybackSeekable()) return true;
                     _seekGesture.Handle(direction, phase, Environment.TickCount64,
-                        _seekingTo ?? GetCurrentPositionTicks(), _durationTicks, stick || previewModifierDown);
+                        _seekingTo ?? GetCurrentPositionTicks(), _durationTicks, previewModifierDown);
                     RefreshScrub();
                     return true;
                 }

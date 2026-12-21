@@ -39,17 +39,23 @@ interface NativeKeyboardEventLike {
 export class HostInputKeyDeduper {
   // WebView can deliver the same held D-pad key as both platform DOM events
   // and host.input. Pair the whole press, not just the first 80 ms of it.
-  private readonly hostHeld = new Map<string, number>();
+  private readonly hostRepeatDue = new Map<string, number>();
   private readonly keyboardHeld = new Map<string, number>();
   private readonly expiresAtByKey = new Map<string, number>();
   private readonly nativeExpiresAtByKey = new Map<string, number>();
-  private readonly stickEchoUntil = new Map<string, number>();
+  private readonly directionEchoUntil = new Map<string, number>();
   private readonly completedTapUntil = new Map<string, number>();
 
   constructor(
     private readonly now: () => number = monotonicNow,
     private readonly windowMilliseconds = defaultDedupeWindowMilliseconds,
+    private readonly xbox: () => boolean = () => false,
   ) {}
+
+  private releaseDirection(key: string) {
+    if (this.hostRepeatDue.delete(key))
+      this.directionEchoUntil.set(key, this.now() + repeatMs);
+  }
 
   rememberHostInput(input: HostInputEvent): void {
     if (input.source !== 'gamepad' && input.source !== 'remote') {
@@ -59,12 +65,11 @@ export class HostInputKeyDeduper {
     const key = domKeyByCommand[input.command as keyof typeof domKeyByCommand];
     if (directionKeys.has(key)) {
       if (input.phase === 'released') {
-        this.hostHeld.delete(key);
         // A short flick can finish in the poller before WebView delivers
         // the corresponding platform keydown. Never delay a new host press.
-        if (input.control === 'stick') this.stickEchoUntil.set(key, this.now() + repeatMs);
+        this.releaseDirection(key);
       }
-      else this.hostHeld.set(key, this.now());
+      else this.hostRepeatDue.set(key, this.now() + (input.phase === 'pressed' ? initialRepeatMs : repeatMs));
     }
     const signatures = getHostInputKeySignatures(input);
     if (signatures.length === 0) {
@@ -87,19 +92,19 @@ export class HostInputKeyDeduper {
     if (directionKeys.has(key)) {
       if (input.phase === 'repeated') {
         // The pump owns repeat timing. Discard stale messages batched by a busy WebView.
-        const last = this.hostHeld.get(key);
-        return last === undefined || now - last < repeatMs - repeatDeliveryToleranceMs;
+        const due = this.hostRepeatDue.get(key);
+        return due === undefined || now < due - repeatDeliveryToleranceMs;
       }
       if (input.phase === 'released') {
-        this.hostHeld.delete(key);
-      } else if (this.hostHeld.has(key)) {
+        this.releaseDirection(key);
+      } else if (this.hostRepeatDue.has(key)) {
         return true;
       } else if (this.keyboardHeld.has(key) ||
-          (input.control === 'stick' && now < (this.completedTapUntil.get(key) ?? 0))) {
+          now < (this.completedTapUntil.get(key) ?? 0)) {
         this.completedTapUntil.delete(key);
         this.keyboardHeld.delete(key);
         this.nativeExpiresAtByKey.delete(createKeySignature('keydown', key));
-        this.hostHeld.set(key, now);
+        this.hostRepeatDue.set(key, now + initialRepeatMs);
         return true;
       }
     }
@@ -112,7 +117,7 @@ export class HostInputKeyDeduper {
       this.nativeExpiresAtByKey.delete(signature);
     }
     if (matched && directionKeys.has(key) && input.phase === 'pressed') {
-      this.hostHeld.set(key, now);
+      this.hostRepeatDue.set(key, now + initialRepeatMs);
     }
     return matched;
   }
@@ -125,13 +130,14 @@ export class HostInputKeyDeduper {
     const signature = createKeySignature(event.type, event.key);
     if (directionKeys.has(event.key)) {
       if (event.type === 'keyup') {
-        // A complete platform tap can precede its matching stick message.
+        // A complete platform tap can precede its matching gamepad message.
         // Only arm for a down we actually delivered, never a suppressed echo.
         if (this.keyboardHeld.delete(event.key))
           this.completedTapUntil.set(event.key, this.now() + this.windowMilliseconds);
-        if (this.hostHeld.has(event.key)) return true;
+        if (this.hostRepeatDue.has(event.key)) return true;
       } else {
-        if (this.hostHeld.has(event.key) || this.now() < (this.stickEchoUntil.get(event.key) ?? 0)) {
+        if (this.hostRepeatDue.has(event.key) || (this.xbox() && this.hostRepeatDue.size > 0) ||
+            this.now() < (this.directionEchoUntil.get(event.key) ?? 0)) {
           this.expiresAtByKey.delete(signature);
           return true;
         }
@@ -165,8 +171,8 @@ export class HostInputKeyDeduper {
 
   clear(): void {
     this.completedTapUntil.clear();
-    this.stickEchoUntil.clear();
-    this.hostHeld.clear();
+    this.directionEchoUntil.clear();
+    this.hostRepeatDue.clear();
     this.keyboardHeld.clear();
     this.expiresAtByKey.clear();
     this.nativeExpiresAtByKey.clear();

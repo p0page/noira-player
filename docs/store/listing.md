@@ -2,7 +2,7 @@
 
 ## zh-CN
 
-需要可通过 HTTPS 访问的 Emby 服务器、有效账号及你有权播放的媒体。Noira 不提供影视内容、账号或订阅。服务器及网络服务可能另行收费。
+需要自备 Emby 服务器、有效账号及你有权播放的媒体。默认使用 HTTPS，也支持手动选择 HTTP。Noira 不提供影视内容、账号或订阅。服务器及网络服务可能另行收费。
 
 在电视上用手柄浏览个人媒体库、搜索影片、收藏喜欢的内容，或从上次停下的位置继续。查看剧名与当前单集，进入详情切换季和集。播放时可以调节进度，并在片源提供时切换音轨和字幕。界面支持简体中文和英语。
 
@@ -10,7 +10,7 @@
 
 ## en-US
 
-Requires an Emby server reachable over HTTPS, a valid account and media you have permission to play. Noira does not provide movies, shows, accounts or subscriptions. Separate server and network charges may apply.
+Requires your own Emby server, a valid account and media you have permission to play. HTTPS is the default. You can also select HTTP. Noira does not provide movies, shows, accounts or subscriptions. Separate server and network charges may apply.
 
 Browse your own library with a controller, search for a movie, save favorites or pick up where you left off. See the show and current episode together, then open details to choose a season and episode. Seek during playback and switch audio tracks and subtitles when available. The interface supports Simplified Chinese and English.
 
@@ -39,7 +39,7 @@ Capture the final app on the target device in each language. Use only cleared me
 
 Supply the HTTPS server address, test user and password in Partner Center, not in this repository. Keep the account active through review. Use licensed or original media, with at least one resumable movie and one series spanning two seasons. Do not use a personal library or testing credentials tied to development machines.
 
-1. Open Noira. Enter the supplied server address and sign in. Use the directional pad to focus, A to select and B to go back.
+1. Open Noira. Press Up from Server address to change the language, or Down to choose a protocol. The app connects to a user-specified server. HTTPS is the default; selecting HTTP or entering an HTTP URL sends credentials and session data without transport encryption. There is no automatic downgrade. Use the supplied HTTPS server address and sign in. Use the directional pad to focus, A to select and B to go back.
 2. On Home, choose a resumable episode with X for details. Open Episodes, change season and select another episode. Confirm the episode title changes. Press A on Play to start it.
 3. Pause and resume with A in fullscreen. Tap Right twice, wait for one seek, then use B to return. Confirm that focus is on Play.
 4. Search the supplied library. In the account menu, switch language and verify it persists after relaunch. Sign out there when done.

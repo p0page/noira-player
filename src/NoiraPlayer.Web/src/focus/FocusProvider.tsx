@@ -110,7 +110,8 @@ export function FocusProvider({ children, policy }: FocusProviderProps) {
   const inputHandlerRef = useRef<GlobalInputHandler | null>(null);
   const inputDeduperRef = useRef<HostInputKeyDeduper | null>(null);
   if (inputDeduperRef.current === null) {
-    inputDeduperRef.current = new HostInputKeyDeduper();
+    inputDeduperRef.current = new HostInputKeyDeduper(undefined, undefined,
+      () => !!document.querySelector('[data-device="xbox"]'));
   }
   const inputHandlerRegistryRef = useRef<GlobalInputHandlerRegistry | null>(null);
   if (inputHandlerRegistryRef.current === null) {

@@ -88,7 +88,7 @@ namespace NoiraPlayer.App.ViewModels
 
             ErrorCode = "login-failed";
             var serverUrl = NormalizeServerUrl(ServerUrl);
-            if (serverUrl == "")
+            if (!ApplicationDataSessionStore.Allowed(serverUrl))
             {
                 Status = "Enter an Emby server URL.";
                 return false;

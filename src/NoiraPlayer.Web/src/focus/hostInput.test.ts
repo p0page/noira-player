@@ -13,6 +13,24 @@ afterEach(() => {
 });
 
 describe('host input adapter', () => {
+  it.each(['stick', undefined] as const)('does not let platform arrows bypass a held gamepad direction (%s)', control => {
+    let now = 0;
+    const deduper = new HostInputKeyDeduper(() => now, undefined, () => true);
+    const push = { ...createInput('moveDown', 'pressed', 'gamepad'), control };
+    deduper.rememberHostInput(push);
+    const echo = { isTrusted: true, key: 'ArrowRight', type: 'keydown' };
+    now = 16;
+    expect(deduper.shouldSuppressNativeEvent(echo)).toBe(true);
+    now = 160;
+    expect(deduper.shouldSuppressHostInput({...push, phase:'repeated'})).toBe(true);
+    now = 400;
+    expect(deduper.shouldSuppressHostInput({...push, phase:'repeated'})).toBe(false);
+    deduper.rememberHostInput({...push, phase:'released'});
+    now = 500;
+    expect(deduper.shouldSuppressNativeEvent({...echo, key:'ArrowDown'})).toBe(true);
+    expect(deduper.shouldSuppressHostInput(push)).toBe(false);
+  });
+
   it('pairs a completed platform tap with its late stick message, then accepts the next flick', () => {
     let now = 0;
     const deduper = new HostInputKeyDeduper(() => now);
@@ -205,6 +223,7 @@ describe('host input adapter', () => {
     ).toBe(false);
     now += 51;
     deduper.rememberHostInput(createInput('moveLeft', 'released', 'gamepad'));
+    now += 121; // the trailing gamepad echo guard also applies to D-pad
     expect(
       deduper.shouldSuppressNativeEvent({
         isTrusted: true,

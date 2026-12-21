@@ -22,8 +22,6 @@
   --artwork-blur-tint: #080D1233;
   --hairline: #302f41;
   --guide-rest-fill: #1b1a29;
-  --guide-focus-fill: #44396f;
-  --guide-focus-shadow: 0 .23em .62em rgb(0 0 0 / .25), inset 0 1px 0 #ffffff18;
   --guide-slide: 185ms cubic-bezier(.22,.8,.2,1);
   --guide-tone: 145ms ease-out;
   --focus: #EEF3F6;
@@ -60,7 +58,7 @@
   --row-rest-opacity: .48;
   --row-fade: 160ms ease;
   --card-motion: 185ms cubic-bezier(.2,.72,.2,1);
-  --card-shadow: 0 .77em 1.15em -.19em #000b;
+  --card-shadow: 0 .22em .85em -.2em #08061840;
   --poster-rest-scale: .958;
   --poster-focus-scale: 1.138;
   --resume-rest-scale: .908;
@@ -258,6 +256,55 @@ html:has([data-device="xbox"] .guide:not([hidden])) {
   background: var(--canvas);
 }
 
+/* Keep localised announcements, but paint one signal for overlapping
+   browse requests. Cached navigation finishes before the first frame. */
+.loading-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.app-root[data-auth="browse"]:has(.loading-status)::after {
+  content: "";
+  position: fixed;
+  z-index: 40;
+  pointer-events: none;
+  top: calc(var(--bar-height) - .52em);
+  left: 50%;
+  width: 5em;
+  margin-left: -2.5em;
+  height: max(2px, .14em);
+  border-radius: 1em;
+  background: var(--violet-soft);
+  box-shadow: 0 0 .45em var(--orbit-ring);
+  opacity: 0;
+  animation: loading-appear 120ms 220ms ease-out forwards;
+}
+
+@keyframes loading-appear {
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .app-root[data-auth="browse"]:has(.loading-status)::after {
+    animation: loading-appear 120ms 220ms ease-out forwards,
+      loading-sweep 1.05s 220ms ease-in-out infinite alternate;
+  }
+}
+
+@keyframes loading-sweep {
+  from { transform: translateX(-85%); }
+  to { transform: translateX(85%); }
+}
+
+@media (forced-colors: active) {
+  .app-root[data-auth="browse"]:has(.loading-status)::after { background: CanvasText; }
+}
+
 .app-notices {
   position: fixed;
   z-index: 50;
@@ -375,7 +422,24 @@ html:has([data-device="xbox"] .guide:not([hidden])) {
   width: min(20.5em, 100%);
   min-width: 0;
 }
-.login-form h1 { font-size: 1.85em; line-height: 1.3; margin-bottom: .35em; }
+.login-heading { display: flex; align-items: center; justify-content: space-between; gap: .45em; margin-bottom: .4em; }
+.login-form h1 { font-size: 1.65em; line-height: 1.3; margin: 0; }
+:lang(en) .login-form h1 { font-size: 1.4em; }
+.login-heading .login-language {
+  flex: 0 1 auto;
+  max-width: 45%;
+  width: auto;
+  min-height: 2.65em;
+  margin: 0;
+  padding: 0 .75em;
+  font-size: .85em;
+  gap: .42em;
+  letter-spacing: 0;
+  background: var(--auth-glass);
+}
+.login-language span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.login-language svg { flex: none; }
+.login-heading .login-language svg:last-child { width: .9em; }
 .login-brand {
   --ripple-cycle: 6s;
   --ripple-step: calc(var(--ripple-cycle) * .105);
@@ -736,14 +800,13 @@ button .play-orbit svg {
   font-size: 1em;
   font-weight: 500;
   letter-spacing: .06em;
-  transition: color var(--guide-tone), background-color var(--guide-tone), box-shadow var(--guide-tone);
+  transition: color var(--guide-tone);
 }
 
 .guide__scope > button { width: 2.4em; background: transparent; }
 .guide__button svg { width: 1.24em; height: 1.24em; }
 .guide__button[aria-current] { color: #edeafc; }
 .guide__destinations:has([data-focused="true"]) .guide__button:not([data-focused="true"]) { color: #9c99ab; }
-.guide__button[data-focused="true"] { color: white; }
 
 [data-device="desktop"] .guide__button:hover:not([data-focused="true"], [aria-current]) { background: #ffffff16; color: white; }
 
@@ -758,8 +821,7 @@ button .play-orbit svg {
   background: var(--guide-rest-fill);
   box-shadow: inset 0 1px 0 #ffffff09;
   pointer-events: none;
-  transition: transform var(--guide-slide), background-color var(--guide-tone),
-    box-shadow var(--guide-tone), opacity var(--guide-tone);
+  transition: transform var(--guide-slide);
 }
 
 .guide__destinations:has([aria-current], [data-focused="true"]) .guide__lens { opacity: 1; }
@@ -768,11 +830,6 @@ button .play-orbit svg {
 .guide__destinations:not(:has([data-focused="true"])) button:nth-child(3)[aria-current] ~ .guide__lens,
 .guide__destinations button:nth-child(3)[data-focused="true"] ~ .guide__lens { transform: translateX(200%); }
 
-.guide__destinations:has([data-focused="true"]) .guide__lens,
-.guide__scope > .guide__button[data-focused="true"]:enabled {
-  background: var(--guide-focus-fill);
-  box-shadow: var(--guide-focus-shadow);
-}
 .guide__button--search { border-radius: 50%; }
 
 .home-page {
@@ -1071,7 +1128,7 @@ input[data-native-editing]::placeholder { opacity: 0; }
   aspect-ratio: var(--media-artwork-ratio);
   overflow: hidden;
   border-radius: .62em;
-  box-shadow: 0 calc(.5 * var(--layout-vw)) calc(1 * var(--layout-vw)) calc(-.5 * var(--layout-vw)) #08061880;
+  box-shadow: 0 .15em .6em -.2em #08061830;
   transition: transform var(--card-motion), box-shadow var(--card-motion);
   background: var(--surface);
 }
@@ -1183,6 +1240,11 @@ input[data-native-editing]::placeholder { opacity: 0; }
   box-shadow: var(--card-shadow);
 }
 
+/* Poster lift comes from scale and the inner highlight, not a dark shelf. */
+.media-card[data-card-variant="poster"] .media-card__artwork {
+  box-shadow: none;
+}
+
 /* Keep the focus target and the grid pitch stable. The caption follows
    the artwork's bottom edge without scaling its type. */
 :is(.library-page__item, [data-kind="latest"]) .media-card__visual {
@@ -1209,7 +1271,8 @@ input[data-native-editing]::placeholder { opacity: 0; }
 }
 
 .media-card__remaining { display: none; }
-.media-card[data-card-variant="poster"] img:not([data-shape="poster"]) { visibility: hidden; }
+.latest-episodes { display: none; }
+.artwork-slot { display: contents; }
 .media-card[data-focused="true"] .media-card__title {
   color: var(--detail-focus);
   white-space: normal;
@@ -1230,6 +1293,103 @@ input[data-native-editing]::placeholder { opacity: 0; }
   transform: translate(-4.6%, 8.6cqw);
 }
 :is(.library-page__item, [data-kind="latest"]) .media-card__metadata { margin-top: .12em; }
+
+/* Reserve the same height as a single poster with its caption. The
+   preview borrows two pitches, keeping both the image and the key mounted. */
+.media-card[data-focus-span="3"][data-focused="true"] {
+  --media-card-width: calc(3 * var(--poster-width) + 2 * var(--poster-gap));
+  --lift: calc(var(--poster-width) * (var(--poster-focus-scale) - 1) / 2);
+  --cover: calc(var(--poster-width) * var(--poster-focus-scale));
+}
+.media-card[data-focus-span="3"][data-focused="true"] .media-card__visual {
+  height: calc(1.5 * var(--poster-width) + 3.3em);
+}
+.media-card[data-focus-span="3"][data-focused="true"] .media-card__artwork {
+  width: var(--poster-width);
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+.media-card[data-focus-span="3"][data-focused="true"] .media-card__copy {
+  position: absolute;
+  inset: calc(-1.5 * var(--lift) - .04em) calc(-1 * var(--lift)) auto calc(var(--cover) - var(--lift) - 1px);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  width: auto;
+  height: calc(1.5 * var(--cover));
+  padding: 0 4.25cqw;
+  gap: 2.15cqw;
+  transform: none;
+  transition: none;
+  background: var(--surface);
+  border-radius: 0 .71em .71em 0;
+  white-space: normal;
+}
+.media-card[data-focus-span="3"][data-focused="true"] .media-card__metadata { display: none; }
+.media-card[data-focus-span="3"][data-focused="true"] .media-card__title {
+  flex: none;
+  font-size: 5.68cqw;
+  line-height: 1.25;
+  font-weight: 700;
+}
+.media-card[data-focused="true"] .latest-episodes {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 2.15cqw;
+  font-size: 4.42cqw;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+.latest-episodes__list {
+  --season-width: 3.8em;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.latest-episodes__list[data-long-season="true"] { --season-width: 4.5em; }
+.latest-episodes__list:lang(en) { --season-width: 2.6em; }
+.latest-episodes__list[data-specials="true"]:lang(en) { --season-width: 4.6em; }
+.latest-episodes__season {
+  display: block;
+  padding-left: var(--season-width);
+  text-indent: calc(-1 * var(--season-width));
+}
+.latest-episodes__season b {
+  display: inline-block;
+  text-indent: 0;
+  width: var(--season-width);
+  color: var(--violet-soft);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.latest-episodes__range { display: inline-block; text-indent: 0; white-space: pre; }
+.latest-episodes__range:not(:last-child):lang(zh) { margin-right: -.36em; }
+.latest-episodes__list[data-continuous="true"] {
+  font-size: 1.14em;
+  font-weight: 600;
+}
+.latest-episodes__footer, .latest-episodes__action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--text-muted);
+  font-size: .92em;
+  white-space: nowrap;
+}
+.latest-episodes__action { font-size: inherit; gap: .44em; }
+.latest-episodes__action kbd {
+  display: grid;
+  place-items: center;
+  width: 1.48em;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  font: 600 1em/1 "Segoe UI", sans-serif;
+  background: var(--text);
+  color: var(--canvas);
+}
+[data-device="desktop"] .latest-episodes__action kbd { display: none; }
 
 [data-kind="resume"] {
   --resume-height: max(166px, calc(311 * var(--unit)));
@@ -1806,17 +1966,21 @@ input[data-native-editing]::placeholder { opacity: 0; }
 
 .details-page__actions button[aria-pressed="true"] { color: var(--violet-soft); }
 
-/* Shared action surface. Poster focus retains its lift and input fields
-   keep a caret/outline. Selected tabs and toggles are not keyboard focus. */
+/* Tabs paint the same surface on their sliding lens, not on each label.
+   Poster focus retains its lift; selected tabs and toggles are not focus. */
+.app-root .guide__destinations:has(> :enabled[data-focused="true"]) .guide__lens,
 .app-root .media-card:enabled[data-focused="true"] .resume-action,
-.app-root button[data-focus-key]:where(:not(.guide__button, .media-card)):enabled[data-focused="true"] {
+.app-root button[data-focus-key]:where(:not(.guide__destinations > button, .media-card)):enabled[data-focused="true"] {
   background: var(--pill-fill);
-  color: white;
   box-shadow: var(--pill-shadow);
+}
+.app-root .media-card:enabled[data-focused="true"] .resume-action,
+.app-root button[data-focus-key]:where(:not(.media-card)):enabled[data-focused="true"] {
+  color: white;
   text-shadow: 0 0 .14em rgb(227 223 255 / calc(.3 * var(--glyph-bloom))),
     0 0 .5em rgb(151 120 255 / calc(.75 * var(--glyph-bloom)));
 }
-.app-root button[data-focus-key]:where(:not(.guide__button, .media-card))[data-focused="true"] > svg {
+.app-root button[data-focus-key]:where(:not(.media-card)):enabled[data-focused="true"] > svg {
   filter: drop-shadow(0 0 .24em rgb(157 115 255 / var(--glyph-bloom)));
 }
 @media (forced-colors: active) {

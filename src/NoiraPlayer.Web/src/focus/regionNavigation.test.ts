@@ -48,12 +48,14 @@ describe('declared focus regions', () => {
   it.each(['http', 'https'])('form entries and boundaries for %s', protocol => {
     const rows = loginLanes(protocol);
     const order = ['server-url', 'http', 'https', 'port', 'username', 'password', 'submit'];
-    const up = ['server-url', 'server-url', 'server-url', 'server-url', 'port', 'username', 'password'];
+    const up = ['language', 'server-url', 'server-url', 'server-url', 'port', 'username', 'password'];
     const down = [protocol, 'username', 'username', 'username', 'password', 'submit', 'submit'];
     order.forEach((name, i) => {
       const expected = [i === 2 || i === 3 ? order[i-1] : name, i === 1 || i === 2 ? order[i+1] : name, up[i], down[i]];
       arrows.forEach((dir, j) => expect(move(rows, 'auth:' + name, dir).target).toBe('auth:' + expected[j]));
     });
+    expect(move(rows, 'auth:language', 'ArrowDown').target).toBe('auth:server-url');
+    expect(move(rows, 'auth:language', 'ArrowUp').target).toBe('auth:language');
   });
 });
 

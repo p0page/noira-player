@@ -1,5 +1,5 @@
 import { t, bilingual } from '../i18n';
-import { requestBridge } from '../bridge';
+import { useLanguagePicker } from './LanguagePicker';
 import { spatialOwner, useOwnerChange } from '../focus/spatialOwner';
 import { useGridRowFeedback } from './useGridRowFeedback';
 import { BrowseShellContext, useBrowseFocusOwner } from '../focus/browseOwner';
@@ -188,15 +188,17 @@ export function BrowseShell({
 
   const [accountOpen, setAccountOpen] = useState(false);
   const [about, setAbout] = useState(false);
-  const [languageError, setLanguageError] = useState(false);
+  const [accountIndex, setAccountIndex] = useState(0);
+  const language = useLanguagePicker(() => setAccountIndex(1), () => window.location.reload());
   const aboutTitle = bilingual('隐私与许可', 'Privacy and licenses');
   const closeAccount = useCallback(() => {
-    if (about) { setAbout(false); return; }
-    setLanguageError(false);
+    if (about) { setAbout(false); setAccountIndex(2); return; }
+    if (language.open) { language.close(); return; }
+    setAccountIndex(0);
     setAccountOpen(false);
     setGuideExpanded(true);
     restoreFocus({ scopeKey: 'home-guide', focusKey: 'guide:logout' });
-  }, [restoreFocus, about]);
+  }, [restoreFocus, about, language.open, language.close]);
 
   const inputProps = useBrowseInput({
     interact: clock.advance,
@@ -310,18 +312,16 @@ export function BrowseShell({
           {children}
         </BrowseShellContext.Provider>
       </div>
-      {accountOpen && <div className="account-panel">
+      {language.panel}
+      {accountOpen && !language.open && <div className="account-panel">
         <DetailsPanel key={about ? 'about' : 'account'}
+          initialIndex={accountIndex}
           title={about ? aboutTitle : userName || t('我的账户')} close={closeAccount}
           entries={about ? [] : [
             { title: t('退出登录'), choose: onLogout },
-            { title: bilingual('语言 · English', 'Language · 简体中文'), keepOpen: true, choose: () => {
-              void requestBridge('settings.language', { language: bilingual('en-US', 'zh-CN') })
-                .then(() => window.location.reload()).catch(() => setLanguageError(true));
-            } },
+            { title: t('语言') + ' · ' + language.current.name, keepOpen: true, choose: language.show },
             { title: aboutTitle, keepOpen: true, choose: () => setAbout(true) },
           ]}>
-          {languageError && !about && <p role="alert">{bilingual('未能切换语言，请重试。', 'Could not change language. Try again.')}</p>}
           {about && <>
             <h3>Noira</h3>
             <p>{bilingual('登录信息、搜索、收藏和播放进度会发送至你选择的 Emby 服务器。请只连接你信任的服务器。',

@@ -6,7 +6,8 @@ import {
 import { useEffect, useState } from 'react';
 import { type BrowseShellLayer } from '../components/BrowseShell';
 import { OrbitAction } from '../components/OrbitAction';
-import { ArtworkImage, artworkCandidates } from '../components/MediaCard';
+import { artworkCandidates } from '../components/MediaCard';
+import { ArtworkImage } from '../components/ArtworkImage';
 import { Focusable } from '../focus/Focusable';
 import { FocusScope } from '../focus/FocusScope';
 import { restoreProps, useContentFocus } from '../focus/usePageFocus';
@@ -21,6 +22,7 @@ import {
 
 export interface DetailsPageProps {
   episodes?: MediaItem[];
+  startInEpisodes?: boolean;
   onEpisode?: (item: MediaItem) => void;
   item: MediaItem;
   busy?: boolean;
@@ -52,12 +54,12 @@ export function resolveDetailsAtmosphereUrl(artwork: MediaArtwork) {
 }
 
 export function DetailsPage({
-  episodes = [], onEpisode,
+  episodes = [], onEpisode, startInEpisodes,
   item, busy = false, restoreRequest, onPlay, onUpdate, onBack, onLayerChange,
 }: DetailsPageProps) {
   const panelTitles = getPanelTitles();
   const [selection, setSelection] = useState<TrackSelection>({});
-  const [panel, setPanel] = useState<Panel | null>(null);
+  const [panel, setPanel] = useState<Panel | null>(startInEpisodes ? 'episodes' : null);
   const [season, setSeason] = useState(seasonKey(item));
   const seasons = [...new Map(episodes.map(e => [seasonKey(e), e])).values()];
   const showEpisodes = item.type === 'Episode' && !!onEpisode && !!episodes.length;
@@ -177,7 +179,7 @@ export function DetailsPage({
       <div aria-hidden="true" className="details-page__atmosphere"
         data-has-artwork={!!atmosphere} data-testid="details-atmosphere"
       >
-        {!!images.length && <ArtworkImage key={JSON.stringify(images)} candidates={images} priority="initial-viewport" />}
+        {!!images.length && <ArtworkImage key={item.id} candidates={images} priority="initial-viewport" />}
       </div>
       <div className="details-layout" inert={!!panel}>
         <section className="details-page__content" aria-labelledby="details-title">
