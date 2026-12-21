@@ -8,6 +8,9 @@
 #include <memory>
 #include "ReadAheadBlocks.h"
 #include "ReadAheadMemory.h"
+#ifdef NOIRA_HEADLESS_MEDIA_TEST
+#include <cstdio>
+#endif
 #if defined(_DEBUG)
 #include "../NativePlaybackDiagnostics.h"
 #endif
@@ -27,7 +30,23 @@ namespace winrt::NoiraPlayer::Native::implementation
         {
             State(int64_t remaining, std::shared_ptr<ReadAheadSignals> signals,
                 std::shared_ptr<ReadAheadMemory> memory) : Signals(std::move(signals)),
-                Memory(std::move(memory)), Left(remaining) {}
+                Memory(std::move(memory)), Left(remaining)
+            {
+#ifdef NOIRA_HEADLESS_MEDIA_TEST
+                wchar_t name[24]{};
+                auto count = GetEnvironmentVariableW(L"NOIRA_BUFFER_TRIAL", name, 24);
+                if (count && count < 24)
+                {
+                    Trace = true;
+                    Fixed = std::wstring_view(name) == L"fixed";
+                    Unpaced = Fixed || std::wstring_view(name) == L"capacity";
+                }
+#endif
+            }
+#ifdef NOIRA_HEADLESS_MEDIA_TEST
+            bool Trace{}, Fixed{}, Unpaced{};
+            std::chrono::steady_clock::time_point TraceAt{};
+#endif
             std::shared_ptr<ReadAheadSignals> Signals;
             std::shared_ptr<ReadAheadMemory> Memory;
             ReadAheadPolicy Flow;
@@ -66,6 +85,9 @@ namespace winrt::NoiraPlayer::Native::implementation
                         owned = state->Blocks.Allocated();
                     }
                     auto target = state->Memory->Sample(owned, *state->Signals);
+#ifdef NOIRA_HEADLESS_MEDIA_TEST
+                    if (state->Fixed) target = (std::min)(target, 32*ReadAheadBlocks::MiB);
+#endif
                     {
                         std::lock_guard lock(state->Mutex);
                         if (state->Stopped || !state->Left)
@@ -110,6 +132,15 @@ namespace winrt::NoiraPlayer::Native::implementation
                         state->Downloaded += n;
                         state->Peak = (std::max)(state->Peak, state->Blocks.Allocated());
                         auto pace = state->Flow.Pace(state->Blocks.Used(), target);
+#ifdef NOIRA_HEADLESS_MEDIA_TEST
+                        if (state->Unpaced) pace = 0;
+                        if (state->Trace && started >= state->TraceAt)
+                        {
+                            state->TraceAt = started + std::chrono::milliseconds(250);
+                            std::fprintf(stderr, "buffer %u %u %u %llu %llu\n", target, state->Blocks.Used(),
+                                state->Peak, state->Signals->BitRate.load(), state->DelayedMs);
+                        }
+#endif
                         auto rate = state->Signals->BitRate.load();
                         if (pace && rate && state->Signals->Presented && state->Left)
                         {

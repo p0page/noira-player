@@ -54,11 +54,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             return operation.GetResults();
         }
 
-    public:
-        SecureMediaStream(std::string const& source, AVIOInterruptCB interrupt,
-            std::shared_ptr<ReadAheadSignals> signals = {})
-            : m_uri(winrt::to_hstring(source)),
-              m_signals(signals ? std::move(signals) : std::make_shared<ReadAheadSignals>()), m_interrupt(interrupt)
+        static Windows::Web::Http::HttpClient CreateClient()
         {
             using namespace Windows::Web::Http::Filters;
             HttpBaseProtocolFilter filter;
@@ -68,7 +64,27 @@ namespace winrt::NoiraPlayer::Native::implementation
             filter.CookieUsageBehavior(HttpCookieUsageBehavior::NoCookies);
             filter.CacheControl().ReadBehavior(HttpCacheReadBehavior::NoCache);
             filter.CacheControl().WriteBehavior(HttpCacheWriteBehavior::NoCache);
-            m_client = Windows::Web::Http::HttpClient(filter);
+            return Windows::Web::Http::HttpClient(filter);
+        }
+
+        Windows::Web::Http::HttpResponseMessage Request(Windows::Web::Http::HttpClient const& client, int64_t offset)
+        {
+            using namespace Windows::Web::Http;
+            HttpRequestMessage request(HttpMethod::Get(), m_uri);
+            if (!request.Headers().TryAppendWithoutValidation(L"Range", L"bytes=" + std::to_wstring(offset) + L"-"))
+                throw winrt::hresult_invalid_argument();
+            if (!m_strongTag.empty() && !request.Headers().TryAppendWithoutValidation(L"If-Range", m_strongTag))
+                throw winrt::hresult_invalid_argument();
+            return Await(client.SendRequestAsync(request, HttpCompletionOption::ResponseHeadersRead));
+        }
+
+    public:
+        SecureMediaStream(std::string const& source, AVIOInterruptCB interrupt,
+            std::shared_ptr<ReadAheadSignals> signals = {})
+            : m_uri(winrt::to_hstring(source)),
+              m_signals(signals ? std::move(signals) : std::make_shared<ReadAheadSignals>()), m_interrupt(interrupt)
+        {
+            m_client = CreateClient();
             Open(0);
         }
 
@@ -77,12 +93,21 @@ namespace winrt::NoiraPlayer::Native::implementation
             using namespace Windows::Web::Http;
             if (offset < 0 || (m_size >= 0 && offset >= m_size)) throw winrt::hresult_invalid_argument();
             if (m_interrupt.callback && m_interrupt.callback(m_interrupt.opaque)) throw winrt::hresult_canceled();
-            HttpRequestMessage request(HttpMethod::Get(), m_uri);
-            if (!request.Headers().TryAppendWithoutValidation(L"Range", L"bytes=" + std::to_wstring(offset) + L"-"))
-                throw winrt::hresult_invalid_argument();
-            if (!m_strongTag.empty() && !request.Headers().TryAppendWithoutValidation(L"If-Range", m_strongTag))
-                throw winrt::hresult_invalid_argument();
-            auto response = Await(m_client.SendRequestAsync(request, HttpCompletionOption::ResponseHeadersRead));
+            Windows::Web::Http::HttpResponseMessage response{nullptr};
+            try { response = Request(m_client, offset); }
+            catch (winrt::hresult_error const& error)
+            {
+                // WinHTTP may abort the next send during rapid seeks while the
+                // previous body is being cancelled. Retry a validated GET once
+                // on a fresh filter. Explicit timeouts and interrupts always win.
+                if (error.code() != E_ABORT || m_strongTag.empty() || !m_seekable ||
+                    (m_interrupt.callback && m_interrupt.callback(m_interrupt.opaque))) throw;
+                std::this_thread::sleep_for(std::chrono::milliseconds(25));
+                if (m_interrupt.callback && m_interrupt.callback(m_interrupt.opaque)) throw winrt::hresult_canceled();
+                auto fresh = CreateClient();
+                response = Request(fresh, offset);
+                m_client = fresh;
+            }
             auto status = response.StatusCode();
             if (status != HttpStatusCode::PartialContent && (offset || m_seekable || status != HttpStatusCode::Ok))
                 throw winrt::hresult_error(E_FAIL, L"Invalid media response.");
@@ -162,8 +187,12 @@ namespace winrt::NoiraPlayer::Native::implementation
                 auto count = (std::min)(static_cast<uint32_t>(length), m_buffer.Capacity());
                 if (m_responseEnd >= 0 && m_responseEnd - m_position < count)
                     count = static_cast<uint32_t>(m_responseEnd - m_position);
-                auto read = [&]() -> uint32_t {
-                    auto timeout = std::chrono::seconds(CanResume() ? 4 : 20);
+                auto read = [&](bool retry) -> uint32_t {
+                    // Once the first frame is visible give the one validated
+                    // reconnect time to survive a longer outage. AVIO's outer
+                    // deadline, Stop and Seek interrupt both waits.
+                    auto timeout = std::chrono::seconds(!CanResume() ? 20 :
+                        (retry && m_signals->Presented ? 12 : 4));
                     if (!m_ahead && !m_signals->Paused && m_responseEnd - m_position >= 512 * 1024 &&
                         std::chrono::steady_clock::now() >= m_retry)
                         m_ahead = std::make_unique<MediaReadAhead>(m_responseEnd - m_position, m_signals, m_memory);
@@ -181,7 +210,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                     return chunk.Length();
                 };
                 uint32_t bytes;
-                try { bytes = read(); }
+                try { bytes = read(false); }
                 catch (winrt::hresult_canceled const&)
                 {
                     // Cancellation is asynchronous. Never hand an outstanding read's
@@ -193,7 +222,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                     m_stream = nullptr;
                     m_response = nullptr;
                     Open(m_position);
-                    bytes = read();
+                    bytes = read(true);
                 }
                 if (!bytes) return m_size > m_position ? AVERROR(EIO) : AVERROR_EOF;
                 m_position += bytes;

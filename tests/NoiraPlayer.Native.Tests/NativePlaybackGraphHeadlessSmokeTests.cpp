@@ -192,7 +192,7 @@ namespace
             else if (std::wcscmp(argv[index], L"--duration-seconds") == 0 && index + 1 < argc)
             {
                 auto parsed = std::wcstol(argv[++index], nullptr, 10);
-                if (parsed > 0 && parsed < 120)
+                if (parsed > 0 && parsed <= 240)
                 {
                     options.DurationSeconds = static_cast<int>(parsed);
                 }

@@ -80,6 +80,43 @@ int main(int argc, char** argv)
         assert(policy.Pace(80,100) == 15 && policy.Pace(66,100) == 15);
         assert(policy.Pace(64,100) == 30 && policy.Pace(24,100) == 0);
     }
+    // Deterministic 120 s virtual-clock trials. This tests the actual policy,
+    // not the decoder. No inference about real memory or display hardware.
+    for (unsigned rate : {40u,80u,120u})
+    for (unsigned mode : {0u,1u,2u})
+    for (unsigned run = 0; run < 5; ++run)
+    {
+        ReadAheadPolicy policy;
+        auto target = ReadAheadPolicy::Target({1024ull*mb,500ull*mb,0,mode ? 128u : 32u},
+            rate * 1000000ull, 0);
+        uint32_t available = 0;
+        auto step = rate * 1250u; // bytes per 10 ms
+        int observed = 0;
+        bool shouldCover = false;
+        for (unsigned t = 0; t < 12000; ++t)
+        {
+            unsigned stall = 0;
+            for (auto [start,length] : { std::pair{1600u,300u}, {4300u,800u}, {7800u,1500u} })
+            {
+                if (t == start)
+                {
+                    ++observed;
+                    shouldCover = available >= step * (length + 200u);
+                }
+                if (t >= start && t < start + length) stall = length;
+            }
+            unsigned speed = (t >= 9500 && t < 10300) ? 70u : (t >= 10300 && t < 10800) ? 105u : 200u;
+            if (t < 30u*run || stall) speed = 0;
+            auto pace = mode == 2 ? policy.Pace(available, target) : 0;
+            if (pace) speed = (std::min)(speed,pace * 10u);
+            auto read = (std::min)(target - available, step * speed / 100u);
+            available += read;
+            if (stall && shouldCover) assert(available >= step);
+            available -= (std::min)(step,available);
+            assert(available <= target);
+        }
+        assert(observed == 3 && available > 0);
+    }
     if (argc == 3)
     {
         using winrt::NoiraPlayer::Native::implementation::SecureMediaStream;
@@ -120,6 +157,21 @@ int main(int argc, char** argv)
             return 0;
         }
 #endif
+        if (scenario == "seek-stress")
+        {
+            SecureMediaStream stream(argv[2], interrupt);
+            std::array<uint8_t, 8192> sample{};
+            for (int i = 0; i < 100; ++i)
+            {
+                auto position = (int64_t(i+1) * 7919 * 997) % (stream.Size() - 65536);
+                assert(stream.Seek(position, SEEK_SET) == position);
+                auto n = stream.Read(sample.data(), static_cast<int>(sample.size()));
+                assert(n > 0);
+                for (int j = 0; j < n; ++j) assert(sample[j] == (position+j)%251);
+            }
+            std::cout << "seek-stress passed" << std::endl;
+            return 0;
+        }
         if (scenario == "ahead")
         {
             SecureMediaStream stream(argv[2], interrupt);

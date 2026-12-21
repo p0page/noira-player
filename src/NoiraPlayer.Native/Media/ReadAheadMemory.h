@@ -4,6 +4,9 @@
 #include <winrt/Windows.System.Profile.h>
 #include <winrt/Windows.Security.ExchangeActiveSyncProvisioning.h>
 #include <mutex>
+#ifdef NOIRA_HEADLESS_MEDIA_TEST
+#include <cstdio>
+#endif
 
 namespace winrt::NoiraPlayer::Native::implementation
 {
@@ -100,12 +103,33 @@ namespace winrt::NoiraPlayer::Native::implementation
                 }
                 catch (...) { m_sample.Limit = 0; m_credited = 0; }
             }
+#ifdef NOIRA_HEADLESS_MEDIA_TEST
+            if (!m_reported)
+            {
+                wchar_t trial[24]{};
+                if (GetEnvironmentVariableW(L"NOIRA_BUFFER_TRIAL", trial, 24))
+                    std::fprintf(stderr, "budget %llu %llu %u\n", m_sample.Limit, m_sample.Used, m_sample.DeviceMiB);
+                wchar_t simulated[2]{};
+                m_simulated = GetEnvironmentVariableW(L"NOIRA_SIMULATED_BUDGET", simulated, 2) == 1 && simulated[0] == L'1';
+                m_reported = true;
+            }
+            if (m_simulated)
+            {
+                constexpr auto MB = ReadAheadPolicy::MB;
+                ReadAheadBudget trial{1536ull * MB, 512ull * MB + owned, 0, 128};
+                return m_policy.Update(ReadAheadPolicy::Target(trial, signals.BitRate.load(), owned),
+                    signals.Presented.load(), now);
+            }
+#endif
             auto target = ReadAheadPolicy::Target(m_sample, signals.BitRate.load(),
                 (std::min)(owned, m_credited));
             return m_policy.Update(target, signals.Presented.load(), now);
         }
 
     private:
+#ifdef NOIRA_HEADLESS_MEDIA_TEST
+        bool m_reported{}, m_simulated{};
+#endif
         uint32_t m_lastOwned{};
     };
 }

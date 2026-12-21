@@ -74,6 +74,22 @@ try {
   assert.deepEqual(received,Array(10).fill(0));
   for(const size of [32,128]) assert.equal(capacity.stdout.split('capacity '+size+' bytes ').length,6);
   console.log(capacity.stdout.trim());
+  received.length=validators.length=0;
+  const seeks=await promisify(execFile)(process.argv[2],['seek-stress','http://127.0.0.1:'+server.address().port+'/ahead'],{timeout:30000});
+  // A send interrupted by the Windows stack may already have reached the
+  // server. Only one repeat of the same, independently validated GET is legal.
+  assert.equal(received[0],0);
+  assert.equal(validators[0],undefined);
+  let index=1;
+  for(let i=1;i<=100;i++){
+    const offset=(i*7919*997)%(large.length-65536);
+    assert.equal(received[index++],offset);
+    if(received[index]===offset)index++;
+  }
+  assert.equal(received.length,index);
+  assert.ok(validators.slice(1).every(tag=>tag==='"stable"'));
+  console.log(seeks.stdout.trim(),received.length,'requests');
+  assert.match(seeks.stdout,/seek-stress passed/);
   for (const scenario of ['stall','stall-slow','stall-permanent','stall-cancel','stall-changed']) {
     received.length=validators.length=0;
     const url='http://127.0.0.1:'+server.address().port+'/'+scenario;
