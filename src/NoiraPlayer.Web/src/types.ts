@@ -50,7 +50,16 @@ export interface MediaVersion {
   defaultSubtitle?: number;
 }
 
+export interface Credit {
+  id?: string;
+  name: string;
+  portrait?: string;
+  role?: string;
+  kind?: string;
+}
+
 export interface MediaItem {
+  credits?: Credit[];
   originalTitle?: string;
   genres?: string[];
   communityRating?: number;
@@ -94,6 +103,7 @@ export interface LibraryItemsOptions {
   filters?: string;
   includeItemTypes?: string;
   searchTerm?: string;
+  personId?: string;
 }
 
 export interface LatestItemsOptions {

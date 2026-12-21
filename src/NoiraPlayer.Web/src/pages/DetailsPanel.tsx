@@ -10,6 +10,7 @@ import { createFocusRestoreRequest } from '../navigation/focusRequests';
 export interface PanelEntry {
   title: string;
   lang?: string;
+  artwork?: ReactNode;
   detail?: string;
   selected?: boolean;
   keepOpen?: boolean;
@@ -19,12 +20,13 @@ export interface PanelEntry {
 interface Props {
   title: string;
   initialIndex?: number;
+  gallery?: 'cast' | 'works';
   entries: PanelEntry[];
   children?: ReactNode;
   close: () => void;
 }
 
-export function DetailsPanel({ title, entries, children, close, initialIndex }: Props) {
+export function DetailsPanel({ title, entries, children, close, initialIndex, gallery }: Props) {
   const panel = useRef<HTMLElement>(null);
   const [overflow, setOverflow] = useState(false);
   useEffect(() => {
@@ -56,8 +58,9 @@ export function DetailsPanel({ title, entries, children, close, initialIndex }: 
     <div className="details-dimmer" onClick={event => {
       if (event.target === event.currentTarget) close();
     }}>
-      <aside ref={panel} role="dialog" aria-modal="true" aria-label={title} className="details-panel">
+      <aside ref={panel} role="dialog" aria-modal="true" aria-label={title} className={gallery ? 'details-panel credits-panel' : 'details-panel'}>
         <FocusScope
+          className={gallery && 'credits-grid credits-grid--' + gallery}
           scopeKey={request.target.scopeKey}
           boundaryDirections={['left', 'right', 'up', 'down']}
           orderedKeys={['choice:up', 'choice:down', 'choice:close', ...keys]}
@@ -81,6 +84,7 @@ export function DetailsPanel({ title, entries, children, close, initialIndex }: 
               aria-pressed={entry.selected}
               onSelect={() => { if (!entry.keepOpen) close(); entry.choose(); }}
             >
+              {entry.artwork}
               <span lang={entry.lang}>{entry.title}{entry.detail && <small>{entry.detail}</small>}</span>
               {entry.selected && <Check aria-hidden="true" />}
             </Focusable>

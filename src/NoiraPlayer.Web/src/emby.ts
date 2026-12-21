@@ -275,6 +275,11 @@ export class EmbyWebClient {
     if (parentId.trim()) {
       query.set('ParentId', parentId.trim());
     }
+    if (options.personId) {
+      query.set('PersonIds', options.personId);
+      query.set('SortBy', 'PremiereDate,SortName');
+      query.set('SortOrder', 'Descending');
+    }
     if (options.searchTerm?.trim()) {
       query.set('SearchTerm', options.searchTerm.trim());
     }
@@ -354,12 +359,36 @@ export class EmbyWebClient {
       communityRating: response.CommunityRating,
       directors: people('Director'),
       cast: people('Actor'),
+      credits: response.People?.flatMap(person => {
+        const name = person.Name?.trim();
+        if (!name) return [];
+        const id = person.Id?.trim();
+        return [{
+          name, id, kind: person.Type, role: person.Role?.trim(),
+          portrait: id && person.PrimaryImageTag ? this.getImageUrl(id, 'Primary', 320) : undefined,
+        }];
+      }),
       favorite: response.UserData?.IsFavorite,
       played: response.UserData?.Played,
       chapters: response.Chapters?.flatMap(({ Name, StartPositionTicks: ticks }) =>
         ticks != null && ticks >= 0 ? [{ name: Name, ticks }] : []),
       versions: mapVersions(response.MediaSources ?? []),
     };
+  }
+
+  async getPerson(id: string) {
+    const person = await this.getJson('detail',
+      `Users/${encodeURIComponent(this.session.userId)}/Items/${encodeURIComponent(id)}?Fields=Overview,ImageTags`,
+    );
+    return {
+      biography: person.Overview?.trim(),
+      portrait: person.ImageTags?.Primary ? this.getImageUrl(id, 'Primary', 480) : undefined,
+    };
+  }
+
+  async getPersonWorks(id: string, start: number) {
+    if (!id.trim()) throw new Error('Missing person ID');
+    return this.getItemsPage('', start, 24, { personId: id, includeItemTypes: 'Movie,Series' });
   }
 
   async getPlaybackVersions(itemId: string): Promise<MediaVersion[] | undefined> {

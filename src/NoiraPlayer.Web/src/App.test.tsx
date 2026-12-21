@@ -62,6 +62,64 @@ afterEach(async () => {
   vi.resetAllMocks();
 });
 
+describe('Cast and filmography', () => {
+  it('handles missing IDs, retry, paging, and a cancelled detail request', async () => {
+    mockBridge().mockResolvedValue({ session: {
+      serverUrl: 'https://media.invalid', userId: 'me', userName: 'viewer', nativeTransport: true,
+    } });
+    vi.mocked(loadHomeCatalog).mockResolvedValue({ rows: [{
+      key: 'latest', title: '电影', kind: 'latest',
+      items: [{ id: 'film', name: '电影甲', type: 'Movie', artwork: {} }],
+    }], failedKinds: [] });
+    vi.mocked(loadLibraryLatestCatalog).mockResolvedValue({ rows: [], failedRowKeys: [] });
+    const starts: string[] = [];
+    let finish!: (result: Response) => void;
+    const stalled = new Promise<Response>(resolve => { finish = resolve; });
+    const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+      const { pathname, searchParams } = new URL(String(input));
+      if (pathname.endsWith('/Items/film')) return Response.json({
+        Id: 'film', Name: '电影甲', Type: 'Movie', People: [
+          { Name: '无标识' }, { Name: '小燕', Role: '记者', Id: 'p2', PrimaryImageTag: 't' },
+        ],
+      });
+      if (pathname.endsWith('/Items/p2')) return Response.json({ Overview: '影人小传' });
+      if (pathname.endsWith('/Items/other')) return stalled;
+      if (pathname.endsWith('/Items') && searchParams.get('PersonIds') === 'p2') {
+        starts.push(searchParams.get('StartIndex')!);
+        if (starts.length === 1) return new Response(null, { status: 503 });
+        const work = { Id: 'other', Name: '电影乙', Type: 'Movie' };
+        return Response.json({ Items: starts.length === 2 ?
+          [{ Id: 'film', Type: 'Movie' }, work] : [work, { Id: 'more', Name: '剧丙', Type: 'Series' }],
+        TotalRecordCount: 4 });
+      }
+      return Response.json({});
+    });
+    vi.mocked(createEmbyFetchTransport).mockReturnValue(fetcher);
+    render(<FocusProvider><App /></FocusProvider>);
+    const click = async (name: string | RegExp) => fireEvent.click(await screen.findByRole('button', { name }));
+    await click('打开 电影甲');
+    await click('演职人员');
+    await click('无标识');
+    expect(await screen.findByText('媒体库未提供此人的标识。')).toBeTruthy();
+    expect(starts).toEqual([]);
+    await click('关闭');
+    await click(/小燕/);
+    expect(await screen.findByText('影人小传')).toBeTruthy();
+    await click('重试');
+    await click('更多作品');
+    expect(await screen.findByText('剧丙')).toBeTruthy();
+    expect(starts).toEqual(['0', '0', '2']);
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).queryByText('电影甲')).toBeNull();
+    expect(within(dialog).getAllByText('电影乙')).toHaveLength(1);
+    await click(/电影乙/);
+    await click('关闭');
+    await act(async () => { finish(Response.json({ Id: 'other', Name: '电影乙', Type: 'Movie' })); await stalled; });
+    expect(screen.getByRole('dialog', { name: '演职人员' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: '电影甲' })).toBeTruthy();
+  });
+});
+
 describe('App authentication surfaces', () => {
   it.each(['http', 'https'])('restores only the %s address and username after a cold-start 401', async protocol => {
     const session = {

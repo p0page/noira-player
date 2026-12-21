@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createFocusNavigationPolicy } from './focusPolicy';
 import regions from './regions.json';
-import { directions, gridLaneRange, gridLanes, loginLanes, move, regionFor, type Lane, type Crossing } from './regionNavigation';
+import { directions, gridLaneRange, gridLanes, panelLanes, loginLanes, move, regionFor, type Lane, type Crossing } from './regionNavigation';
 
 const rails = regions.filter(r => r.type === 'rail');
 const arrows = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'] as const;
@@ -22,6 +22,15 @@ function layout(seed: number): Lane[] {
 }
 
 describe('declared focus regions', () => {
+  it('keeps menus vertical and moves through a responsive cast grid with a partial final row', () => {
+    const keys = ['choice:close', 'choice:0', 'choice:1', 'choice:2'];
+    expect(panelLanes(keys).map(row => row.cells.length)).toEqual([1, 1, 1, 1]);
+    const grid = panelLanes(keys, 2);
+    expect(grid.map(row => row.cells.map(cell => cell.key))).toEqual([[keys[0]], keys.slice(1, 3), [keys[3]]]);
+    expect(move(grid, 'choice:0', 'ArrowRight')).toMatchObject({ target: 'choice:1' });
+    expect(move(grid, 'choice:1', 'ArrowDown')).toMatchObject({ target: 'choice:2' });
+  });
+
   it('maps the product rows and supported region types', () => {
     expect(rails.map(r => r.kind)).toEqual(['resume', 'latest', 'nextUp', 'libraries', 'latest']);
     expect(new Set(directions)).toEqual(new Set(arrows));

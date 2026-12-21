@@ -95,7 +95,8 @@ const paths={
     ['Enter',play],['Escape','search-card:id1'],['ArrowLeft','search-card:id0'],
     ['ArrowLeft','search-card:id0'],['ArrowUp','search-input']],
   'search-error':[...search,['Enter','search-input'],['ArrowDown','search-retry'],['ArrowUp','search-input']],
-  details:[right,['details',play],['Escape',resume(1)],['ArrowRight',resume(2)]],
+  details:[right,['details',play],['ArrowRight','details-action:favorite'],['ArrowRight','details-action:played'],
+    ['ArrowRight','details-action:cast'],['Enter','choice:0'],['ArrowRight','choice:1'],['Escape','details-action:cast'],['Escape',resume(1)],['ArrowRight',resume(2)]],
   'scrolled-return':[...Array.from({length:8},(_,i)=>['ArrowRight',resume(i+1)]),
     ['ArrowLeft',resume(7)],['ArrowLeft',resume(6)],['details',play],['Escape',resume(6)],['ArrowRight',resume(7)]],
   'details-controls':[right,['details',play],['ArrowRight','details-action:favorite'],
@@ -210,6 +211,7 @@ async function mount(page,id){
       Container:'mkv',DefaultSubtitleStreamIndex:3,MediaStreams:[
         {Type:'Video',Index:0,Codec:'h264',Height:1080},{Type:'Audio',Index:1,Language:'eng',IsDefault:true},
         {Type:'Audio',Index:2,Language:'zho'},{Type:'Subtitle',Index:3,Language:'chs',Codec:'srt'}]}));
+    if(item && id==='details') item.People=[{Id:'p1',Name:'Ada',Type:'Director'},{Id:'p2',Name:'Li',Type:'Actor'}];
     if(item && id==='chapters') Object.assign(item,{RunTimeTicks:36000000000,UserData:{PlaybackPositionTicks:1200000000},
       Chapters:Array.from({length:20},(_,i)=>({Name:'Chapter '+i,StartPositionTicks:i*1000000000}))});
     if(item && id==='long-info') item.Overview='Long text to exercise the dialog scroll actions. '.repeat(100);

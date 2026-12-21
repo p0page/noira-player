@@ -106,12 +106,12 @@ export function panelEntry(selected: number, keys: readonly string[]) {
   return keys[selected] ?? keys[0] ?? 'choice:close';
 }
 
-export function panelLanes(enabled: readonly string[]): Lane[] {
+export function panelLanes(enabled: readonly string[], columns = 1): Lane[] {
   const header = enabled.filter(k => !/^choice:\d+$/.test(k));
   const choices = enabled.filter(k => /^choice:\d+$/.test(k));
   return [
     { id: 'header', cells: header.map((key, center) => ({ key, center })) },
-    ...gridLanes('choices', choices, 1, choices),
+    ...gridLanes('choices', choices, columns, choices),
   ];
 }
 

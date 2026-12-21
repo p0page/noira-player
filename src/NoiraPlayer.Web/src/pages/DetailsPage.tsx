@@ -1,7 +1,7 @@
 import { t, bilingual } from '../i18n';
 import {
   ArrowLeft, AudioLines, Captions, Check, ChevronDown, ChevronRight, Heart, Info,
-  ListVideo, Monitor, RotateCcw, Star,
+  ListVideo, Monitor, RotateCcw, Star, Users,
 } from 'lucide-react';
 import { useLayoutEffect, useState } from 'react';
 import { type BrowseShellLayer } from '../components/BrowseShell';
@@ -13,6 +13,7 @@ import { FocusScope } from '../focus/FocusScope';
 import { restoreProps, useContentFocus } from '../focus/usePageFocus';
 import type { FocusRestoreRequest } from '../navigation/focusRequests';
 import type { MediaArtwork, MediaItem } from '../types';
+import { CastPanel, type CastReturn, type PeopleClient } from './CastPanel';
 import { DetailsPanel, type PanelEntry } from './DetailsPanel';
 import { episodeCaption, seasonKey } from '../episodes';
 import {
@@ -21,6 +22,9 @@ import {
 } from './mediaChoices';
 
 export interface DetailsPageProps {
+  peopleClient?: PeopleClient;
+  initialCast?: CastReturn & { selection: TrackSelection };
+  onWork?: (id: string, snapshot: CastReturn & { selection: TrackSelection }, signal: AbortSignal) => Promise<boolean>;
   episodes?: MediaItem[];
   onEpisode?: (item: MediaItem) => void;
   item: MediaItem;
@@ -34,7 +38,7 @@ export interface DetailsPageProps {
 
 const detailsActionsScopeKey = 'details-actions';
 const detailsPlayFocusKey = 'details-action:play';
-const getPanelTitles = () => ( { episodes: t('选集'), seasons: t('选择季'), source: t('片源'), audio: t('音轨'), subtitle: t('字幕'), info: t('媒体信息'), chapters: t('章节') });
+const getPanelTitles = () => ( { cast: bilingual('演职人员', 'Cast & crew'), episodes: t('选集'), seasons: t('选择季'), source: t('片源'), audio: t('音轨'), subtitle: t('字幕'), info: t('媒体信息'), chapters: t('章节') });
 type Panel = keyof ReturnType<typeof getPanelTitles>;
 const actionKey = (key: string) => `details-action:${key}`;
 
@@ -53,12 +57,14 @@ export function resolveDetailsAtmosphereUrl(artwork: MediaArtwork) {
 }
 
 export function DetailsPage({
-  episodes = [], onEpisode,
+  episodes = [], onEpisode, peopleClient, initialCast, onWork,
   item, busy = false, restoreRequest, onPlay, onUpdate, onBack, onLayerChange,
 }: DetailsPageProps) {
   const panelTitles = getPanelTitles();
-  const [selection, setSelection] = useState<TrackSelection>({});
-  const [panel, setPanel] = useState<Panel | null>(null);
+  const [selection, setSelection] = useState<TrackSelection>(initialCast?.selection ?? {});
+  const [panel, setPanel] = useState<Panel | null>(initialCast ? 'cast' : null);
+  const [castReturn, setCastReturn] = useState(initialCast);
+  const hasCast = !!item.credits?.length && peopleClient && onWork;
   const [season, setSeason] = useState(seasonKey(item));
   const seasons = [...new Map(episodes.map(e => [seasonKey(e), e])).values()];
   const showEpisodes = item.type === 'Episode' && !!onEpisode && !!episodes.length;
@@ -91,12 +97,12 @@ export function DetailsPage({
   const hasChapters = !!item.chapters?.length && !item.unavailable;
   const keys = [
     'play', ...(showEpisodes ? ['episodes'] : []), ...(resume ? ['restart'] : []), ...(onUpdate ? ['favorite', 'played'] : []),
-    ...(hasChapters ? ['chapters'] : []), ...options.map(option => option.key), 'info',
+    ...(hasChapters ? ['chapters'] : []), ...(hasCast ? ['cast'] : []), ...options.map(option => option.key), 'info',
     ...(onBack ? ['back'] : []),
   ].map(actionKey);
 
   useLayoutEffect(() => {
-    if (!panelOrigin) return;
+    if (!panelOrigin || panelOrigin === 'cast') return;
     onLayerChange?.({
       returnTarget: { scopeKey: detailsActionsScopeKey, focusKey: actionKey(panelOrigin) },
       onClose: () => setPanel(null),
@@ -198,7 +204,7 @@ export function DetailsPage({
             {bilingual(`已看 ${minutes(position)} 分钟　/　剩余 ${minutes(runtime - position)} 分钟`, `${minutes(position)} min watched · ${minutes(runtime - position)} min left`)}
           </div>}
           <FocusScope scopeKey={detailsActionsScopeKey} orderedKeys={keys}
-            defaultFocusKey={detailsPlayFocusKey} {...restoreProps(detailsActionsScopeKey, request)}
+            defaultFocusKey={panel ? undefined : detailsPlayFocusKey} {...restoreProps(detailsActionsScopeKey, request)}
             boundaryDirections={['left', 'right', 'up', 'down']}>
             <div className="details-page__actions">
               <OrbitAction className="details-page__play" focusKey={detailsPlayFocusKey}
@@ -224,6 +230,10 @@ export function DetailsPage({
               {hasChapters && <Focusable focusKey={actionKey('chapters')} onSelect={() => setPanel('chapters')}>
                 <ListVideo />{t('章节')}
               </Focusable>}
+              {hasCast && <Focusable focusKey={actionKey('cast')} aria-haspopup="dialog"
+                onSelect={() => { setCastReturn(undefined); setPanel('cast'); }}>
+                <Users />{panelTitles.cast}
+              </Focusable>}
             </div>
             {failure && <p role="alert">{failure}</p>}
             <div className="details-options">
@@ -242,7 +252,10 @@ export function DetailsPage({
           </FocusScope>
         </section>
       </div>
-      {panel && <DetailsPanel key={panel} title={panelTitles[panel]} entries={entries()} close={close}>
+      {panel === 'cast' && peopleClient && onWork && <CastPanel
+        item={item} client={peopleClient} initial={castReturn} close={close} onLayerChange={onLayerChange}
+        onWork={(id, snapshot, signal) => onWork(id, { ...snapshot, selection }, signal)} />}
+      {panel && panel !== 'cast' && <DetailsPanel key={panel} title={panelTitles[panel]} entries={entries()} close={close}>
         {panel === 'info' && <>
           <h3>{item.name}</h3>
           <p>{metadata.join(' · ')}</p>

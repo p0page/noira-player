@@ -314,7 +314,7 @@ function resolvePreferredEntryKey(
 }
 
 function scopeLanes(type: string, root: HTMLElement, id: string, keys: readonly string[], enabled: readonly string[]) {
-  if (type === 'modal') return panelLanes(enabled);
+  if (type === 'modal') return panelLanes(enabled, gridColumns(root) || 1);
   if (type === 'actions') {
     const controls = Array.from(root.querySelectorAll<HTMLElement>('[data-focus-key]'))
       .filter(node => enabled.includes(node.dataset.focusKey!))

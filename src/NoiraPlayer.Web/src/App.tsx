@@ -43,6 +43,10 @@ import {
   getDetailsActionsScopeKey,
   getDetailsPlayFocusKey,
 } from './pages/DetailsPage';
+import type { CastReturn } from './pages/CastPanel';
+import type { TrackSelection } from './pages/mediaChoices';
+
+type CastSnapshot = CastReturn & { selection: TrackSelection };
 import { LibraryPage } from './pages/LibraryPage';
 import { FavoritesPage } from './pages/FavoritesPage';
 import { SearchPage, type SearchSnapshot } from './pages/SearchPage';
@@ -69,6 +73,8 @@ export function App() {
   ]);
   const [activeLibrary, setActiveLibrary] = useState<LibraryView | null>(null);
   const [selectedItem, setSelectedItem] = useState<MediaItem | null>(null);
+  const detailHistory = useRef<{ item: MediaItem; episodes: MediaItem[]; snapshot: CastSnapshot }[]>([]);
+  const [initialCast, setInitialCast] = useState<CastSnapshot>();
   const [episodes, setEpisodes] = useState<MediaItem[]>([]);
   const [restoreRequest, setRestoreRequest] =
     useState<FocusRestoreRequest | null>(null);
@@ -126,7 +132,7 @@ export function App() {
         setBusy(false);
         setRouteStack([{ kind: 'home' }]);
         setActiveLibrary(null);
-        setSelectedItem(null);
+        clearDetails();
         setRestoreRequest(
           activationRestoreTarget
             ? createFocusRestoreRequest(activationRestoreTarget)
@@ -282,7 +288,7 @@ export function App() {
     replaceHomeRows(initialRows);
     setRouteStack([{ kind: 'home' }]);
     setActiveLibrary(null);
-    setSelectedItem(null);
+    clearDetails();
     setRestoreRequest(entry ? createFocusRestoreRequest(entry) : null);
     setAuthState('browse');
     setError(describeCatalogFailures(catalog));
@@ -367,7 +373,7 @@ export function App() {
     setBusy(false);
     setError('');
     setActiveLibrary(normalizedLibrary);
-    setSelectedItem(null);
+    clearDetails();
     setRestoreRequest(null);
     setRouteStack(nextStack);
   }
@@ -397,7 +403,7 @@ export function App() {
     setBusy(false);
     setError('');
     setActiveLibrary(library ?? null);
-    setSelectedItem(null);
+    clearDetails();
     const target = saved?.kind === 'library' && !library ? firstHomeTarget(libraries) : visit?.target;
     setPreviewEntry(keepGuide ? target ?? null : null);
     const first = keepGuide ? origin : target ?? (kind === 'favorites' ? origin : null);
@@ -405,7 +411,14 @@ export function App() {
     setRouteStack(nextStack);
   }
 
-  async function loadDetails(itemId: string, origin: FocusTarget, chosen?: MediaItem) {
+  function clearDetails() {
+    detailHistory.current = [];
+    setInitialCast(undefined);
+    setSelectedItem(null);
+  }
+
+  async function loadDetails(itemId: string, origin: FocusTarget, chosen?: MediaItem,
+    work?: { snapshot: CastSnapshot; signal: AbortSignal }) {
     if (logoutPendingRef.current) {
       return;
     }
@@ -416,6 +429,12 @@ export function App() {
 
     const sourceStack = routeStack;
     const generation = beginOperation();
+    const cancel = () => {
+      if (!isCurrentOperation(generation)) return;
+      beginOperation();
+      setBusy(false);
+    };
+    work?.signal.addEventListener('abort', cancel);
     setBusy(true);
     setError('');
     try {
@@ -436,6 +455,7 @@ export function App() {
           return;
         }
         item = await client.getItem(target.id);
+        if (!item.credits?.length && root.credits?.length) item = { ...item, credits: root.credits };
         chosen = target;
       }
       if (chosen) {
@@ -459,6 +479,10 @@ export function App() {
         return;
       }
 
+      if (work && selectedItem) {
+        detailHistory.current.push({ item: selectedItem, episodes, snapshot: work.snapshot });
+      }
+      setInitialCast(undefined);
       setEpisodes(list);
       setSelectedItem(item);
       if (item.type === 'Episode' && item.seriesId && !list.length) {
@@ -484,22 +508,32 @@ export function App() {
           // Native playback can still resolve a default source at launch.
         });
       }
-      setRestoreRequest(chosen ? createFocusRestoreRequest({
+      setRestoreRequest(chosen || work ? createFocusRestoreRequest({
         scopeKey: getDetailsActionsScopeKey(), focusKey: getDetailsPlayFocusKey(),
       }) : null);
       setRouteStack(nextStack);
+      return true;
     } catch (cause) {
-      if (isCurrentOperation(generation)) {
-        setError(describeError(cause));
-      }
+      if (!work && isCurrentOperation(generation)) setError(describeError(cause));
     } finally {
-      if (isCurrentOperation(generation)) {
-        setBusy(false);
-      }
+      work?.signal.removeEventListener('abort', cancel);
+      if (isCurrentOperation(generation)) setBusy(false);
     }
   }
 
   function browseBack(restoreTarget?: FocusTarget) {
+    if (currentRoute.kind === 'details' && detailHistory.current.length) {
+      const previous = detailHistory.current.pop()!;
+      beginOperation();
+      setBusy(false);
+      setError('');
+      setRestoreRequest(null);
+      setSelectedItem(previous.item);
+      setEpisodes(previous.episodes);
+      setInitialCast(previous.snapshot);
+      setRouteStack(replaceRoute(routeStack, { ...currentRoute, itemId: previous.item.id }));
+      return;
+    }
     const decision = focusPolicy.decideBack(routeStack);
     if (decision.kind !== 'navigate') {
       return;
@@ -517,7 +551,7 @@ export function App() {
       createFocusRestoreRequest(restoreTarget ?? decision.restoreTarget),
     );
     setRouteStack(nextStack);
-    setSelectedItem(null);
+    clearDetails();
     if (decision.route.kind === 'home' || decision.route.kind === 'libraries') {
       setActiveLibrary(null);
     }
@@ -688,7 +722,7 @@ export function App() {
     replaceHomeRows([]);
     setRouteStack([{ kind: 'home' }]);
     setActiveLibrary(null);
-    setSelectedItem(null);
+    clearDetails();
     setRestoreRequest(null);
   }
 
@@ -803,6 +837,10 @@ export function App() {
           {currentRoute.kind === 'details' && selectedItem ? (
             <DetailsPage
               key={selectedItem.id}
+              peopleClient={client ?? undefined}
+              initialCast={initialCast}
+              onWork={async (id, snapshot, signal) => !busy &&
+                !!(await loadDetails(id, currentRoute.origin, undefined, { snapshot, signal }))}
               episodes={episodes}
               onEpisode={episode => {
                 if (episode.id !== selectedItem.id && !busy)

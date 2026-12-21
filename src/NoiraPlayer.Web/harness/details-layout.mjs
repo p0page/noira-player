@@ -35,8 +35,8 @@ try {
     ProductionYear: 2018, RunTimeTicks: 149 * 600000000, UserData: { PlaybackPositionTicks: 25 * 600000000 },
     OfficialRating: 'PG-13', CommunityRating: 8.4, Genres: ['动作', '冒险'], ImageTags: { Primary: 'p' },
     BackdropImageTags: ['b'], Overview: '为阻止灭霸集齐无限宝石，复仇者们和他们的盟友共同迎战。',
-    People: [{ Type: 'Director', Name: '安东尼·罗素' }, { Type: 'Director', Name: '乔·罗素' },
-      { Type: 'Actor', Name: '小罗伯特·唐尼' }, { Type: 'Actor', Name: '克里斯·海姆斯沃斯' }],
+    People: [{ Type: 'Director', Name: '安东尼·罗素' }, { Type: 'Director', Id: 'person2', Name: '乔·罗素', PrimaryImageTag: 'photo' },
+      { Type: 'Actor', Name: '小罗伯特·唐尼', Role: 'Tony Stark' }, { Type: 'Actor', Name: '克里斯·海姆斯沃斯' }],
     MediaSources: ['1080p 蓝光', '4K 原盘', ...Array.from({ length: 10 }, (_, i) => '备用片源 ' + i)].map((Name, i) => ({
       Id: 'version' + i, Name, Size: 20800000000, Container: 'mkv', DefaultSubtitleStreamIndex: 8,
       MediaStreams: [
@@ -68,6 +68,17 @@ try {
         body: '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="600"><rect width="400" height="600" fill="#58395d"/></svg>' }) });
     }
     const detail = resume.find(entry => path.endsWith('/Items/' + entry.Id));
+    if (path.endsWith('/Items/person2')) return route.fulfill({
+      json: { Id: 'person2', Overview: '这位导演参与创作的其他作品可以在下方查看。' },
+      headers: { 'Access-Control-Allow-Origin': '*' },
+    });
+    const params = new URL(route.request().url()).searchParams;
+    if (params.has('PersonIds')) {
+      assert.equal(params.get('PersonIds'), 'person2');
+      assert.equal(params.get('IncludeItemTypes'), 'Movie,Series');
+      return route.fulfill({ json: { Items: [item, latest[0], latest[0], ...latest.slice(1)], TotalRecordCount: latest.length + 2 },
+        headers: { 'Access-Control-Allow-Origin': '*' } });
+    }
     const json = path.endsWith('/Items/movie') ? item : detail ?? (path.endsWith('/Resume') ? { Items: resume }
       : path.endsWith('/Views') ? { Items: [library] }
       : path.endsWith('/Items') ? { Items: libraryItems, TotalRecordCount: libraryItems.length }
@@ -78,14 +89,14 @@ try {
   const focus = key => page.locator('[data-focus-key="details-action:' + key + '"]:focus').waitFor();
   const key = async k => { await page.keyboard.press(k); await page.waitForTimeout(130); };
   let sequence = 0;
-  const pad = async command => {
+  const pad = async (command, control) => {
     for (const phase of ['pressed', 'released']) {
-      await page.evaluate(({ command, sequence, phase }) => {
+      await page.evaluate(({ command, sequence, phase, control }) => {
         window.chrome.webview.dispatchEvent(new MessageEvent('message', { data: {
           type: 'host.input', version: 1, sequence, command, source: 'gamepad',
-          phase, timestamp: Date.now(),
+          phase, control, timestamp: Date.now(),
         } }));
-      }, { command, sequence: ++sequence, phase });
+      }, { command, sequence: ++sequence, phase, control });
     }
     await page.waitForTimeout(140);
   };
@@ -143,6 +154,31 @@ try {
   assert.equal(await pointerInfo.getAttribute('tabindex'), null);
   await pointerInfo.click();
   await focus('play');
+  const choice = i => page.locator('[data-focus-key="choice:' + i + '"]:focus[data-focused=true]').waitFor();
+  await page.locator('[data-focus-key="details-action:cast"]').click();
+  await choice(0);
+  await pad('moveRight', 'stick');
+  await choice(1);
+  await shot('cast');
+  await pad('accept');
+  await page.getByText('这位导演参与创作的其他作品可以在下方查看。').waitFor();
+  await choice(0);
+  assert.equal(await page.locator('.credits-poster').count(), latest.length);
+  await pad('moveRight');
+  await choice(1);
+  await shot('filmography');
+  await pad('accept');
+  await page.getByRole('heading', { name: latest[1].Name, exact: true }).waitFor();
+  await focus('play');
+  await pad('back');
+  await choice(1);
+  await page.locator('.credits-grid--works').waitFor();
+  await pad('back');
+  await choice(1);
+  await page.locator('.credits-grid--cast').waitFor();
+  await pad('back');
+  await focus('cast');
+  console.log('cast-return passed');
   await key('Escape');
   await page.locator('[data-item-id="movie"].media-card:focus').waitFor();
   await key('ArrowRight');
