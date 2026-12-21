@@ -5,6 +5,75 @@ namespace NoiraPlayer.Core.Tests.Input;
 
 public sealed class GamepadInputNormalizerTests
 {
+    [Theory]
+    [InlineData(1, 0)]
+    [InlineData(-1, 0)]
+    [InlineData(0, 1)]
+    [InlineData(0, -1)]
+    public void Fast_Reversals_Release_Before_Repeat_Even_When_Polls_Miss_Center(int x, int y)
+    {
+        var stick = new GamepadInputNormalizerState();
+        var repeats = new InputRepeatState();
+        var events = new System.Collections.Generic.List<(long, InputCommand, InputPhase)>();
+        void Poll(long t, double value)
+        {
+            var buttons = stick.Normalize(Physical(x * value, y * value), t);
+            foreach (var edge in repeats.Update(buttons, t))
+                events.Add((t, edge.Command, edge.Phase));
+        }
+        var forward = x == 1 ? InputCommand.MoveRight : x == -1 ? InputCommand.MoveLeft :
+            y == 1 ? InputCommand.MoveUp : InputCommand.MoveDown;
+        var reverse = x == 1 ? InputCommand.MoveLeft : x == -1 ? InputCommand.MoveRight :
+            y == 1 ? InputCommand.MoveDown : InputCommand.MoveUp;
+
+        Poll(0, 1);
+        Poll(384, .65);
+        Poll(400, -.92); // No centered reading, exactly when a stale repeat would be due.
+        Poll(416, -1);
+        Poll(448, 0);
+        Poll(464, .38);
+        Poll(480, .84);
+        Poll(496, 1);
+        Poll(896, .83);
+        Poll(912, 0);
+        Assert.Equal(new[] {
+            (0L, forward, InputPhase.Pressed), (400L, forward, InputPhase.Released),
+            (416L, reverse, InputPhase.Pressed), (448L, reverse, InputPhase.Released),
+            (496L, forward, InputPhase.Pressed), (896L, forward, InputPhase.Repeated),
+            (912L, forward, InputPhase.Released),
+        }, events);
+    }
+
+    [Fact]
+    public void Moderate_Reversal_Needs_Sustained_Direction_And_Preserves_Other_Buttons()
+    {
+        var stick = new GamepadInputNormalizerState();
+        InputButtonState Poll(long t, double x) =>
+            stick.Normalize(Physical(x, 0) with { Accept = true }, t);
+        Assert.Equal(InputButtonState.ThumbstickRight | InputButtonState.Accept, Poll(0, .8));
+        Assert.Equal(InputButtonState.Accept, Poll(16, -.65));
+        Assert.Equal(InputButtonState.Accept, Poll(32, -.4));
+        Assert.Equal(InputButtonState.Accept, Poll(48, -.56));
+        Assert.Equal(InputButtonState.Accept, Poll(64, -.6));
+        Assert.Equal(InputButtonState.ThumbstickLeft | InputButtonState.Accept, Poll(80, -.65));
+    }
+
+    [Fact]
+    public void Full_Flick_And_Isolated_Recoils_Cannot_Queue_A_Second_Step()
+    {
+        var stick = new GamepadInputNormalizerState();
+        InputButtonState Poll(long t, double x) => stick.Normalize(Physical(x, 0), t);
+        Assert.Equal(InputButtonState.ThumbstickRight, Poll(0, 1));
+        Assert.Equal(InputButtonState.None, Poll(32, -.95));
+        Assert.Equal(InputButtonState.None, Poll(48, .8));
+        Assert.Equal(InputButtonState.None, Poll(64, -.85));
+        Assert.Equal(InputButtonState.None, Poll(80, 0));
+        Assert.Equal(InputButtonState.None, Poll(96, -.63));
+        Assert.Equal(InputButtonState.None, Poll(112, -.58));
+        Assert.Equal(InputButtonState.None, Poll(128, 0));
+        Assert.Equal(InputButtonState.ThumbstickRight, Poll(176, 1));
+    }
+
     [Fact]
     public void One_Continuous_Push_Cannot_Send_A_Burst_Of_New_Presses()
     {

@@ -53,12 +53,27 @@ public sealed class GamepadWebReplayTests
         Poll(1256);
         Poll(1350, -.9);
         Poll(1398);
+        // Four full throws. Miss center twice, cross it briefly once, then
+        // let the spring rebound for one reading. End back on the first card.
+        Poll(1500, 1);
+        Poll(1550, -.85);
+        Poll(1566, -1);
+        Poll(1616);
+        Poll(1632, .87);
+        Poll(1648, 1);
+        Poll(1698, -.93);
+        Poll(1714, -1);
+        Poll(1764);
+        Poll(1780, .9);
+        Poll(1796);
         pump.Stop();
 
         Assert.Empty(failures);
-        long[] times = [16,48,128,528,648,664,720,1120,1240,1256,1350,1398];
+        long[] times = [16,48,128,528,648,664,720,1120,1240,1256,1350,1398,
+            1500,1550,1566,1616,1648,1698,1714,1764];
         string[] phases = ["pressed","released","pressed","repeated","repeated","released",
-            "pressed","repeated","repeated","released","pressed","released"];
+            "pressed","repeated","repeated","released","pressed","released",
+            "pressed","released","pressed","released","pressed","released","pressed","released"];
         Assert.Equal(times.Length, events.Count);
         for (int i = 0; i < events.Count; i++)
         {
@@ -67,7 +82,8 @@ public sealed class GamepadWebReplayTests
             Assert.Equal("gamepad", message.GetProperty("source").GetString());
             Assert.Equal(i + 1, message.GetProperty("sequence").GetInt32());
             Assert.Equal(times[i], message.GetProperty("timestamp").GetInt64());
-            Assert.Equal(i < 6 ? "moveRight" : "moveLeft", message.GetProperty("command").GetString());
+            var right = i < 6 || i is 12 or 13 or 16 or 17;
+            Assert.Equal(right ? "moveRight" : "moveLeft", message.GetProperty("command").GetString());
             Assert.Equal(phases[i], message.GetProperty("phase").GetString());
             Assert.Equal(i is < 6 or >= 10 ? "stick" : null,
                 message.TryGetProperty("control", out var control) ? control.GetString() : null);

@@ -100,7 +100,8 @@ public sealed class GamepadInputNormalizerState
     private const double NeutralThreshold = 0.25;
     private const long RecenterMilliseconds = 48;
     private long? _neutralSince;
-    private bool _waitingForNeutral;
+    private InputButtonState _lastPush;
+    private long? _reverseSince;
 
     private const InputButtonState DirectionMask =
         InputButtonState.MoveUp |
@@ -134,29 +135,48 @@ public sealed class GamepadInputNormalizerState
 
     private void UpdateStick(GamepadPhysicalState state, long timestampMilliseconds)
     {
-        // Latch one digital key per push. Only the shared repeat clock can
-        // produce more moves, even if the dominant axis changes mid-push.
-        if (Math.Max(Math.Abs(state.LeftThumbstickX), Math.Abs(state.LeftThumbstickY)) <= NeutralThreshold)
+        var magnitude = Math.Max(Math.Abs(state.LeftThumbstickX), Math.Abs(state.LeftThumbstickY));
+        if (magnitude <= NeutralThreshold)
         {
-            if (_thumbstickDirection != InputButtonState.None)
-            {
-                _thumbstickDirection = InputButtonState.None;
-                _waitingForNeutral = true;
-            }
-            if (_waitingForNeutral) _neutralSince ??= timestampMilliseconds;
+            _thumbstickDirection = InputButtonState.None;
+            _reverseSince = null;
+            _neutralSince ??= timestampMilliseconds;
             return;
         }
 
-        if (_waitingForNeutral)
+        if (_neutralSince is long since && timestampMilliseconds - since >= RecenterMilliseconds)
+            _lastPush = InputButtonState.None;
+        _neutralSince = null;
+
+        var direction = GamepadInputNormalizer.ThumbstickDirection(state);
+        if (_lastPush != InputButtonState.None)
         {
-            // Release immediately on center, but do not arm on spring bounce.
-            var settled = _neutralSince is long since && timestampMilliseconds - since >= RecenterMilliseconds;
-            _neutralSince = null;
-            if (!settled) return;
-            _waitingForNeutral = false;
+            if (direction != Opposite(_lastPush))
+            {
+                // Rolling onto the other axis or a brief return from center
+                // cannot start a new push or accumulate reversal time.
+                _reverseSince = null;
+                return;
+            }
+
+            // A fast reversal can cross center between polls. Stop the old
+            // repeat immediately, but never navigate on one recoil sample.
+            _thumbstickDirection = InputButtonState.None;
+            _reverseSince ??= timestampMilliseconds;
+            var confirmMilliseconds = magnitude >= 0.75 ? 16 : 32;
+            if (timestampMilliseconds - _reverseSince.Value < confirmMilliseconds) return;
         }
 
-        if (_thumbstickDirection == InputButtonState.None)
-            _thumbstickDirection = GamepadInputNormalizer.ThumbstickDirection(state);
+        _reverseSince = null;
+        _lastPush = _thumbstickDirection = direction;
     }
+
+    private static InputButtonState Opposite(InputButtonState direction) => direction switch
+    {
+        InputButtonState.ThumbstickLeft => InputButtonState.ThumbstickRight,
+        InputButtonState.ThumbstickRight => InputButtonState.ThumbstickLeft,
+        InputButtonState.ThumbstickUp => InputButtonState.ThumbstickDown,
+        InputButtonState.ThumbstickDown => InputButtonState.ThumbstickUp,
+        _ => InputButtonState.None,
+    };
 }

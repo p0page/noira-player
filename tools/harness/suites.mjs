@@ -52,8 +52,8 @@ export function runWeb(root,dir,outDir,record) {
     const receipts=run('xbox-input',outDir,dir);
     if(![960,1280,1920,3840].every(w=>receipts.includes('width: '+w)) ||
       receipts.match(/status: 'passed'/g)?.length!==4) throw Error('Missing Xbox viewport evidence');
-    if(receipts.match(/gamepad-replay: 12 passed/g)?.length!==4) throw Error('Missing browser gamepad replay');
-    return {status:'pass',environment:'browser-simulated-host',replayed:12,widths:[960,1280,1920,3840],
+    if(receipts.match(/gamepad-replay: 20 passed/g)?.length!==4) throw Error('Missing browser gamepad replay');
+    return {status:'pass',environment:'browser-simulated-host',replayed:20,widths:[960,1280,1920,3840],
       replaySha256:digest(readFileSync(join(dir,'gamepad.json')))};
   });
   const details=record('details-layout',()=>{
@@ -78,7 +78,7 @@ export function runTransport(root,dir,record) {
       'PlaybackOverlayLayoutTests','GamepadInputNormalizerTests','GamepadWebReplayTests',
       'GamepadWebInputSessionTests','InputPaneLayoutTests'].every(name=>log.includes(name))) throw Error('Missing native transport tests');
     const wire=readFileSync(replay);
-    if(JSON.parse(wire).length!==12) throw Error('Missing gamepad wire evidence');
+    if(JSON.parse(wire).length!==20) throw Error('Missing gamepad wire evidence');
     return {status:'pass',environment:'native-policy',validated:true,passed,replaySha256:digest(wire)};
   });
 }

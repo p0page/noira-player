@@ -355,7 +355,7 @@ try {
     if (replay) {
       // Preserve the C# command, control, phase and poll clock. Offset only
       // the sequence because this page has already received login messages.
-      const targets = [1,1,2,3,4,4,3,2,1,1,0,0];
+      const targets = [1,1,2,3,4,4,3,2,1,1,0,0, 1,1,0,0,1,1,0,0];
       assert.equal(replay.length, targets.length);
       const base = sequence;
       const presence = connected => page.evaluate(connected => window.chrome.webview.dispatchEvent(
@@ -387,7 +387,7 @@ try {
       await page.waitForTimeout(150);
       await checkResume(0);
       await presence(false);
-      console.log('gamepad-replay: 12 passed');
+      console.log(`gamepad-replay: ${targets.length} passed`);
     }
     await press('moveLeft');
     await checkResume(0);
