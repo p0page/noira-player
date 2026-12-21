@@ -154,7 +154,13 @@ namespace winrt::NoiraPlayer::Native::implementation
                     auto timeout = std::chrono::seconds(CanResume() ? 4 : 20);
                     if (!m_ahead && m_responseEnd - m_position >= 512 * 1024)
                         m_ahead = std::make_unique<MediaReadAhead>(m_responseEnd - m_position);
-                    if (m_ahead) return m_ahead->Read(m_stream, data, count, m_interrupt, timeout);
+                    if (m_ahead)
+                    {
+                        auto n = m_ahead->Read(m_stream, data, count, m_interrupt, timeout);
+                        if (n != MediaReadAhead::DirectRead) return n;
+                        // No read in flight and no unread data. Continue on the very same response.
+                        m_ahead.reset();
+                    }
                     auto chunk = Await(m_stream.ReadAsync(m_buffer, count,
                         Windows::Storage::Streams::InputStreamOptions::Partial), timeout);
                     if (chunk.Length()) std::memcpy(data, chunk.data(), chunk.Length());

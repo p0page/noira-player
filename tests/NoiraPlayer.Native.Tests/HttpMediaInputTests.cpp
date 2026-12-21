@@ -9,6 +9,7 @@
 #include <iostream>
 #include <string>
 #include <thread>
+#include <vector>
 
 extern "C"
 {
@@ -22,6 +23,29 @@ using winrt::NoiraPlayer::Native::implementation::HttpMediaInput;
 int main(int argc, char** argv)
 {
     winrt::init_apartment();
+    using winrt::NoiraPlayer::Native::implementation::ReadAheadBlocks;
+    constexpr auto mb = ReadAheadBlocks::MiB;
+    {
+        ReadAheadBlocks first, second;
+        std::vector<uint8_t> input(mb + 7, 81), output(mb + 7);
+        assert(first.Reserve(mb, 2*mb, 2*mb, mb+7) == mb);
+        first.Commit(input.data(), mb);
+        assert(first.Reserve(7, 2*mb, 2*mb, 7) == 7);
+        assert(second.Reserve(1, mb, 2*mb, mb) == 0);
+        assert(first.Consume(output.data(), mb) == mb);
+        assert(first.Allocated() == 7);
+        first.Commit(input.data()+mb, 7);
+        assert(first.Reserve(1, 0, 0, 1) == 0);
+        assert(first.Consume(output.data()+mb, 7) == 7);
+        assert(output == input && first.Allocated() == 0);
+        assert(second.Reserve(8, mb, mb, mb) == 8);
+        second.Commit(input.data(), 5);
+        assert(second.Reserve(9, mb, mb, mb) == 9);
+        assert(second.Consume(output.data(), 5) == 5 && second.Allocated() == mb);
+        second.Commit(input.data(), 9);
+        assert(second.Consume(output.data(), 9) == 9);
+    }
+    assert(ReadAheadBlocks::Total() == 0);
     if (argc == 3)
     {
         using winrt::NoiraPlayer::Native::implementation::SecureMediaStream;
