@@ -62,15 +62,16 @@ namespace NoiraPlayer.App.Views
         private EmbySession? _session;
         private PlaybackLaunchRequest? _launchRequest;
         private string _currentItemName = "";
-        private long _lastPositionTicks;
         private long _durationTicks;
         private long _fallbackDurationTicks;
         private bool _hasPlaybackContext;
         private bool _infoVisible;
-        private Task _progressReports = Task.CompletedTask;
         private bool _suspended;
-        private bool _leaving;
-        private bool _playbackStoppedReported;
+        private readonly PlaybackSessionCoordinator _playback;
+        private readonly PlaybackReportQueue _reports;
+        // Navigation is serialized by MainPage. Only HTTP waits on this bounded tail.
+        private static Task _previousReports = Task.CompletedTask;
+        private bool _leaving => _playback.Leaving;
         private bool _updatingStreamControls;
         private bool _updatingProgressSlider;
         private uint? _progressPointer;
@@ -78,7 +79,6 @@ namespace NoiraPlayer.App.Views
         private bool _moreVisible => _transportNavigation.DrawerOrigin.HasValue;
         private bool _keyHandlerAttached;
         private IDisposable? _inputRegistration;
-        private bool _playbackCommandInFlight;
         private readonly DispatcherTimer _scrubFeedbackTimer = new()
         {
             Interval = TimeSpan.FromMilliseconds(1300)
@@ -87,8 +87,8 @@ namespace NoiraPlayer.App.Views
         private DateTimeOffset _handledMoreDrawerComboBoxDirectionalKeyAt;
         private double _nativeSurfaceAttachedWidth;
         private double _nativeSurfaceAttachedHeight;
-        private PlaybackSessionRequest? _lastPlaybackSessionRequest;
-        internal PlaybackSessionRequest? ReturnProgress { get; private set; }
+        internal PlaybackSessionRequest? ReturnProgress => _playback.ReturnProgress;
+        internal bool PlaybackCompleted => _playback.Completed;
         private string _lastPlaybackFailureMessage = "";
         private ManualDirectStreamInitialFocusTarget? _pendingManualDirectStreamFocusTarget;
         private int _pendingManualDirectStreamFocusAttempts;
@@ -173,6 +173,8 @@ namespace NoiraPlayer.App.Views
                 _embyClient != null && _session != null
                     ? _embyClient.GetSubtitleTextAsync(_session, item, source, index)
                     : throw new InvalidOperationException("Emby session is unavailable."));
+            _reports = new PlaybackReportQueue(message => PlaybackDiagnosticsLog.WriteLine(message), _previousReports);
+            _playback = new PlaybackSessionCoordinator(_orchestrator, () => _backend.CurrentPositionTicks, _reports);
             _orchestrator.StateChanged += Orchestrator_OnStateChanged;
             _progressTimer = new DispatcherTimer
             {
@@ -782,7 +784,7 @@ namespace NoiraPlayer.App.Views
                 CancelScrub();
                 return;
             }
-            var decision = _seekGesture.TakeDue(Environment.TickCount64, _playbackCommandInFlight);
+            var decision = _seekGesture.TakeDue(Environment.TickCount64, _playback.Busy);
             if (decision.Kind != SeekPreviewDecisionKind.Commit) return;
             _tapTimer.Stop();
             _seekingTo = decision.PositionTicks;
@@ -1327,11 +1329,13 @@ namespace NoiraPlayer.App.Views
 
         private async void Orchestrator_OnStateChanged(object? sender, PlaybackStateChangedEventArgs args)
         {
+            var generation = _playback.Generation;
             await Dispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
             {
+                if (_leaving || generation != _playback.Generation) return;
                 if (args.PositionTicks.HasValue)
                 {
-                    _lastPositionTicks = Math.Max(0, args.PositionTicks.Value);
+                    _playback.Observe(args.PositionTicks.Value);
                 }
 
                 if (args.State == CorePlaybackState.Failed || args.State == CorePlaybackState.Stopped)
@@ -1363,14 +1367,14 @@ namespace NoiraPlayer.App.Views
 
                 if (shouldReportStopped)
                 {
-                    if (!_leaving) QueuePlaybackStop();
+                    _playback.Terminal(args.Message == "Playback ended.");
                 }
             });
         }
 
         private async void PlaybackPage_OnUnloaded(object sender, RoutedEventArgs e)
         {
-            _leaving = true;
+            if (!_playback.BeginTeardown()) return;
             DetachPlaybackInput();
             DetachPlaybackKeyHandler();
             _tapTimer.Tick -= TapTimer_OnTick;
@@ -1391,7 +1395,7 @@ namespace NoiraPlayer.App.Views
             PlaybackSessionRequest? stoppedRequest = null;
             try
             {
-                try { stoppedRequest = CreateStoppedSessionRequest(); }
+                try { stoppedRequest = _playback.CreateStoppedSessionRequest(); }
                 catch (Exception ex) { PlaybackDiagnosticsLog.WriteLine("Stop snapshot failed " + ex.GetType().Name); }
                 await PlaybackDiagnosticsLog.WriteLineAsync("Playback page unloaded stop begin");
                 await _orchestrator.StopAsync();
@@ -1408,19 +1412,15 @@ namespace NoiraPlayer.App.Views
                 {
                     try
                     {
-                        if (stoppedRequest != null) QueuePlaybackStop(stoppedRequest);
+                        if (stoppedRequest != null) _playback.QueuePlaybackStop(stoppedRequest);
                     }
                     finally { _disposableBackend?.Dispose(); }
                     await PlaybackDiagnosticsLog.WriteLineAsync("Playback page unloaded end");
                 }
                 finally
                 {
+                    _previousReports = _reports.FinishAsync(_httpClient);
                     TeardownCompleted?.Invoke(this, EventArgs.Empty);
-                    // Release navigation as soon as the decoder and swap chain
-                    // are gone. Keep the HTTP client alive for the final snapshot.
-                    var pending = _progressReports;
-                    await Task.WhenAny(pending, Task.Delay(6500));
-                    _httpClient?.Dispose();
                 }
             }
         }
@@ -1442,7 +1442,7 @@ namespace NoiraPlayer.App.Views
             {
                 await _orchestrator.SwitchMediaSourceAsync(option.Id);
                 RefreshTimelineDuration();
-                ReportProgress(PlaybackProgressEvent.QualityChange);
+                _playback.ReportProgress(PlaybackProgressEvent.QualityChange);
                 UpdateStreamControls();
                 UpdateProgressSlider();
             });
@@ -1464,7 +1464,7 @@ namespace NoiraPlayer.App.Views
             await RunPlaybackCommandAsync(async () =>
             {
                 await _orchestrator.SwitchAudioStreamAsync(option.StreamIndex);
-                ReportProgress(PlaybackProgressEvent.AudioTrackChange);
+                _playback.ReportProgress(PlaybackProgressEvent.AudioTrackChange);
                 UpdateStreamControls();
             });
         }
@@ -1497,7 +1497,7 @@ namespace NoiraPlayer.App.Views
                 }
                 UpdateStreamControls();
                 UpdateStatus(_orchestrator.State);
-                ReportProgress(PlaybackProgressEvent.SubtitleTrackChange);
+                _playback.ReportProgress(PlaybackProgressEvent.SubtitleTrackChange);
             });
         }
 
@@ -1532,13 +1532,13 @@ namespace NoiraPlayer.App.Views
             ShowOverlay();
             await EnsureNativeSurfaceReadyAsync();
             var source = CreateManualSource();
+            if (_leaving) return;
+            _playback.BeginOpen();
             await _orchestrator.StartAsync(DemoItemId, new[] { source }, 0);
-            _lastPositionTicks = 0;
+            _playback.Observe(0, confirmed: true);
             _fallbackDurationTicks = 0;
             RefreshTimelineDuration();
             _hasPlaybackContext = _orchestrator.CurrentDescriptor != null;
-            _lastPlaybackSessionRequest = null;
-            _playbackStoppedReported = false;
             _progressTimer.Stop();
             _currentItemName = "";
             NowPlayingBlock.Text = AppLanguage.Text("手动直连播放", "Manual Direct Stream");
@@ -1695,6 +1695,7 @@ namespace NoiraPlayer.App.Views
                 nativeOpenStartedAtUtc);
 #endif
             if (_leaving) return;
+            _playback.BeginOpen();
             await _orchestrator.StartAsync(
                 request.ItemId, sources, request.StartPositionTicks, request.MediaSourceId,
                 request.AudioStreamIndex, request.IsQualityRun ? request.SubtitleStreamIndex ?? -1 : request.SubtitleStreamIndex,
@@ -1725,15 +1726,14 @@ namespace NoiraPlayer.App.Views
 #endif
                 return;
             }
-            _lastPositionTicks = request.StartPositionTicks;
+            _playback.Observe(request.StartPositionTicks, confirmed: true);
             _hasPlaybackContext = _orchestrator.CurrentDescriptor != null;
-            _playbackStoppedReported = false;
             // Opening can focus Back before Pause becomes available.
             SetTransportTarget(null);
             UpdateControlStates();
             ShowOverlay();
             if (!_suspended) _progressTimer.Start();
-            QueuePlaybackStart();
+            _playback.QueuePlaybackStart();
             if (_suspended) await PauseForSuspensionAsync();
 #if DEBUG
             ScheduleQualityRunCapture(request, qualityStartup);
@@ -1765,7 +1765,6 @@ namespace NoiraPlayer.App.Views
                 : request.ItemName;
             _fallbackDurationTicks = request.RuntimeTicks;
             _durationTicks = PlaybackTimelineDurationPolicy.Resolve(0, 0, _fallbackDurationTicks);
-            _lastPlaybackSessionRequest = null;
             NowPlayingBlock.Text = _currentItemName;
             ManualDebugPanel.Visibility = Visibility.Collapsed;
             UpdateStatus(CorePlaybackState.Opening);
@@ -1800,6 +1799,8 @@ namespace NoiraPlayer.App.Views
                 nativeSurfaceCompletedAtUtc,
                 nativeOpenStartedAtUtc);
 #endif
+            if (_leaving) return;
+            _playback.BeginOpen();
             await _orchestrator.StartAsync(
                 GetDirectStreamQualityRunItemId(request),
                 new[] { source },
@@ -1831,15 +1832,14 @@ namespace NoiraPlayer.App.Views
                 return;
             }
 
-            _lastPositionTicks = request.StartPositionTicks;
+            _playback.Observe(request.StartPositionTicks, confirmed: true);
             _hasPlaybackContext = _orchestrator.CurrentDescriptor != null;
-            _playbackStoppedReported = false;
             // Opening can focus Back before Pause becomes available.
             SetTransportTarget(null);
             UpdateControlStates();
             ShowOverlay();
             if (!_suspended) _progressTimer.Start();
-            QueuePlaybackStart();
+            _playback.QueuePlaybackStart();
             if (_suspended) await PauseForSuspensionAsync();
 #if DEBUG
             ScheduleQualityRunCapture(request, qualityStartup);
@@ -3327,15 +3327,14 @@ namespace NoiraPlayer.App.Views
 
         private async Task StopPlaybackAsync()
         {
-            var stoppedRequest = CreateStoppedSessionRequest();
+            var stoppedRequest = _playback.CreateStoppedSessionRequest();
             await _orchestrator.StopAsync();
-            QueuePlaybackStop(stoppedRequest);
+            _playback.QueuePlaybackStop(stoppedRequest);
             _progressTimer.Stop();
-            _lastPositionTicks = 0;
+            _playback.Observe(0, confirmed: true);
             _durationTicks = 0;
             _fallbackDurationTicks = 0;
             _hasPlaybackContext = false;
-            _lastPlaybackSessionRequest = null;
             UpdateStatus(CorePlaybackState.Stopped);
             UpdateProgressSlider();
             UpdateControlStates();
@@ -3348,8 +3347,7 @@ namespace NoiraPlayer.App.Views
 
         private async Task PausePlaybackAsync()
         {
-            await _orchestrator.PauseAsync();
-            ReportProgress(PlaybackProgressEvent.Pause);
+            await _playback.PauseAsync();
         }
 
         internal async Task SuspendPlaybackAsync(DateTimeOffset deadline)
@@ -3369,7 +3367,7 @@ namespace NoiraPlayer.App.Views
             {
                 if (_orchestrator.State is CorePlaybackState.Playing or CorePlaybackState.Buffering)
                     await PausePlaybackAsync();
-                await _progressReports;
+                await _playback.Pending;
             }
             catch (Exception error)
             {
@@ -3389,23 +3387,21 @@ namespace NoiraPlayer.App.Views
 
         private async Task ResumePlaybackAsync()
         {
-            await _orchestrator.ResumeAsync();
-            ReportProgress(PlaybackProgressEvent.Unpause);
+            await _playback.ResumeAsync();
         }
 
         private async Task RunPlaybackCommandAsync(Func<Task> command)
         {
-            if (_playbackCommandInFlight)
+            if (!_playback.TryEnter())
             {
                 return;
             }
 
-            _playbackCommandInFlight = true;
             _overlayIdle.Reset();
             try
             {
                 await PlaybackDiagnosticsLog.WriteLineAsync("Playback command begin");
-                await command();
+                if (!_leaving) await command();
                 await PlaybackDiagnosticsLog.WriteLineAsync("Playback command end");
             }
             catch (Exception ex)
@@ -3428,7 +3424,7 @@ namespace NoiraPlayer.App.Views
             finally
             {
                 _overlayIdle.Restart();
-                _playbackCommandInFlight = false;
+                _playback.Exit();
                 PlaybackDiagnosticsLog.WriteLine("Playback command finally");
             }
         }
@@ -3715,13 +3711,14 @@ namespace NoiraPlayer.App.Views
             }
 
             _session = await _sessionStore.LoadAsync();
-            if (_session == null)
+            if (_leaving || _session == null)
             {
                 return;
             }
 
             _httpClient = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
             _embyClient = EmbyClientFactory.Create(_httpClient, _session);
+            _playback.Bind(_embyClient, _session);
         }
 
         private void TimelineTimer_OnTick(object? sender, object e)
@@ -3750,7 +3747,7 @@ namespace NoiraPlayer.App.Views
         private void ProgressTimer_OnTick(object? sender, object e)
         {
             if (_seekingTo.HasValue) return;
-            ReportProgress(PlaybackProgressEvent.TimeUpdate);
+            _playback.ReportProgress(PlaybackProgressEvent.TimeUpdate);
             RefreshTimelineDuration();
             UpdateProgressSlider();
         }
@@ -3765,110 +3762,6 @@ namespace NoiraPlayer.App.Views
             }
 
             await CompleteSeekPreviewDecisionAsync(decision);
-        }
-
-        // Snapshot immediately, serialize HTTP in the background. In particular
-        // a late pause report must never overtake resume or the final stop.
-        private void ReportProgress(PlaybackProgressEvent eventName)
-        {
-            if (_embyClient == null || _session == null || _playbackStoppedReported ||
-                _orchestrator.CurrentDescriptor == null) return;
-            try
-            {
-                var progress = _orchestrator.CreateProgressRequest(eventName);
-                _lastPlaybackSessionRequest = CloneSessionRequest(progress);
-                var client = _embyClient;
-                var session = _session;
-                QueueSessionReport(() => client.ReportProgressAsync(session, progress), true);
-            }
-            catch (InvalidOperationException) when (_orchestrator.CurrentDescriptor == null)
-            {
-                // Playback stopped between the timer tick and the snapshot.
-            }
-        }
-
-        // At most one pending progress snapshot is useful when offline. Lifecycle
-        // events are never coalesced, and all HTTP failures stay off the input path.
-        private long _reportGeneration;
-
-        private void QueueSessionReport(Func<Task> send, bool progress = false)
-        {
-            var generation = ++_reportGeneration;
-            _progressReports = SendAsync(_progressReports);
-
-            async Task SendAsync(Task previous)
-            {
-                try
-                {
-                    await previous;
-                    if (progress && generation != _reportGeneration) return;
-                    await send();
-                }
-                catch (Exception error)
-                {
-                    PlaybackDiagnosticsLog.WriteLine("Session report failed " + error.GetType().Name);
-                }
-            }
-        }
-
-        private void QueuePlaybackStart()
-        {
-            var client = _embyClient;
-            var session = _session;
-            if (client == null || session == null || _orchestrator.CurrentDescriptor == null || _leaving) return;
-            var request = _orchestrator.CreateSessionRequest();
-            _lastPlaybackSessionRequest = CloneSessionRequest(request);
-            QueueSessionReport(() => client.ReportPlaybackStartAsync(session, request));
-        }
-
-        private void QueuePlaybackStop(PlaybackSessionRequest? stoppedRequest = null)
-        {
-            var client = _embyClient;
-            var session = _session;
-            if (_playbackStoppedReported || client == null || session == null) return;
-            var request = stoppedRequest ?? CreateStoppedSessionRequest();
-            if (request == null) return;
-            _playbackStoppedReported = true;
-            ReturnProgress = CloneSessionRequest(request);
-            QueueSessionReport(() => client.ReportPlaybackStoppedAsync(session, request));
-        }
-
-        private PlaybackSessionRequest? CreateStoppedSessionRequest()
-        {
-            PlaybackSessionRequest? request = null;
-            if (_orchestrator.CurrentDescriptor != null)
-            {
-                request = _orchestrator.CreateSessionRequest();
-            }
-            else if (_lastPlaybackSessionRequest != null)
-            {
-                request = CloneSessionRequest(_lastPlaybackSessionRequest);
-            }
-
-            if (request == null)
-            {
-                return null;
-            }
-
-            request.PositionTicks = GetCurrentPositionTicks();
-            request.IsPaused = false;
-            _lastPlaybackSessionRequest = CloneSessionRequest(request);
-            return request;
-        }
-
-        private static PlaybackSessionRequest CloneSessionRequest(PlaybackSessionRequest request)
-        {
-            return new PlaybackSessionRequest
-            {
-                ItemId = request.ItemId,
-                MediaSourceId = request.MediaSourceId,
-                PlaySessionId = request.PlaySessionId,
-                PositionTicks = request.PositionTicks,
-                IsPaused = request.IsPaused,
-                PlayMethod = request.PlayMethod,
-                AudioStreamIndex = request.AudioStreamIndex,
-                SubtitleStreamIndex = request.SubtitleStreamIndex
-            };
         }
 
         private void PauseFlashTimer_OnTick(object? sender, object e)
@@ -4340,13 +4233,11 @@ namespace NoiraPlayer.App.Views
 #if DEBUG
             HarnessSession.Mark("seek-start " + positionTicks);
 #endif
-            await _orchestrator.SeekAsync(positionTicks);
+            await _playback.SeekAsync(positionTicks);
             if (!_keyHandlerAttached || !IsPlaybackSeekable()) return;
 #if DEBUG
             HarnessSession.Mark("seek-complete");
 #endif
-            _lastPositionTicks = Math.Max(0, positionTicks);
-            ReportProgress(PlaybackProgressEvent.TimeUpdate);
             UpdateStatus(_orchestrator.State);
             UpdateProgressSlider();
             if (_infoVisible)
@@ -4457,7 +4348,7 @@ namespace NoiraPlayer.App.Views
 
         private bool IsPlaybackOpeningOrBusy()
         {
-            return _playbackCommandInFlight || _orchestrator.State == CorePlaybackState.Opening;
+            return _playback.Busy || _orchestrator.State == CorePlaybackState.Opening;
         }
 
         private bool PlaybackNeedsAttention()
@@ -4701,17 +4592,7 @@ namespace NoiraPlayer.App.Views
             return uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps;
         }
 
-        private long GetCurrentPositionTicks()
-        {
-            var backendPositionTicks = Math.Max(0, _backend.CurrentPositionTicks);
-            if (_orchestrator.CurrentDescriptor != null && backendPositionTicks > 0)
-            {
-                _lastPositionTicks = backendPositionTicks;
-                return backendPositionTicks;
-            }
-
-            return Math.Max(0, _lastPositionTicks);
-        }
+        private long GetCurrentPositionTicks() => _playback.CurrentPosition();
 
         private long ClampToDuration(long positionTicks)
         {

@@ -10,6 +10,8 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\..\src\NoiraPlayer.App\Playback\PlaybackReportQueue.cs" Link="Playback\PlaybackReportQueue.cs" />
+    <Compile Include="..\..\src\NoiraPlayer.App\Playback\PlaybackSessionCoordinator.cs" Link="Playback\PlaybackSessionCoordinator.cs" />
     <ProjectReference Include="..\..\src\NoiraPlayer.Core\NoiraPlayer.Core.csproj" />
     <Compile Include="..\..\src\NoiraPlayer.App\Web\WebHostInputMessageSerializer.cs" Link="Input\WebHostInputMessageSerializer.cs" />
     <Compile Include="..\..\src\NoiraPlayer.App\Web\WebInputSession.cs" Link="Input\WebInputSession.cs" />

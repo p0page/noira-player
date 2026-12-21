@@ -1,0 +1,190 @@
+using System;
+using System.Threading.Tasks;
+using NoiraPlayer.Core.Emby;
+using NoiraPlayer.Core.Playback;
+
+namespace NoiraPlayer.App.Playback
+{
+    // UI-thread owner. The Core orchestrator still owns all playback decisions.
+    internal sealed class PlaybackSessionCoordinator
+    {
+        private readonly PlaybackOrchestrator _orchestrator;
+        private readonly PlaybackReportQueue _reports;
+        private readonly Func<long> _position;
+        private EmbyApiClient? _embyClient;
+        private EmbySession? _session;
+        private PlaybackSessionRequest? _lastPlaybackSessionRequest;
+        private bool _playbackStoppedReported;
+        private bool _started;
+        private long _lastPosition;
+        internal PlaybackSessionRequest? ReturnProgress { get; private set; }
+        internal bool Completed { get; private set; }
+        internal bool Leaving { get; private set; }
+        internal bool Busy { get; private set; }
+        internal long Generation { get; private set; }
+        internal Task Pending => _reports.Pending;
+
+        internal PlaybackSessionCoordinator(PlaybackOrchestrator orchestrator, Func<long> position,
+            PlaybackReportQueue reports)
+        {
+            _orchestrator = orchestrator;
+            _position = position;
+            _reports = reports;
+        }
+
+        internal void Bind(EmbyApiClient client, EmbySession session)
+        {
+            _embyClient = client;
+            _session = session;
+        }
+
+        internal bool TryEnter()
+        {
+            if (Busy || Leaving) return false;
+            Busy = true;
+            return true;
+        }
+
+        internal void Exit() => Busy = false;
+
+        internal bool BeginTeardown()
+        {
+            if (Leaving) return false;
+            Leaving = true;
+            Generation++;
+            return true;
+        }
+
+        internal void BeginOpen()
+        {
+            Generation++;
+            _lastPlaybackSessionRequest = null;
+            _playbackStoppedReported = false;
+            _started = false;
+            ReturnProgress = null;
+            Completed = false;
+            _lastPosition = 0;
+        }
+
+        internal void Observe(long ticks, bool confirmed = false)
+        {
+            if (ticks > 0 || (confirmed && ticks == 0)) _lastPosition = ticks;
+        }
+
+        internal long CurrentPosition()
+        {
+            if (_orchestrator.CurrentDescriptor != null) Observe(_position());
+            return _lastPosition;
+        }
+
+        internal async Task PauseAsync()
+        {
+            await _orchestrator.PauseAsync();
+            ReportProgress(PlaybackProgressEvent.Pause);
+        }
+
+        internal async Task ResumeAsync()
+        {
+            await _orchestrator.ResumeAsync();
+            ReportProgress(PlaybackProgressEvent.Unpause);
+        }
+
+        internal async Task SeekAsync(long position)
+        {
+            var generation = Generation;
+            await _orchestrator.SeekAsync(position);
+            if (generation != Generation || _orchestrator.CurrentDescriptor == null) return;
+            Observe(position, confirmed: true);
+            ReportProgress(PlaybackProgressEvent.TimeUpdate);
+        }
+
+        internal void Terminal(bool ended)
+        {
+            if (Leaving || !_started || _playbackStoppedReported) return;
+            Completed = ended;
+            QueuePlaybackStop();
+        }
+
+        // Snapshot immediately, serialize HTTP in the background. In particular
+        // a late pause report must never overtake resume or the final stop.
+        internal void ReportProgress(PlaybackProgressEvent eventName)
+        {
+            if (Leaving || _embyClient == null || _session == null || _playbackStoppedReported ||
+                _orchestrator.CurrentDescriptor == null) return;
+            try
+            {
+                var progress = _orchestrator.CreateProgressRequest(eventName);
+                _lastPlaybackSessionRequest = CloneSessionRequest(progress);
+                var client = _embyClient;
+                var session = _session;
+                _reports.Enqueue(() => client.ReportProgressAsync(session, progress), true);
+            }
+            catch (InvalidOperationException) when (_orchestrator.CurrentDescriptor == null)
+            {
+                // Playback stopped between the timer tick and the snapshot.
+            }
+        }
+
+        internal void QueuePlaybackStart()
+        {
+            var client = _embyClient;
+            var session = _session;
+            if (client == null || session == null || _orchestrator.CurrentDescriptor == null || Leaving) return;
+            _started = true;
+            var request = _orchestrator.CreateSessionRequest();
+            _lastPlaybackSessionRequest = CloneSessionRequest(request);
+            _reports.Enqueue(() => client.ReportPlaybackStartAsync(session, request));
+        }
+
+        internal void QueuePlaybackStop(PlaybackSessionRequest? stoppedRequest = null)
+        {
+            var client = _embyClient;
+            var session = _session;
+            if (!_started || _playbackStoppedReported || client == null || session == null) return;
+            var request = stoppedRequest ?? CreateStoppedSessionRequest();
+            if (request == null) return;
+            _playbackStoppedReported = true;
+            ReturnProgress = CloneSessionRequest(request);
+            _reports.Enqueue(() => client.ReportPlaybackStoppedAsync(session, request));
+        }
+
+        internal PlaybackSessionRequest? CreateStoppedSessionRequest()
+        {
+            PlaybackSessionRequest? request = null;
+            if (_orchestrator.CurrentDescriptor != null)
+            {
+                request = _orchestrator.CreateSessionRequest();
+            }
+            else if (_lastPlaybackSessionRequest != null)
+            {
+                request = CloneSessionRequest(_lastPlaybackSessionRequest);
+            }
+
+            if (request == null)
+            {
+                return null;
+            }
+
+            request.PositionTicks = CurrentPosition();
+            request.IsPaused = false;
+            _lastPlaybackSessionRequest = CloneSessionRequest(request);
+            return request;
+        }
+
+        private static PlaybackSessionRequest CloneSessionRequest(PlaybackSessionRequest request)
+        {
+            return new PlaybackSessionRequest
+            {
+                ItemId = request.ItemId,
+                MediaSourceId = request.MediaSourceId,
+                PlaySessionId = request.PlaySessionId,
+                PositionTicks = request.PositionTicks,
+                IsPaused = request.IsPaused,
+                PlayMethod = request.PlayMethod,
+                AudioStreamIndex = request.AudioStreamIndex,
+                SubtitleStreamIndex = request.SubtitleStreamIndex
+            };
+        }
+
+    }
+}
