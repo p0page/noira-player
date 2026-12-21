@@ -16,6 +16,8 @@ const rate=Number(process.argv[3]);
 assert.ok([40,80,120].includes(rate));
 assert.ok(!process.argv[5] || process.argv[5]==='simulated');
 const simulated=process.argv[5]==='simulated';
+assert.ok(!process.argv[6] || process.argv[6]==='slow');
+const slow=process.argv[6]==='slow';
 const mode=process.argv[4]??'adaptive';
 assert.ok(['adaptive','fixed','capacity'].includes(mode));
 const helper=join(root,'native-helper/NativePlaybackGraphHeadlessSmokeTests.exe');
@@ -33,7 +35,7 @@ const bytes=size();
 assert.ok(Math.abs(bytes/(rate*125000*120)-1)<.02);
 let epoch, sent=0;
 const elapsed=()=>performance.now()-epoch;
-const stalls=[[16000,3000],[43000,8000],[78000,15000]];
+const stalls=slow?[[0,3000],[96000,3000],[110000,3000]]:[[16000,3000],[43000,8000],[78000,15000]];
 const requests=[], events=[], traces=[];
 const server=createServer(async(req,res)=>{
   if (req.url!=='/windows-media.mp4') {res.writeHead(404);res.end();return;}
@@ -60,7 +62,8 @@ const server=createServer(async(req,res)=>{
     }
     if(res.destroyed)break;
     const t=elapsed();
-    const factor=t>=95000 && t<103000 ? .7 : t>=103000 && t<108000 ? 1.05 : 2;
+    const factor=slow ? (t>=20000 && t<80000 ? .7 : t>=80000 && t<85000 ? 1.05 : 2) :
+      t>=95000 && t<103000 ? .7 : t>=103000 && t<108000 ? 1.05 : 2;
     next=Math.max(next,t-15)+1000*chunk.length/(factor*rate*125000);
     sent+=chunk.length;
     if(!res.write(chunk))await new Promise(resolve=>{
@@ -89,7 +92,7 @@ try{
   });
   const fields=Object.fromEntries(result.stdout.trim().split(/\s+/).map(t=>t.split('=')));
   const {endOfStreamObserved,playbackFailed,renderedVideoFrames,droppedVideoFrames,maxFrameGapMs}=fields;
-  const metrics={rate,mode,simulated,bytes,events,requests,budget:result.stderr.match(/^budget .*$/m)?.[0],endOfStreamObserved,playbackFailed,renderedVideoFrames,
+  const metrics={rate,mode,simulated,slow,firstMs:fields.nativeFirstFrameDurationMs,bytes,events,requests,budget:result.stderr.match(/^budget .*$/m)?.[0],endOfStreamObserved,playbackFailed,renderedVideoFrames,
     droppedVideoFrames,maxFrameGapMs,peakMiB:Math.max(0,...traces.map(t=>t.peak))/mib,
     seconds:(performance.now()-started)/1000,code:result.code};
   console.log(JSON.stringify(metrics));
@@ -99,6 +102,7 @@ try{
   assert.equal(playbackFailed,'0');
   assert.ok(+renderedVideoFrames>3400 && traces.length>20);
   assert.equal(events.length,3);
+  if(slow) assert.ok(+maxFrameGapMs<1000 && +droppedVideoFrames<100);
   if(simulated && mode!=='fixed')assert.ok(metrics.peakMiB>32);
   assert.ok(metrics.peakMiB<=(mode==='fixed'?32:128));
 } finally {server.closeAllConnections();server.close();}
