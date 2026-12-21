@@ -9,7 +9,7 @@ const root = process.argv[2];
 const helper = join(root, 'native-helper/NativePlaybackGraphHeadlessSmokeTests.exe');
 const media = readFileSync(join(root, 'samples/native-headless-av-smoke.mp4'));
 const cut = Math.round(media.length / 3);
-for (const scenario of ['stall-seek', 'stall-stop', 'recover', 'permanent']) {
+for (const scenario of ['jitter', 'stall-seek', 'stall-stop', 'recover', 'permanent']) {
   const permanent = scenario === 'permanent';
   const command = scenario.startsWith('stall-');
   const offsets = [];
@@ -25,6 +25,7 @@ for (const scenario of ['stall-seek', 'stall-stop', 'recover', 'permanent']) {
     if (!start) {
       res.write(media.subarray(0, cut));
       stalledAt = Date.now();
+      if (scenario === 'jitter') setTimeout(() => res.end(media.subarray(cut)), 1250);
     } else if (permanent) res.flushHeaders();
     else res.end(media.subarray(start));
   });
@@ -53,7 +54,11 @@ for (const scenario of ['stall-seek', 'stall-stop', 'recover', 'permanent']) {
     assert.equal(result.code, permanent ? 2 : 0);
     assert.equal(playbackFailed, permanent ? '1' : '0');
     assert.equal(endOfStreamObserved, permanent ? '0' : '1');
-    if (!permanent) {
+    if (scenario === 'jitter') {
+      console.log({maxFrameGapMs: fields.maxFrameGapMs, drops: fields.droppedVideoFrames});
+      assert.equal(offsets.length, 1);
+      assert.ok(+fields.maxFrameGapMs <= 160 && +fields.droppedVideoFrames <= 2 && +renderedVideoFrames > 170);
+    } else if (!permanent) {
       assert.ok(+renderedVideoFrames > 100 && +submittedAudioFrames > 150 && +endOfStreamPositionTicks >= 55_000_000);
       assert.equal(offsets.length, 2);
     } else assert.ok(ms < 30000 && offsets.length > 1);

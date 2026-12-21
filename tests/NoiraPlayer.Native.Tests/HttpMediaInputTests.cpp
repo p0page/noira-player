@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <thread>
 
 extern "C"
 {
@@ -26,6 +27,28 @@ int main(int argc, char** argv)
         using winrt::NoiraPlayer::Native::implementation::SecureMediaStream;
         AVIOInterruptCB interrupt{};
         const std::string scenario(argv[1]);
+        if (scenario == "ahead")
+        {
+            SecureMediaStream stream(argv[2], interrupt);
+            std::array<uint8_t, 32123> buffer{};
+            auto verify = [&] {
+                auto position = stream.Position();
+                auto n = stream.Read(buffer.data(), static_cast<int>(buffer.size()));
+                assert(n > 0 && n <= buffer.size() && stream.Position() == position + n);
+                for (int i = 0; i < n; ++i) assert(buffer[i] == (position+i)%251);
+            };
+            // Start a new range while the old producer can still be active.
+            verify();
+            assert(stream.Seek(70137, SEEK_SET) == 70137);
+            verify();
+            std::this_thread::sleep_for(std::chrono::milliseconds(150));
+            while (stream.Position() < stream.Size()) verify();
+            assert(stream.Read(buffer.data(), 1) == AVERROR_EOF);
+            assert(stream.Seek(-7, SEEK_END) == stream.Size()-7);
+            while (stream.Position() < stream.Size()) verify();
+            std::cout << "ahead passed" << std::endl;
+            return 0;
+        }
         if (scenario.starts_with("stall"))
         {
             using namespace std::chrono;

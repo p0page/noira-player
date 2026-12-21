@@ -4,11 +4,19 @@ import { promisify } from 'node:util';
 import assert from 'node:assert/strict';
 
 const media=Buffer.from(Array.from({length:262144},(_,i)=>i%251));
+const large=Buffer.alloc(17*1024*1024+133);
+for(let i=0;i<large.length;i++) large[i]=i%251;
 const received=[];
 const validators=[];
 const server=createServer((req,res)=>{
   const offset=Number(/^bytes=(\d+)-$/.exec(req.headers.range??'')?.[1]);
   received.push(offset);
+  if(req.url==='/ahead'){
+    validators.push(req.headers['if-range']);
+    res.writeHead(206,{'Content-Range':'bytes '+offset+'-'+(large.length-1)+'/'+large.length,
+      'Content-Length':large.length-offset,ETag:'"stable"'});
+    return res.end(large.subarray(offset));
+  }
   if(req.url.startsWith('/stall')){
     validators.push(req.headers['if-range']);
     const tag=req.url==='/stall-changed' && offset ? '"different"' : '"stable"';
@@ -55,6 +63,12 @@ try {
     assert.deepEqual(received,offsets);
     assert.deepEqual(validators,offsets.map(offset=>offset?'"stable"':undefined));
   }
+  received.length=validators.length=0;
+  const ahead=await promisify(execFile)(process.argv[2],['ahead','http://127.0.0.1:'+server.address().port+'/ahead'],{timeout:15000});
+  assert.deepEqual(received,[0,70137,large.length-7]);
+  assert.deepEqual(validators,[undefined,'"stable"','"stable"']);
+  assert.match(ahead.stdout,/ahead passed/);
+  console.log(ahead.stdout.trim());
   for (const scenario of ['stall','stall-slow','stall-permanent','stall-cancel','stall-changed']) {
     received.length=validators.length=0;
     const url='http://127.0.0.1:'+server.address().port+'/'+scenario;

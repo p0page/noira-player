@@ -1438,6 +1438,7 @@ namespace winrt::NoiraPlayer::Native::implementation
     uint32_t PlaybackGraph::DecodeNextAudioFrame()
     {
         auto submittedFrames = uint32_t{0};
+        auto const refillStarted = std::chrono::steady_clock::now();
         while (m_audioDecoder.IsOpen() &&
             m_audioRenderer.QueuedBufferCount() < MinimumQueuedAudioBuffers)
         {
@@ -1454,6 +1455,11 @@ namespace winrt::NoiraPlayer::Native::implementation
             }
 
             ++submittedFrames;
+            // Never chase a moving audio high-water mark at the expense of video.
+            // Keep startup and synchronous preroll fully primed.
+            if (m_renderPassCount > 1 && !m_videoPrerollTargetTicks &&
+                m_audioRenderer.QueuedBufferCount() >= 3 &&
+                std::chrono::steady_clock::now() - refillStarted >= 4ms) break;
         }
 
         m_submittedAudioFrameCount += submittedFrames;

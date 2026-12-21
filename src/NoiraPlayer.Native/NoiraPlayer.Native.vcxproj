@@ -107,6 +107,7 @@
     <ClInclude Include="HdrDisplayRefreshRatePolicy.h" />
     <ClInclude Include="Media\AudioBufferAccumulator.h" />
     <ClInclude Include="Media\AudioOutput.h" />
+    <ClInclude Include="Media\MediaReadAhead.h" />
     <ClInclude Include="Media\AudioResampler.h" />
     <ClInclude Include="Media\AudioDecoder.h" />
     <ClInclude Include="Media\AudioFrameTimeline.h" />

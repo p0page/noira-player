@@ -4,6 +4,7 @@
 #include <winrt/Windows.Web.Http.Headers.h>
 #include <winrt/Windows.Web.Http.Filters.h>
 #include <winrt/Windows.Storage.Streams.h>
+#include "MediaReadAhead.h"
 #include <algorithm>
 #include <chrono>
 #include <memory>
@@ -21,6 +22,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         Windows::Web::Http::HttpResponseMessage m_response{nullptr};
         Windows::Storage::Streams::IInputStream m_stream{nullptr};
         Windows::Storage::Streams::Buffer m_buffer{256 * 1024};
+        std::unique_ptr<MediaReadAhead> m_ahead;
         AVIOInterruptCB m_interrupt;
         int64_t m_size{-1};
         int64_t m_position{0};
@@ -112,7 +114,14 @@ namespace winrt::NoiraPlayer::Native::implementation
                 throw winrt::hresult_error(E_FAIL, L"Segmented response needs a strong media validator.");
             if (m_size >= 0 && size != m_size) throw winrt::hresult_error(E_FAIL, L"Media size changed.");
             auto stream = Await(response.Content().ReadAsInputStreamAsync());
-            if (m_response) m_response.Close();
+            // Drop unread bytes with the old response. Cancellation may have
+            // invalidated its underlying handle; never close the new stream.
+            m_ahead.reset();
+            if (m_response)
+            {
+                try { m_response.Close(); }
+                catch (winrt::hresult_error const& ex) { if (ex.code() != E_HANDLE) throw; }
+            }
             m_response = response;
             m_stream = stream;
             m_size = size;
@@ -141,13 +150,18 @@ namespace winrt::NoiraPlayer::Native::implementation
                 auto count = (std::min)(static_cast<uint32_t>(length), m_buffer.Capacity());
                 if (m_responseEnd >= 0 && m_responseEnd - m_position < count)
                     count = static_cast<uint32_t>(m_responseEnd - m_position);
-                auto read = [&] {
-                    return Await(m_stream.ReadAsync(m_buffer, count,
-                        Windows::Storage::Streams::InputStreamOptions::Partial),
-                        std::chrono::seconds(CanResume() ? 4 : 20));
+                auto read = [&]() -> uint32_t {
+                    auto timeout = std::chrono::seconds(CanResume() ? 4 : 20);
+                    if (!m_ahead && m_responseEnd - m_position >= 512 * 1024)
+                        m_ahead = std::make_unique<MediaReadAhead>(m_responseEnd - m_position);
+                    if (m_ahead) return m_ahead->Read(m_stream, data, count, m_interrupt, timeout);
+                    auto chunk = Await(m_stream.ReadAsync(m_buffer, count,
+                        Windows::Storage::Streams::InputStreamOptions::Partial), timeout);
+                    if (chunk.Length()) std::memcpy(data, chunk.data(), chunk.Length());
+                    return chunk.Length();
                 };
-                Windows::Storage::Streams::IBuffer chunk{nullptr};
-                try { chunk = read(); }
+                uint32_t bytes;
+                try { bytes = read(); }
                 catch (winrt::hresult_canceled const&)
                 {
                     // Cancellation is asynchronous. Never hand an outstanding read's
@@ -155,19 +169,19 @@ namespace winrt::NoiraPlayer::Native::implementation
                     m_buffer = Windows::Storage::Streams::Buffer(256 * 1024);
                     if (!CanResume() || (m_interrupt.callback && m_interrupt.callback(m_interrupt.opaque))) throw;
                     // Cancel may have already invalidated the WinHTTP handle.
+                    m_ahead.reset();
                     m_stream = nullptr;
                     m_response = nullptr;
                     Open(m_position);
-                    chunk = read();
+                    bytes = read();
                 }
-                auto bytes = chunk.Length();
                 if (!bytes) return m_size > m_position ? AVERROR(EIO) : AVERROR_EOF;
-                std::memcpy(data, chunk.data(), bytes);
                 m_position += bytes;
                 return static_cast<int>(bytes);
             }
             catch (winrt::hresult_canceled const&)
             {
+                m_ahead.reset();
                 m_buffer = nullptr;
                 m_stream = nullptr;
                 m_response = nullptr;
