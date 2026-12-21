@@ -9,6 +9,25 @@ namespace NoiraPlayer.Core.Tests.Input;
 public class GeneratedWireTests
 {
     [Fact]
+    public void PlaybackCorrelationAndConfirmedZeroRoundTripWithoutRequiringNewFields()
+    {
+        using var fixture = JsonDocument.Parse("""{"payload":{"itemId":"example","playbackId":"run-1"}}""");
+        using var legacy = JsonDocument.Parse("""{"payload":{"itemId":"example"}}""");
+        Assert.Equal("", Wire.ReadPlayPayload(legacy.RootElement).PlaybackId);
+        var id = Wire.ReadPlayPayload(fixture.RootElement).PlaybackId;
+        Assert.Equal("run-1", id);
+        var message = new Wire.HostPlaybackReturnedEvent { PlaybackId = id, MediaSourceId = "source-b",
+            ItemId = "example", Completed = false, PositionTicks = 0, ReturnId = 19 };
+        using var response = JsonDocument.Parse(Wire.Serialize(message));
+        var root = response.RootElement;
+        Assert.Equal("run-1", root.GetProperty("playbackId").GetString());
+        Assert.Equal("source-b", root.GetProperty("mediaSourceId").GetString());
+        Assert.False(root.GetProperty("completed").GetBoolean());
+        Assert.Equal(0, root.GetProperty("positionTicks").GetInt64());
+        Assert.Equal(19, root.GetProperty("returnId").GetInt32());
+    }
+
+    [Fact]
     public void Envelope_types_keep_success_discriminators_and_preserve_escaped_values()
     {
         Assert.Equal("""{"id":"a","ok":true,"result":{}}""", Wire.ReplySettingsLanguage("a", new Wire.Empty()));

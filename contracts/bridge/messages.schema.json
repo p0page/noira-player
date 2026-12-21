@@ -266,6 +266,9 @@
         "runtimeTicks": {
           "type": "integer",
           "format": "int64"
+        },
+        "playbackId": {
+          "type": "string"
         }
       },
       "required": [
@@ -450,6 +453,15 @@
         "positionTicks": {
           "type": "integer",
           "format": "int64"
+        },
+        "playbackId": {
+          "type": "string"
+        },
+        "mediaSourceId": {
+          "type": "string"
+        },
+        "completed": {
+          "type": "boolean"
         }
       },
       "required": [

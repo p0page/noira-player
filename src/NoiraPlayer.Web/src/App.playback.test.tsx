@@ -262,6 +262,7 @@ describe('App native playback handoff', () => {
     expect(mockBridge().mock.calls[1]).toEqual([
       'playback.nativePlayItem',
       {
+        playbackId: expect.any(String),
         itemId: 'playback-details-item-anonymous',
         itemName: 'Playback details result anonymous',
         subtitleLanguage: 'zh-CN',
@@ -293,6 +294,16 @@ describe('App native playback handoff', () => {
     fireEvent.click(resume);
     expect(mockBridge()).toHaveBeenCalledTimes(3);
     expect(mockBridge().mock.calls[2][1]).toMatchObject({ startPositionTicks: 2200000000 });
+    const prior = mockBridge().mock.calls[1][1] as { playbackId: string };
+    const next = mockBridge().mock.calls[2][1] as { playbackId: string };
+    expect(next.playbackId).not.toEqual(prior.playbackId);
+    act(() => {
+      for (const listener of [...lifecycleListeners])
+        listener({type:'host.lifecycle', event:'playback-returned', playbackId:prior.playbackId,
+          itemId:'playback-details-item-anonymous', positionTicks:999});
+    });
+    fireEvent.click(resume);
+    expect(mockBridge()).toHaveBeenCalledTimes(3);
     outside.remove();
   });
 

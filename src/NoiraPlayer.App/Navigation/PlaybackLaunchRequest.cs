@@ -54,8 +54,10 @@ namespace NoiraPlayer.App.Navigation
             string streamUrl = "",
             int? audioStreamIndex = null,
             int? subtitleStreamIndex = null,
-            string subtitleLanguage = "")
+            string subtitleLanguage = "",
+            string? playbackId = null)
         {
+            PlaybackId = playbackId;
             ItemId = itemId ?? "";
             ItemName = itemName ?? "";
             StartPositionTicks = startPositionTicks < 0 ? 0 : startPositionTicks;
@@ -89,6 +91,7 @@ namespace NoiraPlayer.App.Navigation
             QualityCommandReceivedAtUtc = qualityCommandReceivedAtUtc ?? DateTimeOffset.UtcNow;
         }
 
+        public string? PlaybackId { get; }
         public string ItemId { get; }
 
         public string ItemName { get; }

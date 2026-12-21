@@ -70,21 +70,28 @@ export function resumeCards(items: HomeRow['items']) {
   });
 }
 
-export function afterPlayback(rows: readonly HomeRow[], item: MediaItem, position: number): HomeRow[] {
+export function afterPlayback(rows: readonly HomeRow[], item: MediaItem, position: number, priorStops: string[] = []): HomeRow[] {
   const updated: MediaItem = { ...item, startPositionTicks: position };
   const result: HomeRow[] = [];
   let hasResume = false;
   for (const row of rows) {
     if (row.kind !== 'resume') {
       result.push(row.kind === 'libraries' ? row : { ...row, items:row.items.map(e =>
-        e.id === item.id ? { ...e, startPositionTicks:position } : e) });
+        e.id === item.id && 'type' in e && (!e.mediaSourceId || !item.mediaSourceId || e.mediaSourceId === item.mediaSourceId)
+          ? { ...e, startPositionTicks:position, resumeBase:item.resumeBase } : e) });
       continue;
     }
     hasResume = true;
     const items = resumeCards(row.items);
     const index = items.findIndex(e => resumeIdentity(e) === resumeIdentity(item));
     if (position === 0) {
-      if (index >= 0) items.splice(index, 1);
+      if (index >= 0) {
+        const prior = items[index];
+        // Don't erase a different next episode already offered by the server.
+        if (prior.id === item.id || priorStops.includes(prior.id) || ('indexNumber' in prior && prior.indexNumber != null &&
+          item.indexNumber != null && prior.parentIndexNumber === item.parentIndexNumber &&
+          prior.indexNumber < item.indexNumber)) items.splice(index, 1);
+      }
     } else if (index >= 0) items[index] = updated;
     else items.unshift(updated);
     if (items.length) result.push({ ...row, items:items.slice(0,rowLimit) });

@@ -100,3 +100,72 @@ it('expires library data and allows stale favorites to display while revalidatin
     expect(cache.library('movies')).toBeUndefined();
   } finally { now.mockRestore(); }
 });
+
+it('keeps the latest rewind by actual source, never a signed URL or the previous version', () => {
+  const c = new BrowseCache();
+  const a = {...movie, mediaSourceId:'one', startPositionTicks:800,
+    artwork:{primary:'https://example.invalid/private'}};
+  const b = {...movie, mediaSourceId:'two'};
+  c.recordStop(a, 900, true);
+  c.recordStop(b, 600, true);
+  c.recordStop(a, 200, true);
+  expect(c.resolvePosition(a)).toBe(200);
+  expect(c.resolvePosition(a,'two')).toBe(600);
+  expect(c.resolvePosition(a,'other')).toBe(0);
+  expect(JSON.stringify(c.reconcileResume([],false))).not.toContain('private');
+  c.recordStop(a,0,true);
+  expect(c.resolvePosition(a)).toBe(0);
+  expect(c.resolvePosition(b)).toBe(600);
+  c.clearStops();
+  expect(c.resolvePosition(a)).toBe(800);
+});
+
+it('expires a correlated stop after two minutes even with old cached cards', async () => {
+  vi.useFakeTimers();
+  try {
+    const c = new BrowseCache();
+    const a = {...movie, startPositionTicks:90};
+    const rev = c.recordStop(a,300,true)!;
+    const old = c.withRecentStop(a);
+    const refresh = vi.fn();
+    const load = vi.fn(async () => ({...a,startPositionTicks:0}));
+    c.monitor(a,rev,load,refresh);
+    await vi.advanceTimersByTimeAsync(119999);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(c.resolvePosition(old)).toBe(300);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(refresh).toHaveBeenCalledWith(0);
+    expect(c.resolvePosition(old)).toBe(90);
+  } finally { vi.useRealTimers(); }
+});
+
+it('ignores an old confirmation and cancels checks after matching the new stop', async () => {
+  vi.useFakeTimers();
+  try {
+    const c = new BrowseCache(), done = vi.fn();
+    let resolve!: (item:MediaItem) => void;
+    const read = new Promise<MediaItem>(r => { resolve = r; });
+    c.monitor(movie,c.recordStop(movie,900,true)!,() => read,done);
+    await vi.advanceTimersByTimeAsync(5000);
+    c.monitor(movie,c.recordStop(movie,200,true)!,async () => ({...movie,startPositionTicks:200}),done);
+    resolve({...movie,startPositionTicks:900});
+    await vi.advanceTimersByTimeAsync(1);
+    expect(c.resolvePosition(movie)).toBe(200);
+    expect(done).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(125000);
+    expect(done).toHaveBeenCalledOnce();
+    expect(done).toHaveBeenCalledWith(200);
+  } finally { vi.useRealTimers(); }
+});
+
+it('keeps the next episode after completion and bounds history to 24 entries', () => {
+  const c = new BrowseCache();
+  const episode = {...movie, type:'Episode', seriesId:'show', indexNumber:2};
+  const next = {...episode,id:'next',indexNumber:3};
+  c.recordStop(episode,0,true);
+  const rows = [{kind:'resume' as const,key:'resume',title:'Continue Watching',items:[next]}];
+  expect(c.reconcileResume(rows,false)).toEqual(rows);
+  for(let i=0;i<25;i++) c.recordStop({...movie,id:String(i)},30,true);
+  expect(c.resolvePosition({...movie,id:'0'})).toBe(0);
+  expect(c.resolvePosition({...movie,id:'1'})).toBe(30);
+});

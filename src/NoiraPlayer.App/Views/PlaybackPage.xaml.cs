@@ -88,6 +88,7 @@ namespace NoiraPlayer.App.Views
         private double _nativeSurfaceAttachedWidth;
         private double _nativeSurfaceAttachedHeight;
         internal PlaybackSessionRequest? ReturnProgress => _playback.ReturnProgress;
+        internal string? PlaybackId => _launchRequest?.PlaybackId;
         internal bool PlaybackCompleted => _playback.Completed;
         private string _lastPlaybackFailureMessage = "";
         private ManualDirectStreamInitialFocusTarget? _pendingManualDirectStreamFocusTarget;

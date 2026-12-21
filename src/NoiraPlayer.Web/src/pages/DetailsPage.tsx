@@ -30,7 +30,8 @@ export interface DetailsPageProps {
   item: MediaItem;
   busy?: boolean;
   restoreRequest?: FocusRestoreRequest | null;
-  onPlay: (item: MediaItem) => void;
+  onPlay: (item: MediaItem, explicit?: boolean) => void;
+  resolvePosition?: (item: MediaItem, source?: string) => number;
   onBack?: () => void;
   onUpdate?: (field: 'favorite' | 'played', value: boolean) => Promise<void>;
   onLayerChange?: (layer?: BrowseShellLayer) => void;
@@ -58,7 +59,7 @@ export function resolveDetailsAtmosphereUrl(artwork: MediaArtwork) {
 
 export function DetailsPage({
   episodes = [], onEpisode, peopleClient, initialCast, onWork,
-  item, busy = false, restoreRequest, onPlay, onUpdate, onBack, onLayerChange,
+  item, busy = false, restoreRequest, onPlay, resolvePosition, onUpdate, onBack, onLayerChange,
 }: DetailsPageProps) {
   const panelTitles = getPanelTitles();
   const [selection, setSelection] = useState<TrackSelection>(initialCast?.selection ?? {});
@@ -82,7 +83,7 @@ export function DetailsPage({
   const { source, audio, subtitles, selectedAudio, selectedSubtitle, runtime, playback } =
     resolveSelection(item, selection);
   const versions = item.versions ?? [];
-  const position = item.startPositionTicks ?? 0;
+  const position = resolvePosition?.(item, source?.id) ?? item.startPositionTicks ?? 0;
   const resume = position > 0 && (!runtime || position < runtime);
   const atmosphere = resolveDetailsAtmosphereUrl(item.artwork);
   const images = artworkCandidates(item, 'wide');
@@ -179,7 +180,7 @@ export function DetailsPage({
       case 'chapters':
         return (item.chapters ?? []).map((chapter, i) => ({
           title: chapter.name || bilingual(`第 ${i + 1} 章`, `Chapter ${i + 1}`), detail: timestamp(chapter.ticks),
-          choose: () => onPlay(playback(chapter.ticks)),
+          choose: () => onPlay(playback(chapter.ticks), true),
         }));
       default: return [];
     }
@@ -222,7 +223,7 @@ export function DetailsPage({
                 <ListVideo />{t('选集')}
               </Focusable>}
               {resume && <Focusable className="details-restart" focusKey={actionKey('restart')} aria-label={t('从头播放')}
-                disabled={busy || item.unavailable} onSelect={() => onPlay(playback(0))}><RotateCcw /></Focusable>}
+                disabled={busy || item.unavailable} onSelect={() => onPlay(playback(0), true)}><RotateCcw /></Focusable>}
               {onUpdate && <>
                 <Focusable focusKey={actionKey('favorite')} onSelect={() => void update('favorite')}
                   aria-pressed={!!item.favorite} aria-disabled={saving}>

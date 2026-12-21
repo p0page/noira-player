@@ -261,7 +261,7 @@ namespace NoiraPlayer.App.Web
         {
             var play = Wire.ReadPlayPayload(root);
             var itemId = play.ItemId;
-            if (string.IsNullOrWhiteSpace(itemId))
+            if (string.IsNullOrWhiteSpace(itemId) || play.PlaybackId?.Length > 64)
             {
                 return Result(Error(id, "invalid-playback-request", "Playback requires an item id."));
             }
@@ -274,7 +274,8 @@ namespace NoiraPlayer.App.Web
                 play.RuntimeTicks ?? 0,
                 audioStreamIndex: play.AudioStreamIndex >= 0 ? play.AudioStreamIndex : null,
                 subtitleStreamIndex: play.SubtitleStreamIndex >= -1 ? play.SubtitleStreamIndex : null,
-                subtitleLanguage: play.SubtitleLanguage ?? "");
+                subtitleLanguage: play.SubtitleLanguage ?? "",
+                playbackId: play.PlaybackId);
             return new NoiraWebBridgeResult(
                 Wire.ReplyPlaybackNativePlayItem(id, new Wire.PlayResult { Started = true }),
                 request,

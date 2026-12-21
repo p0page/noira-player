@@ -90,9 +90,17 @@ export function App() {
   const logoutPendingRef = useRef(false);
   const playbackLaunchInFlightRef = useRef(false);
   const playbackOriginRef = useRef<FocusTarget | null>(null);
+  const launchSequence = useRef(0);
+  const playbackId = useRef('');
   const playbackItem = useRef<MediaItem | null>(null);
   const homeRowsRef = useRef<readonly HomeRow[]>([]);
   const homeGeneration = useRef(0);
+  const visibleResumeIds = useRef(new Set<string>());
+  useEffect(() => {
+    const route = routeStack[routeStack.length - 1];
+    visibleResumeIds.current = new Set(route?.kind === 'details' && selectedItem
+      ? [selectedItem.id] : route?.kind === 'home' ? homeRows.flatMap(row => row.items.map(i => i.id)) : []);
+  }, [routeStack, selectedItem, homeRows]);
   const verifyHome = useRef(false);
   const supplemental = useRef<readonly HomeRow[] | null>(null);
   const currentRoute: BrowseRoute = routeStack[routeStack.length - 1] ?? {
@@ -132,6 +140,7 @@ export function App() {
 
     return () => {
       mountedRef.current = false;
+      activeClient.current?.browse.clearStops();
       activeClient.current?.artwork.dispose();
     };
   }, []);
@@ -164,20 +173,42 @@ export function App() {
         return;
       }
 
-      const item = playbackItem.current;
+      if (event.playbackId && event.playbackId !== playbackId.current) return;
+      if (!playbackLaunchInFlightRef.current) return;
+      const launched = playbackItem.current;
       const ticks = event.positionTicks;
+      const owner = activeClient.current;
+      const correlated = !!event.playbackId && typeof event.completed === 'boolean';
       playbackItem.current = null;
-      if (playbackLaunchInFlightRef.current && item && event.itemId === item.id &&
-          typeof ticks === 'number' && Number.isSafeInteger(ticks) && ticks > 0) {
-        // The server may still be writing the stop report on an immediate replay.
-        const progress = { startPositionTicks: item.runtimeTicks && ticks >= item.runtimeTicks ? 0 : ticks };
-        activeClient.current?.browse.recordStop(item, progress.startPositionTicks);
-        setSelectedItem(current => current?.id === item.id ? { ...current, ...progress } : current);
-        setEpisodes(list => list.map(e => e.id === item.id ? { ...e, ...progress } : e));
-        const search = searchSnapshot.current;
-        if (search) searchSnapshot.current = { ...search, items:search.items.map(e =>
-          e.id === item.id ? { ...e, ...progress } : e) };
-        replaceHomeRows(afterPlayback(homeRowsRef.current, item, progress.startPositionTicks));
+      playbackId.current = '';
+      if (owner && launched && event.itemId === launched.id && typeof ticks === 'number' &&
+          Number.isSafeInteger(ticks) && (ticks > 0 || (correlated && ticks === 0))) {
+        const source = event.mediaSourceId || launched.mediaSourceId;
+        const item = { ...launched, mediaSourceId:source };
+        const position = event.completed || (item.runtimeTicks && ticks >= item.runtimeTicks) ? 0 : ticks;
+        const revision = owner.browse.recordStop(item, position, correlated);
+        const apply = (value: number, local: boolean) => {
+          if (!mountedRef.current || activeClient.current !== owner) return;
+          const patch = (card: MediaItem) => {
+            if (card.id !== item.id || (card.mediaSourceId && source && card.mediaSourceId !== source))
+              return card;
+            return local ? owner.browse.withRecentStop({ ...card, mediaSourceId:source }) :
+              { ...card, startPositionTicks:value, resumeBase:undefined };
+          };
+          setSelectedItem(current => current && patch(current));
+          setEpisodes(list => list.map(patch));
+          const search = searchSnapshot.current;
+          if (search) searchSnapshot.current = { ...search, items:search.items.map(patch) };
+          if (!local && revision && owner.browse.hasNewerStop(item, revision)) return;
+          replaceHomeRows(afterPlayback(homeRowsRef.current, local ? patch(item) : {
+            ...item, resumeBase:undefined }, value));
+        };
+        apply(position, true);
+        if (revision) owner.browse.monitor(item, revision, () => {
+          if (activeClient.current !== owner || playbackLaunchInFlightRef.current ||
+              !visibleResumeIds.current.has(item.id)) return;
+          return owner.getItem(item.id);
+        }, value => apply(value, false));
       }
       playbackLaunchInFlightRef.current = false;
       const origin = playbackOriginRef.current;
@@ -585,16 +616,17 @@ export function App() {
       'emby.setUserData', { itemId, field, value },
     );
     if (!mountedRef.current || activeClient.current !== client) return;
-    client?.browse.update(itemId, updated);
-    setEpisodes(list => list.map(e => e.id === itemId ? { ...e, ...updated } : e));
-    setSelectedItem(current => current?.id === itemId ? { ...current, ...updated } : current);
+    const patch = field === 'played' ? { ...updated, resumeBase:undefined } : updated;
+    client?.browse.update(itemId, patch);
+    setEpisodes(list => list.map(e => e.id === itemId ? { ...e, ...patch } : e));
+    setSelectedItem(current => current?.id === itemId ? { ...current, ...patch } : current);
     if (field === 'played') {
       replaceHomeRows(homeRowsRef.current.map(row => row.kind === 'resume'
         ? { ...row, items: row.items.filter(item => item.id !== itemId) } : row));
     }
   }
 
-  async function playNatively(item: MediaItem, origin?: FocusTarget) {
+  async function playNatively(item: MediaItem, origin?: FocusTarget, explicit = false) {
     if (item.type === 'Series' || item.type === 'Season') {
       if (origin) await loadDetails(item.id, origin);
       return;
@@ -604,6 +636,7 @@ export function App() {
     }
 
     playbackLaunchInFlightRef.current = true;
+    playbackId.current = String(++launchSequence.current);
     playbackItem.current = item;
     playbackOriginRef.current = origin ?? null;
     // Playback covers the existing details page, it does not replace it.
@@ -617,7 +650,9 @@ export function App() {
       await requestBridge('playback.nativePlayItem', {
         itemId: item.id,
         itemName: playbackTitle(item),
-        startPositionTicks: item.startPositionTicks ?? 0,
+        playbackId: playbackId.current,
+        startPositionTicks: explicit ? item.startPositionTicks ?? 0 :
+          activeClient.current?.browse.resolvePosition(item) ?? 0,
         mediaSourceId: item.mediaSourceId ?? '',
         ...(item.audioStreamIndex != null && { audioStreamIndex: item.audioStreamIndex }),
         subtitleLanguage: document.documentElement.lang || 'zh-CN',
@@ -680,10 +715,12 @@ export function App() {
     const transport = createEmbyFetchTransport(session);
     const nextClient: EmbyWebClient = new EmbyWebClient(session, async (input, init) => {
       const response = await transport(input, init);
+      if (response.status === 403 && activeClient.current === nextClient) nextClient.browse.clearStops();
       if (response.status === 401 && activeClient.current === nextClient && !logoutPendingRef.current)
         requireAuthentication();
       return response;
     });
+    activeClient.current?.browse.clearStops();
     activeClient.current?.artwork.dispose();
     activeClient.current = nextClient;
     setClient(nextClient);
@@ -693,6 +730,7 @@ export function App() {
   function requireAuthentication() {
     if (!activeClient.current) return;
     const previous = activeClient.current.loginHint;
+    activeClient.current.browse.clearStops();
     activeClient.current.artwork.dispose();
     activeClient.current = null;
     const generation = beginOperation();
@@ -729,6 +767,7 @@ export function App() {
   function resetAuthenticatedState() {
     tabs.clear();
     setPreviewEntry(null);
+    activeClient.current?.browse.clearStops();
     activeClient.current?.artwork.dispose();
     activeClient.current = null;
     setReauth(undefined);
@@ -873,7 +912,8 @@ export function App() {
               busy={busy}
               item={selectedItem}
               restoreRequest={restoreRequest}
-              onPlay={(item) => void playNatively(item)}
+              resolvePosition={(item, source) => client?.browse.resolvePosition(item, source) ?? 0}
+              onPlay={(item, explicit) => void playNatively(item, undefined, explicit)}
             />
           ) : null}
           </ArtworkContext.Provider>

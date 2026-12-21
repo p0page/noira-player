@@ -681,7 +681,7 @@ namespace NoiraPlayer.App
                         return;
                     }
                     // Replay the same time window only for the harness's own prior stop.
-                    launch = new PlaybackLaunchRequest(launch.ItemId, launch.ItemName, 0, launch.MediaSourceId, launch.RuntimeTicks);
+                    launch = new PlaybackLaunchRequest(launch.ItemId, launch.ItemName, 0, launch.MediaSourceId, launch.RuntimeTicks, playbackId: launch.PlaybackId);
                 }
             }
 #endif
@@ -785,10 +785,16 @@ namespace NoiraPlayer.App
         {
             PlaybackPage.TeardownCompleted -= PlaybackPage_OnTeardownCompleted;
             _returnMessage = new();
-            if (sender is PlaybackPage page && page.ReturnProgress is { PositionTicks: > 0 } progress)
+            if (sender is PlaybackPage page)
             {
-                _returnMessage.ItemId = progress.ItemId;
-                _returnMessage.PositionTicks = progress.PositionTicks;
+                _returnMessage.PlaybackId = page.PlaybackId;
+                if (page.ReturnProgress is { } progress)
+                {
+                    _returnMessage.ItemId = progress.ItemId;
+                    _returnMessage.MediaSourceId = progress.MediaSourceId;
+                    _returnMessage.PositionTicks = progress.PositionTicks;
+                    _returnMessage.Completed = page.PlaybackCompleted;
+                }
             }
             _playbackTeardownCompleted = true;
             TryPostPlaybackReturned();
