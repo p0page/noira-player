@@ -58,6 +58,13 @@ describe('entry ownership', () => {
 });
 
 describe('cross-region contracts', () => {
+  it.each(regions.filter(region => region.type === 'grid'))('$id never exits a row horizontally', region => {
+    const scope = region.id.replace('*', 'movies');
+    for (const direction of ['ArrowLeft', 'ArrowRight'] as const) {
+      expect(exitTarget(scope, direction, id => id)).toBeUndefined();
+    }
+  });
+
   it.each(regions)('$id: all open edges resolve to registered peers; closed edges never escape', declaration => {
     const scope = declaration.id.replace('*','films');
     for (const direction of directions) {

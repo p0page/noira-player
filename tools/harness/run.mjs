@@ -128,6 +128,8 @@ if(plan.cases.includes('native-matrix')) record('native-matrix',()=>{
   return {...result,revision,environment:'native-headless',validated:result.status==='pass'};
 });
 if(!store && !native) {
+  const {interactionAudit} = await import('../../src/NoiraPlayer.Web/harness/interaction-audit.mjs');
+  record('focus-change-contract',()=>interactionAudit(root,git,dirty));
   runFocusLogic(root,folder,record);
   runTransport(root,folder,record);
 }

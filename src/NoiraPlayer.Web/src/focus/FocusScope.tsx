@@ -222,7 +222,11 @@ function FocusScopeRegistration({
   const registry = useNoiraFocusRegistry();
   const policy = useFocusNavigationPolicy();
   const registration = useNoiraFocusable<HTMLDivElement>({
-    boundaryDirections,
+    // When CSS tracks aren't measurable, the spatial fallback may only
+    // leave a grid in directions with a declared exit.
+    boundaryDirections: region?.type === 'grid'
+      ? (['left', 'right', 'up', 'down'] as const).filter(edge => !(edge in (region.exits ?? {})))
+      : boundaryDirections,
     focusKey: scopeKey,
     focusable: enabledKeys.length > 0,
     preferredFocusKey: preferredEntryKey ?? undefined,

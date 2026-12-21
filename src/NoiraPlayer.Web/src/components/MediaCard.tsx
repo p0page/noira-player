@@ -50,6 +50,7 @@ export function MediaCard({
         {images.length ? (
           <ArtworkImage
             key={item.id}
+            returnSlot={focusKey}
             preload={preloadWide ? artworkCandidates(item, 'wide') : undefined}
             candidates={images}
             portrait={variant === 'poster'}

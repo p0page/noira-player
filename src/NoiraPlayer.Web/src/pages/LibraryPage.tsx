@@ -311,7 +311,6 @@ export function LibraryPage({
             <FocusScope
               key={scopeKey}
               onMemberFocus={handleContentFocus}
-              boundaryDirections={loadError ? ['right'] : ['right', 'down']}
               className="library-page__grid"
               defaultFocusKey={orderedKeys[0]}
               orderedKeys={orderedKeys}

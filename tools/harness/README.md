@@ -61,6 +61,13 @@ after the native bridge because ExecuteScriptAsync returns asynchronously.
   mismatch or source changes while running prevent acceptance. Package matching
   alone does not establish a native build's source provenance.
 - See the [focus maintenance contract](../../docs/qa/design-conformance-checklist.md).
+  `focus-change-contract` runs with F0/F1. It compares the working tree (including
+  staged and untracked files) to HEAD, or HEAD to its first parent on a clean
+  checkout. For a multi-commit change set, set `NOIRA_INTERACTION_BASE` to the
+  pre-change revision. Inspect `progress.json` for the resolved base, changed
+  journeys and missing assertions. Diff checks are conservative signals, not
+  proof that new expectations match the design. F2 also requires observed
+  first-column Left attempts for every registered poster grid.
   Application runs always include F0/F1. Web, app, input, harness, unknown
   changes and full runs also select F2. Skipping F2 does not skip required
   playback checks. The browser independently predicts rail and grid destinations from

@@ -37,7 +37,7 @@ try {
     BackdropImageTags: ['b'], Overview: '为阻止灭霸集齐无限宝石，复仇者们和他们的盟友共同迎战。',
     People: [{ Type: 'Director', Name: '安东尼·罗素' }, { Type: 'Director', Name: '乔·罗素' },
       { Type: 'Actor', Name: '小罗伯特·唐尼' }, { Type: 'Actor', Name: '克里斯·海姆斯沃斯' }],
-    MediaSources: ['1080p 蓝光', '4K 原盘'].map((Name, i) => ({
+    MediaSources: ['1080p 蓝光', '4K 原盘', ...Array.from({ length: 10 }, (_, i) => '备用片源 ' + i)].map((Name, i) => ({
       Id: 'version' + i, Name, Size: 20800000000, Container: 'mkv', DefaultSubtitleStreamIndex: 8,
       MediaStreams: [
         { Type: 'Video', Index: 0, Codec: 'H.264', Height: i ? 2160 : 1080 },
@@ -202,15 +202,49 @@ try {
   for (let step = 0; step < 3; step++) await key('ArrowLeft');
   await focus('source');
   await key('Enter');
+  const checkGlow = async index => {
+    const choice = page.locator('.details-choice:focus');
+    await choice.waitFor();
+    const metrics = await choice.evaluate(el => {
+      const panel = el.closest('[role=dialog]');
+      const frame = panel.getBoundingClientRect();
+      const box = el.getBoundingClientRect();
+      const edge = panel.querySelector('header').getBoundingClientRect().bottom;
+      return {
+        key: el.dataset.focusKey,
+        shadow: getComputedStyle(el).boxShadow,
+        gap: Math.min(box.top - edge, frame.bottom - box.bottom, box.left - frame.left, frame.right - box.right),
+        unit: parseFloat(getComputedStyle(el).fontSize),
+        offset: panel.scrollTop,
+      };
+    });
+    assert.equal(metrics.key, 'choice:' + index);
+    assert.notEqual(metrics.shadow, 'none');
+    assert(metrics.gap >= metrics.unit * 1.2 - 1, JSON.stringify(metrics));
+    return metrics.offset;
+  };
   await page.locator('.details-choice:focus').waitFor();
+  assert.equal(await checkGlow(0), 0);
   await shot('sources');
+  for (let i = 1; i < item.MediaSources.length; i++) {
+    await key('ArrowDown');
+    const offset = await checkGlow(i);
+    if (i === item.MediaSources.length - 1) assert(offset > 0);
+  }
+  await shot('sources-last');
+  for (let i = item.MediaSources.length - 2; i >= 0; i--) {
+    await key('ArrowUp');
+    await checkGlow(i);
+  }
   await key('ArrowDown');
   await key('Enter');
   await focus('source');
   await page.locator('.details-options button').nth(1).click();
+  await checkGlow(0);
   await page.locator('.details-choice').nth(1).click();
   await focus('audio');
   await page.locator('.details-options button').nth(2).click();
+  await checkGlow(1);
   await page.locator('.details-choice').first().click();
   await focus('subtitle');
   await page.locator('.details-info').click();

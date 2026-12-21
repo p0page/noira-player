@@ -105,6 +105,8 @@ export function audit(){
   const src=new URL('../src/',import.meta.url);
   const issues=auditXaml(readFileSync(new URL('../../NoiraPlayer.App/Views/PlaybackPage.xaml',import.meta.url),'utf8'));
   for (const r of declarations) {
+    if (r.type === 'grid' && (r.exits?.left?.length || r.exits?.right?.length))
+      issues.push('horizontal-grid-exit:' + r.id);
     if (!['rail','tile','fixed','control','dialog'].includes(r.viewport)) issues.push('missing-viewport:'+r.id);
   }
   const debt={},owners=new Set([...Object.keys(bindings),...Object.keys(registrations),...pages.map(p=>'pages/'+p+'Page')]);

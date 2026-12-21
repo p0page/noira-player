@@ -81,15 +81,19 @@ const paths={
   // The library tile spans two posters. Break its exact center tie in reading order.
   'last-row':[right,['ArrowDown',latest(3)],['ArrowDown','home-card:nextUp:media:id0'],
     ['ArrowDown',library],['ArrowDown','home-card:latest%3Amovies:media:id0'],['ArrowUp',library]],
-  library:[tab,['Enter',grid(0)],['ArrowRight',grid(1)],['ArrowDown',grid(10)],
+  library:[tab,['Enter',grid(0)],['ArrowDown',grid(9)],['moveLeft',grid(9)],['ArrowLeft',grid(9)],
+    ['ArrowUp',grid(0)],['ArrowLeft',grid(0)],['ArrowUp','guide:libraries'],['ArrowDown',grid(0)],
+    ['ArrowRight',grid(1)],['ArrowDown',grid(10)],
     ['Enter',play],['Escape',grid(10)],['ArrowRight',grid(11)]],
   'library-error':[tab,['Enter','library-retry:movies'],['Enter',grid(0)]],
   'library-forbidden':[tab,['Enter','library-retry:movies'],['Escape',library],['Enter',grid(0)]],
   favorites:[tab,['rightShoulder','favorite-card:id0'],['ArrowRight','favorite-card:id1'],
-    ['Enter',play],['Escape','favorite-card:id1'],['ArrowLeft','favorite-card:id0']],
+    ['Enter',play],['Escape','favorite-card:id1'],['ArrowLeft','favorite-card:id0'],
+    ['ArrowLeft','favorite-card:id0'],['ArrowUp','guide:favorites']],
   'favorites-error':[tab,['rightShoulder','favorites-retry'],['Enter','favorite-card:id0']],
   search:[...search,['Enter','search-input'],['ArrowDown','search-card:id0'],['ArrowRight','search-card:id1'],
-    ['Enter',play],['Escape','search-card:id1'],['ArrowLeft','search-card:id0']],
+    ['Enter',play],['Escape','search-card:id1'],['ArrowLeft','search-card:id0'],
+    ['ArrowLeft','search-card:id0'],['ArrowUp','search-input']],
   'search-error':[...search,['Enter','search-input'],['ArrowDown','search-retry'],['ArrowUp','search-input']],
   details:[right,['details',play],['Escape',resume(1)],['ArrowRight',resume(2)]],
   'scrolled-return':[...Array.from({length:8},(_,i)=>['ArrowRight',resume(i+1)]),
@@ -139,7 +143,8 @@ async function mount(page,id){
     };
     window.chrome.webview=host;
   },id);
-  const movies=Array.from({length:13},(_,i)=>({Name:'Movie '+i,Id:'id'+i,Type:'Movie'}));
+  const movies=Array.from({length:id==='generated-grid'?31:13},(_,i)=>({Name:'Movie '+i,Id:'id'+i,Type:'Movie'}));
+  if(id==='library' || id==='details') for(const movie of movies) movie.ImageTags={Primary:'p'};
   if(id==='episodes'||id==='latest-series') for(const i of [0,1]) Object.assign(movies[i],{
     Type:'Episode', SeriesId:'show', SeriesName:'North', Name:i?'Night':'Day',
     ParentIndexNumber:i+1, IndexNumber:1, SeasonId:'season'+i,
@@ -291,6 +296,29 @@ const server=await preview({build:{outDir},preview:{host:'127.0.0.1',port:0}});
 const cases=[];
 let handoff;
 let browser;
+// Compare actual, decoded artwork on the first return frame, before the normal
+// settling wait. Include the same movie in different rows and lazy grid slots.
+function rememberArt(){
+  window.beforeArt=[...document.querySelectorAll('.media-card')].flatMap(card=>{
+    const img=card.querySelector('img');
+    const r=img?.getBoundingClientRect();
+    if(!img?.naturalWidth || r.right<=0 || r.left>=innerWidth || r.bottom<=0 || r.top>=innerHeight) return [];
+    return [[card.dataset.focusKey,img.dataset.artPath,img.dataset.shape]];
+  });
+}
+function watchArtReturn(){
+  window.returnArt=null;
+  function frame(){
+    if(document.querySelector('.details-page')) return requestAnimationFrame(frame);
+    const missing=window.beforeArt.filter(([key,path,shape])=>{
+      const img=document.querySelector('[data-focus-key="'+CSS.escape(key)+'"] img');
+      return !img?.complete || !img.naturalWidth || !img.offsetWidth ||
+        img.dataset.artPath!==path || img.dataset.shape!==shape;
+    });
+    window.returnArt={total:window.beforeArt.length,missing:missing.map(([key])=>key)};
+  }
+  requestAnimationFrame(frame);
+}
 async function exercise([id,steps,width=1920]){
   const page=await browser.newPage({viewport:{width,height:id==='viewport-tall'?1280:width*9/16}});
   page.setDefaultTimeout(3000);
@@ -309,6 +337,9 @@ async function exercise([id,steps,width=1920]){
       const expected=fixed??projected;
       if(!expected) throw Error('no independent target for '+action);
       const origin=trace.at(-1)?.active;
+      const checkArt=id==='library' || id==='details';
+      if(checkArt && expected===play) await page.evaluate(rememberArt);
+      if(checkArt && action==='Escape') await page.evaluate(watchArtReturn);
       const trackScroll=(id==='generated-rails' || id==='generated-grid') && /^Arrow(Up|Down)$/.test(action);
       if(trackScroll) await page.evaluate(()=>{
         window.scrollSteps=[scrollY];
@@ -380,6 +411,13 @@ async function exercise([id,steps,width=1920]){
         snapshot=await page.evaluate(collectFocus);
       }
       const issues=inspect(snapshot,expected);
+      if(checkArt && action==='Escape'){
+        snapshot.returnArt=await page.evaluate(()=>window.returnArt);
+        if(!snapshot.returnArt || snapshot.returnArt.total<(id==='library'?11:2) ||
+            snapshot.returnArt.missing.length) issues.push('first-frame-artwork');
+      }
+      if(expected===origin && trace.at(-1)?.grid.length && /^(Arrow|move)(Left|Right)$/.test(action) &&
+        snapshot.viewport.scrollY!==trace.at(-1).viewport.scrollY) issues.push('grid-edge-scrolled');
       if(trackScroll){
         snapshot.scrollSteps=await page.evaluate(()=>{
           cancelAnimationFrame(window.scrollFrame);
@@ -479,7 +517,7 @@ async function exercise([id,steps,width=1920]){
           if(!await page.locator('.details-page').isVisible() ||
             !await page.locator('.guide[aria-expanded=true]').isVisible()) issues.push('details-menu-not-rendered');
         } else if(expected==='guide:home' && !snapshot.rows.some(row=>row.scope==='home-row:resume')) issues.push('home-not-rendered');
-        if(expected==='guide:libraries' && id==='tab-history'){
+        if(expected==='guide:libraries' && (id==='tab-history' || id==='library')){
           if(!snapshot.scopes.includes('library-grid:movies')) issues.push('lost-library-route');
         } else if(expected==='guide:libraries' && (snapshot.rows.length!==1 ||
           snapshot.rows[0].scope!=='home-row:libraries')) issues.push('library-tab-not-rendered');
@@ -494,7 +532,11 @@ async function exercise([id,steps,width=1920]){
       if(id==='generated-grid' && action==='Enter'){
         if(snapshot.grid.length<2 || snapshot.grid[0].items.length<=snapshot.grid.at(-1).items.length)
           throw Error('missing short grid row');
+        path.push(['ArrowLeft']);
+        for(let i=1;i<snapshot.grid.length;i++) path.push(['ArrowDown'],['ArrowLeft']);
+        for(let i=1;i<snapshot.grid.length;i++) path.push(['ArrowUp']);
         for(let i=1;i<snapshot.grid[0].items.length;i++) path.push(['ArrowRight']);
+        for(let i=2;i<snapshot.grid.length;i++) path.push(['ArrowDown']);
         path.push(['ArrowRight'],['ArrowDown'],['ArrowUp'],['ArrowLeft']);
       }
       if(id==='generated-rails' && action==='start'){
@@ -547,6 +589,7 @@ const missing=regions.filter(([name,,id])=>!cases.find(c=>c.id===id)?.trace.some
   step.issues.length===0 && (region(step.scope)?.[0]===name ||
     (step.action==='append' && step.scopes.some(key=>region(key)?.[0]===name))))).map(([name])=>name);
 const roles=coverage(cases);
+for(const id of roles.untestedLeftEdges) missing.push('first-column-left:'+id);
 const failures=cases.filter(c=>c.errors.length).map(({id,errors,trace})=>{
   const {action,expected,active}=trace.find(t=>t.issues.length)??{};
   return {id,errors,action,expected,active};

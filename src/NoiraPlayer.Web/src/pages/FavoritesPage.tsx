@@ -90,7 +90,6 @@ export function FavoritesPage({ client, onOpenMedia }: FavoritesPageProps) {
       {entries.length > 0 ? (
         <div className="library-page__grid-shell" data-favorites-grid>
           <FocusScope
-            boundaryDirections={['right', 'down']}
             className="library-page__grid favorites-page__grid"
             defaultFocusKey={orderedKeys[0]}
             orderedKeys={orderedKeys}

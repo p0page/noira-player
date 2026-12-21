@@ -30,6 +30,7 @@ export function coverage(cases) {
     return key?.replace(/^choice:\d+$/,'choice:item');
   };
   const rendered=new Set(),entered=new Set(),left=new Set();
+  const untestedLeftEdges=new Set(declarations.filter(r=>r.type==='grid').map(r=>r.id));
   for(const {trace} of cases){
     let previous;
     for(const step of trace){
@@ -38,11 +39,14 @@ export function coverage(cases) {
       const current=role({key:step.active,scope:step.scope});
       entered.add(current);
       if(previous && previous.active!==step.active) left.add(previous.role);
-      previous={active:step.active,role:current};
+      if(previous && previous.active===step.active && previous.scope===step.scope &&
+          ['ArrowLeft','moveLeft'].includes(step.action) &&
+          previous.grid?.some(row=>row.items[0]?.key===step.active)) untestedLeftEdges.delete(current);
+      previous={active:step.active,role:current,scope:step.scope,grid:step.grid};
     }
   }
   return {unreached:[...rendered].filter(k=>!entered.has(k)).sort(),
-    noExit:[...entered].filter(k=>!left.has(k)).sort()};
+    noExit:[...entered].filter(k=>!left.has(k)).sort(),untestedLeftEdges:[...untestedLeftEdges]};
 }
 
 export function inspect({scopes,controls,active,lit,visible,modal,rows=[],types=[],shortcuts=[],viewport},expected) {

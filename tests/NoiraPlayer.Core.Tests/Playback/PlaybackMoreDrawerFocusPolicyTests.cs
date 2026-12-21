@@ -1,10 +1,50 @@
 ﻿using NoiraPlayer.Core.Playback;
+using System;
+using System.IO;
+using System.Linq;
+using System.Xml.Linq;
 using Xunit;
 
 namespace NoiraPlayer.Core.Tests.Playback;
 
 public sealed class PlaybackMoreDrawerFocusPolicyTests
 {
+    [Fact]
+    public void Drawer_Focus_Tracks_The_Field_And_Fits_Inside_The_Scrollport()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "src", "NoiraPlayer.App", "App.xaml")))
+            root = root.Parent;
+        var app = Path.Combine(root!.FullName, "src", "NoiraPlayer.App");
+        var page = XDocument.Load(Path.Combine(app, "Views", "PlaybackPage.xaml"));
+        var styles = XDocument.Load(Path.Combine(app, "App.xaml"));
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        XElement Named(string name) => page.Descendants().Single(e => e.Attribute(x + "Name")?.Value == name);
+        XElement Resource(string key) => styles.Descendants().Single(e => e.Attribute(x + "Key")?.Value == key);
+
+        foreach (var id in new[] { "SourceBox", "AudioStreamBox", "SubtitleStreamBox" })
+        {
+            var field = Named(id);
+            var layer = Named(id + "Focus");
+            var label = Named(id + "Label");
+            Assert.Null(field.Attribute("Header"));
+            Assert.Equal(label.Attribute("Text")!.Value, field.Attribute("AutomationProperties.Name")!.Value);
+            Assert.Same(field.Parent, layer.Parent);
+            var rows = field.Parent!.Elements().Single(e => e.Name.LocalName == "Grid.RowDefinitions");
+            Assert.Equal("{StaticResource TvPlaybackFieldRowHeight}", rows.Elements().Last().Attribute("Height")!.Value);
+            Assert.Equal(field.Attribute("Grid.Row")!.Value, layer.Attribute("Grid.Row")!.Value);
+            Assert.NotEqual(label.Attribute("Grid.Row")?.Value ?? "0", layer.Attribute("Grid.Row")!.Value);
+            Assert.Null(layer.Attribute("Height"));
+        }
+
+        Assert.Null(Named("MoreMenuViewport").Attribute("Padding"));
+        Assert.Equal("{StaticResource TvPlaybackMoreMenuPadding}", Named("MoreMenuPanel").Attribute("Padding")!.Value);
+        var padding = Resource("TvPlaybackMoreMenuPadding").Value.Split(',').Select(int.Parse).ToArray();
+        var margin = Resource("OrbitLayer").Elements().Single(e => e.Attribute("Property")?.Value == "Margin");
+        var bleed = Math.Abs(int.Parse(margin.Attribute("Value")!.Value));
+        Assert.True(padding[0] >= bleed && padding[2] >= bleed && padding[3] >= bleed);
+    }
+
     [Fact]
     public void Default_Target_Uses_First_Enabled_Stream_Control()
     {

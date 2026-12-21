@@ -5,8 +5,9 @@ import { ArtworkCache, type DecodedArt } from '../artworkCache';
 export const ArtworkContext = createContext<ArtworkCache | undefined>(undefined);
 export type ArtworkPriority = 'deferred' | 'initial-viewport';
 
-export function ArtworkImage({ candidates, portrait = false, priority, preload }: {
+export function ArtworkImage({ candidates, portrait = false, priority, preload, returnSlot }: {
   candidates: string[];
+  returnSlot?: string;
   portrait?: boolean;
   priority: ArtworkPriority;
   preload?: string[];
@@ -22,6 +23,26 @@ export function ArtworkImage({ candidates, portrait = false, priority, preload }
   const key = JSON.stringify(candidates);
   const nextKey = preload?.length ? JSON.stringify(preload) : undefined;
 
+  useLayoutEffect(() => {
+    const target = slot.current!;
+    const entries = loaded.current;
+    return () => {
+      const image = target.firstChild;
+      if (image && returnSlot) {
+        const bounds = target.parentElement?.getBoundingClientRect();
+        if (bounds && bounds.right > 0 && bounds.left < innerWidth && bounds.bottom > 0 && bounds.top < innerHeight) {
+          for (const [shape, entry] of entries) {
+            if (entry.art.image !== image) continue;
+            image.remove();
+            cache.retain(JSON.stringify([returnSlot, shape, entry.key]), entry.art);
+          }
+        }
+      }
+      target.replaceChildren();
+      entries.clear();
+    };
+  }, [cache, returnSlot]);
+
   useEffect(() => {
     if (eager || visible || !slot.current || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(entries => {
@@ -33,19 +54,30 @@ export function ArtworkImage({ candidates, portrait = false, priority, preload }
 
   useLayoutEffect(() => {
     const target = slot.current;
-    if (!target || (!visible && !eager)) return;
+    if (!target) return;
     let active = true;
-    const saved = loaded.current.get(portrait);
+    let saved = loaded.current.get(portrait);
+    if (returnSlot && !saved) {
+      const art = cache.take(JSON.stringify([returnSlot, portrait, key]));
+      if (art) {
+        saved = { key, art };
+        loaded.current.set(portrait, saved);
+      }
+    }
+    if (!visible && !eager && !saved) return;
     const show = (art: DecodedArt) => {
       if (target.firstChild !== art.image) target.replaceChildren(art.image);
       setFallback(false);
     };
     if (saved) show(saved.art);
-    if (saved?.key !== key) {
+    if (saved?.key !== key || saved.art.expires <= Date.now()) {
       void cache.resolve(candidates, portrait, eager ? 'high' : 'auto').then(result => {
         if (!active) return;
         if (typeof result === 'string') {
-          if (result === 'missing' && portrait && !saved) target.replaceChildren();
+          if (result === 'missing' && (saved || portrait)) {
+            loaded.current.delete(portrait);
+            target.replaceChildren();
+          }
           setFallback(!target.firstChild);
           return;
         }
@@ -54,7 +86,7 @@ export function ArtworkImage({ candidates, portrait = false, priority, preload }
       });
     }
     return () => { active = false; };
-  }, [cache, key, portrait, eager, visible]);
+  }, [cache, key, portrait, eager, visible, returnSlot]);
 
   useEffect(() => {
     if (!nextKey || (!eager && !visible) || loaded.current.get(false)?.key === nextKey) return;

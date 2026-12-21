@@ -88,7 +88,11 @@ function ensureVisible(el: HTMLElement, policy: FocusNavigationPolicy) {
     if (!panel || el.closest('header')) return;
     const frame = panel.getBoundingClientRect();
     const edge = panel.querySelector('header')?.getBoundingClientRect().bottom ?? frame.top;
-    panel.scrollTop += reveal(box.top, box.bottom, edge, frame.bottom);
+    // Match the control's CSS scroll margin, yielding glow before clipping the control.
+    const margin = parseFloat(getComputedStyle(el).scrollMarginTop) || 0;
+    const bleed = Math.min(margin, Math.max(0, (frame.bottom - edge - (box.bottom - box.top)) / 2));
+    const delta = reveal(box.top, box.bottom, edge + bleed, frame.bottom - bleed);
+    if (Math.abs(delta) >= .5) panel.scrollTop += delta;
     return;
   }
   const guide = visibleGuide(el);

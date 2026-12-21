@@ -3,8 +3,49 @@ import assert from 'node:assert/strict';
 import {assessNative} from './native.mjs';
 import {checkAttempt} from './identity.mjs';
 import {verifiedInputs,windowEvidence} from './remote-evidence.mjs';
-import {inspect,auditXaml,nativeRegions,projectedTarget} from '../../src/NoiraPlayer.Web/harness/focus-contract.mjs';
+import {inspect,auditXaml,nativeRegions,projectedTarget,coverage} from '../../src/NoiraPlayer.Web/harness/focus-contract.mjs';
 import {scan} from '../../src/NoiraPlayer.Web/harness/focus-audit.mjs';
+import {checkInteractionChanges} from '../../src/NoiraPlayer.Web/harness/interaction-audit.mjs';
+
+test('a changed grid exit needs a new directional expectation in its own journey',()=>{
+  const web='src/NoiraPlayer.Web/';
+  const grid={id:'library-grid:*',type:'grid',journey:'library'};
+  const old="const paths={library:[['ArrowLeft','first']],search:[]};";
+  const path={before:old,after:old,added:[]};
+  const changes=new Map([
+    [web+'src/focus/regions.json',{before:JSON.stringify([{...grid,exits:{left:['$guide']}}]),after:JSON.stringify([grid])}],
+    [web+'harness/focus-regression.mjs',path],
+    [web+'src/focus/entryPolicy.test.ts',{added:["expect(exit).toBeUndefined();"]}],
+  ]);
+  for(const after of [old,old+' // new title',old.replaceAll("'",'"'),old.replace('search:[]',"search:[['ArrowLeft','search']]"),
+    old.replace('ArrowLeft','ArrowUp'),old.replace("['ArrowLeft','first']",'')]){
+    path.after=after;
+    assert.ok(checkInteractionChanges(changes).issues.includes('missing-edge-case:library-grid:*:library:Left'));
+  }
+  path.after=old.replace("['ArrowLeft','first']","['ArrowLeft','first'],['ArrowLeft','first']");
+  assert.equal(checkInteractionChanges(changes).status,'pass');
+});
+
+test('interaction edits need assertions on the affected platform; cosmetic CSS does not',()=>{
+  const changes=new Map([['src/NoiraPlayer.Web/src/styles.css',{layout:false}]]);
+  assert.equal(checkInteractionChanges(changes).status,'pass');
+  changes.set('src/NoiraPlayer.Web/src/components/Guide.tsx',{lines:['onNavigate={go}']});
+  changes.set('src/NoiraPlayer.Web/src/focus/focusPolicy.test.ts',{added:["it('renamed',()=>{"]});
+  changes.set('src/NoiraPlayer.Core/Input/GamepadInputNormalizer.cs',{});
+  assert.deepEqual(checkInteractionChanges(changes).issues,[
+    'missing-web-interaction-assertion','missing-browser-interaction-assertion','missing-native-interaction-assertion']);
+});
+
+test('arrival at the first tile is not evidence of attempting to cross its left edge',()=>{
+  const step=(key,action)=>({scope:'library-grid:films',active:key,expected:key,action,
+    issues:[],controls:[],grid:[{items:[{key:'first'},{key:'second'}]}]});
+  const trace=[step('second','start'),step('first','ArrowLeft')];
+  assert.ok(coverage([{trace}]).untestedLeftEdges.includes('library-grid:*'));
+  trace.push(step('first','moveLeft'));
+  assert.ok(!coverage([{trace}]).untestedLeftEdges.includes('library-grid:*'));
+  trace.at(-1).issues.push('grid-edge-scrolled');
+  assert.ok(coverage([{trace}]).untestedLeftEdges.includes('library-grid:*'));
+});
 
 test('focus policies stay DOM free and focus adapters cannot own presentation',()=>{
   const policy='focus/regionNavigation.ts', adapter='focus/FocusScope.tsx';

@@ -732,7 +732,7 @@ describe('LibraryPage paging', () => {
 });
 
 describe('LibraryPage focus and Back behavior', () => {
-  it('uses real geometry for boundaries, nearest-column movement, and first-column Guide entry', async () => {
+  it('uses real geometry for boundaries, nearest-column movement, and closed horizontal edges', async () => {
     const getItemsPage = vi
       .fn<EmbyWebClient['getItemsPage']>()
       .mockResolvedValue({
@@ -791,19 +791,12 @@ describe('LibraryPage focus and Back behavior', () => {
       throw new Error('Library grid focus scope was not rendered.');
     }
 
-    mockRectResolver(guideScope, () =>
-      createRect(0, 0, guide.getAttribute('aria-expanded') === 'true' ? 248 : 56, 980),
-    );
-    mockRectResolver(home, () =>
-      createRect(guide.getAttribute('aria-expanded') === 'true' ? 8 : 4, 96, guide.getAttribute('aria-expanded') === 'true' ? 232 : 48, 52),
-    );
-    mockRectResolver(favorites, () =>
-      createRect(guide.getAttribute('aria-expanded') === 'true' ? 8 : 4, 396, guide.getAttribute('aria-expanded') === 'true' ? 232 : 48, 52),
-    );
-    mockRectResolver(logout, () =>
-      createRect(guide.getAttribute('aria-expanded') === 'true' ? 8 : 4, 696, guide.getAttribute('aria-expanded') === 'true' ? 232 : 48, 52),
-    );
+    mockRect(guideScope, 0, 0, 620, 80);
+    mockRect(home, 0, 0, 120, 64);
+    mockRect(favorites, 130, 0, 120, 64);
+    mockRect(logout, 440, 0, 120, 64);
     mockRect(gridScope, 56, 80, 560, 900);
+    gridScope.style.gridTemplateColumns = '168px 168px 168px';
     cards.forEach((card, index) => {
       mockRect(
         card,
@@ -816,21 +809,15 @@ describe('LibraryPage focus and Back behavior', () => {
 
     await updateLayoutsAndFocus(cards[3].getAttribute('data-focus-key') as string);
     await waitForThrottleWindow();
-    dispatchKey(window, 'ArrowLeft', 37);
-    await waitFor(() => {
-      expect(document.activeElement).toBe(home);
-      expect(guide.getAttribute('aria-expanded')).toBe('true');
-    });
-
+    dispatchKey(cards[3], 'ArrowLeft', 37);
     await waitForThrottleWindow();
-    dispatchKey(home, 'ArrowDown', 40);
-    await waitFor(() => expect(document.activeElement).toBe(cards[3]));
+    expect(document.activeElement).toBe(cards[3]);
+    expect(guide.getAttribute('aria-expanded')).toBe('false');
 
-    await waitForThrottleWindow();
+    // The spatial fallback must not open an exit either.
     dispatchKey(window, 'ArrowLeft', 37);
-    await waitFor(() => expect(document.activeElement).toBe(home));
-    dispatchKey(home, 'Escape', 27);
-    await waitFor(() => expect(document.activeElement).toBe(cards[3]));
+    await waitForThrottleWindow();
+    expect(document.activeElement).toBe(cards[3]);
 
     await updateLayoutsAndFocus(cards[2].getAttribute('data-focus-key') as string);
     await waitForThrottleWindow();

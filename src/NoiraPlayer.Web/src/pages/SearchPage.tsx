@@ -146,7 +146,6 @@ export function SearchPage({
       {entries.length > 0 ? (
         <div className="library-page__grid-shell" data-search-results>
           <FocusScope
-            boundaryDirections={['right', 'down']}
             className="library-page__grid search-page__grid"
             defaultFocusKey={resultKeys[0]}
             orderedKeys={resultKeys}

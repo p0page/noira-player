@@ -268,41 +268,62 @@ html:has([data-device="xbox"] .guide:not([hidden])) {
   white-space: nowrap;
 }
 
-.app-root[data-auth="browse"]:has(.loading-status)::after {
+/* Keep the indicator mounted: cancelling a pending transition never paints it.
+   The same ring serves overlapping requests, even where the guide is hidden. */
+.app-root::after {
   content: "";
   position: fixed;
   z-index: 40;
   pointer-events: none;
-  top: calc(var(--bar-height) - .52em);
-  left: 50%;
-  width: 5em;
-  margin-left: -2.5em;
-  height: max(2px, .14em);
-  border-radius: 1em;
-  background: var(--violet-soft);
-  box-shadow: 0 0 .45em var(--orbit-ring);
+  box-sizing: border-box;
+  width: 1.12em;
+  height: 1.12em;
+  top: calc(var(--bar-height) / 2);
+  left: calc(var(--page-inset) + 9em);
+  border: max(2px, .12em) solid var(--violet-soft);
+  border-left-color: transparent;
+  border-radius: 50%;
   opacity: 0;
-  animation: loading-appear 120ms 220ms ease-out forwards;
+  transition: opacity 300ms cubic-bezier(.22,.72,.18,1);
 }
 
-@keyframes loading-appear {
-  to { opacity: 1; }
+.app-root[data-auth="browse"]:has(.loading-status)::after {
+  opacity: 1;
+  transition: opacity 200ms cubic-bezier(.4,0,.2,1) 500ms;
+  /* A busy first paint has no previous computed style to transition from. */
+  @starting-style { opacity: 0; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .app-root[data-auth="browse"]:has(.loading-status)::after {
-    animation: loading-appear 120ms 220ms ease-out forwards,
-      loading-sweep 1.05s 220ms ease-in-out infinite alternate;
+    animation: loading-turn 1s linear 500ms infinite;
   }
 }
 
-@keyframes loading-sweep {
-  from { transform: translateX(-85%); }
-  to { transform: translateX(85%); }
+@keyframes loading-turn {
+  to { transform: rotate(1turn); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-root[data-auth="browse"]::after { transition-duration: 150ms; }
 }
 
 @media (forced-colors: active) {
-  .app-root[data-auth="browse"]:has(.loading-status)::after { background: CanvasText; }
+  .app-root[data-auth="browse"]::after {
+    forced-color-adjust: none;
+    border-color: CanvasText CanvasText CanvasText transparent;
+  }
+}
+
+@media (max-width: 850px) {
+  .app-root[data-auth="browse"]::after { left: calc(var(--page-inset) + 46px); }
+}
+
+@media (max-width: 600px) {
+  .app-root[data-auth="browse"]::after {
+    left: calc(50% - .56em);
+    top: calc(var(--bar-height) + .35em);
+  }
 }
 
 .app-notices {
@@ -1845,17 +1866,18 @@ input[data-native-editing]::placeholder { opacity: 0; }
 }
 
 .details-panel {
+  --focus-bleed: 1.25em;
   width: min(100%, 26em);
   max-height: 100%;
   overflow-y: auto;
   overflow-wrap: anywhere;
-  padding: 0 1.1em 1.1em;
+  padding: 0 var(--focus-bleed) var(--focus-bleed);
   border-radius: 1.35em;
   background: var(--detail-glass);
 
   box-shadow: 0 1em 3em #06051280;
   scrollbar-width: thin;
-  scroll-padding: 5em 0 1em;
+  scroll-padding: 5em 0 var(--focus-bleed);
 }
 
 .details-panel header {
@@ -1864,12 +1886,17 @@ input[data-native-editing]::placeholder { opacity: 0; }
   background: var(--detail-glass);
   z-index: 1;
   justify-content: space-between;
-  padding: 1em 0;
+  margin-inline: calc(-1 * var(--focus-bleed));
+  padding: var(--focus-bleed) var(--focus-bleed) .25em;
 }
+
+/* Keep the first halo below the sticky, opaque header even at scrollTop 0. */
+.details-panel header + .details-choice { margin-top: var(--focus-bleed); }
 
 .details-panel h2 { margin: 0 auto 0 0; font-size: 1.28em; }
 .details-panel p { color: #e6e4f0; }
 .details-panel .details-choice {
+  scroll-margin-block: var(--focus-bleed);
   width: 100%;
   justify-content: space-between;
   text-align: left;
@@ -1878,6 +1905,8 @@ input[data-native-editing]::placeholder { opacity: 0; }
   margin-bottom: .45em;
   border-radius: .7em;
 }
+
+.details-panel .details-choice:last-child { margin-bottom: 0; }
 
 .details-choice small { display: block; margin-top: .35em; opacity: .8; font-weight: 400; }
 

@@ -109,6 +109,32 @@ try {
       });
     };
     await page.goto(server.resolvedUrls.local[0]);
+    // Exercise first paint with a pending request, before the root has an idle frame.
+    const peak = await page.evaluate(async () => {
+      const root = document.createElement('div');
+      root.className = 'app-root';
+      root.dataset.auth = 'browse';
+      const status = document.createElement('span');
+      status.className = 'loading-status';
+      root.append(status);
+      root.style.cssText = 'position:fixed;inset:0;pointer-events:none';
+      document.body.append(root);
+      try {
+        const opacity = () => Number(getComputedStyle(root, '::after').opacity);
+        let max = opacity();
+        const start = performance.now();
+        while (performance.now() - start < 260) {
+          await new Promise(requestAnimationFrame);
+          max = Math.max(max, opacity());
+        }
+        status.remove();
+        await new Promise(requestAnimationFrame);
+        return Math.max(max, opacity());
+      } finally {
+        root.remove();
+      }
+    });
+    assert.equal(peak, 0, 'A short request on the first frame must stay invisible');
     const fields = page.locator('.login-form input');
     await focused(fields.first());
     const input = await fields.first().boundingBox();
@@ -432,19 +458,23 @@ try {
     if (reduced) await page.emulateMedia({ reducedMotion: 'reduce' });
     await press('details');
     try {
+      await page.locator('.loading-status[role=status]').first().waitFor({ state: 'attached' });
+      await page.waitForTimeout(270);
+      assert.equal(await page.locator('.app-root').evaluate(root =>
+        getComputedStyle(root, '::after').opacity), '0', 'Short waits must not flash');
       await page.waitForFunction(() =>
         Number(getComputedStyle(document.querySelector('.app-root'), '::after').opacity) === 1 &&
         document.querySelector('.loading-status[role=status]'));
       const signal = await page.locator('.app-root').evaluate(root => {
         const style = getComputedStyle(root, '::after');
         return {
-          delayed: style.animationDelay.split(',')[0] === '0.22s',
-          moving: style.animationName.includes('loading-sweep'),
+          ring: style.width === style.height && style.borderRadius === '50%',
+          moving: style.animationName.includes('loading-turn'),
           nonBlocking: style.pointerEvents === 'none' && style.position === 'fixed',
           toast: !!root.querySelector('.app-notices'),
         };
       });
-      assert.deepEqual(signal, { delayed: true, moving: !reduced, nonBlocking: true, toast: false });
+      assert.deepEqual(signal, { ring: true, moving: !reduced, nonBlocking: true, toast: false });
       await focused(resume.nth(6));
       if (width === 1920 && replay) await page.screenshot({
         path: join(process.argv[3], 'browse-loading.png'), clip: { x: 0, y: 0, width, height: 200 },
@@ -455,7 +485,7 @@ try {
     }
     await page.locator('.details-page').waitFor();
     await page.locator('.loading-status').waitFor({ state: 'detached' });
-    assert.equal(await page.locator('.app-root').evaluate(root => getComputedStyle(root, '::after').content), 'none');
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.app-root'), '::after').opacity === '0');
     assert.deepEqual(detailRequests, ['id6']);
     await checkSurface();
     await press('rightShoulder');

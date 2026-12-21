@@ -1,13 +1,17 @@
 type Priority = 'high' | 'auto' | 'low';
-export type DecodedArt = { image: HTMLImageElement };
+export type DecodedArt = { image: HTMLImageElement; expires: number };
 type Result = DecodedArt | 'missing' | 'transient';
 
 const maxBytes = 16 * 1024 * 1024;
 const maxEntries = 64;
+const freshFor = 300_000;
+const maxReturnBytes = 48 * 1024 * 1024;
+const maxReturnSlots = 36;
 
-// Retain compressed blobs, not a whole library of decoded bitmaps. Each
-// visible slot owns its own decoded node; overlapping requests share bytes.
+// Compressed bytes are shared by URL. Hand off detached images separately:
+// a node has exactly one owner, even for two cards showing the same movie.
 export class ArtworkCache {
+  private readonly returns = new Map<string, DecodedArt>();
   private readonly pending = new Map<string, Promise<Blob | 'missing' | 'transient'>>();
   private readonly ready = new Map<string, { blob: Blob | 'missing'; expires: number }>();
   private readonly controller = new AbortController();
@@ -17,7 +21,30 @@ export class ArtworkCache {
     this.controller.abort();
     this.pending.clear();
     this.ready.clear();
+    this.returns.clear();
     this.bytes = 0;
+  }
+
+  retain(key: string, art: DecodedArt) {
+    if (this.controller.signal.aborted || art.image.parentNode) return;
+    const size = ({ image }: DecodedArt) => image.naturalWidth * image.naturalHeight * 4;
+    if (size(art) > maxReturnBytes) return;
+    this.returns.delete(key);
+    this.returns.set(key, art);
+    let bytes = 0;
+    for (const entry of this.returns.values()) bytes += size(entry);
+    for (const [oldest, entry] of this.returns) {
+      if (this.returns.size <= maxReturnSlots && bytes <= maxReturnBytes) break;
+      bytes -= size(entry);
+      this.returns.delete(oldest);
+    }
+  }
+
+  take(key: string) {
+    const art = this.returns.get(key);
+    this.returns.delete(key);
+    // A recently expired image can bridge a refresh, never renew its TTL.
+    if (art && art.expires + freshFor > Date.now()) return art;
   }
 
   private remove(url: string) {
@@ -39,7 +66,7 @@ export class ArtworkCache {
     const request = this.download(url, priority).then(blob => {
       this.pending.delete(url);
       if (blob !== 'transient' && !this.controller.signal.aborted) {
-        this.ready.set(url, { blob, expires: Date.now() + (blob === 'missing' ? 30000 : 300000) });
+        this.ready.set(url, { blob, expires: Date.now() + (blob === 'missing' ? 30000 : freshFor) });
         if (blob !== 'missing') this.bytes += blob.size;
         while (this.ready.size > maxEntries || this.bytes > maxBytes)
           this.remove(this.ready.keys().next().value!);
@@ -66,8 +93,11 @@ export class ArtworkCache {
   }
 
   async resolve(urls: string[], portrait: boolean, priority: Priority = 'auto'): Promise<Result> {
+    let expires = Infinity;
     for (const url of urls) {
       const blob = await this.get(url, priority);
+      // Fallback art must not prolong the negative cache of a preferred URL.
+      expires = Math.min(expires, this.ready.get(url)?.expires ?? Date.now());
       if (blob === 'missing') continue;
       if (blob === 'transient' || this.controller.signal.aborted) return 'transient';
       const image = new Image();
@@ -88,7 +118,7 @@ export class ArtworkCache {
       if (portrait && shape !== 'poster') continue;
       image.dataset.shape = shape;
       image.dataset.artPath = new URL(url, document.baseURI).pathname;
-      return { image };
+      return { image, expires };
     }
     return 'missing';
   }

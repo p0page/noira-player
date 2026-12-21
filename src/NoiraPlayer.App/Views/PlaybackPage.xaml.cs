@@ -231,9 +231,9 @@ namespace NoiraPlayer.App.Views
             Label(SourceBox, "Source");
             Label(AudioStreamBox, "Audio");
             Label(SubtitleStreamBox, "Subtitles");
-            SourceBox.Header = "Source";
-            AudioStreamBox.Header = "Audio";
-            SubtitleStreamBox.Header = "Subtitles";
+            SourceBoxLabel.Text = "Source";
+            AudioStreamBoxLabel.Text = "Audio";
+            SubtitleStreamBoxLabel.Text = "Subtitles";
             InfoLabel.Text = "Playback info";
             OptionsTitle.Text = "Playback options";
             SeekForwardLabel.Text = SeekBackLabel.Text = "10 s";
@@ -4228,9 +4228,10 @@ namespace NoiraPlayer.App.Views
                     control.Parent is not FrameworkElement row) return;
                 var view = MoreMenuViewport;
                 var top = row.TransformToVisual(view).TransformPoint(default).Y;
-                var bottom = top + row.ActualHeight;
+                // Keep the label in context and the bottom of the glow inside the viewport.
+                var bottom = top + row.ActualHeight + MoreMenuPanel.Padding.Bottom;
                 var context = control == InfoButton && _infoVisible
-                    ? InfoPanel.TransformToVisual(view).TransformPoint(default).Y + InfoPanel.ActualHeight
+                    ? Math.Max(bottom, InfoPanel.TransformToVisual(view).TransformPoint(default).Y + InfoPanel.ActualHeight)
                     : bottom;
                 var offset = PlaybackOverlayLayout.DrawerOffset(view.VerticalOffset, view.ScrollableHeight,
                     view.ActualHeight, top, bottom, context);

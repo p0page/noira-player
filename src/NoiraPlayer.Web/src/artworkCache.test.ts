@@ -1,5 +1,41 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { ArtworkCache } from './artworkCache';
+import { ArtworkCache, type DecodedArt } from './artworkCache';
+
+function detached(width = 480, height = 720): DecodedArt {
+  const image = { naturalWidth: width, naturalHeight: height } as HTMLImageElement;
+  return { image, expires: Date.now() + 300_000 };
+}
+
+it('hands off each detached node once, without renewing freshness or crossing logout', () => {
+  vi.useFakeTimers();
+  const cache = new ArtworkCache();
+  const art = detached();
+  cache.retain('row1', art);
+  cache.retain('row2', detached());
+  vi.advanceTimersByTime(301_000);
+  expect(cache.take('row1')).toBe(art);
+  expect(art.expires).toBeLessThan(Date.now());
+  expect(cache.take('row1')).toBeUndefined();
+  cache.retain('row1', art);
+  vi.advanceTimersByTime(300_000);
+  expect(cache.take('row1')).toBeUndefined();
+  cache.retain('row2', detached());
+  cache.dispose();
+  cache.retain('late', detached());
+  expect(cache.take('row2')).toBeUndefined();
+  expect(cache.take('late')).toBeUndefined();
+});
+
+it('bounds detached artwork by both pixel cost and slot count', () => {
+  const cache = new ArtworkCache();
+  for (let i = 0; i < 37; i++) cache.retain(String(i), detached(1, 1));
+  expect(cache.take('0')).toBeUndefined();
+  expect(cache.take('1')).toBeDefined();
+  cache.retain('a', detached(3840, 2160));
+  cache.retain('b', detached(3840, 2160));
+  expect(cache.take('a')).toBeUndefined();
+  expect(cache.take('b')).toBeDefined();
+});
 
 afterEach(() => {
   vi.unstubAllGlobals();
