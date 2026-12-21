@@ -341,7 +341,9 @@ async function exercise([id,steps,width=1920]){
       const origin=trace.at(-1)?.active;
       const checkArt=id==='library' || id==='details';
       if(checkArt && expected===play) await page.evaluate(rememberArt);
-      if(checkArt && action==='Escape') await page.evaluate(watchArtReturn);
+      // A modal dismissal keeps the same details page and its underlying artwork.
+      const returnToCards = checkArt && action==='Escape' && !expected.startsWith('details-action:');
+      if(returnToCards) await page.evaluate(watchArtReturn);
       const trackScroll=(id==='generated-rails' || id==='generated-grid') && /^Arrow(Up|Down)$/.test(action);
       if(trackScroll) await page.evaluate(()=>{
         window.scrollSteps=[scrollY];
@@ -413,7 +415,7 @@ async function exercise([id,steps,width=1920]){
         snapshot=await page.evaluate(collectFocus);
       }
       const issues=inspect(snapshot,expected);
-      if(checkArt && action==='Escape'){
+      if(returnToCards){
         snapshot.returnArt=await page.evaluate(()=>window.returnArt);
         if(!snapshot.returnArt || snapshot.returnArt.total<(id==='library'?11:2) ||
             snapshot.returnArt.missing.length) issues.push('first-frame-artwork');
