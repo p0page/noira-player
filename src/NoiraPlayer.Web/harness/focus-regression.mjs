@@ -41,6 +41,12 @@ const paths={
   'bootstrap-error':[['start','auth:retry'],['ArrowUp','auth:retry'],['Enter',resume(0)]],
   guide:[right,up,['ArrowRight','guide:libraries'],['ArrowDown',library]],
   'guide-back':[right,up,['Escape',resume(1)],['ArrowLeft',resume(0)]],
+  'tab-history':[right,['ArrowDown',latest(3)],tab,['Enter',grid(0)],
+    ['ArrowRight',grid(1)],['ArrowDown',grid(10)],['rightShoulder','favorite-card:id0'],
+    ['ArrowRight','favorite-card:id1'],['rightShoulder',latest(3)],
+    ['menu','guide:home'],['ArrowRight','guide:libraries'],['ArrowDown',grid(10)],
+    ['rightShoulder','favorite-card:id1'],['leftShoulder',grid(10)],['back',library],
+    ['leftShoulder',latest(3)],['rightShoulder',library]],
   'tab-cache':[up,['ArrowRight','guide:libraries'],['ArrowRight','guide:favorites'],
     ['ArrowDown','favorite-card:id0'],['ArrowUp','guide:favorites'],
     ['ArrowLeft','guide:libraries'],['ArrowLeft','guide:home'],
@@ -59,7 +65,7 @@ const paths={
     ['ArrowRight',resume(12)],['ArrowLeft',resume(11)]],
   rows:[right,['ArrowDown',latest(3)],['ArrowUp',resume(1)]],
   'latest-series':[['start',latestShow],['ArrowRight',latest(2)],['ArrowLeft',latestShow],
-    ['accept','choice:1'],
+    ['accept',play],['ArrowRight','details-action:episodes'],['Enter','choice:1'],
     ['Escape','details-action:episodes'],['Escape',latestShow]],
   'latest-wrap':[['start',latest(0)],...Array.from({length:10},(_,i)=>['ArrowRight',latest(i+1)]),
     ['ArrowRight',latestShow],['ArrowLeft',latest(10)],['ArrowRight',latestShow]],
@@ -285,8 +291,8 @@ const server=await preview({build:{outDir},preview:{host:'127.0.0.1',port:0}});
 const cases=[];
 let handoff;
 let browser;
-async function exercise([id,steps]){
-  const page=await browser.newPage({viewport:{width:1920,height:id==='viewport-tall'?1280:1080}});
+async function exercise([id,steps,width=1920]){
+  const page=await browser.newPage({viewport:{width,height:id==='viewport-tall'?1280:width*9/16}});
   page.setDefaultTimeout(3000);
   const errors=[],trace=[];
   page.on('pageerror',e=>errors.push(e.message));
@@ -303,8 +309,17 @@ async function exercise([id,steps]){
       const expected=fixed??projected;
       if(!expected) throw Error('no independent target for '+action);
       const origin=trace.at(-1)?.active;
+      const trackScroll=(id==='generated-rails' || id==='generated-grid') && /^Arrow(Up|Down)$/.test(action);
+      if(trackScroll) await page.evaluate(()=>{
+        window.scrollSteps=[scrollY];
+        const sample=()=>{
+          if(window.scrollSteps.at(-1)!==scrollY) window.scrollSteps.push(scrollY);
+          window.scrollFrame=requestAnimationFrame(sample);
+        };
+        sample();
+      });
       // Use the expected card, not the last control on the detail page or the response under test.
-      if(expected===play && (action==='details' || action==='Enter')){
+      if(expected===play && (action==='details' || action==='Enter' || action==='accept')){
         const from=trace.at(-1)?.expected;
         detailsId=id==='latest-series' ? 'id0' : id==='episodes' ? (from==='choice:1'?'id1':'id0') : from?.split(':').at(-1);
       }
@@ -365,31 +380,35 @@ async function exercise([id,steps]){
         snapshot=await page.evaluate(collectFocus);
       }
       const issues=inspect(snapshot,expected);
-      if(id==='latest-series' && expected==='choice:1' &&
-          (fixture.opened.at(-1)!=='id1' || !await page.locator('.details-choice[aria-pressed=true]').innerText().then(t=>t.includes('S2 E1'))))
-        issues.push('latest-wrong-episode');
-      if(id==='latest-wrap' && expected===latestShow){
-        const pass=await page.locator('.media-card[data-focused=true]').evaluate(card=>{
-          const copy=card.querySelector('.media-card__copy');
-          const box=child=>copy.querySelector(child).getBoundingClientRect();
-          const title=box('.media-card__title'), list=box('.latest-episodes__list'), footer=box('.latest-episodes__footer');
-          const area=copy.getBoundingClientRect();
-          return area.right<innerWidth*.96 && title.height>70 && list.height>70 && title.bottom<=list.top &&
-            list.bottom<=footer.top && footer.bottom<=area.bottom && copy.innerText.includes('新增 13 集') &&
-            copy.querySelectorAll('.latest-episodes__season').length===2;
+      if(trackScroll){
+        snapshot.scrollSteps=await page.evaluate(()=>{
+          cancelAnimationFrame(window.scrollFrame);
+          if(window.scrollSteps.at(-1)!==scrollY) window.scrollSteps.push(scrollY);
+          return window.scrollSteps;
         });
-        if(!pass) issues.push('latest-wrap-or-crop');
-        await page.screenshot({path:join(dir,'latest-wrap-card.png')});
+        if(snapshot.scrollSteps.length>2) issues.push('multiple-scroll-steps');
+        const destination=await page.evaluate(()=>document.querySelector(
+          '[data-focused=true] [data-focus-bounds]')?.getBoundingClientRect().toJSON());
+        const paint=snapshot.viewport.paint;
+        if(!destination || Math.abs(destination.top-paint.top)>1 ||
+            Math.abs(destination.bottom-paint.bottom)>1) issues.push('incorrect-focus-bounds');
+      }
+      if(id==='latest-series' && expected==='choice:1' &&
+          (fixture.opened.at(-1)!=='id0' || !await page.locator('.details-choice[aria-pressed=true]').innerText().then(t=>t.includes('S1 E1'))))
+        issues.push('latest-wrong-episode');
+      if((id==='latest-series'||id==='latest-wrap') && expected===latestShow){
+        const pass=await page.locator('.media-card[data-focused=true]').evaluate(card=>{
+          const neighbor=card.nextElementSibling ?? card.previousElementSibling;
+          return card.dataset.cardVariant==='poster' && card.offsetWidth===neighbor.offsetWidth &&
+            !card.querySelector('button,[tabindex],[data-focus-key]');
+        });
+        if(!pass) issues.push('latest-not-single-poster');
+        if(id==='latest-wrap') await page.screenshot({path:join(dir,'latest-wrap-card.png')});
       }
       if(id==='latest-series' && expected===latestShow){
         const rail=page.locator('[data-row-key="latest"]');
         const card=rail.locator('.media-card[data-focused=true]');
         if(await rail.locator('.media-card').count()!==12 ||
-           await card.locator('.latest-episodes__range').innerText()!=='1–24 集' ||
-           !(await card.locator('.latest-episodes__footer').innerText()).includes('新增 24 集') ||
-           await card.locator('button,[tabindex],[data-focus-key]').count()!==0 ||
-           !await card.evaluate(el=>Math.abs(el.offsetWidth-3*el.nextElementSibling.offsetWidth-
-             2*parseFloat(getComputedStyle(el.parentElement).columnGap))<2) ||
            await card.locator('.media-card__title').innerText()!=='North' ||
            await card.locator('img[data-shape=poster][data-art-path*="/show/Images/Primary"]').count()!==1 ||
            await card.locator('.media-card__artwork').evaluate(el=>getComputedStyle(el).boxShadow)!=='none')
@@ -460,7 +479,9 @@ async function exercise([id,steps]){
           if(!await page.locator('.details-page').isVisible() ||
             !await page.locator('.guide[aria-expanded=true]').isVisible()) issues.push('details-menu-not-rendered');
         } else if(expected==='guide:home' && !snapshot.rows.some(row=>row.scope==='home-row:resume')) issues.push('home-not-rendered');
-        if(expected==='guide:libraries' && (snapshot.rows.length!==1 ||
+        if(expected==='guide:libraries' && id==='tab-history'){
+          if(!snapshot.scopes.includes('library-grid:movies')) issues.push('lost-library-route');
+        } else if(expected==='guide:libraries' && (snapshot.rows.length!==1 ||
           snapshot.rows[0].scope!=='home-row:libraries')) issues.push('library-tab-not-rendered');
         if(expected==='guide:favorites' && !await page.locator('.favorites-page').isVisible()) issues.push('favorites-not-rendered');
       }
@@ -483,9 +504,9 @@ async function exercise([id,steps]){
         for(let i=1;i<count;i++) path.push(['ArrowUp']);
       }
       if(action==='Enter' && origin==='guide:home' && fixture.loads()<2) issues.push('no-refresh');
-      if(id==='tab-cache'){
+      if(id==='tab-cache' || id==='tab-history'){
         snapshot.requests={...fixture.requests};
-        if(action==='Escape' && Object.values(fixture.requests).some(n=>n!==1)) issues.push('tab-refetch');
+        if((action==='Escape' || action==='back') && Object.values(fixture.requests).some(n=>n!==1)) issues.push('tab-refetch');
       }
       if(expected===play){
         const target=detailsId;
@@ -509,12 +530,16 @@ async function exercise([id,steps]){
     if(errors.length) await page.screenshot({path:join(dir,id+'.png')});
     await page.close();
   }
-  cases.push({id,errors:[...new Set(errors)],trace});
+  if(id==='generated-rails') for(const action of ['ArrowDown','ArrowUp']){
+    if(!trace.some(step=>step.action===action && step.scrollSteps?.length>1)) errors.push('no-scroll-exercised:'+action);
+  }
+  cases.push({id:width===1920?id:id+'-'+width,errors:[...new Set(errors)],trace});
 }
 try{
   browser=await chromium.launch(process.env.NOIRA_CHROMIUM?{executablePath:process.env.NOIRA_CHROMIUM}:{channel:'msedge'});
   const queue=Object.entries({...paths,'generated-rails':[['start',resume(0)]],
     'generated-grid':[tab,['Enter',grid(0)]]});
+  for(const width of [960,1280,3840]) queue.push(['generated-rails',[['start',resume(0)]],width]);
   await Promise.all(Array.from({length:3},async()=>{while(queue.length) await exercise(queue.shift());}));
   handoff=await blockedDomFocus();
 } finally {await browser?.close();await server.close();}

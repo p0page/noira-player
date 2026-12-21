@@ -3,7 +3,7 @@ import {
   ArrowLeft, AudioLines, Captions, Check, ChevronDown, ChevronRight, Heart, Info,
   ListVideo, Monitor, RotateCcw, Star,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { type BrowseShellLayer } from '../components/BrowseShell';
 import { OrbitAction } from '../components/OrbitAction';
 import { artworkCandidates } from '../components/MediaCard';
@@ -22,7 +22,6 @@ import {
 
 export interface DetailsPageProps {
   episodes?: MediaItem[];
-  startInEpisodes?: boolean;
   onEpisode?: (item: MediaItem) => void;
   item: MediaItem;
   busy?: boolean;
@@ -54,12 +53,12 @@ export function resolveDetailsAtmosphereUrl(artwork: MediaArtwork) {
 }
 
 export function DetailsPage({
-  episodes = [], onEpisode, startInEpisodes,
+  episodes = [], onEpisode,
   item, busy = false, restoreRequest, onPlay, onUpdate, onBack, onLayerChange,
 }: DetailsPageProps) {
   const panelTitles = getPanelTitles();
   const [selection, setSelection] = useState<TrackSelection>({});
-  const [panel, setPanel] = useState<Panel | null>(startInEpisodes ? 'episodes' : null);
+  const [panel, setPanel] = useState<Panel | null>(null);
   const [season, setSeason] = useState(seasonKey(item));
   const seasons = [...new Map(episodes.map(e => [seasonKey(e), e])).values()];
   const showEpisodes = item.type === 'Episode' && !!onEpisode && !!episodes.length;
@@ -96,7 +95,7 @@ export function DetailsPage({
     ...(onBack ? ['back'] : []),
   ].map(actionKey);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!panelOrigin) return;
     onLayerChange?.({
       returnTarget: { scopeKey: detailsActionsScopeKey, focusKey: actionKey(panelOrigin) },

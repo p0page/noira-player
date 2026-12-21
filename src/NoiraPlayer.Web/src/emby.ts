@@ -1,5 +1,4 @@
 import { BrowseCache } from './catalog/browseCache';
-import { episodeUpdates } from './catalog/latestEpisodes';
 import { ArtworkCache } from './artworkCache';
 import { EmbyRequestError } from './embyError';
 export { EmbyRequestError } from './embyError';
@@ -124,7 +123,6 @@ interface EmbyItemDto {
   ParentId?: string;
   IndexNumber?: number;
   ParentIndexNumber?: number;
-  IndexNumberEnd?: number;
   UserData?: {
     PlaybackPositionTicks?: number;
     IsFavorite?: boolean;
@@ -239,8 +237,7 @@ export class EmbyWebClient {
     query.set('IncludeItemTypes', types);
     query.set('Fields', itemFields + ',ParentId');
     query.set('Limit', String(limit));
-    // The first ungrouped Latest window defines "new". Server grouping
-    // can replace every episode with a container and lose the episode numbers.
+    // Keep the latest episode additions in order before collapsing them to series.
     query.set('GroupItems', String(!collectEpisodes));
     this.addImageQueryParameters(query);
     const path = `Users/${encodeURIComponent(this.session.userId)}/Items`;
@@ -293,7 +290,6 @@ export class EmbyWebClient {
     }
 
     const cards = new Map<string, MediaItem>();
-    const updates = new Map<string, EmbyItemDto[]>();
     for (const raw of items) {
       if (!raw.Id) continue;
       const item = known.get(raw.Id) ?? raw;
@@ -305,13 +301,7 @@ export class EmbyWebClient {
       const seriesId = item.SeriesId || (parent?.Type === 'Series' ? parent.Id : parent?.SeriesId);
       const series = known.get(seriesId ?? '');
       const name = series?.Name?.trim() || item.SeriesName?.trim() || parent?.SeriesName?.trim() || raw.SeriesName?.trim();
-      if (!seriesId) continue;
-      if (item.Type === 'Episode') {
-        const episodes = updates.get(seriesId) ?? [];
-        episodes.push(item);
-        updates.set(seriesId, episodes);
-      }
-      if (!name || cards.has(seriesId)) continue;
+      if (!seriesId || !name || cards.has(seriesId)) continue;
       // Use the series route and poster, not the newest episode's progress/year.
       const card = this.latestCard({ ...series, Type: 'Series', Id: seriesId, Name: name });
       const season = item.SeasonId || (parent?.Type === 'Season' ? parent.Id : undefined);
@@ -320,10 +310,6 @@ export class EmbyWebClient {
         card.artwork.seasonPoster = this.getImageUrl(season);
       }
       cards.set(seriesId, card);
-    }
-    for (const [id, episodes] of updates) {
-      const card = cards.get(id);
-      if (card?.type === 'Series') card.latestEpisodes = episodeUpdates(episodes);
     }
     return cards;
   }

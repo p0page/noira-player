@@ -57,7 +57,6 @@ export interface MediaVersion {
 }
 
 export interface MediaItem {
-  latestEpisodes?: import('./catalog/latestEpisodes').EpisodeUpdates;
   originalTitle?: string;
   genres?: string[];
   communityRating?: number;

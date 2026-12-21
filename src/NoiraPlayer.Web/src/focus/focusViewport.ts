@@ -3,6 +3,48 @@ import { railSlotWidth, verticalBounds, visibleGuide } from './domLayout';
 import { regionFor } from './regionNavigation';
 import { observeOwner, spatialOwner } from './spatialOwner';
 
+function tracks() {
+  return [...document.querySelectorAll<HTMLElement>('[data-focus-shell] main [data-focus-track]')];
+}
+
+export function captureViewport() {
+  return {
+    width: innerWidth, height: innerHeight, top: window.scrollY,
+    rails: new Map(tracks().map(track => [
+      track.closest<HTMLElement>('[data-focus-scope]')!.dataset.focusScope!, track.scrollLeft,
+    ])),
+  };
+}
+
+// Scope children mount in nested layout commits. Apply the snapshot before
+// paint, then let the normal owner visibility check handle changed layouts.
+export function restoreViewport(saved?: ReturnType<typeof captureViewport>) {
+  if (!saved || typeof requestAnimationFrame === 'undefined') return;
+  const root = document.querySelector<HTMLElement>('[data-focus-shell] main');
+  if (!root) return;
+  root.dataset.restoringViewport = 'true';
+  let cancelled = false;
+  queueMicrotask(() => {
+    if (cancelled || saved.width !== innerWidth || saved.height !== innerHeight) return;
+    for (const track of tracks()) {
+      const scope = track.closest<HTMLElement>('[data-focus-scope]')!.dataset.focusScope!;
+      track.scrollLeft = saved.rails.get(scope) ?? 0;
+    }
+    if (window.scrollY !== saved.top) window.scrollTo(0, saved.top);
+  });
+  // A return is not a directional move. Commit the final focus transform
+  // before re-enabling transitions for the next user input.
+  const frame = requestAnimationFrame(() => {
+    root.getBoundingClientRect();
+    delete root.dataset.restoringViewport;
+  });
+  return () => {
+    cancelled = true;
+    cancelAnimationFrame(frame);
+    delete root.dataset.restoringViewport;
+  };
+}
+
 // Coordinates are relative to the current frame, not the scroll origin.
 // Prefer the whole context, then the visual, then a stable leading edge.
 export function reveal(start: number, end: number, low: number, high: number, context = start) {
@@ -25,11 +67,8 @@ function alignRail(card: HTMLElement, scope: HTMLElement, policy: FocusNavigatio
   const bounds = card.getBoundingClientRect();
   if (region?.slots && track.closest('[data-device="xbox"]')) {
     const index = Array.prototype.indexOf.call(track.children, card);
-    // The focused member may occupy several regular slots, but is one stop.
-    const span = Math.min(region.slots, Number(card.dataset.focusSpan) || 1);
-    const capacity = region.slots - span + 1;
-    const first = policy.visibleStart(id, index, track.childElementCount, capacity);
-    const pitch = (railSlotWidth(track, bounds) + (parseFloat(styles.columnGap) || 0)) / span;
+    const first = policy.visibleStart(id, index, track.childElementCount, region.slots);
+    const pitch = railSlotWidth(track, bounds) + (parseFloat(styles.columnGap) || 0);
     track.scrollLeft = first * pitch;
   } else {
     const frame = track.getBoundingClientRect();

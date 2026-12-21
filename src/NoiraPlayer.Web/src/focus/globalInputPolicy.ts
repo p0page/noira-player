@@ -26,6 +26,10 @@ export interface GlobalInputState {
 const browseTabs = ['home', 'libraries', 'favorites'] as const;
 export type BrowseTab = typeof browseTabs[number];
 
+export function browseTab(route?: BrowseRoute['kind']): BrowseTab | undefined {
+  return route === 'library' ? 'libraries' : browseTabs.find(tab => tab === route);
+}
+
 // Directional travel selects a tab. Search and account are commands, not
 // tabs: crossing either must never launch an editor or open a dialog.
 export function navigatedTab(key: string, current: string) {
@@ -64,7 +68,8 @@ export function createGlobalInputPolicy(): GlobalInputPolicy {
       }
       if (input.command === 'leftShoulder' || input.command === 'rightShoulder') {
         const route = state.routeStack[state.routeStack.length - 1]?.kind;
-        const current = browseTabs.findIndex(tab => tab === (route === 'library' ? 'libraries' : route));
+        const activeTab = browseTab(route);
+        const current = browseTabs.findIndex(tab => tab === activeTab);
         if (current < 0 || state.tabsDisabled || state.layers.modal || state.layers.overlay || state.layers.textInput) {
           return { kind: 'consume' };
         }

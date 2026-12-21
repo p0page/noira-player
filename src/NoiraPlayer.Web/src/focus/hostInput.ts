@@ -22,12 +22,53 @@ const dedupeKeysByCommand = {
 
 const dedupeKeys = new Set<string>(Object.values(dedupeKeysByCommand).flat());
 
+export function isBackKey(key: string) {
+  return dedupeKeysByCommand.back.some(alias => alias === key);
+}
+
 const defaultDedupeWindowMilliseconds = 80;
 // Keep keyboard simulation in step with Core/Input/InputRepeatState.
 const initialRepeatMs = 400;
 const repeatMs = 120;
 const repeatDeliveryToleranceMs = 20;
 const directionKeys = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
+
+// These commands belong to the press, not to whichever layer owns focus
+// when WebView delivers the second representation of that press.
+const singlePress = ['back', 'leftShoulder', 'rightShoulder'] as const;
+type SinglePress = typeof singlePress[number];
+const singlePressKeys = new Map<string, SinglePress>(
+  singlePress.flatMap(command => dedupeKeysByCommand[command].map(key => [key, command] as const)),
+);
+const trailingEchoMs = 220;
+type Channel = 'host' | 'dom';
+class PressPairs {
+  private held = { host: new Set<SinglePress>(), dom: new Set<SinglePress>() };
+  private unmatched = new Map<SinglePress, { channel: Channel; until: number }>();
+
+  suppress(command: SinglePress, channel: Channel, phase: HostInputEvent['phase'], now: number) {
+    const held = this.held[channel];
+    const pending = this.unmatched.get(command);
+    if (phase === 'released') {
+      held.delete(command);
+      if (pending?.channel === channel && pending.until === Infinity) pending.until = now + trailingEchoMs;
+      return false;
+    }
+    if (phase === 'repeated' || held.has(command)) return true;
+    held.add(command);
+    if (pending && pending.channel !== channel && now <= pending.until) {
+      this.unmatched.delete(command);
+      return true;
+    }
+    // The native pump has authoritative release edges. A late or missing
+    // WebView keyup from a matched pair must not block a new physical press.
+    if (channel === 'dom' && this.held.host.has(command)) return true;
+    // A new edge on the same channel is always a new press, even on a fast
+    // double tap. Only its counterpart can consume the trailing echo.
+    this.unmatched.set(command, { channel, until: Infinity });
+    return false;
+  }
+}
 
 interface NativeKeyboardEventLike {
   readonly isTrusted: boolean;
@@ -37,6 +78,8 @@ interface NativeKeyboardEventLike {
 }
 
 export class HostInputKeyDeduper {
+  private presses = new PressPairs();
+  private gamepadConnected = false;
   // WebView can deliver the same held D-pad key as both platform DOM events
   // and host.input. Pair the whole press, not just the first 80 ms of it.
   private readonly hostRepeatDue = new Map<string, number>();
@@ -52,6 +95,22 @@ export class HostInputKeyDeduper {
     private readonly xbox: () => boolean = () => false,
   ) {}
 
+  setGamepadConnected(connected: boolean) {
+    if (connected === this.gamepadConnected) return;
+    this.gamepadConnected = connected;
+    this.keyboardHeld.clear();
+    this.completedTapUntil.clear();
+    this.hostRepeatDue.clear();
+    this.directionEchoUntil.clear();
+    for (const key of directionKeys) {
+      for (const type of ['keydown', 'keyup']) {
+        const signature = createKeySignature(type, key);
+        this.nativeExpiresAtByKey.delete(signature);
+        this.expiresAtByKey.delete(signature);
+      }
+    }
+  }
+
   private releaseDirection(key: string) {
     if (this.hostRepeatDue.delete(key))
       this.directionEchoUntil.set(key, this.now() + repeatMs);
@@ -62,6 +121,7 @@ export class HostInputKeyDeduper {
       return;
     }
 
+    if (singlePress.some(command => command === input.command) && this.xbox()) return;
     const key = domKeyByCommand[input.command as keyof typeof domKeyByCommand];
     if (directionKeys.has(key)) {
       if (input.phase === 'released') {
@@ -88,6 +148,8 @@ export class HostInputKeyDeduper {
     }
 
     const now = this.now();
+    const command = singlePress.find(command => command === input.command);
+    if (command && this.xbox()) return this.presses.suppress(command, 'host', input.phase, now);
     const key = domKeyByCommand[input.command as keyof typeof domKeyByCommand];
     if (directionKeys.has(key)) {
       if (input.phase === 'repeated') {
@@ -127,6 +189,14 @@ export class HostInputKeyDeduper {
       return false;
     }
 
+    // Xbox may project a single stick gesture onto several ordinary arrows,
+    // before or after the physical samples. Only the pump knows its real edges.
+    if (this.gamepadConnected && directionKeys.has(event.key) && this.xbox()) return true;
+    const command = singlePressKeys.get(event.key);
+    if (command && this.xbox()) {
+      return this.presses.suppress(command, 'dom',
+        event.type === 'keyup' ? 'released' : event.repeat ? 'repeated' : 'pressed', this.now());
+    }
     const signature = createKeySignature(event.type, event.key);
     if (directionKeys.has(event.key)) {
       if (event.type === 'keyup') {
@@ -170,6 +240,7 @@ export class HostInputKeyDeduper {
   }
 
   clear(): void {
+    this.presses = new PressPairs();
     this.completedTapUntil.clear();
     this.directionEchoUntil.clear();
     this.hostRepeatDue.clear();

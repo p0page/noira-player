@@ -19,6 +19,7 @@ import {
 import {
   dispatchHostInput,
   HostInputKeyDeduper,
+  isBackKey,
   installHostInputDedupeCapture,
 } from './hostInput';
 import {
@@ -149,6 +150,20 @@ export function FocusProvider({ children, policy }: FocusProviderProps) {
         return owner;
       };
       const recoverKeyboardTarget = (event: KeyboardEvent) => {
+        // Platform Back aliases must go through the same layer policy even
+        // during a focus handoff when the DOM target is document.body.
+        if (event.isTrusted && !event.defaultPrevented && !event.isComposing &&
+            !event.altKey && !event.ctrlKey && !event.metaKey &&
+            isBackKey(event.key) &&
+            document.querySelector('[data-device="xbox"]') &&
+            (event.repeat || inputHandlerRef.current?.({
+              type: 'host.input', version: 1, sequence: 0, source: 'keyboard', timestamp: 0,
+              command: 'back', phase: 'pressed',
+            }))) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          return;
+        }
         if (event.defaultPrevented || event.isComposing ||
             event.altKey || event.ctrlKey || event.metaKey ||
             !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter', 'i', 'I'].includes(event.key)) return;
@@ -177,7 +192,9 @@ export function FocusProvider({ children, policy }: FocusProviderProps) {
         dispatchHostInput(input, input.phase === 'released' ? spatialOwner() ?? undefined : recoverOwner());
       });
       const unsubscribeLifecycle = subscribeHostLifecycle((event) => {
-        if (event.event === 'playback-returned') {
+        if (event.event === 'gamepad-presence') {
+          inputDeduperRef.current?.setGamepadConnected(event.connected);
+        } else if (event.event === 'playback-returned') {
           inputDeduperRef.current?.clear();
           focusPolicy.resume();
           postHostReady(true, event.returnId);

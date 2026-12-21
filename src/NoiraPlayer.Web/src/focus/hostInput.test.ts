@@ -13,6 +13,67 @@ afterEach(() => {
 });
 
 describe('host input adapter', () => {
+  it('only Xbox with an attached pad takes directions exclusively from host input', () => {
+    for (const xbox of [false, true]) {
+      const deduper = new HostInputKeyDeduper(() => 100, undefined, () => xbox);
+      const arrow = { key:'ArrowRight', type:'keydown', isTrusted:true };
+      expect(deduper.shouldSuppressNativeEvent(arrow)).toBe(false);
+      deduper.setGamepadConnected(true);
+      expect(deduper.shouldSuppressNativeEvent(arrow)).toBe(xbox);
+      expect(deduper.shouldSuppressNativeEvent({ ...arrow, isTrusted:false })).toBe(false);
+      deduper.clear();
+      expect(deduper.shouldSuppressNativeEvent({ ...arrow, type:'keyup' })).toBe(xbox);
+      deduper.setGamepadConnected(false);
+      expect(deduper.shouldSuppressNativeEvent(arrow)).toBe(false);
+    }
+  });
+
+  it('a missing DOM keyup from a paired Back cannot swallow the next physical B', () => {
+    const deduper = new HostInputKeyDeduper(() => 100, undefined, () => true);
+    const down = createInput('back', 'pressed', 'gamepad');
+    expect(deduper.shouldSuppressHostInput(down)).toBe(false);
+    expect(deduper.shouldSuppressNativeEvent({key:'Escape', type:'keydown', isTrusted:true})).toBe(true);
+    deduper.shouldSuppressHostInput({ ...down, phase:'released' });
+    expect(deduper.shouldSuppressHostInput(down)).toBe(false);
+  });
+
+  it.each([
+    ['back', 'Escape'], ['back', 'BrowserBack'], ['back', 'GoBack'],
+    ['leftShoulder', 'PageUp'], ['rightShoulder', 'PageDown'],
+  ] as const)('pairs %s with %s across layer changes, in either order', (command, key) => {
+    let now = 0;
+    const deduper = new HostInputKeyDeduper(() => now, undefined, () => true);
+    const host = (phase: HostInputEvent['phase']) =>
+      deduper.shouldSuppressHostInput(createInput(command, phase, 'gamepad'));
+    const dom = (type = 'keydown', repeat = false) =>
+      deduper.shouldSuppressNativeEvent({ key, type, repeat, isTrusted: true });
+    expect(host('pressed')).toBe(false);
+    now = 900;
+    expect(host('pressed')).toBe(true);
+    expect(host('repeated')).toBe(true);
+    expect(dom()).toBe(true);
+    expect(dom('keydown', true)).toBe(true);
+    dom('keyup');
+    host('released');
+    now += 1;
+    expect(dom()).toBe(false);
+    dom('keyup');
+    now += 150;
+    expect(host('pressed')).toBe(true);
+    host('released');
+    expect(host('pressed')).toBe(false);
+    host('released');
+    now += 150;
+    expect(dom()).toBe(true);
+    dom('keyup');
+    expect(host('pressed')).toBe(false);
+    deduper.clear();
+    expect(dom()).toBe(false);
+    dom('keyup');
+    now += 500;
+    expect(host('pressed')).toBe(false);
+  });
+
   it.each(['stick', undefined] as const)('does not let platform arrows bypass a held gamepad direction (%s)', control => {
     let now = 0;
     const deduper = new HostInputKeyDeduper(() => now, undefined, () => true);

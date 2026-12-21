@@ -4,7 +4,6 @@ import { ArtworkFallback, ArtworkImage, type ArtworkPriority } from './ArtworkIm
 import type { LibraryView, MediaItem } from '../types';
 import { Focusable } from '../focus/Focusable';
 import { episodeCaption, playbackTitle } from '../episodes';
-import { LatestEpisodes } from './LatestEpisodes';
 
 export type MediaCardItem = MediaItem | LibraryView;
 export type MediaCardVariant = 'poster' | 'wide';
@@ -13,7 +12,6 @@ export const initialGridArtworkPriorityCount = 10;
 export interface MediaCardProps {
   artworkPriority: ArtworkPriority;
   preloadWide?: boolean;
-  latest?: boolean;
   disabled?: boolean;
   showResumeInfo?: boolean;
   focusKey: string;
@@ -26,7 +24,6 @@ export interface MediaCardProps {
 export function MediaCard({
   artworkPriority,
   preloadWide,
-  latest,
   disabled,
   showResumeInfo = true,
   focusKey,
@@ -46,11 +43,10 @@ export function MediaCard({
   const remaining = !isLibraryView(item) && item.runtimeTicks && item.startPositionTicks
     ? Math.ceil((item.runtimeTicks - item.startPositionTicks) / 600_000_000) : 0;
   const progress = isLibraryView(item) ? null : resolveProgress(item);
-  const series = latest && !isLibraryView(item) && item.type === 'Series' ? item : undefined;
 
   const visual = (
-    <span className="media-card__visual" data-focus-bounds>
-      <span className="media-card__artwork" data-media-artwork data-focus-bounds>
+    <span className="media-card__visual">
+      <span className="media-card__artwork" data-media-artwork>
         {images.length ? (
           <ArtworkImage
             key={item.id}
@@ -75,9 +71,8 @@ export function MediaCard({
           </span>
         ) : null}
       </span>
-      <span className="media-card__copy" data-focus-bounds data-focus-expanded-width={variant === 'wide' || undefined}>
+      <span className="media-card__copy" data-focus-expanded-width={variant === 'wide' || undefined}>
         <span className="media-card__title">{title}</span>
-        {series && <LatestEpisodes id={focusKey + ':updates'} updates={series.latestEpisodes} />}
         <span className="media-card__metadata">{episode?.seriesName ? episodeCaption(episode) : caption}</span>
         {remaining > 0 && <span className="media-card__remaining">
           {variant === 'wide' && <span className="resume-meter" aria-hidden="true"><span style={{ width: `${progress}%` }} /></span>}
@@ -105,8 +100,6 @@ export function MediaCard({
         ? bilingual(`继续播放 ${label}`, `Resume ${label}`)
         : bilingual(`打开 ${label}`, `Open ${label}`)}
       className="media-card"
-      data-focus-span={series ? 3 : undefined}
-      aria-describedby={series ? focusKey + ':updates' : undefined}
       data-card-variant={variant}
       data-item-id={item.id}
       disabled={disabled}
@@ -115,6 +108,7 @@ export function MediaCard({
       onDetails={onResume ? onSelect : undefined}
     >
       {visual}
+      <span className="media-card__focus-bounds" data-focus-bounds aria-hidden="true" />
     </Focusable>
   );
 }

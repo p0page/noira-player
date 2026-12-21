@@ -599,6 +599,14 @@ namespace NoiraPlayer.App
             if (_webInput.Expire(generation)) ShowRecovery("web-ready-timeout");
         }
 
+        internal void UpdateGamepadPresence(bool connected)
+        {
+            if (!_webInputReady || AnalyticsInfo.VersionInfo.DeviceFamily != "Windows.Xbox") return;
+            _webInput.Send(() => ShellWebView.CoreWebView2.PostWebMessageAsJson(
+                "{\"type\":\"host.lifecycle\",\"event\":\"gamepad-presence\",\"connected\":" +
+                (connected ? "true}" : "false}")), _ => ShowRecovery("input-transport"));
+        }
+
         private void TryPostHomeNavigationRequested()
         {
             if (!_homeNavigationRequested || !_webInputReady)
@@ -751,6 +759,7 @@ namespace NoiraPlayer.App
 
                 if (!_webInput.Acknowledge(message.ReturnId)) return true;
                 ((App)Application.Current).InputRouter.ResetInputState();
+                UpdateGamepadPresence(((App)Application.Current).GamepadConnected);
                 TryPostHomeNavigationRequested();
                 InputDiagnosticsLog.Write("web input transport ready");
                 InputDiagnosticsLog.Write($"layout xaml={ActualWidth}x{ActualHeight} " +

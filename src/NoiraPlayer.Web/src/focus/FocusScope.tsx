@@ -236,19 +236,6 @@ function FocusScopeRegistration({
           className={className}
           data-focus-region={region?.type}
           data-focus-viewport={region?.viewport}
-          onPointerMove={region?.focusOnHover ? event => {
-            // A real first move can have zero deltas. Don't use pointerenter:
-            // a rail scrolling under a stationary cursor also generates it.
-            if (event.pointerType !== 'mouse' || event.buttons || event.defaultPrevented ||
-                !(event.target instanceof Element) || !event.currentTarget.closest('[data-device="desktop"]')) return;
-            const member = event.target.closest<HTMLElement>('[data-focus-key]');
-            const key = member?.dataset.focusKey;
-            if (member && key && member.closest('[data-focus-scope]') === event.currentTarget &&
-                !member.closest('[inert],[hidden],:disabled,[aria-disabled=true]') &&
-                enabledKeys.includes(key) && key !== getCurrentFocusKey()) {
-              registry.requestMoveFocus(key);
-            }
-          } : undefined}
           onKeyDown={event => {
             const edge = previous.current;
             previous.current = undefined;

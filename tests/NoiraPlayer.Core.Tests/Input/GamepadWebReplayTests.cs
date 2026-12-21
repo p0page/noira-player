@@ -25,10 +25,10 @@ public sealed class GamepadWebReplayTests
         pump.Start();
         using var registration = router.Register(InputContext.BrowseWeb, input =>
             events.Add(JsonSerializer.Deserialize<JsonElement>(WebHostInputMessageSerializer.Serialize(input))));
-        void Poll(long t, double x = 0, double y = 0, bool left = false)
+        void Poll(long t, double x = 0, double y = 0, bool left = false, bool right = false)
         {
             now = t;
-            reading = new GamepadPhysicalState(false, false, left, false, false, false, false, false, x, y);
+            reading = new GamepadPhysicalState(false, false, left, right, false, false, false, false, x, y);
             pump.Poll([1]);
         }
 
@@ -39,7 +39,11 @@ public sealed class GamepadWebReplayTests
         Poll(64, -.57);
         Poll(80);
         Poll(128, .91);
-        Poll(512, .91);
+        Poll(208, .57, .83, right:true); // Same direction takes over without resetting the stick latch.
+        Poll(256, .57, .83);
+        Poll(336, .83, .57);
+        Poll(384, .83, .57);
+        Poll(512, .46);
         Poll(528, .91);
         Poll(648, .91);
         Poll(664);
@@ -52,7 +56,7 @@ public sealed class GamepadWebReplayTests
         pump.Stop();
 
         Assert.Empty(failures);
-        long[] times = [16,32,128,528,648,664,720,1120,1240,1256,1350,1398];
+        long[] times = [16,48,128,528,648,664,720,1120,1240,1256,1350,1398];
         string[] phases = ["pressed","released","pressed","repeated","repeated","released",
             "pressed","repeated","repeated","released","pressed","released"];
         Assert.Equal(times.Length, events.Count);

@@ -176,6 +176,48 @@ try {
       await send(command, 'pressed');
       await send(command, 'released');
     };
+    // Start sampling before dispatch. No settling delay, retries, or refocusing
+    // the card to make a failed first paint pass.
+    const roundTrip = async (card, away, other, back, axis) => {
+      await focused(card);
+      await page.waitForTimeout(400);
+      const expected = await card.evaluate(el => {
+        window.readCard = node => {
+          const rect = node.getBoundingClientRect();
+          const art = node.querySelector('.media-card__artwork').getBoundingClientRect();
+          return [scrollY, node.closest('[data-focus-track]')?.scrollLeft ?? 0,
+            rect.x, rect.y, rect.width, rect.height, art.x, art.y, art.width, art.height];
+        };
+        return { key: el.dataset.focusKey, box: window.readCard(el) };
+      });
+      if (axis) assert.ok(expected.box[axis === 'vertical' ? 0 : 1] > 0, 'Missing ' + axis + ' scroll fixture');
+      await press(away);
+      await focused(other);
+      await page.evaluate(key => {
+        window.samples = [];
+        const sample = () => {
+          const card = document.querySelector('[data-focus-key="' + key + '"]');
+          if (card) {
+            const lit = document.querySelectorAll('[data-focus-key][data-focused=true]');
+            window.samples.push({ owned: lit.length === 1 && lit[0] === card &&
+              card === document.activeElement, box: window.readCard(card) });
+          }
+          window.sampling = requestAnimationFrame(sample);
+        };
+        sample();
+      }, expected.key);
+      await press(back);
+      await focused(card);
+      await page.waitForTimeout(420);
+      const frames = await page.evaluate(() => {
+        cancelAnimationFrame(window.sampling);
+        return window.samples;
+      });
+      assert.ok(frames.length > 1);
+      for (const frame of frames) assert.ok(frame.owned &&
+        frame.box.every((v, i) => Math.abs(v - expected.box[i]) <= 1),
+        'Unstable tab return: ' + JSON.stringify({ width, expected, frame }));
+    };
     await press('moveUp');
     await focused(port);
     await press('moveUp');
@@ -290,9 +332,13 @@ try {
       const targets = [1,1,2,3,4,4,3,2,1,1,0,0];
       assert.equal(replay.length, targets.length);
       const base = sequence;
+      const presence = connected => page.evaluate(connected => window.chrome.webview.dispatchEvent(
+        new MessageEvent('message', { data: { type:'host.lifecycle', event:'gamepad-presence', connected } })), connected);
+      await presence(true);
       await page.keyboard.down('ArrowRight');
       await page.waitForTimeout(110);
       await page.keyboard.up('ArrowRight');
+      await checkResume(0);
       for (const [i, event] of replay.entries()) {
         if (event.phase === 'repeated')
           await page.waitForTimeout(event.timestamp - replay[i-1].timestamp);
@@ -305,11 +351,16 @@ try {
           await page.keyboard.press('ArrowDown');
           await page.keyboard.press(i === 2 ? 'ArrowRight' : 'ArrowLeft');
         }
-        if (i === 5) await page.keyboard.press('ArrowRight'); // platform echo after host release
+        if (i === 5) {
+          await page.waitForTimeout(180);
+          await page.keyboard.press('ArrowRight');
+          await page.keyboard.press('ArrowDown');
+        }
         await checkResume(targets[i]);
       }
       await page.waitForTimeout(150);
       await checkResume(0);
+      await presence(false);
       console.log('gamepad-replay: 12 passed');
     }
     await press('moveLeft');
@@ -330,7 +381,9 @@ try {
     await checkResume(0);
     await press('leftShoulder');
     await focused(favorite);
-    await page.waitForTimeout(100); // beyond native/DOM echo suppression
+    await page.waitForTimeout(150);
+    await page.keyboard.press('PageUp'); // delayed LB echo
+    await focused(favorite);
     await page.keyboard.press('PageUp');
     await focused(libraryTab);
     await page.keyboard.press('PageUp');
@@ -374,6 +427,7 @@ try {
     await page.keyboard.press('ArrowLeft');
     await checkResume(6);
     await highlighted(resume.nth(6));
+    await roundTrip(resume.nth(6), 'rightShoulder', libraryTab, 'leftShoulder', 'horizontal');
     const reduced = width === 960;
     if (reduced) await page.emulateMedia({ reducedMotion: 'reduce' });
     await press('details');
@@ -416,6 +470,19 @@ try {
       await press(command);
       await focused(closePanel);
     }
+    // One physical B, delivered over both channels outside the old 80ms window.
+    await send('back', 'pressed');
+    await focused(info);
+    await page.waitForTimeout(150);
+    await page.keyboard.press('Escape');
+    await send('back', 'released');
+    assert.equal(await page.locator('.details-page').count(), 1, 'Back echo popped the details route');
+    await focused(info);
+    await press('accept');
+    await focused(closePanel);
+    await page.keyboard.press('Escape');
+    await focused(info);
+    await page.waitForTimeout(150);
     await press('back');
     await focused(info);
     await press('back');
@@ -450,6 +517,12 @@ try {
     await send('moveLeft', 'repeated');
     await send('moveLeft', 'released');
     await focused(cards.nth(2));
+    await roundTrip(cards.nth(2), 'rightShoulder', libraryTab, 'leftShoulder');
+    await press('moveDown');
+    const homeLibrary = page.locator('[data-kind="libraries"] .media-card').first();
+    await roundTrip(homeLibrary, 'leftShoulder', favorite, 'rightShoulder', 'vertical');
+    await page.keyboard.press('ArrowUp');
+    await page.locator('[data-row-key="latest"] .media-card:focus').waitFor();
     await page.keyboard.press('ArrowUp');
     await page.locator('[data-kind="resume"] .media-card:focus').waitFor();
     await page.keyboard.press('ArrowUp');
@@ -472,6 +545,7 @@ try {
     await press('moveDown');
     await focused(grid.nth(10));
     await highlighted(grid.nth(10));
+    await roundTrip(grid.nth(10), 'rightShoulder', favorite, 'leftShoulder');
     await press('accept');
     await page.locator('.details-page').waitFor();
     assert.equal(detailRequests.at(-1), 'id10');

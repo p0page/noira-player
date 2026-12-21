@@ -46,11 +46,17 @@ namespace NoiraPlayer.App
                     " type=" + error.GetType().FullName +
                     " hresult=0x" + error.HResult.ToString("X8")));
             _gamepadDeviceRegistry.Input += InputRouter.Dispatch;
+            _gamepadDeviceRegistry.PresenceChanged += connected =>
+            {
+                if (Window.Current.Content is Frame { Content: MainPage browser })
+                    browser.UpdateGamepadPresence(connected);
+            };
             Suspending += App_OnSuspending;
             Resuming += App_OnResuming;
         }
 
         internal GlobalInputRouter InputRouter { get; }
+        internal bool GamepadConnected => _gamepadDeviceRegistry.Connected;
 
         private void App_OnUnhandledException(object sender, Windows.UI.Xaml.UnhandledExceptionEventArgs e)
         {

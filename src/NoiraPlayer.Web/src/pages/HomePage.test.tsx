@@ -62,6 +62,20 @@ afterEach(async () => {
 });
 
 describe('HomePage', () => {
+  it.each(['latest', 'latest:shows'])(
+    'opens normal details from a %s series poster', async key => {
+      const openMedia = vi.fn();
+      const item = { id: 'show', name: 'North', type: 'Series', artwork: {} };
+      render(<FocusProvider>
+        <HomePage rows={[{ key, kind: 'latest', title: 'Latest', items: [item] }]}
+          onHome={vi.fn()} onLogout={vi.fn()} onOpenLibrary={vi.fn()} onOpenMedia={openMedia} />
+      </FocusProvider>);
+      const card = screen.getByRole('button', { name: '打开 North' });
+      await waitFor(() => expect(document.activeElement).toBe(card));
+      fireEvent.keyDown(card, { key: 'Enter' });
+      expect(openMedia).toHaveBeenCalledWith(item, expect.objectContaining({focusKey: card.dataset.focusKey}));
+    });
+
   it('waits for a completed request before announcing an empty catalog', () => {
     const home = (busy: boolean) => <FocusProvider>
       <HomePage rows={[]} busy={busy} onHome={vi.fn()} onLogout={vi.fn()}

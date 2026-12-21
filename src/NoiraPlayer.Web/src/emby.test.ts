@@ -338,7 +338,7 @@ describe('EmbyWebClient', () => {
     expectImageQuery(url);
   });
 
-  it.each([false, true])('summarizes only the first ungrouped window, tv library: %s', async tv => {
+  it.each([false, true])('groups the first latest page by series and fills with other shows, tv library: %s', async tv => {
     const fetcher = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input));
       if (url.pathname.endsWith('/Latest')) return jsonResponse([19, 17, 18, 16, 15, 17].map((n,i) => ({
@@ -354,25 +354,19 @@ describe('EmbyWebClient', () => {
     expect(queries[0].get('GroupItems')).toBe('false');
     expect(queries[1].get('IncludeItemTypes')).toBe(tv ? 'Series' : 'Movie,Series');
     expect(queries.every(q => !q.has('StartIndex') && q.get('ParentId') === (tv ? 'tv' : null))).toBe(true);
-    expect(cards[0].latestEpisodes).toEqual({count:5,seasons:[{season:3,ranges:[{start:15,end:19}]}]});
-    expect(cards[1].latestEpisodes).toBeUndefined();
+    expect(cards.map(card => card.id)).toEqual(['s', 't']);
   });
 
-  it('keeps season boundaries, gaps and specials; merges multi-episode versions by series ID', async () => {
+  it('deduplicates episodes across seasons without merging shows with the same name', async () => {
     const client = new EmbyWebClient(session, async () => jsonResponse([
       {Id:'s',Type:'Series',Name:'North',ChildCount:89},
-      ...[[1,3,5],[1,5,6],[1,8],[2,1],[0,1],[1,0],[1,-3],[]].map(([season,n,end],i) => ({
-        Id:'e'+i, Type:'Episode',SeriesId:'s',ParentIndexNumber:season,IndexNumber:n,IndexNumberEnd:end,
+      ...[1,2].map(season => ({
+        Id:'e'+season, Type:'Episode',SeriesId:'s',ParentIndexNumber:season,IndexNumber:1,
       })),
       {Id:'a',Type:'Episode',SeriesId:'other',SeriesName:'North',ParentIndexNumber:2,IndexNumber:1},
     ]));
     const cards = await client.getLatestItems({limit:2});
-    expect(cards[0].latestEpisodes).toEqual({count:7,seasons:[
-      {season:2,ranges:[{start:1,end:1}]},
-      {season:1,ranges:[{start:3,end:6},{start:8,end:8}]},
-      {season:0,ranges:[{start:1,end:1}]},
-    ]});
-    expect(cards[1].latestEpisodes?.count).toBe(1);
+    expect(cards.map(card => card.id)).toEqual(['s', 'other']);
   });
 
   it('keeps first appearance order, not episode progress, without conflating same-name shows or films', async () => {

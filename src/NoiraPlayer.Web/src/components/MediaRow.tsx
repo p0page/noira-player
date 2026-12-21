@@ -3,6 +3,7 @@ import { PointerShortcut } from '../focus/PointerShortcut';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import { FocusScope } from '../focus/FocusScope';
+import { useFocusNavigationPolicy } from '../focus/FocusProvider';
 import { resumeSeries, type HomeRow } from '../catalog/homeCatalog';
 import type { FocusTarget } from '../navigation/routes';
 import type { LibraryView, MediaItem } from '../types';
@@ -47,8 +48,11 @@ export function MediaRow({
   row,
   rowIndex,
 }: MediaRowProps) {
-  const [expanded, setExpanded] = useState<string>();
   const entries = createCardEntries(row);
+  const policy = useFocusNavigationPolicy();
+  const [expanded, setExpanded] = useState(() => row.kind === 'resume'
+    ? restoreFocusKey ?? policy.resolve(getHomeRowScopeKey(row.key), entries.map(e => e.focusKey))
+    : undefined);
   if (entries.length === 0) {
     return null;
   }
@@ -104,7 +108,6 @@ export function MediaRow({
               showResumeInfo={showResumeInfo}
               focusKey={focusKey}
               item={item}
-              latest={row.kind === 'latest'}
               onResume={onResume && !isLibraryView(item)
                 ? () => onResume(item, { focusKey, scopeKey }) : undefined}
               onSelect={() => {

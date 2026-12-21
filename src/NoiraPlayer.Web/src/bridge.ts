@@ -44,6 +44,7 @@ export interface HostActivatedHomeEvent {
 }
 
 export type HostLifecycleEvent =
+  | { type: 'host.lifecycle'; event: 'gamepad-presence'; connected: boolean }
   | HostActivatedHomeEvent
   | HostPlaybackReturnedEvent;
 
@@ -328,7 +329,8 @@ function isHostLifecycleEvent(value: unknown): value is HostLifecycleEvent {
   return (
     isRecord(value) &&
     value.type === 'host.lifecycle' &&
-    (value.event === 'activated-home' || value.event === 'playback-returned')
+    (value.event === 'activated-home' || value.event === 'playback-returned' ||
+      (value.event === 'gamepad-presence' && typeof value.connected === 'boolean'))
   );
 }
 

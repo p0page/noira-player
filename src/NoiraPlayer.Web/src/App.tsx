@@ -25,6 +25,7 @@ import { resolveSection, type ReturnIntent } from './focus/entryPolicy';
 import { firstHomeTarget, getHomeRowScopeKey } from './components/MediaRow';
 import { guideScopeKey } from './components/Guide';
 import { useFocusNavigationPolicy } from './focus/FocusProvider';
+import { useTabHistory } from './focus/tabHistory';
 import {
   createFocusRestoreRequest,
   type FocusRestoreRequest,
@@ -70,7 +71,6 @@ export function App() {
   const [activeLibrary, setActiveLibrary] = useState<LibraryView | null>(null);
   const [selectedItem, setSelectedItem] = useState<MediaItem | null>(null);
   const [episodes, setEpisodes] = useState<MediaItem[]>([]);
-  const [startInEpisodes, setStartInEpisodes] = useState(false);
   const [restoreRequest, setRestoreRequest] =
     useState<FocusRestoreRequest | null>(null);
   const [detailsLayer, setDetailsLayer] = useState<BrowseShellProps['modalLayer']>();
@@ -92,6 +92,8 @@ export function App() {
     kind: 'home',
   };
   const guideActiveRoute = resolveGuideActiveRoute(routeStack);
+  const tabs = useTabHistory(routeStack);
+  const [previewEntry, setPreviewEntry] = useState<FocusTarget | null>(null);
 
   useEffect(() => {
     if (!routeStack.some(route => route.kind === 'search')) searchSnapshot.current = undefined;
@@ -380,22 +382,31 @@ export function App() {
       scopeKey: guideScopeKey,
       focusKey: `guide:${kind}`,
     };
-    const nextStack: readonly BrowseRoute[] = kind === 'home'
+    const homeTargets = homeRows.map(firstHomeTarget).filter((t): t is FocusTarget => !!t);
+    tabs.leave(homeTargets);
+    const libraries = homeRows.find(row => row.kind === 'libraries');
+    const available = kind === 'home' ? homeTargets : [firstHomeTarget(libraries)].filter((t): t is FocusTarget => !!t);
+    const visit = kind === 'search' ? undefined : tabs.destination(kind, available);
+    const saved = visit?.stack?.at(-1);
+    const library = saved?.kind === 'library'
+      ? extractLibraries(homeRows).find(l => l.id === saved.libraryId && l.collectionType === saved.collectionType)
+      : undefined;
+    const nextStack: readonly BrowseRoute[] = library && visit?.stack ? visit.stack : kind === 'home'
       ? [{ kind: 'home' }]
       : pushRoute([{ kind: 'home' }], { kind, origin });
     beginOperation();
     setBusy(false);
     setError('');
-    setActiveLibrary(null);
+    setActiveLibrary(library ?? null);
     setSelectedItem(null);
-    const first = keepGuide || kind === 'favorites' ? origin
-      : kind === 'home' ? firstHomeTarget(homeRows[0])
-      : kind === 'libraries' ? firstHomeTarget(homeRows.find(row => row.kind === 'libraries')) : null;
+    const target = saved?.kind === 'library' && !library ? firstHomeTarget(libraries) : visit?.target;
+    setPreviewEntry(keepGuide ? target ?? null : null);
+    const first = keepGuide ? origin : target ?? (kind === 'favorites' ? origin : null);
     setRestoreRequest(first ? createFocusRestoreRequest(first) : null);
     setRouteStack(nextStack);
   }
 
-  async function loadDetails(itemId: string, origin: FocusTarget, chosen?: MediaItem, seriesPreview?: MediaItem) {
+  async function loadDetails(itemId: string, origin: FocusTarget, chosen?: MediaItem) {
     if (logoutPendingRef.current) {
       return;
     }
@@ -420,11 +431,7 @@ export function App() {
         const candidates = root.type === 'Season'
           ? list.filter(e => e.seasonId ? e.seasonId === root.id : e.parentIndexNumber === root.indexNumber)
           : list;
-        const recent = seriesPreview?.latestEpisodes?.seasons[0];
-        const firstNew = recent?.ranges[0].start;
-        const target = (recent && candidates.find(e =>
-          e.parentIndexNumber === recent.season && e.indexNumber === firstNew))
-          ?? client.browse.lastPartialEpisode(candidates) ?? preferredEpisode(candidates);
+        const target = client.browse.lastPartialEpisode(candidates) ?? preferredEpisode(candidates);
         if (!target) {
           setError(t('该剧暂无可播放的单集，请检查媒体库。'));
           return;
@@ -453,8 +460,6 @@ export function App() {
         return;
       }
 
-      const openEpisodes = !!seriesPreview && root.type === 'Series' && list.length > 0;
-      setStartInEpisodes(openEpisodes);
       setEpisodes(list);
       setSelectedItem(item);
       if (item.type === 'Episode' && item.seriesId && !list.length) {
@@ -480,7 +485,7 @@ export function App() {
           // Native playback can still resolve a default source at launch.
         });
       }
-      setRestoreRequest(chosen && !openEpisodes ? createFocusRestoreRequest({
+      setRestoreRequest(chosen ? createFocusRestoreRequest({
         scopeKey: getDetailsActionsScopeKey(), focusKey: getDetailsPlayFocusKey(),
       }) : null);
       setRouteStack(nextStack);
@@ -668,6 +673,8 @@ export function App() {
   }
 
   function resetAuthenticatedState() {
+    tabs.clear();
+    setPreviewEntry(null);
     activeClient.current?.artwork.dispose();
     activeClient.current = null;
     setReauth(undefined);
@@ -727,6 +734,7 @@ export function App() {
           }
           guideOverlayOnly={currentRoute.kind === 'details'}
           modalLayer={detailsLayer}
+          previewEntry={previewEntry}
           onSwitchTab={openShellDestination}
           onNavigateTab={tab => openShellDestination(tab, true)}
           onLibraries={() => openShellDestination('libraries')}
@@ -761,7 +769,6 @@ export function App() {
               onOpenLibrary={openLibrary}
               onResume={(item, origin) => void playNatively(item, origin)}
               onOpenMedia={(item, origin) => void loadDetails(item.id, origin)}
-              onOpenEpisodes={(item, origin) => void loadDetails(item.id, origin, undefined, item)}
             />
           ) : null}
 
@@ -797,7 +804,6 @@ export function App() {
           {currentRoute.kind === 'details' && selectedItem ? (
             <DetailsPage
               key={selectedItem.id}
-              startInEpisodes={startInEpisodes}
               episodes={episodes}
               onEpisode={episode => {
                 if (episode.id !== selectedItem.id && !busy)

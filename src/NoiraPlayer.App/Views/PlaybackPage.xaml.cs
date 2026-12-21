@@ -592,6 +592,12 @@ namespace NoiraPlayer.App.Views
                 return;
             }
 
+            if (args.KeyStatus.WasKeyDown && (args.VirtualKey is VirtualKey.Escape or VirtualKey.GoBack))
+            {
+                args.Handled = true;
+                return;
+            }
+
             if (args.KeyStatus.WasKeyDown && (args.VirtualKey == VirtualKey.Space || args.VirtualKey == VirtualKey.Enter || args.VirtualKey == VirtualKey.X)
                 && !IsAnyMoreDrawerComboBoxOpen() && !ReferenceEquals(FocusManager.GetFocusedElement(), StreamUrlBox))
             {

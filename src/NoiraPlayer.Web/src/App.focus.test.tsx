@@ -55,6 +55,36 @@ function setup(failure = false) {
 }
 
 describe('route handoff without measured layout', () => {
+  it('restores independent shoulder destinations including the open library and its Back stack', async () => {
+    setup();
+    await active(resume(0));
+    press('ArrowRight');
+    await active(resume(1));
+    press('PageDown');
+    const library = 'home-card:libraries:library:movies';
+    await active(library);
+    press('Enter');
+    await active('library-card:movies:media:id0');
+    await act(async () => target('library-card:movies:media:id2')!.focus());
+    await active('library-card:movies:media:id2');
+    press('PageDown');
+    await active('favorite-card:id0');
+    await act(async () => target('favorite-card:id1')!.focus());
+    await active('favorite-card:id1');
+    press('PageDown');
+    await active(resume(1));
+    press('PageUp');
+    await active('favorite-card:id1');
+    press('PageUp');
+    await active('library-card:movies:media:id2');
+    press('Escape');
+    await active(library);
+    press('PageUp');
+    await active(resume(1));
+    press('PageDown');
+    await active(library);
+  });
+
   it('keeps late supplemental rows across tab switches without reloading Home', async () => {
     let resolve!: (result: Awaited<ReturnType<typeof loadLibraryLatestCatalog>>) => void;
     vi.mocked(loadLibraryLatestCatalog).mockReturnValueOnce(new Promise(done => { resolve = done; }));

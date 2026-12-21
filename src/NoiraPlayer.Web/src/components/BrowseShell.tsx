@@ -13,7 +13,7 @@ import {
 import type { ReactNode } from 'react';
 import { DetailsPanel } from '../pages/DetailsPanel';
 import { isTextInput, useBrowseInput } from '../focus/useBrowseInput';
-import type { BrowseTab } from '../focus/globalInputPolicy';
+import { browseTab, type BrowseTab } from '../focus/globalInputPolicy';
 import {
   createFocusRestoreRequest,
   type FocusRestoreRequest,
@@ -44,6 +44,7 @@ export interface BrowseShellProps {
   guideHidden?: boolean;
   guideOverlayOnly?: boolean;
   modalLayer?: BrowseShellLayer;
+  previewEntry?: FocusTarget | null;
   onSwitchTab?: (tab: BrowseTab) => void;
   onNavigateTab?: (tab: BrowseTab) => void;
   onLibraries?: () => void;
@@ -66,6 +67,7 @@ export function BrowseShell({
   guideHidden,
   guideOverlayOnly,
   modalLayer,
+  previewEntry,
   onSwitchTab,
   onNavigateTab,
   onLibraries,
@@ -87,6 +89,7 @@ export function BrowseShell({
   const textInputOriginRef = useRef<FocusTarget | null>(null);
   const [guideExpanded, setGuideExpanded] = useState(false);
   const [tabPreview, setTabPreview] = useState<BrowseTab | null>(null);
+  const previewing = tabPreview !== null && tabPreview === browseTab(activeRoute.kind);
   const [localRequest, setLocalRequest] = useState<{
     route: readonly BrowseRoute[]; parent?: FocusRestoreRequest | null; request: FocusRestoreRequest;
   } | null>(null);
@@ -203,11 +206,11 @@ export function BrowseShell({
   const inputProps = useBrowseInput({
     interact: clock.advance,
     state: () => {
-      const returnTarget = guideReturnTargetRef.current ?? contentTargetRef.current;
+      const returnTarget = previewing ? previewEntry : guideReturnTargetRef.current ?? contentTargetRef.current;
       return {
         routeStack,
         accountOpen,
-        awaitingTabEntry: tabPreview === activeRoute.kind,
+        awaitingTabEntry: previewing,
         tabsDisabled: !onSwitchTab || guideHidden || isTextInput(spatialOwner()),
         layers: {
           // Owner commits synchronously. React may still be rendering the new
@@ -225,6 +228,8 @@ export function BrowseShell({
         case 'closeAccount':
           return closeAccount();
         case 'switchTab':
+          contentTargetRef.current = null;
+          guideReturnTargetRef.current = null;
           setTabPreview(null);
           setGuideExpanded(false);
           setGuideRestoreRequest(null);
@@ -284,7 +289,8 @@ export function BrowseShell({
           onFavorites={onFavorites}
           onHome={() => {
             const here = routeStack.at(-1)?.kind === 'home';
-            onHome(clock.capture(here ? guideReturnTargetRef.current ?? contentTargetRef.current : null));
+            onHome(clock.capture(here ? guideReturnTargetRef.current ?? contentTargetRef.current ??
+              (previewing ? previewEntry ?? null : null) : null));
           }}
           onLogout={() => {
             if (userName) setAccountOpen(true);
@@ -301,7 +307,7 @@ export function BrowseShell({
         <BrowseShellContext.Provider
           value={{
             contentRestoreRequest,
-            holdEntry: tabPreview === activeRoute.kind && (guideExpanded || accountOpen),
+            holdEntry: previewing && (guideExpanded || accountOpen),
             routeRequest: restoreRequest?.target.scopeKey === 'home-guide' ? null : restoreRequest ?? null,
             engageTextInput,
             clock,

@@ -32,6 +32,8 @@ namespace NoiraPlayer.App.Input
         }
 
         public event Action<InputEnvelope>? Input;
+        public event Action<bool>? PresenceChanged;
+        public bool Connected { get; private set; }
 
         public void Start()
         {
@@ -120,6 +122,12 @@ namespace NoiraPlayer.App.Input
                 devices = _gamepads.ToArray();
             }
 
+            // Publish on the UI thread, in order with the physical input stream.
+            if (Connected != (devices.Length > 0))
+            {
+                Connected = devices.Length > 0;
+                PresenceChanged?.Invoke(Connected);
+            }
             var previousActive = _pump.ActiveDevice;
             _pump.Poll(devices);
             if (!ReferenceEquals(previousActive, _pump.ActiveDevice) &&
