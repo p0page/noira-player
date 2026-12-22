@@ -16,6 +16,11 @@ Browse your own library with a controller, search for a movie, save favorites or
 
 Playback depends on the file, device and server. PCM audio output supports stereo, 5.1 and 7.1 depending on the source and device. Multichannel passthrough and native Dolby Vision output are not supported. Noira is an independent client, not an official Emby app.
 
+## Short descriptions / 简短介绍
+
+- zh-CN · 用手柄浏览自己的 Emby 媒体库，在电视上选集、续播、查看演职人员。需要自备服务器和账号。
+- en-US · Browse your Emby library, explore the cast and resume playback on TV. Requires your own server and account.
+
 ## Feature fields / 功能亮点
 
 | 简体中文 | English |
@@ -23,6 +28,12 @@ Playback depends on the file, device and server. PCM audio output supports stere
 | 用手柄浏览媒体库、搜索和收藏 | Browse, search and save favorites with a controller. |
 | 从首页续播，或进入详情选择季和集 | Resume from Home or choose a season and episode in details. |
 | 在播放时切换片源提供的音轨和字幕 | Switch between available audio tracks and subtitles during playback. |
+| 浏览演职人员，查看媒体库中的相关作品 | Explore the cast and discover more of their work in your library. |
+
+## Listing links / 商店链接
+
+- [Privacy / 隐私说明](https://github.com/p0page/noira-player/blob/main/docs/store/privacy.md)
+- [Support / 使用帮助](https://github.com/p0page/noira-player/blob/main/docs/store/support.md)
 
 ## Screenshot captions / 截图说明
 
@@ -40,8 +51,9 @@ Capture the final app on the target device in each language. Use only cleared me
 Supply the HTTPS server address, test user and password in Partner Center, not in this repository. Keep the account active through review. Use licensed or original media, with at least one resumable movie and one series spanning two seasons. Do not use a personal library or testing credentials tied to development machines.
 
 1. Open Noira. Press Up from Server address to change the language, or Down to choose a protocol. Users specify their own Emby server. Some home NAS installations are only reachable over the LAN and have no TLS certificate. Noira supports those servers through an explicit HTTP choice or an HTTP URL. The sign-in screen explains that credentials and session traffic are unencrypted. HTTPS is the default. There is no automatic downgrade. Use the supplied HTTPS server address and sign in. Use the directional pad to focus, A to select and B to go back.
-2. On Home, choose a resumable episode with X for details. Open Episodes, change season and select another episode. Confirm the episode title changes. Press A on Play to start it.
-3. Pause and resume with A in fullscreen. Tap Right twice, wait for one seek, then use B to return. Confirm that focus is on Play.
-4. Search the supplied library. In the account menu, switch language and verify it persists after relaunch. Sign out there when done.
+2. Search for Noira Motion. Play for one minute, pause and resume. Switch between two test tones and select an English or Chinese subtitle. Return to Home and reopen the movie to check resume.
+3. Find Noira Signals. Open Episodes, change season and select another episode. Confirm the episode title changes. Press A on Play to start it.
+4. Pause and resume with A in fullscreen. Tap Right twice, wait for one seek, then use B to return. Confirm that focus is on Play.
+5. Search the supplied library. In the account menu, switch language and verify it persists after relaunch. Sign out there when done.
 
 Capability rationale to verify with the publisher: internetClient connects to the user's remote Emby server; privateNetworkClientServer allows local network server access; hevcPlayback is requested for HEVC media playback on Xbox. Do not represent it as granted.
