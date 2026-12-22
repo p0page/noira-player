@@ -3,7 +3,8 @@ import { restoreProps } from '../focus/usePageFocus';
 import { ChevronRight, LogOut, Search } from 'lucide-react';
 import { Focusable } from '../focus/Focusable';
 import { FocusScope } from '../focus/FocusScope';
-import { navigatedTab, type BrowseTab } from '../focus/globalInputPolicy';
+import { navigatedTab } from '../focus/globalInputPolicy';
+import type { BrowseTab } from '../navigation/browseTabs';
 import type { FocusRestoreRequest } from '../navigation/focusRequests';
 import type { FocusTarget } from '../navigation/routes';
 
@@ -65,7 +66,6 @@ export function Guide({
       role="navigation"
     >
       <FocusScope
-        boundaryDirections={['left', 'right', 'up']}
         className="guide__scope"
         defaultFocusKey={defaultFocus ? homeFocusKey : undefined}
         orderedKeys={orderedKeys}

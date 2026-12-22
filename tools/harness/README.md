@@ -7,7 +7,7 @@ application with the existing UWP scripts first. The harness refuses a warm
 Noira process. Do not interrupt a user's active session. Keep the window
 visible and at a fixed size. A short test tone is audible. Install Web dependencies
 in `src/NoiraPlayer.Web` and restore the Core test project first. Keep one runner
-active. Default and full runs **play pinned SDR and HDR media and update progress**.
+active. Default and full runs **play pinned SDR and HDR media and update progress**. Remote checks reopen each selected item from its returned position. Independent window capture verifies motion and audio, not the absolute frame ID available on the numbered fixture. Neither path simulates an Xbox hardware run.
 
 | Command | Scope |
 | --- | --- |
@@ -20,7 +20,7 @@ active. Default and full runs **play pinned SDR and HDR media and update progres
 | `node tools/harness/run.mjs --native` | Run loopback media transport tests and the isolated PlaybackQuality matrix, with strict report validation **and** per-case outcomes. No package activation. |
 | `node tools/harness/run.mjs --full` | L3 including both scopes, installed package, injected faults, SDR/HDR controls and pinned real attempts. Also used by CutoverCheck. |
 | `node tools/harness/fixture.mjs normal` | Rerun one synthetic scenario after building the observer. Alternatives: navigation, freeze, mute, late. |
-| `node tools/harness/fixture.mjs controls` | Check native pause feedback, resume and merged D-pad seeks on the numbered local clip. Requires a rebuilt observer. |
+| `node tools/harness/fixture.mjs controls` | Verify pause, merged seeks, hold/cancel, actual session POST positions and detail re-entry on the numbered clip. Compare the second start against the stop, advancing audio/video clocks and independently decoded frame numbers. Requires a rebuilt observer. |
 | `node --test tools/harness/*.test.mjs` | Check detectors, coverage, evidence identity, failure policy and baseline decisions without opening Noira. |
 | `node tools/harness/discover.mjs` | Explicit, one-time, read-only real catalog query. No streams or watch updates. Stops if a local selection already exists. |
 
@@ -102,6 +102,11 @@ after the native bridge because ExecuteScriptAsync returns asynchronously.
   Existing slots cannot be replaced by that command. The normal session API
   reports progress. The next run accepts zero progress or a match within two
   seconds of the previous test's last audio clock and restarts the same excerpt.
+  If a test was killed while seeking and left a different server position, an
+  operator may pass NOIRA_INTERRUPTED_ATTEMPT with that exact run ID for a
+  single remote invocation. This requires the same pinned slot, a seek timeout
+  within 30 minutes and a measured pre-seek audio clock. The host still rejects
+  a server mismatch over two seconds. A failed test is never promoted.
   Never reset history or automatically rotate titles. The aggregate runner
   uses configured slots; use `--local-only` to avoid all real playback.
 - The local PQ control also samples the black and nominal 1,000-nit marker
@@ -119,7 +124,9 @@ after the native bridge because ExecuteScriptAsync returns asynchronously.
   badge. Two right taps followed by one left tap must produce exactly one
   delayed native seek (+10 s). These require page-level input receipts, in addition
   to progress, landing, first presentation and independent output. This exercises
-  the page handler, not the OS keyboard pump. Old direct calls are insufficient.
+  the page handler, not the OS keyboard pump. The 185-second observer window
+  covers two network opens. A native seek taking over 2 seconds (command
+  or first presentation) fails independently of the landing and resume result. Old direct calls are insufficient.
   A selector or launch failure before playback supplies no HDR/SDR quality verdict.
   If the app returned to the login form, distinguish a server rejection
   (`session-rejected-401`) from no saved sign-in (`sign-in-required`).

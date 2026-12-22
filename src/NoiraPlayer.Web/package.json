@@ -19,7 +19,6 @@
     "preview": "vite preview --host 0.0.0.0 --strictPort"
   },
   "dependencies": {
-    "@noriginmedia/norigin-spatial-navigation": "3.2.1",
     "lucide-react": "1.24.0",
     "react": "19.2.7",
     "react-dom": "19.2.7"

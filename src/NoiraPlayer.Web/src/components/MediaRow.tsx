@@ -1,3 +1,4 @@
+import { usePageKey } from '../navigation/pageBoundary';
 import { t } from '../i18n';
 import { PointerShortcut } from '../focus/PointerShortcut';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
@@ -21,7 +22,6 @@ export interface MediaRowProps {
   onOpenLibrary: (library: LibraryView, origin: FocusTarget) => void;
   onOpenMedia: (item: MediaItem, origin: FocusTarget) => void;
   onResume?: (item: MediaItem, origin: FocusTarget) => void;
-  preferredFocusKey?: string;
   restoreFocusKey?: string;
   restoreRequestId?: number | string;
   row: HomeRow;
@@ -42,7 +42,6 @@ export function MediaRow({
   onOpenLibrary,
   onOpenMedia,
   onResume,
-  preferredFocusKey,
   restoreFocusKey,
   restoreRequestId,
   row,
@@ -50,8 +49,9 @@ export function MediaRow({
 }: MediaRowProps) {
   const entries = createCardEntries(row);
   const policy = useFocusNavigationPolicy();
+  const memoryKey = usePageKey(getHomeRowScopeKey(row.key));
   const [expanded, setExpanded] = useState(() => row.kind === 'resume'
-    ? restoreFocusKey ?? policy.resolve(getHomeRowScopeKey(row.key), entries.map(e => e.focusKey))
+    ? restoreFocusKey ?? policy.resolve(memoryKey, entries.map(e => e.focusKey))
     : undefined);
   if (entries.length === 0) {
     return null;
@@ -72,7 +72,6 @@ export function MediaRow({
       defaultFocusKey={defaultFocus ? orderedKeys[0] : undefined}
       orderedKeys={orderedKeys}
       onMemberFocus={row.kind === 'resume' ? setExpanded : undefined}
-      preferredFocusKey={preferredFocusKey}
       restoreFocusKey={restoreFocusKey}
       restoreRequestId={restoreRequestId}
       scopeKey={scopeKey}
@@ -134,25 +133,27 @@ export function getHomeRowScopeKey(rowKey: string): string {
 }
 
 export function firstHomeTarget(row?: HomeRow): FocusTarget | null {
-  const first = row && createCardEntries(row)[0];
+  const first = row?.items[0] && cardEntry(row, row.items[0]);
   return row && first ? { scopeKey: getHomeRowScopeKey(row.key), focusKey: first.focusKey } : null;
 }
 
 function createCardEntries(row: HomeRow): CardEntry[] {
-  return row.items.map((item) => {
-    const itemKind = isLibraryView(item) ? 'library' : 'media';
-    const series = row.kind === 'resume' ? resumeSeries(item) : undefined;
+  return row.items.map(item => cardEntry(row, item));
+}
 
-    return {
-      focusKey: [
-        'home-card',
-        encodeFocusSegment(row.key),
-        itemKind,
-        series ? 'series:' + encodeFocusSegment(series) : encodeFocusSegment(item.id),
-      ].join(':'),
-      item,
-    };
-  });
+function cardEntry(row: HomeRow, item: MediaCardItem): CardEntry {
+  const itemKind = isLibraryView(item) ? 'library' : 'media';
+  const series = row.kind === 'resume' ? resumeSeries(item) : undefined;
+
+  return {
+    focusKey: [
+      'home-card',
+      encodeFocusSegment(row.key),
+      itemKind,
+      series ? 'series:' + encodeFocusSegment(series) : encodeFocusSegment(item.id),
+    ].join(':'),
+    item,
+  };
 }
 
 export function normalizeHomeRow(row: HomeRow): HomeRow | null {

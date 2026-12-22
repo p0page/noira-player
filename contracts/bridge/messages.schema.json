@@ -432,6 +432,16 @@
         "event"
       ]
     },
+    "HostPlaybackReportEvent": {
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "const": "host.lifecycle" },
+        "event": { "type": "string", "const": "playback-report-result" },
+        "playbackId": { "type": "string" },
+        "outcome": { "type": "string", "enum": ["accepted", "rejected", "unknown", "denied"] }
+      },
+      "required": ["type", "event", "playbackId", "outcome"]
+    },
     "HostPlaybackReturnedEvent": {
       "type": "object",
       "properties": {

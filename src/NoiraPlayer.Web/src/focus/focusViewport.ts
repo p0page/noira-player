@@ -1,16 +1,24 @@
 import type { FocusNavigationPolicy } from './focusPolicy';
 import { railSlotWidth, verticalBounds, visibleGuide } from './domLayout';
 import { regionFor } from './regionNavigation';
-import { observeOwner, spatialOwner } from './spatialOwner';
+import type { FocusRuntime } from './focusRuntime';
+
+// Reading scrollLeft on every offscreen rail defeats content-visibility.
+const scrolled = new WeakSet<HTMLElement>();
 
 function tracks() {
   return [...document.querySelectorAll<HTMLElement>('[data-focus-shell] main [data-focus-track]')];
 }
 
-export function captureViewport() {
+export function captureViewport(runtime: FocusRuntime) {
+  const owner = runtime.ownerNode();
+  const key = owner?.dataset.focusKey;
+  const scope = owner?.closest<HTMLElement>('[data-focus-scope]')?.dataset.focusScope;
   return {
     width: innerWidth, height: innerHeight, top: window.scrollY,
-    rails: new Map(tracks().map(track => [
+    anchor: owner && key && scope && owner.closest('[data-focus-shell] main') && !owner.closest('[role=dialog]')
+      ? { key, scope, top: owner.getBoundingClientRect().top } : undefined,
+    rails: new Map(tracks().filter(track => scrolled.has(track)).map(track => [
       track.closest<HTMLElement>('[data-focus-scope]')!.dataset.focusScope!, track.scrollLeft,
     ])),
   };
@@ -18,28 +26,58 @@ export function captureViewport() {
 
 // Scope children mount in nested layout commits. Apply the snapshot before
 // paint, then let the normal owner visibility check handle changed layouts.
-export function restoreViewport(saved?: ReturnType<typeof captureViewport>) {
+export function restoreViewport(saved: ReturnType<typeof captureViewport> | undefined, runtime: FocusRuntime) {
   if (!saved || typeof requestAnimationFrame === 'undefined') return;
   const root = document.querySelector<HTMLElement>('[data-focus-shell] main');
   if (!root) return;
   root.dataset.restoringViewport = 'true';
   let cancelled = false;
+  let unsubscribe: (() => void) | undefined;
+  const fits = () => saved.width === innerWidth && saved.height === innerHeight;
+  const anchor = saved.anchor;
+  function place(node: HTMLElement) {
+    if (!anchor || !fits() || node.dataset.focusKey !== anchor.key ||
+        node.closest<HTMLElement>('[data-focus-scope]')?.dataset.focusScope !== anchor.scope) return;
+    const delta = node.getBoundingClientRect().top - anchor.top;
+    if (Math.abs(delta) >= .5) window.scrollBy(0, delta);
+  }
   queueMicrotask(() => {
-    if (cancelled || saved.width !== innerWidth || saved.height !== innerHeight) return;
+    if (cancelled || !fits() || !root.isConnected) return;
     for (const track of tracks()) {
       const scope = track.closest<HTMLElement>('[data-focus-scope]')!.dataset.focusScope!;
-      track.scrollLeft = saved.rails.get(scope) ?? 0;
+      const left = saved.rails.get(scope);
+      if (left !== undefined) {
+        track.scrollLeft = left;
+        scrolled.add(track);
+      }
     }
-    if (window.scrollY !== saved.top) window.scrollTo(0, saved.top);
+    if (!anchor) {
+      if (window.scrollY !== saved.top) window.scrollTo(0, saved.top);
+      return;
+    }
+    const node = runtime.available(anchor.key)?.node;
+    if (node && root.contains(node)) place(node);
+    else if (root.getAttribute('aria-busy') === 'true') {
+      // A cache miss can require pagination. Only the first handoff may
+      // consume this anchor; a different owner supersedes it.
+      unsubscribe = runtime.observeOwner(next => {
+        unsubscribe?.();
+        if (root.contains(next)) place(next);
+      });
+    }
   });
   // A return is not a directional move. Commit the final focus transform
   // before re-enabling transitions for the next user input.
-  const frame = requestAnimationFrame(() => {
+  // Keep browser anchoring off through the first paint: offscreen rails can
+  // swap intrinsic estimates for measured heights during that layout.
+  let frame = requestAnimationFrame(() => {
     root.getBoundingClientRect();
-    delete root.dataset.restoringViewport;
+    root.dataset.restoringViewport = 'painted';
+    frame = requestAnimationFrame(() => { delete root.dataset.restoringViewport; });
   });
   return () => {
     cancelled = true;
+    unsubscribe?.();
     cancelAnimationFrame(frame);
     delete root.dataset.restoringViewport;
   };
@@ -61,13 +99,14 @@ export function pageDialog(panel: HTMLElement | null, direction: number) {
 function alignRail(card: HTMLElement, scope: HTMLElement, policy: FocusNavigationPolicy) {
   const track = card.closest<HTMLElement>('[data-focus-track]');
   if (!track) return;
+  scrolled.add(track);
   const id = scope.dataset.focusScope!;
   const region = regionFor(id);
   const styles = getComputedStyle(track);
   const bounds = card.getBoundingClientRect();
   if (region?.slots && track.closest('[data-device="xbox"]')) {
     const index = Array.prototype.indexOf.call(track.children, card);
-    const first = policy.visibleStart(id, index, track.childElementCount, region.slots);
+    const first = policy.visibleStart(scope.dataset.focusMemory ?? id, index, track.childElementCount, region.slots);
     const pitch = railSlotWidth(track, bounds) + (parseFloat(styles.columnGap) || 0);
     track.scrollLeft = first * pitch;
   } else {
@@ -106,7 +145,8 @@ function ensureVisible(el: HTMLElement, policy: FocusNavigationPolicy) {
   if (Math.abs(delta) >= .5) window.scrollBy(0, delta);
 }
 
-export function installFocusViewport(policy: FocusNavigationPolicy) {
+export function installFocusViewport(policy: FocusNavigationPolicy, runtime: FocusRuntime) {
+  const { ownerNode: spatialOwner, observeOwner } = runtime;
   if (typeof requestAnimationFrame === 'undefined') return;
   let frame = 0;
   const schedule = () => {
@@ -137,6 +177,11 @@ export function installFocusViewport(policy: FocusNavigationPolicy) {
   };
   watch();
   const unsubscribe = observeOwner(watch);
+  const recordScroll = (event: Event) => {
+    if (event.target instanceof HTMLElement && event.target.hasAttribute('data-focus-track'))
+      scrolled.add(event.target);
+  };
+  document.addEventListener('scroll', recordScroll, true);
   document.addEventListener('transitionend', settled);
   document.addEventListener('animationend', settled);
   window.addEventListener('resize', schedule);
@@ -144,6 +189,7 @@ export function installFocusViewport(policy: FocusNavigationPolicy) {
     observer?.disconnect();
     cancelAnimationFrame(frame);
     unsubscribe();
+    document.removeEventListener('scroll', recordScroll, true);
     document.removeEventListener('transitionend', settled);
     document.removeEventListener('animationend', settled);
     window.removeEventListener('resize', schedule);

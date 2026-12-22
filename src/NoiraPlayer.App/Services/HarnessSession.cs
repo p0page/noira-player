@@ -22,6 +22,8 @@ namespace NoiraPlayer.App.Services
         public static bool FailNavigation { get; private set; }
         public static bool Discover { get; private set; }
         public static bool Remote { get; private set; }
+        public static bool Replaying { get; private set; }
+        public static long ExpectedResume { get; set; }
         public static bool Controls { get; private set; }
         public static string Item { get; private set; } = "";
         public static string Source { get; private set; } = "";
@@ -214,11 +216,21 @@ namespace NoiraPlayer.App.Services
                         return;
                     }
                     Mark("search-entry");
-                    if (!await WaitForScriptAsync(core, "const b=document.querySelector('[data-focus-key=\"search-input\"]');if(!b)return false;b.focus();if(b.readOnly){b.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));return false;}Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(b,\"" +
-                            JsonEncodedText.Encode(_title) + "\");b.dispatchEvent(new Event('input',{bubbles:true}));return true;"))
-                    { Mark("search-failed"); return; }
-                    await Task.Delay(150);
-                    await core.ExecuteScriptAsync("document.querySelector('[data-focus-key=\"search-input\"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))");
+                    // DOM focus alone does not engage the Web input. Click the visible field to
+                    // adopt it in the focus runtime, then wait for the controlled edit to commit.
+                    const string input = "const b=document.querySelector('.search-page input[data-focus-key=\"search-input\"]');";
+                    if (!await WaitForScriptAsync(core, input +
+                        "if(!b||!b.getClientRects().length)return false;b.focus();b.click();return true;"))
+                    { Mark("search-field-failed"); return; }
+                    if (!await WaitForScriptAsync(core, input +
+                        "if(!b||b.readOnly||b.dataset.focused!=='true')return false;" +
+                        "Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(b,\"" +
+                        JsonEncodedText.Encode(_title) + "\");b.dispatchEvent(new Event('input',{bubbles:true}));return true;"))
+                    { Mark("search-edit-failed"); return; }
+                    if (!await WaitForScriptAsync(core, input +
+                        "if(!b||b.readOnly||b.dataset.focused!=='true'||!b.value)return false;" +
+                        "for(const type of ['keydown','keyup'])b.dispatchEvent(new KeyboardEvent(type,{key:'Enter',bubbles:true,cancelable:true}));return true;"))
+                    { Mark("search-submit-failed"); return; }
                     Mark("search");
                 }
                 var card = Remote ? ".media-card[data-item-id=\"" + Item + "\"]" : ".media-card[data-item-id=fixture]";
@@ -291,6 +303,18 @@ namespace NoiraPlayer.App.Services
                             "a.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));})()");
                         if (ok != "true") { Mark("return-key-failed"); return; }
                         Mark("return-key " + expected);
+                        if (!Replaying && (Controls || Remote))
+                        {
+                            // Allow the real details read-back to run before the second launch.
+                            await Task.Delay(5200);
+                            if (ExpectedResume <= 0) { Mark("snapshot-failed"); return; }
+                            Replaying = true;
+                            Mark("replay " + ExpectedResume);
+                            if (!await WaitForScriptAsync(core,
+                                "const b=document.querySelector('.details-page__play:enabled');if(!b)return false;b.click();return true;"))
+                                Mark("replay-failed");
+                            return;
+                        }
                         Mark("returned");
                         return;
                     }

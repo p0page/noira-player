@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 
 import { StrictMode } from 'react';
-import { setFocus } from '@noriginmedia/norigin-spatial-navigation';
 import {
   act,
   cleanup,
@@ -57,7 +56,6 @@ vi.mock('./transport', async (importOriginal) => {
 afterEach(async () => {
   cleanup();
   // Each boot starts in a new WebView; do not inherit the last test's editor.
-  await setFocus('unmounted-test-root');
   useLanguage('zh-CN');
   Reflect.deleteProperty(window, 'chrome');
   vi.resetAllMocks();

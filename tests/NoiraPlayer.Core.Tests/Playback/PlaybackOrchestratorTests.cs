@@ -269,6 +269,27 @@ public sealed class PlaybackOrchestratorTests
         Assert.Equal(55_000, backend.LastDescriptor.StartPositionTicks);
     }
 
+    [Theory]
+    [InlineData(1800, 1799)]
+    [InlineData(1810, 1809)]
+    [InlineData(2000, 1810)]
+    [InlineData(0, 1810)]
+    public async Task Source_Switch_And_Fallback_Keep_Elapsed_Time_Within_The_Actual_Cut(int seconds, int expected)
+    {
+        var backend = new RecordingPlaybackBackend();
+        var player = new PlaybackOrchestrator(backend);
+        var other = Source("other");
+        other.RunTimeTicks = TimeSpan.FromSeconds(seconds).Ticks;
+        var position = TimeSpan.FromSeconds(1810).Ticks;
+        await player.StartAsync("item", new[] { Source("first"), other }, 0);
+        backend.CurrentPositionTicks = position;
+        await player.SwitchMediaSourceAsync("other");
+        Assert.Equal(TimeSpan.FromSeconds(expected).Ticks, backend.LastDescriptor!.StartPositionTicks);
+
+        await player.StartAsync("item", new[] { other }, position, "missing");
+        Assert.Equal(TimeSpan.FromSeconds(expected).Ticks, backend.LastDescriptor!.StartPositionTicks);
+    }
+
     [Fact]
     public async Task SwitchMediaSourceAsync_Clears_Source_Specific_Stream_Selections()
     {

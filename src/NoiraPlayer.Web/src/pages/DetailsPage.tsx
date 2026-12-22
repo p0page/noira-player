@@ -211,8 +211,7 @@ export function DetailsPage({
             {bilingual(`已看 ${minutes(position)} 分钟　/　剩余 ${minutes(runtime - position)} 分钟`, `${minutes(position)} min watched · ${minutes(runtime - position)} min left`)}
           </div>}
           <FocusScope scopeKey={detailsActionsScopeKey} orderedKeys={keys}
-            defaultFocusKey={panel ? undefined : detailsPlayFocusKey} {...restoreProps(detailsActionsScopeKey, request)}
-            boundaryDirections={['left', 'right', 'up', 'down']}>
+            defaultFocusKey={panel ? undefined : detailsPlayFocusKey} {...restoreProps(detailsActionsScopeKey, request)}>
             <div className="details-page__actions">
               <OrbitAction className="details-page__play" focusKey={detailsPlayFocusKey}
                 disabled={busy || item.unavailable} onSelect={() => onPlay(playback(resume ? position : 0))}>

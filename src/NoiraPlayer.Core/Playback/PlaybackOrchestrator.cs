@@ -334,6 +334,11 @@ namespace NoiraPlayer.Core.Playback
             }
             // The user may have backed out or launched another item during the download.
             if (generation != System.Threading.Volatile.Read(ref _subtitleLoadGeneration)) return;
+            // PlaybackInfo can select a shorter cut than the one advertised to the UI.
+            // Limit the open request only, without rewriting the item's resume position.
+            if (source.RunTimeTicks > 0 && startPositionTicks >= source.RunTimeTicks)
+                startPositionTicks = Math.Max(source.RunTimeTicks / 2, source.RunTimeTicks - TimeSpan.TicksPerSecond);
+
             var descriptor = new PlaybackDescriptor(
                 itemId,
                 source,

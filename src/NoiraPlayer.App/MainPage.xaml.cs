@@ -671,7 +671,7 @@ namespace NoiraPlayer.App
                     sender.PostWebMessageAsJson(result.PlaybackNavigationFailedResponseJson);
                     return;
                 }
-                if (launch.StartPositionTicks > 0)
+                if (!HarnessSession.Replaying && launch.StartPositionTicks > 0)
                 {
                     if (HarnessSession.LastTestTicks <= 0 ||
                         Math.Abs(launch.StartPositionTicks - HarnessSession.LastTestTicks) > TimeSpan.FromSeconds(2).Ticks)
@@ -687,6 +687,17 @@ namespace NoiraPlayer.App
 #endif
             _playbackLaunchInFlight = true;
 #if DEBUG
+            if (HarnessSession.Replaying)
+            {
+                HarnessSession.Mark("replay-request " + launch.StartPositionTicks);
+                if (launch.StartPositionTicks <= 0 || Math.Abs(launch.StartPositionTicks - HarnessSession.ExpectedResume) > TimeSpan.FromSeconds(2).Ticks)
+                {
+                    HarnessSession.Mark("replay-request-failed");
+                    _playbackLaunchInFlight = false;
+                    sender.PostWebMessageAsJson(result.PlaybackNavigationFailedResponseJson);
+                    return;
+                }
+            }
             HarnessSession.Mark("bridge");
 #endif
             _playbackReturnObserved = false;
@@ -790,14 +801,39 @@ namespace NoiraPlayer.App
                 _returnMessage.PlaybackId = page.PlaybackId;
                 if (page.ReturnProgress is { } progress)
                 {
+#if DEBUG
+                    if (HarnessSession.Active && !HarnessSession.Replaying)
+                        HarnessSession.ExpectedResume = progress.PositionTicks;
+#endif
                     _returnMessage.ItemId = progress.ItemId;
                     _returnMessage.MediaSourceId = progress.MediaSourceId;
                     _returnMessage.PositionTicks = progress.PositionTicks;
                     _returnMessage.Completed = page.PlaybackCompleted;
+                    if (page.PlaybackId is { Length: > 0 } id)
+                        _ = PublishReportResultAsync(page.StopReport, id, _document);
                 }
             }
             _playbackTeardownCompleted = true;
             TryPostPlaybackReturned();
+        }
+
+        // Independent of the navigation ACK: neither a slow POST nor a lost receipt blocks return.
+        private async Task PublishReportResultAsync(Task<string> report, string id, int document)
+        {
+            try
+            {
+                var outcome = await report;
+                if (document != _document) return;
+#if DEBUG
+                HarnessSession.Mark("stop-report " + outcome);
+#endif
+                ShellWebView.CoreWebView2?.PostWebMessageAsJson(Wire.Serialize(
+                    new Wire.HostPlaybackReportEvent { PlaybackId = id, Outcome = outcome }));
+            }
+            catch (Exception error)
+            {
+                PlaybackDiagnosticsLog.WriteLine("Stop receipt unavailable " + error.GetType().Name);
+            }
         }
 
         private async void TryPostPlaybackReturned()

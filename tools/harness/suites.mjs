@@ -21,7 +21,7 @@ export function runFocusLogic(root,dir,record) {
     command(web,process.execPath,['node_modules/vitest/vitest.mjs','run','src/','--reporter=json','--outputFile='+report]);
     const results=JSON.parse(readFileSync(report));
     if(!results.success || !results.numPassedTests || results.numPendingTests ||
-      !['App','App.focus','browseCache','homeCatalog','transport','BrowseShell','entryPolicy','globalInputPolicy','regionNavigation','focusPolicy','focusViewport','focusComponents','HomePage','App.playback','hostInput'].every(name=>
+      !['App','App.focus','browseCache','playbackProgress','homeCatalog','transport','BrowseShell','entryPolicy','globalInputPolicy','regionNavigation','focusPolicy','focusViewport','focusComponents','HomePage','App.playback','hostInput'].every(name=>
         results.testResults.some(r=>r.name.replaceAll('\\','/').split('/').at(-1).startsWith(name+'.test.') && r.status==='passed')))
       throw Error('Missing Web focus unit evidence');
     const generated=results.testResults.find(r=>r.name.endsWith('regionNavigation.test.ts')).assertionResults;
@@ -71,10 +71,10 @@ export function runTransport(root,dir,record) {
   record('focus-native',()=>{
     const replay=join(dir,'gamepad.json');
     const log=command(root,'dotnet',['test','tests/NoiraPlayer.Core.Tests/NoiraPlayer.Core.Tests.csproj',
-      '--no-restore','--filter','FullyQualifiedName~GeneratedWireTests|FullyQualifiedName~PlaybackTransport|FullyQualifiedName~PlaybackMoreDrawer|FullyQualifiedName~ManualDirectStreamInputPolicy|FullyQualifiedName~PlaybackOverlay|FullyQualifiedName~Gamepad|FullyQualifiedName~InputRepeat|FullyQualifiedName~PlaybackSeekGesture|FullyQualifiedName~InputPaneLayoutTests',
+      '--no-restore','--filter','FullyQualifiedName~GeneratedWireTests|FullyQualifiedName~PlaybackTransport|FullyQualifiedName~PlaybackMoreDrawer|FullyQualifiedName~ManualDirectStreamInputPolicy|FullyQualifiedName~PlaybackOverlay|FullyQualifiedName~Gamepad|FullyQualifiedName~InputRepeat|FullyQualifiedName~PlaybackSeekGesture|FullyQualifiedName~PlaybackSessionCoordinator|FullyQualifiedName~InputPaneLayoutTests',
       '--logger','console;verbosity=normal'],{env:{...process.env,DOTNET_CLI_UI_LANGUAGE:'en-US',VSLANG:'1033',NOIRA_GAMEPAD_REPLAY:replay}});
     const passed=Number(log.match(/Passed:\s*(\d+)/)?.[1]);
-    if(!passed || !['GeneratedWireTests','PlaybackTransportNavigationTests','PlaybackMoreDrawerFocusPolicyTests',
+    if(!passed || !['PlaybackSeekGestureTests','PlaybackSessionCoordinatorTests','GeneratedWireTests','PlaybackTransportNavigationTests','PlaybackMoreDrawerFocusPolicyTests',
       'PlaybackOverlayLayoutTests','GamepadInputNormalizerTests','GamepadWebReplayTests',
       'GamepadWebInputSessionTests','InputPaneLayoutTests'].every(name=>log.includes(name))) throw Error('Missing native transport tests');
     const wire=readFileSync(replay);
@@ -88,7 +88,7 @@ export function runPlayback({root,dir,layout,files,plan,record,localOnly,build})
     const id=randomUUID().replaceAll('-','');
     let stdout;
     try { stdout=command(root,process.execPath,['tools/harness/'+script+'.mjs',value],
-      {timeout:150000,env:{...process.env,NOIRA_ATTEMPT_ID:id,NOIRA_TARGET_ID:selection}}); }
+      {timeout:script==='remote'?210000:150000,env:{...process.env,NOIRA_ATTEMPT_ID:id,NOIRA_TARGET_ID:selection}}); }
     catch(error) {
       if(!error.stdout || error.status!==1) throw error;
       const rejected=JSON.parse(error.stdout);
@@ -132,7 +132,7 @@ export function runPlayback({root,dir,layout,files,plan,record,localOnly,build})
       const pq=scenario==='hdr' ? hdrEvidence(raw.lines)&&assessHighlights(raw.observation).verified : undefined;
       const returnKey=scenario==='navigation'?undefined:observed.stages.includes('return-focus') && observed.stages.includes('return-key');
       return {status:!ok || pq===false?'fail':returnKey===false?'unverified':'pass',scenario,environment:'fixture',attempt:raw.run,returnKey,
-        injected:negative||scenario==='navigation',pq,external:observed.external,failure:observed.failure};
+        injected:negative||scenario==='navigation',pq,resume:observed.resume,external:observed.external,failure:observed.failure};
     });
   }
   if(localOnly) return;

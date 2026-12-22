@@ -14,7 +14,7 @@ namespace NoiraPlayer.App.Playback
         private EmbyApiClient? _embyClient;
         private EmbySession? _session;
         private PlaybackSessionRequest? _lastPlaybackSessionRequest;
-        private bool _playbackStoppedReported;
+        private bool _stopQueued;
         private bool _started;
         private long _lastPosition;
         internal PlaybackSessionRequest? ReturnProgress { get; private set; }
@@ -59,7 +59,7 @@ namespace NoiraPlayer.App.Playback
         {
             Generation++;
             _lastPlaybackSessionRequest = null;
-            _playbackStoppedReported = false;
+            _stopQueued = false;
             _started = false;
             ReturnProgress = null;
             Completed = false;
@@ -94,30 +94,34 @@ namespace NoiraPlayer.App.Playback
             var generation = Generation;
             await _orchestrator.SeekAsync(position);
             if (generation != Generation || _orchestrator.CurrentDescriptor == null) return;
-            Observe(position, confirmed: true);
-            ReportProgress(PlaybackProgressEvent.TimeUpdate);
+            // A seek request isn't a clock reading. Only publish the backend's actual position.
+            Observe(_position(), confirmed: position == 0);
+            ReportProgress(PlaybackProgressEvent.TimeUpdate, critical: true);
         }
 
         internal void Terminal(bool ended)
         {
-            if (Leaving || !_started || _playbackStoppedReported) return;
+            if (Leaving || !_started || _stopQueued) return;
             Completed = ended;
             QueuePlaybackStop();
         }
 
         // Snapshot immediately, serialize HTTP in the background. In particular
         // a late pause report must never overtake resume or the final stop.
-        internal void ReportProgress(PlaybackProgressEvent eventName)
+        internal void ReportProgress(PlaybackProgressEvent eventName, bool critical = false)
         {
-            if (Leaving || _embyClient == null || _session == null || _playbackStoppedReported ||
+            if (Leaving || _embyClient == null || _session == null || _stopQueued ||
                 _orchestrator.CurrentDescriptor == null) return;
             try
             {
                 var progress = _orchestrator.CreateProgressRequest(eventName);
+                Observe(progress.PositionTicks);
+                progress.PositionTicks = _lastPosition;
                 _lastPlaybackSessionRequest = CloneSessionRequest(progress);
                 var client = _embyClient;
                 var session = _session;
-                _reports.Enqueue(() => client.ReportProgressAsync(session, progress), true);
+                _reports.Enqueue(() => client.ReportProgressAsync(session, progress),
+                    progress: !critical && eventName == PlaybackProgressEvent.TimeUpdate);
             }
             catch (InvalidOperationException) when (_orchestrator.CurrentDescriptor == null)
             {
@@ -132,6 +136,8 @@ namespace NoiraPlayer.App.Playback
             if (client == null || session == null || _orchestrator.CurrentDescriptor == null || Leaving) return;
             _started = true;
             var request = _orchestrator.CreateSessionRequest();
+            Observe(request.PositionTicks);
+            request.PositionTicks = _lastPosition;
             _lastPlaybackSessionRequest = CloneSessionRequest(request);
             _reports.Enqueue(() => client.ReportPlaybackStartAsync(session, request));
         }
@@ -140,12 +146,12 @@ namespace NoiraPlayer.App.Playback
         {
             var client = _embyClient;
             var session = _session;
-            if (!_started || _playbackStoppedReported || client == null || session == null) return;
+            if (!_started || _stopQueued || client == null || session == null) return;
             var request = stoppedRequest ?? CreateStoppedSessionRequest();
             if (request == null) return;
-            _playbackStoppedReported = true;
+            _stopQueued = true;
             ReturnProgress = CloneSessionRequest(request);
-            _reports.Enqueue(() => client.ReportPlaybackStoppedAsync(session, request));
+            _reports.Enqueue(() => client.ReportPlaybackStoppedAsync(session, request), stop: true);
         }
 
         internal PlaybackSessionRequest? CreateStoppedSessionRequest()

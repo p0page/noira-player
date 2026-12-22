@@ -48,6 +48,7 @@ const source = { Id:'fixture-source', Name:'Motion', Container:'mp4', RunTimeTic
     { Index:1, Type:'Audio', Codec:'aac', Channels:1, SampleRate:48000, IsDefault:true }] };
 const item = { Id:'fixture', Type:'Movie', Name:'Noira motion fixture', MediaType:'Video',
   RunTimeTicks:source.RunTimeTicks, MediaSources:[source] };
+const reports = [];
 const events = new Set();
 const server = createServer((req,res) => {
   const path = new URL(req.url, 'http://localhost').pathname.toLowerCase();
@@ -68,9 +69,30 @@ const server = createServer((req,res) => {
   if (path === '/items/fixture/playbackinfo') {
     events.add('info'); return reply({ PlaySessionId:run, MediaSources:[source] });
   }
-  if (path === '/users/fixture/items/fixture') { events.add('details'); return reply(item); }
+  if (path === '/users/fixture/items/fixture') {
+    events.add('details');
+    const saved = reports.findLast(e=>e.kind==='stopped');
+    if (saved) events.add('readback');
+    return reply(saved ? {...item,UserData:{PlaybackPositionTicks:saved.ticks}} : item);
+  }
   if (path === '/users/fixture/items/latest') { events.add('catalog'); return reply([item]); }
-  if (path.startsWith('/sessions/playing')) { events.add('session'); res.writeHead(204); res.end(); return; }
+  if (path.startsWith('/sessions/playing')) {
+    let body = '';
+    req.setEncoding('utf8').on('data',chunk=>body+=chunk).on('end',()=>{
+      try {
+        const {ItemId,MediaSourceId,PositionTicks,IsPaused} = JSON.parse(body);
+        const kind = path.split('/')[3] ?? 'start';
+        if (req.method !== 'POST' || ItemId !== item.Id || MediaSourceId !== source.Id ||
+            !Number.isSafeInteger(PositionTicks) || PositionTicks<0 || PositionTicks>source.RunTimeTicks)
+          throw Error('invalid report');
+        reports.push({kind,ticks:PositionTicks,paused:IsPaused});
+        events.add('session');
+        res.writeHead(204);
+      } catch { events.add('invalid-report'); res.writeHead(400); }
+      res.end();
+    });
+    return;
+  }
   reply({ Items:[], TotalRecordCount:0 });
 });
 await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
@@ -80,7 +102,7 @@ try {
     {encoding:'utf8'}));
   const { trace, ...build } = activation;
   const capture = mode !== 'normal' ? null : new Promise(resolve => {
-    execFile(join(output,hdr?'observer-pq.exe':'observer.exe'),[String(build.pid),...(hdr?['pq']:controls?['controls']:[])],{timeout:controls?32000:24000}, (error,stdout,stderr) =>
+    execFile(join(output,hdr?'observer-pq.exe':'observer.exe'),[String(build.pid),...(hdr?['pq']:controls?['controls']:[])],{timeout:controls?42000:24000}, (error,stdout,stderr) =>
       resolve({error:error ? stderr.trim() || String(error.code) : null, data:stdout.trim().split(/\r?\n/)}));
   });
   let lines = [];
@@ -92,7 +114,7 @@ try {
     if (lines.some(l=> / (returned|[\w-]+-failed|missing-control|system-suspending)\b/.test(l))) break;
   }
   const observation = await capture;
-  const evidence = { run, mode, scenario, ...build, events:[...events], lines, observation,
+  const evidence = { run, mode, scenario, ...build, reports, events:[...events], lines, observation,
     marker:hdr?'gray10-pq-v7':'gray10-v5',clipSha256:createHash('sha256').update(media).digest('hex') };
   const verdict = assessDiagnostic(evidence);
   if (hdr) {

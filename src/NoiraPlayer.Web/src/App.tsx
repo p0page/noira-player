@@ -18,6 +18,8 @@ import {
 import { coreRowOrder } from './focus/regionNavigation';
 import { EmbyRequestError, EmbyWebClient } from './emby';
 import { episodeList, playbackTitle, preferredEpisode } from './episodes';
+import { BrowseTabHost } from './components/BrowseTabHost';
+import { browseTab } from './navigation/browseTabs';
 import { BrowseShell, type BrowseShellProps } from './components/BrowseShell';
 import { ArtworkContext } from './components/ArtworkImage';
 import { LoadingSessionView, LoginView } from './components/AuthViews';
@@ -25,7 +27,7 @@ import { resolveSection, type ReturnIntent } from './focus/entryPolicy';
 import { firstHomeTarget, getHomeRowScopeKey } from './components/MediaRow';
 import { guideScopeKey } from './components/Guide';
 import { useFocusNavigationPolicy } from './focus/FocusProvider';
-import { useTabHistory } from './focus/tabHistory';
+import { useNavigationHistory } from './focus/navigationHistory';
 import {
   createFocusRestoreRequest,
   type FocusRestoreRequest,
@@ -68,9 +70,8 @@ export function App() {
   const [client, setClient] = useState<EmbyWebClient | null>(null);
   const activeClient = useRef<EmbyWebClient | null>(null);
   const [homeRows, setHomeRows] = useState<HomeRow[]>([]);
-  const [routeStack, setRouteStack] = useState<readonly BrowseRoute[]>([
-    { kind: 'home' },
-  ]);
+  const navigation = useNavigationHistory();
+  const routeStack = navigation.stack;
   const [activeLibrary, setActiveLibrary] = useState<LibraryView | null>(null);
   const [selectedItem, setSelectedItem] = useState<MediaItem | null>(null);
   const detailHistory = useRef<{ item: MediaItem; episodes: MediaItem[]; snapshot: CastSnapshot }[]>([]);
@@ -100,6 +101,7 @@ export function App() {
     const route = routeStack[routeStack.length - 1];
     visibleResumeIds.current = new Set(route?.kind === 'details' && selectedItem
       ? [selectedItem.id] : route?.kind === 'home' ? homeRows.flatMap(row => row.items.map(i => i.id)) : []);
+    activeClient.current?.progress.recheckVisible(visibleResumeIds.current);
   }, [routeStack, selectedItem, homeRows]);
   const verifyHome = useRef(false);
   const supplemental = useRef<readonly HomeRow[] | null>(null);
@@ -107,7 +109,7 @@ export function App() {
     kind: 'home',
   };
   const guideActiveRoute = resolveGuideActiveRoute(routeStack);
-  const tabs = useTabHistory(routeStack);
+  const tab = browseTab(currentRoute.kind);
   const [previewEntry, setPreviewEntry] = useState<FocusTarget | null>(null);
 
   useEffect(() => {
@@ -140,7 +142,7 @@ export function App() {
 
     return () => {
       mountedRef.current = false;
-      activeClient.current?.browse.clearStops();
+      activeClient.current?.progress.clearStops();
       activeClient.current?.artwork.dispose();
     };
   }, []);
@@ -158,7 +160,7 @@ export function App() {
         playbackOriginRef.current = null;
         focusPolicy.resume();
         setBusy(false);
-        setRouteStack([{ kind: 'home' }]);
+        navigation.reset();
         setActiveLibrary(null);
         clearDetails();
         setRestoreRequest(
@@ -169,6 +171,10 @@ export function App() {
         return;
       }
 
+      if (event.event === 'playback-report-result') {
+        activeClient.current?.progress.report(event);
+        return;
+      }
       if (event.event !== 'playback-returned') {
         return;
       }
@@ -184,27 +190,30 @@ export function App() {
       if (owner && launched && event.itemId === launched.id && typeof ticks === 'number' &&
           Number.isSafeInteger(ticks) && (ticks > 0 || (correlated && ticks === 0))) {
         const source = event.mediaSourceId || launched.mediaSourceId;
-        const item = { ...launched, mediaSourceId:source };
-        const position = event.completed || (item.runtimeTicks && ticks >= item.runtimeTicks) ? 0 : ticks;
-        const revision = owner.browse.recordStop(item, position, correlated);
+        // A native source switch can outlive the duration of the originally launched cut.
+        const item = source === launched.mediaSourceId ? launched : {
+          ...launched, mediaSourceId:source, audioStreamIndex:undefined, subtitleStreamIndex:undefined,
+          runtimeTicks:launched.versions?.find(v => v.id === source)?.runtimeTicks,
+        };
+        const position = event.completed ? 0 : ticks;
+        const revision = owner.progress.recordStop(item, position, correlated, event.playbackId);
         const apply = (value: number, local: boolean) => {
           if (!mountedRef.current || activeClient.current !== owner) return;
           const patch = (card: MediaItem) => {
-            if (card.id !== item.id || (card.mediaSourceId && source && card.mediaSourceId !== source))
-              return card;
-            return local ? owner.browse.withRecentStop({ ...card, mediaSourceId:source }) :
+            if (card.id !== item.id) return card;
+            return local ? owner.progress.withRecentStop(card) :
               { ...card, startPositionTicks:value, resumeBase:undefined };
           };
           setSelectedItem(current => current && patch(current));
           setEpisodes(list => list.map(patch));
           const search = searchSnapshot.current;
           if (search) searchSnapshot.current = { ...search, items:search.items.map(patch) };
-          if (!local && revision && owner.browse.hasNewerStop(item, revision)) return;
+          if (!local && revision && owner.progress.hasNewerStop(item, revision)) return;
           replaceHomeRows(afterPlayback(homeRowsRef.current, local ? patch(item) : {
             ...item, resumeBase:undefined }, value));
         };
-        apply(position, true);
-        if (revision) owner.browse.monitor(item, revision, () => {
+        if (revision) apply(position, true);
+        if (revision) owner.progress.monitor(item, revision, () => {
           if (activeClient.current !== owner || playbackLaunchInFlightRef.current ||
               !visibleResumeIds.current.has(item.id)) return;
           return owner.getItem(item.id);
@@ -326,7 +335,7 @@ export function App() {
       return;
     }
 
-    const coreRows = nextClient.browse.reconcileResume(resolveCoreRows(catalog, homeRowsRef.current),
+    const coreRows = nextClient.progress.reconcileResume(resolveCoreRows(catalog, homeRowsRef.current),
       catalog.deniedKinds?.includes('resume') === true);
     const libraries = extractLibraries(coreRows);
     const libraryRows = new Set(libraries.map(library => 'latest:' + library.id));
@@ -337,7 +346,7 @@ export function App() {
     const entry = intent?.current() ? resolveSection(intent.target, previousScopes, destinations)
       : authState === 'login' ? destinations[0] : null;
     replaceHomeRows(initialRows);
-    setRouteStack([{ kind: 'home' }]);
+    navigation.reset();
     setActiveLibrary(null);
     clearDetails();
     setRestoreRequest(entry ? createFocusRestoreRequest(entry) : null);
@@ -427,10 +436,10 @@ export function App() {
     setActiveLibrary(normalizedLibrary);
     clearDetails();
     setRestoreRequest(null);
-    setRouteStack(nextStack);
+    navigation.forward(nextStack);
   }
 
-  function openShellDestination(kind: 'home' | 'search' | 'favorites' | 'libraries', keepGuide = false) {
+  function openShellDestination(kind: 'home' | 'search' | 'favorites' | 'libraries', entry: 'guide' | 'content' = 'content') {
     if (logoutPendingRef.current || !client) {
       return;
     }
@@ -440,10 +449,10 @@ export function App() {
       focusKey: `guide:${kind}`,
     };
     const homeTargets = homeRows.map(firstHomeTarget).filter((t): t is FocusTarget => !!t);
-    tabs.leave(homeTargets);
+    navigation.leave(homeTargets);
     const libraries = homeRows.find(row => row.kind === 'libraries');
     const available = kind === 'home' ? homeTargets : [firstHomeTarget(libraries)].filter((t): t is FocusTarget => !!t);
-    const visit = kind === 'search' ? undefined : tabs.destination(kind, available);
+    const visit = kind === 'search' ? undefined : navigation.destination(kind, available);
     const saved = visit?.stack?.at(-1);
     const library = saved?.kind === 'library'
       ? extractLibraries(homeRows).find(l => l.id === saved.libraryId && l.collectionType === saved.collectionType)
@@ -457,10 +466,10 @@ export function App() {
     setActiveLibrary(library ?? null);
     clearDetails();
     const target = saved?.kind === 'library' && !library ? firstHomeTarget(libraries) : visit?.target;
-    setPreviewEntry(keepGuide ? target ?? null : null);
-    const first = keepGuide ? origin : target ?? (kind === 'favorites' ? origin : null);
+    setPreviewEntry(entry === 'guide' ? target ?? null : null);
+    const first = entry === 'guide' ? origin : target ?? (kind === 'search' ? null : origin);
     setRestoreRequest(first ? createFocusRestoreRequest(first) : null);
-    setRouteStack(nextStack);
+    navigation.switchTo(nextStack, visit);
   }
 
   function clearDetails() {
@@ -501,7 +510,7 @@ export function App() {
         const candidates = root.type === 'Season'
           ? list.filter(e => e.seasonId ? e.seasonId === root.id : e.parentIndexNumber === root.indexNumber)
           : list;
-        const target = client.browse.lastPartialEpisode(candidates) ?? preferredEpisode(candidates);
+        const target = client.progress.lastPartialEpisode(candidates) ?? preferredEpisode(candidates);
         if (!target) {
           setError(t('该剧暂无可播放的单集，请检查媒体库。'));
           return;
@@ -539,7 +548,7 @@ export function App() {
       setSelectedItem(item);
       if (item.type === 'Episode' && item.seriesId && !list.length) {
         void episodeList(client, item, current).then(result => {
-          if (current()) setEpisodes(result.map(e => client.browse.withRecentStop(e)));
+          if (current()) setEpisodes(result.map(e => client.progress.withRecentStop(e)));
         }).catch(() => {
           if (current()) setError(t('未能加载选集，请返回后重试。'));
         });
@@ -563,7 +572,7 @@ export function App() {
       setRestoreRequest(chosen || work ? createFocusRestoreRequest({
         scopeKey: getDetailsActionsScopeKey(), focusKey: getDetailsPlayFocusKey(),
       }) : null);
-      setRouteStack(nextStack);
+      navigation.forward(nextStack);
       return true;
     } catch (cause) {
       if (!work && isCurrentOperation(generation)) setError(describeError(cause));
@@ -583,7 +592,7 @@ export function App() {
       setSelectedItem(previous.item);
       setEpisodes(previous.episodes);
       setInitialCast(previous.snapshot);
-      setRouteStack(replaceRoute(routeStack, { ...currentRoute, itemId: previous.item.id }));
+      navigation.forward(replaceRoute(routeStack, { ...currentRoute, itemId: previous.item.id }));
       return;
     }
     const decision = focusPolicy.decideBack(routeStack);
@@ -602,7 +611,7 @@ export function App() {
     setRestoreRequest(
       createFocusRestoreRequest(restoreTarget ?? decision.restoreTarget),
     );
-    setRouteStack(nextStack);
+    navigation.back(nextStack);
     clearDetails();
     if (decision.route.kind === 'home' || decision.route.kind === 'libraries') {
       setActiveLibrary(null);
@@ -617,6 +626,7 @@ export function App() {
     );
     if (!mountedRef.current || activeClient.current !== client) return;
     const patch = field === 'played' ? { ...updated, resumeBase:undefined } : updated;
+    if (field === 'played') client?.progress.clearItem(itemId);
     client?.browse.update(itemId, patch);
     setEpisodes(list => list.map(e => e.id === itemId ? { ...e, ...patch } : e));
     setSelectedItem(current => current?.id === itemId ? { ...current, ...patch } : current);
@@ -637,6 +647,7 @@ export function App() {
 
     playbackLaunchInFlightRef.current = true;
     playbackId.current = String(++launchSequence.current);
+    activeClient.current?.progress.begin(playbackId.current);
     playbackItem.current = item;
     playbackOriginRef.current = origin ?? null;
     // Playback covers the existing details page, it does not replace it.
@@ -652,7 +663,7 @@ export function App() {
         itemName: playbackTitle(item),
         playbackId: playbackId.current,
         startPositionTicks: explicit ? item.startPositionTicks ?? 0 :
-          activeClient.current?.browse.resolvePosition(item) ?? 0,
+          activeClient.current?.progress.resolvePosition(item) ?? 0,
         mediaSourceId: item.mediaSourceId ?? '',
         ...(item.audioStreamIndex != null && { audioStreamIndex: item.audioStreamIndex }),
         subtitleLanguage: document.documentElement.lang || 'zh-CN',
@@ -715,12 +726,12 @@ export function App() {
     const transport = createEmbyFetchTransport(session);
     const nextClient: EmbyWebClient = new EmbyWebClient(session, async (input, init) => {
       const response = await transport(input, init);
-      if (response.status === 403 && activeClient.current === nextClient) nextClient.browse.clearStops();
+      if (response.status === 403 && activeClient.current === nextClient) nextClient.progress.clearStops();
       if (response.status === 401 && activeClient.current === nextClient && !logoutPendingRef.current)
         requireAuthentication();
       return response;
     });
-    activeClient.current?.browse.clearStops();
+    activeClient.current?.progress.clearStops();
     activeClient.current?.artwork.dispose();
     activeClient.current = nextClient;
     setClient(nextClient);
@@ -730,7 +741,7 @@ export function App() {
   function requireAuthentication() {
     if (!activeClient.current) return;
     const previous = activeClient.current.loginHint;
-    activeClient.current.browse.clearStops();
+    activeClient.current.progress.clearStops();
     activeClient.current.artwork.dispose();
     activeClient.current = null;
     const generation = beginOperation();
@@ -765,9 +776,9 @@ export function App() {
   }
 
   function resetAuthenticatedState() {
-    tabs.clear();
+    navigation.clear();
     setPreviewEntry(null);
-    activeClient.current?.browse.clearStops();
+    activeClient.current?.progress.clearStops();
     activeClient.current?.artwork.dispose();
     activeClient.current = null;
     setReauth(undefined);
@@ -780,7 +791,7 @@ export function App() {
     playbackOriginRef.current = null;
     setClient(null);
     replaceHomeRows([]);
-    setRouteStack([{ kind: 'home' }]);
+    navigation.reset();
     setActiveLibrary(null);
     clearDetails();
     setRestoreRequest(null);
@@ -829,7 +840,6 @@ export function App() {
           modalLayer={detailsLayer}
           previewEntry={previewEntry}
           onSwitchTab={openShellDestination}
-          onNavigateTab={tab => openShellDestination(tab, true)}
           onLibraries={() => openShellDestination('libraries')}
           onFavorites={() => {
             if (currentRoute.kind !== 'favorites') {
@@ -850,30 +860,40 @@ export function App() {
           routeStack={routeStack}
         >
           <ArtworkContext.Provider value={client?.artwork}>
-          {currentRoute.kind === 'home' || currentRoute.kind === 'libraries' ? (
-            <HomePage
-              key={currentRoute.kind}
-              showResumeInfo={!isXbox}
-              busy={busy}
-              restoreRequest={restoreRequest}
-              rows={currentRoute.kind === 'libraries'
-                ? homeRows.filter(row => row.kind === 'libraries')
-                : homeRows}
-              onOpenLibrary={openLibrary}
-              onResume={(item, origin) => void playNatively(item, origin)}
-              onOpenMedia={(item, origin) => void loadDetails(item.id, origin)}
-            />
-          ) : null}
+          {tab && <BrowseTabHost tab={tab}>
+            {currentRoute.kind === 'home' || currentRoute.kind === 'libraries' ? (
+              <HomePage
+                key={currentRoute.kind}
+                showResumeInfo={!isXbox}
+                busy={busy}
+                restoreRequest={restoreRequest}
+                rows={currentRoute.kind === 'libraries'
+                  ? homeRows.filter(row => row.kind === 'libraries')
+                  : homeRows}
+                onOpenLibrary={openLibrary}
+                onResume={(item, origin) => void playNatively(item, origin)}
+                onOpenMedia={(item, origin) => void loadDetails(item.id, origin)}
+              />
+            ) : null}
 
-          {currentRoute.kind === 'library' && client && activeLibrary ? (
-            <LibraryPage
-              busy={busy}
-              client={client}
-              library={activeLibrary}
-              restoreRequest={restoreRequest}
-              onOpenMedia={(item, origin) => void loadDetails(item.id, origin)}
-            />
-          ) : null}
+            {currentRoute.kind === 'library' && client && activeLibrary ? (
+              <LibraryPage
+                busy={busy}
+                client={client}
+                library={activeLibrary}
+                previewTarget={previewEntry}
+                restoreRequest={restoreRequest}
+                onOpenMedia={(item, origin) => void loadDetails(item.id, origin)}
+              />
+            ) : null}
+
+            {currentRoute.kind === 'favorites' && client ? (
+              <FavoritesPage
+                client={client}
+                onOpenMedia={(item, origin) => void loadDetails(item.id, origin)}
+              />
+            ) : null}
+          </BrowseTabHost>}
 
           {currentRoute.kind === 'search' && client ? (
           <SearchPage
@@ -883,13 +903,6 @@ export function App() {
             nativeTextEntry={isXbox}
             openKeyboard={openSearchKeyboard}
             onKeyboardOpened={() => setOpenSearchKeyboard(false)}
-            onOpenMedia={(item, origin) => void loadDetails(item.id, origin)}
-          />
-          ) : null}
-
-          {currentRoute.kind === 'favorites' && client ? (
-          <FavoritesPage
-            client={client}
             onOpenMedia={(item, origin) => void loadDetails(item.id, origin)}
           />
           ) : null}
@@ -912,7 +925,7 @@ export function App() {
               busy={busy}
               item={selectedItem}
               restoreRequest={restoreRequest}
-              resolvePosition={(item, source) => client?.browse.resolvePosition(item, source) ?? 0}
+              resolvePosition={(item, source) => client?.progress.resolvePosition(item, source) ?? 0}
               onPlay={(item, explicit) => void playNatively(item, undefined, explicit)}
             />
           ) : null}

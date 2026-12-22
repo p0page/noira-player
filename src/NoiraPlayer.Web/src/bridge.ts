@@ -254,6 +254,8 @@ function isHostLifecycleEvent(value: unknown): value is HostLifecycleEvent {
     isRecord(value) &&
     value.type === 'host.lifecycle' &&
     (value.event === 'activated-home' || value.event === 'playback-returned' ||
+      (value.event === 'playback-report-result' && typeof value.playbackId === 'string' &&
+        typeof value.outcome === 'string' && ['accepted','denied','rejected','unknown'].includes(value.outcome)) ||
       (value.event === 'gamepad-presence' && typeof value.connected === 'boolean'))
   );
 }

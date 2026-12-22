@@ -1,3 +1,4 @@
+import { PlaybackProgress } from './catalog/playbackProgress';
 import { PersonLookup } from './publicPerson';
 import { BrowseCache } from './catalog/browseCache';
 import { ArtworkCache } from './artworkCache';
@@ -87,6 +88,7 @@ export class EmbyWebClient {
   readonly artwork = new ArtworkCache();
   readonly publicPeople = new PersonLookup();
   readonly browse = new BrowseCache();
+  readonly progress = new PlaybackProgress((id, patch) => this.browse.patchLists(id, patch));
   private readonly serverUrl: string;
   private readonly fetcher: FetchLike;
 
@@ -478,7 +480,7 @@ export class EmbyWebClient {
       ),
     };
 
-    return this.browse.withRecentStop({
+    return this.progress.withRecentStop({
       id,
       name: item.Name || id || 'Untitled',
       type: item.Type ?? 'Video',
@@ -493,6 +495,7 @@ export class EmbyWebClient {
       parentIndexNumber: item.ParentIndexNumber,
       overview: item.Overview,
       startPositionTicks: item.UserData?.PlaybackPositionTicks,
+      ...(item.UserData?.LastPlayedDate ? { lastPlayedAt:Date.parse(item.UserData.LastPlayedDate) } : {}),
       mediaSourceId: item.MediaSources?.[0]?.Id,
       artwork,
       // Temporary App.tsx compatibility; Task 8 reads artwork.primary.

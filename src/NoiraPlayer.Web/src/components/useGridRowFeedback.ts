@@ -1,11 +1,12 @@
 import { useLayoutEffect, type RefObject } from 'react';
 import { gridColumns } from '../focus/domLayout';
 import { gridLaneRange } from '../focus/regionNavigation';
-import { observeOwner, spatialOwner } from '../focus/spatialOwner';
+import { useOwnerReader } from '../focus/spatialOwner';
 
 // Presentation only. A rail already groups its children for CSS. Flat poster
 // grids need a marker on each sibling sharing the current owner's line.
 export function useGridRowFeedback(shell: RefObject<HTMLElement | null>) {
+  const { ownerNode: spatialOwner, observeOwner } = useOwnerReader();
   useLayoutEffect(() => {
     const root = shell.current;
     if (!root?.closest('[data-device="xbox"]')) return;
@@ -41,7 +42,7 @@ export function useGridRowFeedback(shell: RefObject<HTMLElement | null>) {
       unsubscribe();
       update(null);
     };
-  }, [shell]);
+  }, [shell, spatialOwner, observeOwner]);
 }
 
 function siblingsInRow(grid: HTMLElement | null, item: Element | null) {

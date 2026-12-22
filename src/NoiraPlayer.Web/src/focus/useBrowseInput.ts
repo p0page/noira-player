@@ -1,18 +1,11 @@
-import { useEffect, useRef, type KeyboardEvent as ReactKey } from 'react';
-import type { HostInputEvent } from '../bridge';
+import { useRef } from 'react';
 import { useGlobalInputHandler, useNoiraFocusRegistry } from './FocusProvider';
 import { isGuideReturn } from './entryPolicy';
-import { spatialOwner } from './spatialOwner';
 import { createGlobalInputPolicy, type GlobalInputDecision, type GlobalInputState } from './globalInputPolicy';
 
 export function isTextInput(target: Element | null): target is HTMLElement {
   return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ||
     (target instanceof HTMLElement && target.isContentEditable);
-}
-
-function keyboardInput(command: HostInputEvent['command']): HostInputEvent {
-  return { type: 'host.input', version: 1, sequence: 0, source: 'keyboard', timestamp: 0,
-    command, phase: 'pressed' };
 }
 
 // Hardware and keyboard equivalents share a single policy. Physical Page
@@ -26,6 +19,7 @@ export function useBrowseInput({
 }) {
   const policy = useRef(createGlobalInputPolicy()).current;
   const registry = useNoiraFocusRegistry();
+  const spatialOwner = registry.ownerNode;
   function currentState() {
     const snapshot = state();
     const origin = snapshot.layers.guide?.returnTarget;
@@ -43,52 +37,18 @@ export function useBrowseInput({
     return snapshot;
   }
   useGlobalInputHandler(input => {
-    const decision = policy.decide(input, currentState());
+    const snapshot = currentState();
+    const node = spatialOwner();
+    const enterTab = input.command === 'accept' && node?.matches('[data-focus-tabs] [aria-current=page]') &&
+      snapshot.routeStack.at(-1)?.kind !== 'home';
+    const returnToContent = snapshot.layers.guide && node?.closest('[data-focus-region="guide"]') &&
+      (isGuideReturn(input.command) || enterTab);
+    const decision = policy.decide(returnToContent ? { ...input, command: 'back', phase: 'pressed' } : input, snapshot);
+    if (decision.kind === 'consume') return input.source !== 'keyboard';
+    interact();
     if (decision.kind === 'spatial') return false;
-    if (decision.kind !== 'consume') {
-      interact();
-      apply(decision);
-    }
+    apply(decision);
     return true;
   });
-
-  // Empty/loading grids can leave focus on body, outside the shell.
-  useEffect(() => {
-    function pageKey(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey ||
-          event.metaKey || event.shiftKey || (event.key !== 'PageUp' && event.key !== 'PageDown')) return;
-      const command = event.key === 'PageUp' ? 'leftShoulder' : 'rightShoulder';
-      const decision = policy.decide(keyboardInput(command), state());
-      if (decision.kind !== 'switchTab') return;
-      event.preventDefault();
-      if (event.repeat) return;
-      interact();
-      apply(decision);
-    }
-    window.addEventListener('keydown', pageKey);
-    return () => window.removeEventListener('keydown', pageKey);
-  }, [policy, state, apply, interact]);
-
-  return {
-    onPointerDownCapture: interact,
-    onKeyDownCapture(event: ReactKey<HTMLElement>) {
-      if (event.defaultPrevented || event.nativeEvent.isComposing) return;
-      if (event.altKey || event.ctrlKey || event.metaKey) return;
-      if (event.key === 'PageUp' || event.key === 'PageDown') return;
-      interact();
-      const guide = event.target instanceof HTMLElement && event.target.closest('[data-focus-region="guide"]');
-      const enterTab = guide && event.key === 'Enter' && event.target instanceof HTMLElement &&
-        event.target.matches('[data-focus-tabs] [aria-current=page]') && state().routeStack.at(-1)?.kind !== 'home';
-      if (!isGuideReturn(event.key) && !enterTab) return;
-      if (!guide && event.key !== 'Escape') return;
-      const snapshot = currentState();
-      if (guide && event.key !== 'Escape' && !snapshot.layers.guide) return;
-      if (!event.repeat || event.key === 'ArrowDown') {
-        const decision = policy.decide(keyboardInput('back'), snapshot);
-        if (decision.kind !== 'consume' && decision.kind !== 'spatial') apply(decision);
-      }
-      event.preventDefault();
-      event.stopPropagation();
-    },
-  };
+  return { onPointerDownCapture: interact };
 }

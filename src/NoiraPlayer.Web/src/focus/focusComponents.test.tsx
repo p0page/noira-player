@@ -1,14 +1,5 @@
 // @vitest-environment jsdom
 
-import {
-  FocusContext,
-  GetBoundingClientRectAdapter,
-  SpatialNavigation,
-  doesFocusableExist,
-  getCurrentFocusKey,
-  setFocus,
-  updateAllLayouts,
-} from '@noriginmedia/norigin-spatial-navigation';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Component, StrictMode } from 'react';
 import type { ComponentProps, ReactNode } from 'react';
@@ -24,26 +15,19 @@ import type { NoiraFocusScopeState } from './FocusProvider';
 import { FocusScope } from './FocusScope';
 import { createFocusNavigationPolicy } from './focusPolicy';
 
-type SpatialNavigationInternals = {
-  debug: boolean;
-  enabled: boolean;
-  focusKey: string;
-  focusableComponents: Record<
-    string,
-    {
-      focusable: boolean;
-      parentFocusKey: string;
-    }
-  >;
-  focusOnPresetKey: boolean;
-  layoutAdapter: unknown;
-  paused: boolean;
-  throttle: number;
-  throttleKeypresses: boolean;
-  visualDebugger: unknown;
-};
+function getCurrentFocusKey() {
+  const markers = document.querySelectorAll<HTMLElement>('[data-focused="true"]');
+  expect(markers.length).toBeLessThanOrEqual(1);
+  return markers[0]?.dataset.focusKey;
+}
 
-const spatialNavigation = SpatialNavigation as unknown as SpatialNavigationInternals;
+function parentScope(key: string) {
+  return document.querySelector('[data-focus-key="' + key + '"]')?.closest<HTMLElement>('[data-focus-scope]')?.dataset.focusScope;
+}
+
+function doesFocusableExist(key: string) {
+  return !!document.querySelector('[data-focus-scope="' + key + '"],[data-focus-key="' + key + '"]');
+}
 
 afterEach(() => {
   cleanup();
@@ -52,6 +36,26 @@ afterEach(() => {
 });
 
 describe('FocusProvider', () => {
+  it('uses the committed owner even when DOM focus is refused and its marker is lost', () => {
+    const action = vi.fn();
+    vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(() => {});
+    render(
+      <FocusProvider>
+        <FocusScope scopeKey="refusal" orderedKeys={['a', 'b', 'c']} defaultFocusKey="a">
+          {['a', 'b', 'c'].map(key => <Focusable key={key} focusKey={key}
+            onSelect={() => action(key)}>{key}</Focusable>)}
+        </FocusScope>
+      </FocusProvider>,
+    );
+    expect(document.activeElement).toBe(document.body);
+    screen.getByText('a').removeAttribute('data-focused');
+    fireEvent.keyDown(document.body, { key: 'ArrowRight' });
+    expect(getCurrentFocusKey()).toBe('b');
+    fireEvent.keyDown(document.body, { key: 'Enter' });
+    fireEvent.keyDown(document.body, { key: 'Enter', repeat: true });
+    expect(action.mock.calls).toEqual([['b']]);
+  });
+
   it('keeps DOM and spatial focus on the same button outside BrowseShell', async () => {
     const first = vi.fn();
     const second = vi.fn();
@@ -154,10 +158,7 @@ describe('FocusProvider', () => {
 
     await waitFor(() => {
       expect(getCurrentFocusKey()).toBe('strict-focus-anonymous');
-      expect(Object.keys(spatialNavigation.focusableComponents).sort()).toEqual([
-        'strict-focus-anonymous',
-        'strict-scope-anonymous',
-      ]);
+      expect(document.querySelectorAll('[data-focus-key]')).toHaveLength(1);
     });
 
     const keydownCaptureRegistrations = addEventListener.mock.calls.filter(
@@ -178,18 +179,8 @@ describe('FocusProvider', () => {
     expect(
       keyupCaptureRegistrations.length - keyupCaptureRemovals.length,
     ).toBe(1);
-    expect(spatialNavigation.enabled).toBe(true);
-    expect(SpatialNavigation.options.shouldFocusDOMNode).toBe(true);
-    expect(spatialNavigation.layoutAdapter).toBeInstanceOf(GetBoundingClientRectAdapter);
-    expect(spatialNavigation.throttle).toBe(0);
-    expect(spatialNavigation.throttleKeypresses).toBe(false);
-    expect(spatialNavigation.focusOnPresetKey).toBe(false);
-    expect(spatialNavigation.debug).toBe(false);
-    expect(spatialNavigation.visualDebugger).toBeNull();
-    expect(
-      spatialNavigation.focusableComponents['strict-focus-anonymous']
-        ?.parentFocusKey,
-    ).toBe('strict-scope-anonymous');
+    expect(parentScope('strict-focus-anonymous')).toBe('strict-scope-anonymous');
+    expect(document.activeElement).toBe(screen.getByRole('button'));
   });
 
   it('resumes the global policy from a typed native playback return event', async () => {
@@ -258,10 +249,16 @@ describe('FocusProvider', () => {
       });
     });
     expect(onInput).toHaveBeenCalledOnce();
+    policy.pause();
+    act(() => messageHandler?.({
+      data: { type: 'host.lifecycle', event: 'playback-returned', returnId: 73 },
+    }));
+    expect(policy.isPaused()).toBe(true);
+    expect(postMessage).toHaveBeenCalledTimes(3);
+    expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ returnId: 73 }));
   });
 
   it('preserves a later pending default through StrictMode registration replay', async () => {
-    spatialNavigation.focusKey = '';
 
     render(
       <StrictMode>
@@ -313,24 +310,22 @@ describe('FocusProvider', () => {
     });
 
     policy.pause();
-    expect(spatialNavigation.paused).toBe(true);
+    expect(policy.isPaused()).toBe(true);
 
-    await waitForThrottleWindow();
-    dispatchKey(window, 'Enter', 13);
+    dispatchKey(document.activeElement as HTMLElement, 'Enter', 13);
     expect(onSelect).not.toHaveBeenCalled();
 
     policy.resume();
-    expect(spatialNavigation.paused).toBe(false);
+    expect(policy.isPaused()).toBe(false);
 
-    await waitForThrottleWindow();
-    dispatchKey(window, 'Enter', 13);
+    dispatchKey(document.activeElement as HTMLElement, 'Enter', 13);
     expect(onSelect).toHaveBeenCalledTimes(1);
   });
 });
 
 describe('Noira focus component contract', () => {
-  it('keeps Norigin methods and configuration out of page-facing props', () => {
-    type NoriginProp =
+  it('keeps Engine methods and configuration out of page-facing props', () => {
+    type EngineProp =
       | 'autoRestoreFocus'
       | 'extraProps'
       | 'focusBoundaryDirections'
@@ -348,14 +343,14 @@ describe('Noira focus component contract', () => {
       | 'setFocus'
       | 'trackChildren'
       | 'useFocusable';
-    type HasNoNoriginProps<Props> = Extract<keyof Props, NoriginProp> extends never
+    type HasNoEngineProps<Props> = Extract<keyof Props, EngineProp> extends never
       ? true
       : false;
 
     const pagePropsStayNoiraOwned: [
-      HasNoNoriginProps<ComponentProps<typeof FocusProvider>>,
-      HasNoNoriginProps<ComponentProps<typeof FocusScope>>,
-      HasNoNoriginProps<ComponentProps<typeof Focusable>>,
+      HasNoEngineProps<ComponentProps<typeof FocusProvider>>,
+      HasNoEngineProps<ComponentProps<typeof FocusScope>>,
+      HasNoEngineProps<ComponentProps<typeof Focusable>>,
     ] = [true, true, true];
 
     expect(pagePropsStayNoiraOwned).toEqual([true, true, true]);
@@ -424,11 +419,9 @@ describe('Noira focus component contract', () => {
     const renderTree = (scope: NoiraFocusScopeState) => (
       <FocusProvider>
         <NoiraFocusScopeContext.Provider value={scope}>
-          <FocusContext.Provider value={scope.scopeKey}>
             <Focusable focusKey="immutable-parent-focus-anonymous" onSelect={() => undefined}>
               Immutable parent
             </Focusable>
-          </FocusContext.Provider>
         </NoiraFocusScopeContext.Provider>
       </FocusProvider>
     );
@@ -528,7 +521,6 @@ describe('Noira focus component contract', () => {
       expect(document.activeElement).toBe(button);
     });
 
-    await waitForThrottleWindow();
     dispatchKey(button, 'Enter', 13);
     expect(onSelect).toHaveBeenCalledTimes(1);
 
@@ -539,7 +531,7 @@ describe('Noira focus component contract', () => {
 });
 
 describe('global focus-key ownership', () => {
-  it('rejects the second child owner before Norigin can replace the first registration', async () => {
+  it('rejects the second child owner without replacing the first registration', async () => {
     const collisionErrors: Error[] = [];
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const sharedFocusKey = 'duplicate-child-focus-anonymous';
@@ -571,33 +563,26 @@ describe('global focus-key ownership', () => {
     const firstButton = screen.getByRole('button', { name: 'First child owner' });
 
     await waitFor(() => {
-      expect(spatialNavigation.focusableComponents[sharedFocusKey]?.parentFocusKey)
+      expect(parentScope(sharedFocusKey))
         .toBe('duplicate-child-first-scope-anonymous');
     });
-    await updateLayoutsAndFocus(sharedFocusKey);
+    await focusControl(sharedFocusKey);
     expect(document.activeElement).toBe(firstButton);
-    const addFocusable = vi.spyOn(SpatialNavigation, 'addFocusable');
 
     view.rerender(renderTree(true));
 
     await expectFocusOwnershipCollision(collisionErrors, sharedFocusKey);
     expect(screen.queryByRole('button', { name: 'Second child owner' })).toBeNull();
     await waitFor(() => {
-      expect(spatialNavigation.focusableComponents[sharedFocusKey]?.focusable).toBe(true);
-      expect(spatialNavigation.focusableComponents[sharedFocusKey]?.parentFocusKey)
+      expect(firstButton.matches(':enabled')).toBe(true);
+      expect(parentScope(sharedFocusKey))
         .toBe('duplicate-child-first-scope-anonymous');
     });
-    expect(
-      addFocusable.mock.calls.some(
-        ([registration]) =>
-          registration.focusKey === sharedFocusKey &&
-          registration.parentFocusKey === 'duplicate-child-second-scope-anonymous',
-      ),
-    ).toBe(false);
+    expect(getCurrentFocusKey()).toBe(sharedFocusKey);
     expect(document.activeElement).toBe(firstButton);
   });
 
-  it('rejects a second scope owner before Norigin can replace the first scope', async () => {
+  it('rejects a second scope owner without replacing the first scope', async () => {
     const collisionErrors: Error[] = [];
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const sharedScopeKey = 'duplicate-scope-key-anonymous';
@@ -634,7 +619,7 @@ describe('global focus-key ownership', () => {
     const view = render(renderTree(false));
 
     await waitFor(() => {
-      expect(spatialNavigation.focusableComponents[sharedScopeKey]?.focusable).toBe(true);
+      expect(!!getScopeElement(sharedScopeKey).querySelector(':enabled')).toBe(true);
     });
 
     view.rerender(renderTree(true));
@@ -643,12 +628,11 @@ describe('global focus-key ownership', () => {
     await waitFor(() => {
       expect(doesFocusableExist(sharedScopeKey)).toBe(true);
       expect(
-        spatialNavigation.focusableComponents['duplicate-scope-first-focus-anonymous']
-          ?.parentFocusKey,
+        parentScope('duplicate-scope-first-focus-anonymous'),
       ).toBe(sharedScopeKey);
     });
 
-    await updateLayoutsAndFocus('duplicate-scope-first-focus-anonymous');
+    await focusControl('duplicate-scope-first-focus-anonymous');
     expect(document.activeElement).toBe(
       screen.getByRole('button', { name: 'First scope owner' }),
     );
@@ -688,7 +672,7 @@ describe('global focus-key ownership', () => {
     const view = render(renderTree(false));
 
     await waitFor(() => {
-      expect(spatialNavigation.focusableComponents[sharedFocusKey]?.parentFocusKey)
+      expect(parentScope(sharedFocusKey))
         .toBe('child-scope-owner-anonymous');
     });
 
@@ -696,7 +680,7 @@ describe('global focus-key ownership', () => {
 
     await expectFocusOwnershipCollision(collisionErrors, sharedFocusKey);
     await waitFor(() => {
-      expect(spatialNavigation.focusableComponents[sharedFocusKey]?.parentFocusKey)
+      expect(parentScope(sharedFocusKey))
         .toBe('child-scope-owner-anonymous');
       expect(
         doesFocusableExist('child-scope-collision-nested-focus-anonymous'),
@@ -787,7 +771,7 @@ describe('focused owner handoff', () => {
     const view = render(renderTree(1));
 
     await expectEngineFocus(sourceKey, 'Noncurrent source 1');
-    await updateLayoutsAndFocus(destinationKey);
+    await focusControl(destinationKey);
     const destination = screen.getByRole('button', {
       name: 'Noncurrent destination',
     });
@@ -835,7 +819,7 @@ describe('focused owner handoff', () => {
     const replacement = screen.getByRole('button', { name: 'Disabled handoff 2' });
     await settleFocusWork();
 
-    expect(getCurrentFocusKey()).toBe(focusKey);
+    expect(getCurrentFocusKey()).toBeUndefined();
     expect((replacement as HTMLButtonElement).disabled).toBe(true);
     expect(document.activeElement).toBe(document.body);
   });
@@ -906,7 +890,7 @@ describe('adapter-owned focus lifecycle', () => {
     );
     const { rerender } = render(renderTree(true));
 
-    await updateLayoutsAndFocus('natural-second-anonymous');
+    await focusControl('natural-second-anonymous');
     await waitFor(() => {
       expect(
         policy.resolve('natural-unmount-scope-anonymous', [
@@ -944,7 +928,7 @@ describe('adapter-owned focus lifecycle', () => {
     );
     const { rerender } = render(renderTree(false));
 
-    await updateLayoutsAndFocus('disable-second-anonymous');
+    await focusControl('disable-second-anonymous');
     await waitFor(() => {
       expect(
         policy.resolve('disable-scope-anonymous', [
@@ -999,7 +983,7 @@ describe('adapter-owned focus lifecycle', () => {
     );
     const { rerender } = render(renderTree(true));
 
-    await updateLayoutsAndFocus('empty-origin-focus-anonymous');
+    await focusControl('empty-origin-focus-anonymous');
     expect(getCurrentFocusKey()).toBe('empty-origin-focus-anonymous');
 
     rerender(renderTree(false));
@@ -1008,15 +992,38 @@ describe('adapter-owned focus lifecycle', () => {
     expect(doesFocusableExist('empty-scope-anonymous')).toBe(true);
     expect(doesFocusableExist('disabled-scope-anonymous')).toBe(true);
     expect(
-      spatialNavigation.focusableComponents['empty-scope-anonymous']?.focusable,
+      !!getScopeElement('empty-scope-anonymous').querySelector(':enabled'),
     ).toBe(false);
     expect(
-      spatialNavigation.focusableComponents['disabled-scope-anonymous']?.focusable,
+      !!getScopeElement('disabled-scope-anonymous').querySelector(':enabled'),
     ).toBe(false);
   });
 });
 
 describe('consumable scope focus requests', () => {
+  it('consumes a return on the commit that removes inert, not on the next interaction', () => {
+    const view = (covered: boolean, order = ['first', 'second']) => (
+      <FocusProvider>
+        <main inert={covered}>
+          <FocusScope scopeKey="underlay" orderedKeys={order}
+            restoreFocusKey={covered ? undefined : 'first'} restoreRequestId={7}>
+            {order.map(key => <Focusable key={key} focusKey={key} onSelect={() => undefined}>{key}</Focusable>)}
+          </FocusScope>
+        </main>
+        {covered && <FocusScope scopeKey="panel" orderedKeys={['close']} defaultFocusKey="close">
+          <Focusable focusKey="close" onSelect={() => undefined}>Close</Focusable>
+        </FocusScope>}
+      </FocusProvider>
+    );
+    const { rerender } = render(view(true));
+    expect(getCurrentFocusKey()).toBe('close');
+    rerender(view(false));
+    expect(getCurrentFocusKey()).toBe('first');
+    fireEvent.keyDown(document.body, { key: 'ArrowRight' });
+    rerender(view(false));
+    expect(getCurrentFocusKey()).toBe('second');
+  });
+
   it.each(['default', 'preferred', 'restore'] as const)(
     'does not let an appended missing %s target steal current focus',
     async (requestKind) => {
@@ -1087,7 +1094,7 @@ describe('consumable scope focus requests', () => {
     );
     const { rerender } = render(renderTree(false));
 
-    await updateLayoutsAndFocus('stable-current-focus-anonymous');
+    await focusControl('stable-current-focus-anonymous');
     await expectEngineFocus('stable-current-focus-anonymous', 'Stable current');
 
     rerender(renderTree(true));
@@ -1117,7 +1124,7 @@ describe('consumable scope focus requests', () => {
     const { rerender } = render(renderTree(1));
 
     await expectEngineFocus('restore-epoch-target-anonymous', 'Epoch target');
-    await updateLayoutsAndFocus('restore-epoch-first-anonymous');
+    await focusControl('restore-epoch-first-anonymous');
     await expectEngineFocus('restore-epoch-first-anonymous', 'Epoch first');
 
     rerender(renderTree(1));
@@ -1165,7 +1172,7 @@ describe('consumable scope focus requests', () => {
       'remount-restore-target-anonymous',
       'Remount restore target',
     );
-    await updateLayoutsAndFocus('remount-current-focus-anonymous');
+    await focusControl('remount-current-focus-anonymous');
     await expectEngineFocus(
       'remount-current-focus-anonymous',
       'Remount current target',
@@ -1189,8 +1196,8 @@ describe('consumable scope focus requests', () => {
   });
 });
 
-describe('real Norigin navigation through Noira scopes', () => {
-  it('moves DOM focus right according to three-item geometry', async () => {
+describe('real Engine navigation through Noira scopes', () => {
+  it('moves DOM focus right in declared member order', async () => {
     render(
       <FocusProvider>
         <FocusScope
@@ -1222,25 +1229,23 @@ describe('real Norigin navigation through Noira scopes', () => {
     mockRect(middle, 120, 0);
     mockRect(right, 240, 0);
 
-    await updateLayoutsAndFocus('geometry-left-anonymous');
+    await focusControl('geometry-left-anonymous');
     expect(document.activeElement).toBe(left);
 
-    await waitForThrottleWindow();
-    dispatchKey(window, 'ArrowRight', 39);
+    dispatchKey(document.activeElement as HTMLElement, 'ArrowRight', 39);
 
     await waitFor(() => {
       expect(document.activeElement).toBe(middle);
     });
   });
 
-  it('treats an empty boundary direction list as trapping no directions', async () => {
+  it('never guesses an undeclared exit to a neighbouring scope', async () => {
     render(
       <FocusProvider>
         <FocusScope
           scopeKey="open-boundary-scope-anonymous"
           orderedKeys={['open-boundary-focus-anonymous']}
           defaultFocusKey="open-boundary-focus-anonymous"
-          boundaryDirections={[]}
         >
           <Focusable focusKey="open-boundary-focus-anonymous" onSelect={() => undefined}>
             Open boundary
@@ -1266,14 +1271,13 @@ describe('real Norigin navigation through Noira scopes', () => {
     mockRect(insideScope, 0, 0);
     mockRect(outsideScope, 200, 0);
 
-    await updateLayoutsAndFocus('open-boundary-focus-anonymous');
+    await focusControl('open-boundary-focus-anonymous');
     expect(document.activeElement).toBe(inside);
 
-    await waitForThrottleWindow();
-    dispatchKey(window, 'ArrowRight', 39);
+    dispatchKey(document.activeElement as HTMLElement, 'ArrowRight', 39);
 
     await waitFor(() => {
-      expect(document.activeElement).toBe(outside);
+      expect(document.activeElement).toBe(inside);
     });
   });
 
@@ -1282,7 +1286,7 @@ describe('real Norigin navigation through Noira scopes', () => {
     { direction: 'down', key: 'ArrowDown', keyCode: 40, outsideLeft: 100, outsideTop: 200 },
     { direction: 'left', key: 'ArrowLeft', keyCode: 37, outsideLeft: 0, outsideTop: 100 },
     { direction: 'right', key: 'ArrowRight', keyCode: 39, outsideLeft: 200, outsideTop: 100 },
-  ])('traps $direction when all boundary directions are configured', async ({
+  ])('traps $direction without a declared exit', async ({
     direction,
     key,
     keyCode,
@@ -1299,7 +1303,6 @@ describe('real Norigin navigation through Noira scopes', () => {
           scopeKey={scopeKey}
           orderedKeys={[focusKey]}
           defaultFocusKey={focusKey}
-          boundaryDirections={['up', 'down', 'left', 'right']}
         >
           <Focusable focusKey={focusKey} onSelect={() => undefined}>
             Closed boundary
@@ -1319,11 +1322,10 @@ describe('real Norigin navigation through Noira scopes', () => {
     mockRect(getScopeElement(scopeKey), 100, 100);
     mockRect(getScopeElement(outsideScopeKey), outsideLeft, outsideTop);
 
-    await updateLayoutsAndFocus(focusKey);
+    await focusControl(focusKey);
     expect(document.activeElement).toBe(inside);
 
-    await waitForThrottleWindow();
-    dispatchKey(window, key, keyCode);
+    dispatchKey(document.activeElement as HTMLElement, key, keyCode);
 
     await flushNavigationScheduler();
     expect(document.activeElement).toBe(inside);
@@ -1364,7 +1366,7 @@ async function expectFocusOwnershipCollision(
 ): Promise<void> {
   await waitFor(() => {
     expect(errors.map((error) => error.message)).toContain(
-      `Norigin focusKey "${focusKey}" already has a mounted Noira owner.`,
+      `focusKey "${focusKey}" already has a mounted Noira owner.`,
     );
   });
 }
@@ -1418,16 +1420,9 @@ function getScopeElement(scopeKey: string): HTMLElement {
   return scope;
 }
 
-async function updateLayoutsAndFocus(focusKey: string): Promise<void> {
+async function focusControl(focusKey: string): Promise<void> {
   await act(async () => {
-    await updateAllLayouts();
-    await setFocus(focusKey);
-  });
-}
-
-async function waitForThrottleWindow(): Promise<void> {
-  await act(async () => {
-    await new Promise((resolve) => window.setTimeout(resolve, 110));
+    document.querySelector<HTMLElement>('[data-focus-key="' + focusKey + '"]')!.focus();
   });
 }
 

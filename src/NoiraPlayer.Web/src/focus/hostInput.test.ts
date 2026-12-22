@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { HostInputEvent } from '../bridge';
 import {
-  dispatchHostInput,
+  keyboardCommand,
   HostInputKeyDeduper,
   installHostInputDedupeCapture,
 } from './hostInput';
@@ -13,6 +13,14 @@ afterEach(() => {
 });
 
 describe('host input adapter', () => {
+  it('pairs a virtual-key echo with a held direction before command dispatch', () => {
+    const deduper = new HostInputKeyDeduper(() => 0);
+    deduper.rememberHostInput(createInput('moveRight', 'pressed', 'gamepad'));
+    const event = { key: 'Unidentified', keyCode: 39, type: 'keydown', isTrusted: true };
+    expect(deduper.shouldSuppressNativeEvent(event)).toBe(true);
+    expect(deduper.shouldSuppressNativeEvent({ ...event, keyCode: 0, code: 'ArrowRight' })).toBe(true);
+  });
+
   it.each([37, 38, 39, 40])('filters Xbox editor echoes with virtual key %i in either order', keyCode => {
     const deduper = new HostInputKeyDeduper(() => 0, undefined, () => true);
     const echo = { isTrusted: true, type: 'keydown', key: 'Unidentified', keyCode };
@@ -125,95 +133,11 @@ describe('host input adapter', () => {
     expect(deduper.shouldSuppressHostInput(push)).toBe(false);
   });
 
-  it('dispatches a bubbling keyboard event from the active element', () => {
-    const button = document.createElement('button');
-    document.body.append(button);
-    button.focus();
-    const buttonListener = vi.fn();
-    const windowListener = vi.fn();
-    button.addEventListener('keydown', buttonListener);
-    window.addEventListener('keydown', windowListener, { once: true });
-
-    dispatchHostInput({
-      type: 'host.input',
-      version: 1,
-      sequence: 1,
-      command: 'moveRight',
-      phase: 'repeated',
-      source: 'gamepad',
-      timestamp: 1,
-    });
-
-    expect(buttonListener).toHaveBeenCalledOnce();
-    expect(windowListener).toHaveBeenCalledOnce();
-    const event = buttonListener.mock.calls[0]?.[0] as KeyboardEvent;
-    expect(event.key).toBe('ArrowRight');
-    expect(event.repeat).toBe(true);
-    expect(event.bubbles).toBe(true);
-  });
-
-  it('maps accept release to Enter keyup and falls back to window', () => {
-    const listener = vi.fn();
-    window.addEventListener('keyup', listener, { once: true });
-
-    dispatchHostInput({
-      type: 'host.input',
-      version: 1,
-      sequence: 2,
-      command: 'accept',
-      phase: 'released',
-      source: 'remote',
-      timestamp: 2,
-    });
-
-    expect(listener).toHaveBeenCalledOnce();
-    const event = listener.mock.calls[0]?.[0] as KeyboardEvent;
-    expect(event.type).toBe('keyup');
-    expect(event.key).toBe('Enter');
-  });
-
-  it.each(['back', 'menu', 'view'] as const)(
-    'does not turn %s into a DOM keyboard event',
-    (command) => {
-    const listener = vi.fn();
-      window.addEventListener('keydown', listener, { once: true });
-
-    dispatchHostInput({
-      type: 'host.input',
-        version: 1,
-        sequence: 3,
-        command,
-        phase: 'pressed',
-        source: 'gamepad',
-        timestamp: 3,
-    });
-
-      expect(listener).not.toHaveBeenCalled();
-    },
-  );
-
-  it('lets the synthetic adapter event reach DOM consumers', () => {
-    let now = 100;
-    const deduper = new HostInputKeyDeduper(() => now);
-    const removeCapture = installHostInputDedupeCapture(deduper);
-    const listener = vi.fn();
-    window.addEventListener('keydown', listener, { once: true });
-    const hostInput = createInput('moveRight', 'pressed', 'gamepad');
-    deduper.rememberHostInput(hostInput);
-
-    dispatchHostInput(hostInput);
-
-    expect(listener).toHaveBeenCalledOnce();
-    expect((listener.mock.calls[0]?.[0] as KeyboardEvent).isTrusted).toBe(false);
-    now += 1;
-    expect(
-      deduper.shouldSuppressNativeEvent({
-        isTrusted: true,
-        key: 'ArrowRight',
-        type: 'keydown',
-      }),
-    ).toBe(true);
-    removeCapture();
+  it.each([
+    ['Enter', 'accept'], ['I', 'details'], ['Escape', 'back'], ['GoBack', 'back'],
+    ['BrowserBack', 'back'], ['PageDown', 'rightShoulder'], ['ArrowUp', 'moveUp'], ['Tab', undefined],
+  ])('maps %s to semantic input', (key, expected) => {
+    expect(keyboardCommand(new KeyboardEvent('keydown', { key }))).toBe(expected);
   });
 
   it('suppresses one matching trusted platform mapping after gamepad input', () => {

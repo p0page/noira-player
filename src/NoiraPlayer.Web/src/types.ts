@@ -85,8 +85,9 @@ export interface MediaItem {
   overview?: string;
   runtimeTicks?: number;
   startPositionTicks?: number;
+  lastPlayedAt?: number;
   // Local display metadata only. Never sent through the bridge.
-  resumeBase?: { ticks?: number; source?: string };
+  resumeBase?: { ticks?: number };
   mediaSourceId?: string;
   artwork: MediaArtwork;
   // Temporary App.tsx compatibility; Task 8 consumes artwork directly.

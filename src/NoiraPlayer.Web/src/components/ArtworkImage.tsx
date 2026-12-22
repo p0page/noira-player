@@ -5,6 +5,24 @@ import { ArtworkCache, type DecodedArt } from '../artworkCache';
 export const ArtworkContext = createContext<ArtworkCache | undefined>(undefined);
 export type ArtworkPriority = 'deferred' | 'initial-viewport';
 
+// Snapshot the outgoing viewport before any cleanup removes an image.
+// Interleaving a layout read with every DOM removal forces layout per card.
+let leaving: WeakMap<Element, boolean> | undefined;
+function inLeavingViewport(slot: Element) {
+  if (!slot.isConnected) return false;
+  if (!leaving?.has(slot)) {
+    leaving = new WeakMap();
+    for (const image of document.querySelectorAll('.artwork-slot > img')) {
+      const parent = image.parentElement!;
+      const bounds = parent.parentElement?.getBoundingClientRect();
+      leaving.set(parent, !!bounds && bounds.right > 0 && bounds.left < innerWidth &&
+        bounds.bottom > 0 && bounds.top < innerHeight);
+    }
+    queueMicrotask(() => { leaving = undefined; });
+  }
+  return leaving.get(slot);
+}
+
 export function ArtworkImage({ candidates, portrait = false, priority, preload, returnSlot }: {
   candidates: string[];
   returnSlot?: string;
@@ -28,14 +46,11 @@ export function ArtworkImage({ candidates, portrait = false, priority, preload, 
     const entries = loaded.current;
     return () => {
       const image = target.firstChild;
-      if (image && returnSlot) {
-        const bounds = target.parentElement?.getBoundingClientRect();
-        if (bounds && bounds.right > 0 && bounds.left < innerWidth && bounds.bottom > 0 && bounds.top < innerHeight) {
-          for (const [shape, entry] of entries) {
-            if (entry.art.image !== image) continue;
-            image.remove();
-            cache.retain(JSON.stringify([returnSlot, shape, entry.key]), entry.art);
-          }
+      if (image && returnSlot && inLeavingViewport(target)) {
+        for (const [shape, entry] of entries) {
+          if (entry.art.image !== image) continue;
+          image.remove();
+          cache.retain(JSON.stringify([returnSlot, shape, entry.key]), entry.art);
         }
       }
       target.replaceChildren();

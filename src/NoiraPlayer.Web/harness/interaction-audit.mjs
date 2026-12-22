@@ -62,7 +62,7 @@ export function checkInteractionChanges(changes) {
   const files = [...changes.keys()];
   const adds = (file, pattern) => changes.get(file).added.some(line => pattern.test(line.trim()));
   const webRule = files.some(file => file.startsWith(web + 'src/') && !file.includes('.test.') && (
-    /\/(focus|navigation)\/.*\.tsx?$|\/components\/(Guide|BrowseShell)\.tsx$/.test(file) ||
+    /\/(focus|navigation)\/.*\.tsx?$|\/components\/(Guide|BrowseShell|BrowseTabHost)\.tsx$/.test(file) ||
     (file.endsWith('.tsx') && changes.get(file).lines.some(line =>
       /FocusScope|boundaryDirections|orderedKeys|onNavigate|onSwitchTab|focusKey=|<Focusable\b/.test(line))) ||
     (file.endsWith('.css') && changes.get(file).layout)
@@ -71,8 +71,8 @@ export function checkInteractionChanges(changes) {
     /\/(focus\/|navigation\/|pages\/|components\/|App\.)[^/]*\.?test\.tsx?$/.test(file) &&
     adds(file, /^expect\(|^await waitFor\(\(\) => expect\(/));
   const probe = files.some(file => file.startsWith(web + 'harness/') &&
-    /\/(xbox-input|details-layout|auth-layout|focus-regression)\.mjs$/.test(file) &&
-    adds(file, /^(?:assert[.(]|.*\bissues\.push\()/));
+    /\/(xbox-input|details-layout|auth-layout|focus-regression|tab-performance)\.mjs$/.test(file) &&
+    adds(file, /^(?:assert[.(]|.*\b(?:issues|errors)\.push\()/));
   if ((webRule || declarations) && !unit) issues.push('missing-web-interaction-assertion');
   if ((webRule || declarations) && !assertions.size && !probe) issues.push('missing-browser-interaction-assertion');
 

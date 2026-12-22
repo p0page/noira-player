@@ -1034,6 +1034,13 @@ input[data-native-editing]::placeholder { opacity: 0; }
   scroll-margin-block: var(--tv-safe);
 }
 
+/* Skip offscreen poster rails without changing scroll geometry. The reserve
+   is heading + track padding + caption + the 2:3 poster; no card clipping. */
+[data-device="xbox"] .media-row > [data-kind="latest"] {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto calc(var(--poster-width) * 1.5 + 7.25em);
+}
+
 .home-page__rows > .media-row:nth-child(3) { margin-top: 1.65em; }
 
 .app-root[data-device="xbox"] .media-row__track {
@@ -1122,8 +1129,12 @@ input[data-native-editing]::placeholder { opacity: 0; }
   scroll-margin-block: .48em;
 }
 
-[data-restoring-viewport] .media-card,
-[data-restoring-viewport] .media-card * {
+html:has([data-restoring-viewport]) {
+  overflow-anchor: none;
+}
+
+[data-restoring-viewport="true"] .media-card,
+[data-restoring-viewport="true"] .media-card * {
   transition: none !important;
 }
 

@@ -80,11 +80,8 @@ as Licenses/FFmpeg/iconv.txt.
 
 ## Web UI
 
-See Licenses/Web in the candidate. React, React DOM, scheduler, lodash-es
-and Norigin Spatial Navigation (including its core and React packages) use
-the MIT license. Lucide React ships its own license and attribution.
-Norigin Spatial Navigation: Copyright (c) 2022 NoriginMedia.
-https://github.com/NoriginMedia/norigin-spatial-navigation/blob/main/LICENSE
+See Licenses/Web in the candidate. React, React DOM and scheduler use the
+MIT license. Lucide React ships its own license and attribution.
 
 ## FFmpeg release review
 

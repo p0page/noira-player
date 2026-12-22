@@ -35,7 +35,7 @@ namespace NoiraPlayer.App.Views
         private static readonly bool UseNativePlaybackBackend = true;
         private readonly PlaybackSeekGesture _seekGesture = new();
         private long? _seekingTo;
-        private readonly DispatcherTimer _tapTimer = new() { Interval = TimeSpan.FromMilliseconds(32) };
+        private readonly DispatcherTimer _seekTimer = new() { Interval = TimeSpan.FromMilliseconds(32) };
         private readonly DispatcherTimer _pauseFlashTimer = new() { Interval = TimeSpan.FromMilliseconds(750) };
         private bool _showingPause;
         private readonly PlaybackTransportNavigation _transportNavigation = new();
@@ -47,7 +47,6 @@ namespace NoiraPlayer.App.Views
         private readonly ApplicationDataSessionStore _sessionStore = new ApplicationDataSessionStore();
         private readonly PlaybackPreferenceStore _playbackPreferences = new PlaybackPreferenceStore();
         private readonly TaskCompletionSource<bool> _nativeSurfaceReadySource = new TaskCompletionSource<bool>();
-        private readonly SeekPreviewSession _seekPreview = new SeekPreviewSession(TimeSpan.FromSeconds(1.8), TimeSpan.FromSeconds(5), 0.55);
         private readonly DispatcherTimer _progressTimer;
         private readonly DispatcherTimer _timelineTimer = new DispatcherTimer
         {
@@ -55,7 +54,6 @@ namespace NoiraPlayer.App.Views
         };
         private static readonly TimeSpan OverlayTimeout = TimeSpan.FromSeconds(5);
         private readonly Stopwatch _overlayIdle = new Stopwatch();
-        private readonly DispatcherTimer _seekPreviewTimer;
         private WinRtNativePlaybackEngine? _nativeEngine;
         private HttpClient? _httpClient;
         private EmbyApiClient? _embyClient;
@@ -88,6 +86,7 @@ namespace NoiraPlayer.App.Views
         private double _nativeSurfaceAttachedWidth;
         private double _nativeSurfaceAttachedHeight;
         internal PlaybackSessionRequest? ReturnProgress => _playback.ReturnProgress;
+        internal Task<string> StopReport { get; private set; } = Task.FromResult("unknown");
         internal string? PlaybackId => _launchRequest?.PlaybackId;
         internal bool PlaybackCompleted => _playback.Completed;
         private string _lastPlaybackFailureMessage = "";
@@ -125,7 +124,7 @@ namespace NoiraPlayer.App.Views
                 };
             }
             _scrubFeedbackTimer.Tick += ScrubFeedbackTimer_OnTick;
-            _tapTimer.Tick += TapTimer_OnTick;
+            _seekTimer.Tick += SeekTimer_OnTick;
             _pauseFlashTimer.Tick += PauseFlashTimer_OnTick;
             // Slider and Thumb handle these events themselves. A stationary drag
             // must not time out and return focus to the buttons under the pointer.
@@ -184,11 +183,6 @@ namespace NoiraPlayer.App.Views
             _progressTimer.Tick += ProgressTimer_OnTick;
             // Local UI cadence is independent of the Emby reporting interval.
             _timelineTimer.Tick += TimelineTimer_OnTick;
-            _seekPreviewTimer = new DispatcherTimer
-            {
-                Interval = TimeSpan.FromMilliseconds(100)
-            };
-            _seekPreviewTimer.Tick += SeekPreviewTimer_OnTick;
             NativeSurface.SizeChanged += NativeSurface_OnSizeChanged;
             SizeChanged += (_, _) => UpdateOverlayPlacement();
             PlaybackTransportStrip.SizeChanged += (_, _) => UpdateSubtitleInset();
@@ -540,7 +534,11 @@ namespace NoiraPlayer.App.Views
                 return;
             }
 
-            BeginOrMoveSeekPreview(TimeSpan.FromSeconds(Math.Max(0, e.NewValue)), relative: false);
+            if (!OnTimeline) FocusTransportTarget(PlaybackTransportFocusTarget.Timeline);
+            if (!OnTimeline) return;
+            _seekGesture.MoveTo(TimeSpan.FromSeconds(Math.Max(0, e.NewValue)).Ticks,
+                _seekingTo ?? GetCurrentPositionTicks(), _durationTicks, Environment.TickCount64);
+            RefreshScrub();
         }
 
         private void More_OnClick(object sender, RoutedEventArgs e)
@@ -559,9 +557,9 @@ namespace NoiraPlayer.App.Views
         private void SetTransportTarget(PlaybackTransportFocusTarget? target)
         {
             if (target != PlaybackTransportFocusTarget.Timeline) _progressPointer = null;
-            if (target != PlaybackTransportFocusTarget.Timeline && _seekPreview.IsActive)
+            if (OnTimeline && target != PlaybackTransportFocusTarget.Timeline && _seekGesture.HasPendingTarget)
             {
-                ClearSeekPreview();
+                CancelScrub();
                 UpdateProgressSlider();
             }
             _transportNavigation.Focus(target);
@@ -743,23 +741,26 @@ namespace NoiraPlayer.App.Views
 
         private void CancelScrub()
         {
-            _tapTimer.Stop();
+            _seekTimer.Stop();
             _seekGesture.Cancel();
+            SeekPreviewBlock.Visibility = Visibility.Collapsed;
             _scrubFeedbackTimer.Stop();
             ScrubHint.Visibility = Visibility.Collapsed;
         }
 
         private void QueueSkip(int direction)
         {
-            if (!IsPlaybackSeekable() || _seekPreview.IsActive) return;
+            if (!IsPlaybackSeekable() || _seekGesture.IsPreviewing) return;
             _seekGesture.Tap(direction, Environment.TickCount64, _seekingTo ?? GetCurrentPositionTicks(), _durationTicks);
             RefreshScrub();
         }
 
         private void RefreshScrub()
         {
-            if (_seekGesture.HasDeadline) _tapTimer.Start();
-            else _tapTimer.Stop();
+            if (_seekGesture.HasDeadline || _seekGesture.IsHeld) _seekTimer.Start();
+            else _seekTimer.Stop();
+            if (_overlayVisible && _seekGesture.IsPreviewing) UpdateSeekPreviewBlock();
+            else SeekPreviewBlock.Visibility = Visibility.Collapsed;
             if (_overlayVisible)
             {
                 _overlayIdle.Restart();
@@ -773,8 +774,15 @@ namespace NoiraPlayer.App.Views
                 ScrubHint.Visibility = Visibility.Collapsed;
         }
 
-        private async void TapTimer_OnTick(object? sender, object e)
+        private async void SeekTimer_OnTick(object? sender, object e)
         {
+            if (_progressPointer.HasValue) return;
+            if (_seekGesture.IsHeld)
+            {
+                _seekGesture.Advance(Environment.TickCount64, _durationTicks);
+                RefreshScrub();
+                return;
+            }
             await TryCommitSeekAsync();
         }
 
@@ -787,7 +795,7 @@ namespace NoiraPlayer.App.Views
             }
             var decision = _seekGesture.TakeDue(Environment.TickCount64, _playback.Busy);
             if (decision.Kind != SeekPreviewDecisionKind.Commit) return;
-            _tapTimer.Stop();
+            _seekTimer.Stop();
             _seekingTo = decision.PositionTicks;
             UpdatePlaybackBadge();
             try
@@ -822,37 +830,36 @@ namespace NoiraPlayer.App.Views
                 if (ReferenceEquals(FocusManager.GetFocusedElement(), StreamUrlBox)) return false;
                 if (phase == InputPhase.Pressed)
                     await ApplyOverlayInputActionAsync(PlaybackOverlayInputPolicy.Decide(
-                        PlaybackOverlayShortcut.ToggleControls, _seekPreview.IsActive, _moreVisible, _overlayVisible));
+                        PlaybackOverlayShortcut.ToggleControls, _seekGesture.IsPreviewing, _moreVisible, _overlayVisible));
                 return true;
             }
-
-            if (!_overlayVisible)
+            if (!_moreVisible && !ReferenceEquals(FocusManager.GetFocusedElement(), StreamUrlBox))
             {
-                var direction = key switch
+                if (key is VirtualKey.GamepadLeftShoulder or VirtualKey.GamepadRightShoulder)
                 {
-                    VirtualKey.Left or VirtualKey.GamepadDPadLeft or VirtualKey.GamepadLeftThumbstickLeft => -1,
-                    VirtualKey.Right or VirtualKey.GamepadDPadRight or VirtualKey.GamepadLeftThumbstickRight => 1,
-                    _ => 0
-                };
-                if (direction != 0)
+                    HandleSeek(key == VirtualKey.GamepadLeftShoulder ? -1 : 1, phase, SeekProfile.Fast);
+                    return true;
+                }
+                if ((!_overlayVisible || (_seekGesture.IsPreviewing && !OnTimeline)) &&
+                    TryMapTransportFocusDirection(key) is { } direction)
                 {
-                    if (!IsPlaybackSeekable()) return true;
-                    _seekGesture.Handle(direction, phase, Environment.TickCount64,
-                        _seekingTo ?? GetCurrentPositionTicks(), _durationTicks, previewModifierDown);
-                    RefreshScrub();
+                    HandleSeek(direction == PlaybackTransportFocusDirection.Left ? -1 : 1, phase,
+                        SeekProfile.Standard, previewModifierDown);
                     return true;
                 }
                 if (phase == InputPhase.Pressed && _seekGesture.HasPendingTarget)
                 {
-                    var confirm = key is VirtualKey.GamepadA or VirtualKey.Enter or VirtualKey.Space;
-                    var cancel = key is VirtualKey.GamepadB or VirtualKey.Escape or VirtualKey.GoBack;
-                    if (confirm || cancel)
+                    if (key is VirtualKey.GamepadA or VirtualKey.Enter or VirtualKey.Space)
                     {
-                        if (confirm) await ConfirmSeekAsync(_seekGesture.TargetTicks);
-                        else CancelScrub();
+                        await ConfirmSeekAsync(_seekGesture.TargetTicks);
                         return true;
                     }
-                    if (_seekGesture.IsPreviewing) return true;
+                    if (key is VirtualKey.GamepadB or VirtualKey.Escape or VirtualKey.GoBack)
+                    {
+                        CancelScrub();
+                        UpdateProgressSlider();
+                        return true;
+                    }
                 }
             }
 
@@ -860,6 +867,8 @@ namespace NoiraPlayer.App.Views
             {
                 if (!OwnsTransportDirection(key) || TryMapTransportFocusDirection(key) is not { } released)
                     return false;
+                if (OnTimeline) HandleSeek(released == PlaybackTransportFocusDirection.Left ? -1 : 1,
+                    phase, SeekProfile.Standard);
                 _transportNavigation.RouteHorizontal(released, phase);
                 return true;
             }
@@ -901,7 +910,7 @@ namespace NoiraPlayer.App.Views
             {
                 var action = PlaybackOverlayInputPolicy.Decide(
                     shortcut.Value,
-                    _seekPreview.IsActive,
+                    _seekGesture.IsPreviewing,
                     _moreVisible,
                     _overlayVisible,
                     ShouldBackExitPlaybackPage());
@@ -926,6 +935,13 @@ namespace NoiraPlayer.App.Views
             _overlayVisible && !_moreVisible &&
             (TryMapTransportFocusDirection(key).HasValue || TryMapPlaybackShortcut(key) == PlaybackOverlayShortcut.Reveal) &&
             !ReferenceEquals(FocusManager.GetFocusedElement(), StreamUrlBox);
+        private void HandleSeek(int direction, InputPhase phase, SeekProfile profile, bool previewOnly = false)
+        {
+            if (_suspended || _leaving || !IsPlaybackSeekable() || _progressPointer.HasValue) return;
+            _seekGesture.Handle(direction, phase, Environment.TickCount64,
+                _seekingTo ?? GetCurrentPositionTicks(), _durationTicks, previewOnly, profile);
+            RefreshScrub();
+        }
 
         private void HandleTransportHorizontalKey(PlaybackTransportFocusDirection direction, bool shiftDown, InputPhase phase)
         {
@@ -943,11 +959,8 @@ namespace NoiraPlayer.App.Views
             if (action == PlaybackHorizontalAction.Consume) return;
             if (action == PlaybackHorizontalAction.Seek)
             {
-                if (CanAcceptSeekInput())
-                {
-                    BeginOrMoveSeekPreview(TimeSpan.FromSeconds(
-                        direction == PlaybackTransportFocusDirection.Left ? -5 : 5), relative: true);
-                }
+                HandleSeek(direction == PlaybackTransportFocusDirection.Left ? -1 : 1,
+                    phase, SeekProfile.Standard, shiftDown);
                 return;
             }
 
@@ -975,7 +988,7 @@ namespace NoiraPlayer.App.Views
         {
             if (!_overlayVisible ||
                 _moreVisible ||
-                _seekPreview.IsActive)
+                _seekGesture.IsPreviewing)
             {
                 return false;
             }
@@ -1056,7 +1069,7 @@ namespace NoiraPlayer.App.Views
 
             if (!PlaybackOverlayInputPolicy.ShouldRouteMoreDrawerComboBoxDirectionalInput(
                 _moreVisible,
-                _seekPreview.IsActive,
+                _seekGesture.IsPreviewing,
                 comboBox.IsDropDownOpen,
                 TryMapMoreDrawerFocusDirection(e.Key).HasValue))
             {
@@ -1097,7 +1110,7 @@ namespace NoiraPlayer.App.Views
             return shortcut.HasValue &&
                 PlaybackOverlayInputPolicy.ShouldRouteHandledShortcutInput(
                     shortcut.Value,
-                    _seekPreview.IsActive,
+                    _seekGesture.IsPreviewing,
                     _moreVisible,
                     IsAnyMoreDrawerComboBoxOpen(),
                     _overlayVisible);
@@ -1131,7 +1144,7 @@ namespace NoiraPlayer.App.Views
 
         private bool ShouldLetFocusedControlHandleKey(VirtualKey key)
         {
-            if (!PlaybackOverlayInputPolicy.ShouldRouteFocusedControlInput(_moreVisible, _seekPreview.IsActive))
+            if (!PlaybackOverlayInputPolicy.ShouldRouteFocusedControlInput(_moreVisible, _seekGesture.IsPreviewing))
             {
                 return false;
             }
@@ -1168,7 +1181,7 @@ namespace NoiraPlayer.App.Views
 
             var action = PlaybackOverlayInputPolicy.Decide(
                 PlaybackOverlayShortcut.Pointer,
-                _seekPreview.IsActive,
+                _seekGesture.IsPreviewing,
                 _moreVisible,
                 _overlayVisible,
                 ShouldBackExitPlaybackPage());
@@ -1198,12 +1211,10 @@ namespace NoiraPlayer.App.Views
                 case VirtualKey.Down:
                     return PlaybackOverlayShortcut.Reveal;
 
-                case VirtualKey.GamepadLeftShoulder:
                 case VirtualKey.GamepadDPadLeft:
                 case VirtualKey.Left:
                     return PlaybackOverlayShortcut.SkipBack;
 
-                case VirtualKey.GamepadRightShoulder:
                 case VirtualKey.GamepadDPadRight:
                 case VirtualKey.Right:
                     return PlaybackOverlayShortcut.SkipForward;
@@ -1276,11 +1287,12 @@ namespace NoiraPlayer.App.Views
                     return;
 
                 case PlaybackOverlayInputAction.ConfirmSeekPreview:
-                    await CompleteSeekPreviewDecisionAsync(_seekPreview.Confirm());
+                    await ConfirmSeekAsync(_seekGesture.TargetTicks);
                     return;
 
                 case PlaybackOverlayInputAction.CancelSeekPreview:
-                    await CompleteSeekPreviewDecisionAsync(_seekPreview.Cancel());
+                    CancelScrub();
+                    UpdateProgressSlider();
                     return;
 
                 case PlaybackOverlayInputAction.ActivateDrawerControl:
@@ -1342,7 +1354,6 @@ namespace NoiraPlayer.App.Views
                 if (args.State == CorePlaybackState.Failed || args.State == CorePlaybackState.Stopped)
                 {
                     CancelScrub();
-                    ClearSeekPreview();
                     _progressTimer.Stop();
                 }
 
@@ -1378,10 +1389,10 @@ namespace NoiraPlayer.App.Views
             if (!_playback.BeginTeardown()) return;
             DetachPlaybackInput();
             DetachPlaybackKeyHandler();
-            _tapTimer.Tick -= TapTimer_OnTick;
+            _seekTimer.Tick -= SeekTimer_OnTick;
             _pauseFlashTimer.Stop();
             _pauseFlashTimer.Tick -= PauseFlashTimer_OnTick;
-            ClearSeekPreview();
+            CancelScrub();
             await PlaybackDiagnosticsLog.WriteLineAsync("Playback page unloaded begin");
             _orchestrator.StateChanged -= Orchestrator_OnStateChanged;
             _progressTimer.Stop();
@@ -1389,8 +1400,6 @@ namespace NoiraPlayer.App.Views
             _timelineTimer.Stop();
             _timelineTimer.Tick -= TimelineTimer_OnTick;
             _overlayIdle.Reset();
-            _seekPreviewTimer.Stop();
-            _seekPreviewTimer.Tick -= SeekPreviewTimer_OnTick;
             _scrubFeedbackTimer.Stop();
             _scrubFeedbackTimer.Tick -= ScrubFeedbackTimer_OnTick;
             PlaybackSessionRequest? stoppedRequest = null;
@@ -1420,7 +1429,7 @@ namespace NoiraPlayer.App.Views
                 }
                 finally
                 {
-                    _previousReports = _reports.FinishAsync(_httpClient);
+                    _previousReports = StopReport = _reports.FinishAsync(_httpClient);
                     TeardownCompleted?.Invoke(this, EventArgs.Empty);
                 }
             }
@@ -2278,12 +2287,46 @@ namespace NoiraPlayer.App.Views
             return true;
         }
 
+        private async Task VerifyScrubRoutingAsync()
+        {
+            ShowOverlay();
+            FocusTransportTarget(PlaybackTransportFocusTarget.Timeline);
+            foreach (var key in new[] { VirtualKey.GamepadDPadLeft, VirtualKey.GamepadLeftShoulder })
+            {
+                var origin = GetCurrentPositionTicks();
+                if (!OnTimeline || !await HandlePlaybackKeyAsync(key, false, InputPhase.Pressed))
+                    throw new InvalidOperationException("Timeline input");
+                await Task.Delay(550);
+                if (!await HandlePlaybackKeyAsync(key, false, InputPhase.Released) ||
+                    !_seekGesture.IsPreviewing || _seekGesture.HasDeadline ||
+                    (key == VirtualKey.GamepadDPadLeft ? _seekGesture.TargetTicks > origin - TimeSpan.FromSeconds(10).Ticks
+                        : _seekGesture.TargetTicks != 0))
+                    throw new InvalidOperationException("Held preview");
+                if (!await HandlePlaybackKeyAsync(VirtualKey.GamepadB, false, InputPhase.Pressed) ||
+                    _seekGesture.HasPendingTarget || !_overlayVisible || !OnTimeline)
+                    throw new InvalidOperationException("Cancel preview");
+                HarnessSession.Mark("preview-canceled " + key);
+            }
+        }
+
         private async Task ObserveHarnessPlaybackAsync()
         {
             try
             {
                 var remote = HarnessSession.Remote;
                 var controls = HarnessSession.Controls;
+                if (HarnessSession.Replaying)
+                {
+                    for (int i = 0; i < 6; i++)
+                    {
+                        await Task.Delay(500);
+                        if (TryReadQualityRunMetrics(out var replay))
+                            HarnessSession.Mark($"replay-clock {replay.VideoPositionTicks} {replay.AudioClockTicks} {replay.RenderedVideoFrames}");
+                    }
+                    if (controls) await VerifyScrubRoutingAsync();
+                    if (Frame != null && ReferenceEquals(Frame.Content, this) && Frame.CanGoBack) Frame.GoBack();
+                    return;
+                }
                 var pauseAt = controls ? 23 : 69;
                 var seekAt = controls ? 26 : 93;
                 for (var i = 0; i < (remote ? 124 : controls ? 34 : 24) && ReferenceEquals(Frame?.Content, this); i++)
@@ -3354,7 +3397,7 @@ namespace NoiraPlayer.App.Views
         internal async Task SuspendPlaybackAsync(DateTimeOffset deadline)
         {
             _suspended = true;
-            ClearSeekPreview();
+            CancelScrub();
             _progressTimer.Stop();
             if (_leaving) return;
             var budget = (deadline - DateTimeOffset.UtcNow).TotalMilliseconds - 250;
@@ -3739,7 +3782,7 @@ namespace NoiraPlayer.App.Views
                 return;
             }
 
-            if (_hasPlaybackContext && !_seekPreview.IsActive)
+            if (_hasPlaybackContext && !_seekGesture.IsPreviewing)
             {
                 UpdateProgressSlider();
             }
@@ -3751,18 +3794,6 @@ namespace NoiraPlayer.App.Views
             _playback.ReportProgress(PlaybackProgressEvent.TimeUpdate);
             RefreshTimelineDuration();
             UpdateProgressSlider();
-        }
-
-        private async void SeekPreviewTimer_OnTick(object? sender, object e)
-        {
-            if (_progressPointer.HasValue) return;
-            var decision = _seekPreview.DecideTimeout(GetSeekPreviewNow());
-            if (decision.Kind == SeekPreviewDecisionKind.None)
-            {
-                return;
-            }
-
-            await CompleteSeekPreviewDecisionAsync(decision);
         }
 
         private void PauseFlashTimer_OnTick(object? sender, object e)
@@ -4165,6 +4196,7 @@ namespace NoiraPlayer.App.Views
                 return;
             }
 
+            CancelScrub();
             _progressPointer = null;
             _overlayIdle.Reset();
             _overlayVisible = false;
@@ -4176,55 +4208,6 @@ namespace NoiraPlayer.App.Views
             UpdateOverlayPlacement();
             SetTransportTarget(null);
             Focus(FocusState.Programmatic);
-        }
-
-        private void BeginOrMoveSeekPreview(TimeSpan value, bool relative)
-        {
-            if (!OnTimeline) FocusTransportTarget(PlaybackTransportFocusTarget.Timeline);
-            if (!OnTimeline) return;
-            var now = GetSeekPreviewNow();
-            if (!_seekPreview.IsActive)
-            {
-                var start = _seekGesture.HasPendingTarget ? _seekGesture.TargetTicks : _seekingTo ?? GetCurrentPositionTicks();
-                CancelScrub();
-                _seekPreview.Begin(start, now);
-            }
-            var positionTicks = relative ? _seekPreview.TargetTicks + value.Ticks : value.Ticks;
-            _seekPreview.MoveTo(ClampToDuration(positionTicks), now);
-            UpdateSeekPreviewBlock();
-            UpdateProgressSlider();
-            _seekPreviewTimer.Start();
-        }
-
-        private async Task CompleteSeekPreviewDecisionAsync(SeekPreviewDecision decision)
-        {
-            if (decision.Kind == SeekPreviewDecisionKind.None)
-            {
-                return;
-            }
-
-            _seekPreviewTimer.Stop();
-            SeekPreviewBlock.Visibility = Visibility.Collapsed;
-            _overlayIdle.Restart();
-
-            if (decision.Kind == SeekPreviewDecisionKind.Commit)
-            {
-                if (!IsPlaybackSeekable())
-                {
-                    ShowPlaybackNotReady();
-                    return;
-                }
-
-                await ConfirmSeekAsync(decision.PositionTicks);
-                return;
-            }
-
-            UpdateStatus(_orchestrator.State, AppLanguage.Text("已取消跳转", "Seek canceled"));
-            UpdateProgressSlider();
-            if (_infoVisible)
-            {
-                UpdateInfo();
-            }
         }
 
         private async Task CommitSeekPreviewAsync(long positionTicks)
@@ -4250,30 +4233,8 @@ namespace NoiraPlayer.App.Views
         private void UpdateSeekPreviewBlock()
         {
             SeekPreviewBlock.Text = PlaybackSeekPreviewPrompt.Format(
-                TimeSpan.FromTicks(Math.Max(0, _seekPreview.TargetTicks)));
+                TimeSpan.FromTicks(Math.Max(0, _seekGesture.TargetTicks)));
             SeekPreviewBlock.Visibility = Visibility.Visible;
-        }
-
-        private void ClearSeekPreview()
-        {
-            if (_seekPreview.IsActive)
-            {
-                _seekPreview.Cancel();
-            }
-
-            _seekPreviewTimer.Stop();
-            SeekPreviewBlock.Visibility = Visibility.Collapsed;
-        }
-
-        private bool CanAcceptSeekInput()
-        {
-            if (!IsPlaybackSeekable())
-            {
-                ShowPlaybackNotReady();
-                return false;
-            }
-
-            return true;
         }
 
         private bool IsPlaybackSeekable()
@@ -4300,18 +4261,9 @@ namespace NoiraPlayer.App.Views
             }
         }
 
-        private void ShowPlaybackNotReady()
-        {
-            ClearSeekPreview();
-            ShowOverlay();
-            UpdateStatus(_orchestrator.State, AppLanguage.Text("暂时无法跳转", "Seeking unavailable"));
-        }
-
         private void UpdateProgressSlider()
         {
-            var positionTicks = _seekPreview.IsActive
-                ? _seekPreview.TargetTicks
-                : _seekGesture.HasPendingTarget ? _seekGesture.TargetTicks : _seekingTo ?? GetCurrentPositionTicks();
+            var positionTicks = _seekGesture.HasPendingTarget ? _seekGesture.TargetTicks : _seekingTo ?? GetCurrentPositionTicks();
             var positionSeconds = Math.Max(0, TimeSpan.FromTicks(positionTicks).TotalSeconds);
             var durationSeconds = _durationTicks > 0
                 ? TimeSpan.FromTicks(_durationTicks).TotalSeconds
@@ -4340,7 +4292,7 @@ namespace NoiraPlayer.App.Views
         {
             return PlaybackOverlayInputPolicy.ShouldKeepOverlayPinned(
                 _moreVisible,
-                _seekPreview.IsActive || _progressPointer.HasValue,
+                (_overlayVisible && _seekGesture.HasPendingTarget) || _progressPointer.HasValue,
                 _launchRequest == null && ManualDebugPanel.Visibility == Visibility.Visible,
                 IsPlaybackOpeningOrBusy(),
                 PlaybackNeedsAttention(),
@@ -4594,17 +4546,6 @@ namespace NoiraPlayer.App.Views
         }
 
         private long GetCurrentPositionTicks() => _playback.CurrentPosition();
-
-        private long ClampToDuration(long positionTicks)
-        {
-            var clamped = Math.Max(0, positionTicks);
-            return _durationTicks > 0 ? Math.Min(_durationTicks, clamped) : clamped;
-        }
-
-        private static TimeSpan GetSeekPreviewNow()
-        {
-            return TimeSpan.FromSeconds((double)Stopwatch.GetTimestamp() / Stopwatch.Frequency);
-        }
 
         private static string FormatPosition(TimeSpan position)
         {

@@ -1,3 +1,4 @@
+import reportFixture from '../../../tests/contracts/playback-report.json';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createBridgeRequest,
@@ -162,6 +163,12 @@ describe('bridge', () => {
     const send = (playbackId:string) => receive?.({data:{
       type:'host.lifecycle',event:'playback-returned',playbackId,returnId:4,
     }});
+    const receipt = {...reportFixture, playbackId:'current'};
+    receive?.({data:{...receipt,outcome:'invalid'}});
+    expect(onReturn).not.toHaveBeenCalled();
+    receive?.({data:receipt});
+    expect(onReturn).toHaveBeenCalledWith({...receipt,outcome:'accepted'});
+    onReturn.mockClear();
     send('previous');
     expect(onReturn).not.toHaveBeenCalled();
     send('current');

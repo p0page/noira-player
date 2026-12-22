@@ -3,7 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {existsSync,readFileSync,writeFileSync,rmSync,mkdirSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
-import {summarize} from './remote-evidence.mjs';
+import {summarize,interruptedPosition} from './remote-evidence.mjs';
 import {targetId} from './identity.mjs';
 
 const run = process.env.NOIRA_ATTEMPT_ID ?? randomUUID().replaceAll('-','');
@@ -30,6 +30,14 @@ if (existsSync(receipt)) {
   const prior = JSON.parse(readFileSync(receipt,'utf8'));
   if (prior.itemId===target.itemId && prior.sourceId===target.sourceId) target.lastTestTicks=prior.lastTestTicks;
 }
+const interrupted=process.env.NOIRA_INTERRUPTED_ATTEMPT;
+if (interrupted) {
+  if (!/^[a-f0-9]{32}$/.test(interrupted)) throw Error('Invalid interrupted attempt');
+  const raw=JSON.parse(readFileSync(out+interrupted+'.json','utf8'));
+  const ticks=interruptedPosition(raw,interrupted,category,selection);
+  if (!ticks) throw Error('Interrupted session does not match');
+  target.lastTestTicks=ticks;
+}
 const once = fixed+'.'+run;
 writeFileSync(once,JSON.stringify(target),{flag:'wx'});
 let activation;
@@ -38,10 +46,11 @@ finally { rmSync(once,{force:true}); }
 const {trace,...app}=activation;
 let lines = [];
 const capture = new Promise(resolve=>execFile(out+'observer.exe',[String(app.pid),'natural'],
-  {timeout:115000,maxBuffer:4000000},(error,stdout,stderr)=>resolve({
+  {timeout:190000,maxBuffer:4000000},(error,stdout,stderr)=>resolve({
     error:error ? stderr.trim() || String(error.code) : null, data:stdout.trim().split(/\r?\n/)})));
 try {
-  const deadline = Date.now()+110000;
+  // Include the second network open. This is a capture budget, not a seek SLA.
+  const deadline = Date.now()+185000;
   while(Date.now()<deadline) {
     await delay(250);
     if (!existsSync(trace)) continue;
@@ -52,11 +61,12 @@ try {
   rmSync(trace.replace(/\.log$/,'.target.json'),{force:true});
   if (lines[0]?.endsWith(' cold-start')) script('StopFixture.ps1','-ProcessId',String(app.pid),'-Started',app.started);
 }
-const evidence = {run,category,selection,...app,lines,observation:await capture};
+const evidence = {run,category,selection,interrupted,...app,lines,observation:await capture};
 writeFileSync(out+run+'.json',JSON.stringify(evidence));
 const report = summarize(evidence);
 if (lines.at(-1)?.endsWith(' returned')) {
-  const lastTestTicks = Number(lines.findLast(l=>l.includes(' metrics '))?.split(' ')[4]);
+  const replay = lines.findLast(l=>l.includes(' replay-clock '));
+  const lastTestTicks = Number(replay ? replay.split(' ')[3] : lines.findLast(l=>l.includes(' metrics '))?.split(' ')[4]);
   if (lastTestTicks>0) writeFileSync(receipt,JSON.stringify({...target,lastTestTicks,run}));
 }
 console.log(JSON.stringify(report));

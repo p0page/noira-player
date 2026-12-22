@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // No browser or layout. Exercise the real route stack and async effect wiring.
-import { setFocus } from '@noriginmedia/norigin-spatial-navigation';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
@@ -15,7 +14,7 @@ vi.mock('./catalog/homeCatalog', async original => ({
 }));
 vi.mock('./transport', () => ({ createEmbyFetchTransport: vi.fn() }));
 
-afterEach(async () => { cleanup(); await setFocus('unmounted-test-root'); vi.resetAllMocks(); });
+afterEach(async () => { cleanup(); vi.resetAllMocks(); });
 const target = (key: string) => document.querySelector<HTMLElement>('[data-focus-key="' + key + '"]');
 const active = (key: string) => waitFor(() => expect((document.activeElement as HTMLElement)?.dataset.focusKey).toBe(key));
 const resume = (n: number) => 'home-card:resume:media:id' + n;
@@ -60,29 +59,125 @@ describe('route handoff without measured layout', () => {
     await active(resume(0));
     press('ArrowRight');
     await active(resume(1));
+    const home = target(resume(1))!;
+    const homeLibrary = target('home-card:libraries:library:movies')!;
     press('PageDown');
     const library = 'home-card:libraries:library:movies';
     await active(library);
+    expect(home.isConnected).toBe(false);
+    expect(home.hasAttribute('data-focused')).toBe(false);
+    expect(homeLibrary.isConnected).toBe(false);
+    expect(target(library)).not.toBe(homeLibrary);
     press('Enter');
     await active('library-card:movies:media:id0');
     await act(async () => target('library-card:movies:media:id2')!.focus());
     await active('library-card:movies:media:id2');
+    const grid = document.activeElement;
     press('PageDown');
     await active('favorite-card:id0');
     await act(async () => target('favorite-card:id1')!.focus());
     await active('favorite-card:id1');
+    const favorite = document.activeElement;
     press('PageDown');
     await active(resume(1));
+    expect(document.activeElement).toBe(home);
+    expect(target(library)).toBe(homeLibrary);
+    expect(document.querySelectorAll('main')).toHaveLength(1);
     press('PageUp');
     await active('favorite-card:id1');
+    expect(document.activeElement).toBe(favorite);
     press('PageUp');
     await active('library-card:movies:media:id2');
+    expect(document.activeElement).toBe(grid);
     press('Escape');
     await active(library);
     press('PageUp');
     await active(resume(1));
     press('PageDown');
     await active(library);
+  });
+
+  it('parks a pending favorite load without stealing focus or requesting it twice', async () => {
+    setup();
+    await active(resume(0));
+    let finish!: (result: Response) => void;
+    const pending = new Promise<Response>(resolve => { finish = resolve; });
+    const fetch = vi.mocked(createEmbyFetchTransport).mock.results[0].value;
+    fetch.mockReturnValueOnce(pending);
+    press('PageUp');
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    press('PageDown');
+    await active(resume(0));
+    await act(async () => finish(Response.json({
+      Items: [{ Id: 'late', Name: 'Late', Type: 'Movie' }], TotalRecordCount: 1,
+    })));
+    expect(target('favorite-card:late')).toBeNull();
+    await active(resume(0));
+    press('PageUp');
+    await active('favorite-card:late');
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([200, 403])('never focuses stale favorites after a parked refresh returns %i', async status => {
+    const now = Date.now();
+    const time = vi.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      setup();
+      await active(resume(0));
+      press('PageUp');
+      await active('favorite-card:id0');
+      press('PageDown');
+      await active(resume(0));
+      time.mockReturnValue(now + 301_000);
+      const fetch = vi.mocked(createEmbyFetchTransport).mock.results[0].value;
+      let finish!: (result: Response) => void;
+      fetch.mockReturnValueOnce(new Promise<Response>(resolve => { finish = resolve; }));
+      press('PageUp');
+      await active('favorite-card:id0');
+      press('PageDown');
+      await active(resume(0));
+      await act(async () => finish(Response.json({
+        Items: [{ Id: 'new', Name: 'New', Type: 'Movie' }], TotalRecordCount: 1,
+      }, { status })));
+      fetch.mockReturnValueOnce(new Promise(() => {}));
+      const focused: (string | undefined)[] = [];
+      const staleFocus = (event: FocusEvent) => { focused.push((event.target as HTMLElement).dataset.focusKey); };
+      document.addEventListener('focusin', staleFocus);
+      try {
+        press('PageUp');
+        await active(status === 403 ? 'guide:favorites' : 'favorite-card:new');
+        expect(focused).not.toContain('favorite-card:id0');
+        expect(fetch).toHaveBeenCalledTimes(status === 403 ? 3 : 2);
+        expect(target('favorite-card:id0')).toBeNull();
+      } finally { document.removeEventListener('focusin', staleFocus); }
+    } finally { time.mockRestore(); }
+  });
+
+  it('re-enters an expired library without handing focus to the stale grid', async () => {
+    const now = Date.now();
+    const time = vi.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      setup();
+      await active(resume(0));
+      press('PageDown');
+      await active('home-card:libraries:library:movies');
+      press('Enter');
+      await active('library-card:movies:media:id0');
+      const prior = document.activeElement!;
+      press('PageUp');
+      await active(resume(0));
+      time.mockReturnValue(now + 301_000);
+      const fetch = vi.mocked(createEmbyFetchTransport).mock.results[0].value;
+      fetch.mockResolvedValueOnce(Response.json({
+        Items: [{ Id: 'changed', Name: 'Changed', Type: 'Movie' }], TotalRecordCount: 1,
+      }));
+      const reentered = vi.fn();
+      prior.addEventListener('focus', reentered);
+      press('PageDown');
+      await active('library-card:movies:media:changed');
+      expect(reentered).not.toHaveBeenCalled();
+      expect(fetch).toHaveBeenCalledTimes(2);
+    } finally { time.mockRestore(); }
   });
 
   it('keeps late supplemental rows across tab switches without reloading Home', async () => {

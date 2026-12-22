@@ -66,8 +66,8 @@ export function pendingMember(
   return !superseded && !exhausted && request?.scopeKey === scope && !keys.includes(request.focusKey);
 }
 
-export function isGuideReturn(key: string) {
-  return key === 'Escape' || key === 'ArrowDown';
+export function isGuideReturn(key: HostInputEvent['command']) {
+  return key === 'back' || key === 'moveDown';
 }
 
 export function formInput({command, phase}: Pick<HostInputEvent, 'command' | 'phase'>,

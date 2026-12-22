@@ -228,6 +228,49 @@ describe('App native playback handoff', () => {
     await waitFor(() => expect(document.activeElement).toBe(restoredCard));
   });
 
+  it('resumes across versions before Emby catches up and still honors an explicit restart', async () => {
+    const id = 'playback-details-item-anonymous';
+    vi.mocked(createEmbyFetchTransport).mockReturnValue(vi.fn(async () => Response.json({
+      Id:id, Type:'Movie', Name:'Fixture', RunTimeTicks:1800e7, UserData:{PlaybackPositionTicks:0},
+      MediaSources:['A','B'].map((Id, i) => ({Id, Name:'Version '+Id, RunTimeTicks:(1800 + i*60)*1e7,
+        MediaStreams:[{Index:i+1, Type:'Audio', Language:'eng'}]})),
+    })));
+    mockBridge().mockResolvedValueOnce(bootstrapResult()).mockResolvedValue({started:true,surface:'native'});
+    render(<FocusProvider policy={createFocusNavigationPolicy()}><App /></FocusProvider>);
+    fireEvent.click(await screen.findByRole('button', {name:'打开 Playback details item anonymous'}));
+    const play = async (label: string) => {
+      const button = await screen.findByRole('button',{name:label});
+      await act(async () => { fireEvent.click(button); });
+      return mockBridge().mock.calls.at(-1)![1] as {playbackId:string};
+    };
+    const stop = (playbackId:string, mediaSourceId:string, positionTicks:number) => act(() => {
+      for (const listener of lifecycleListeners)
+        listener({type:'host.lifecycle', event:'playback-returned', itemId:id, playbackId,
+          mediaSourceId, positionTicks, completed:false});
+    });
+    const first = await play('播放');
+    expect(first).toMatchObject({mediaSourceId:'A',startPositionTicks:0});
+    stop(first.playbackId,'A',1020e7);
+    fireEvent.click(await screen.findByRole('button',{name:/片源/}));
+    fireEvent.click(await screen.findByRole('button',{name:/Version B/}));
+    const second = await play('继续播放');
+    expect(second).toMatchObject({mediaSourceId:'B', startPositionTicks:1020e7, audioStreamIndex:2});
+    stop(second.playbackId,'B',300e7);
+    fireEvent.click(await screen.findByRole('button',{name:/片源/}));
+    fireEvent.click(await screen.findByRole('button',{name:/Version A/}));
+    const third = await play('继续播放');
+    expect(third).toMatchObject({mediaSourceId:'A', startPositionTicks:300e7, audioStreamIndex:1});
+
+    // The native player switched to the longer cut while the details page still selects A.
+    stop(third.playbackId,'B',1810e7);
+    fireEvent.click(await screen.findByRole('button',{name:/片源/}));
+    fireEvent.click(await screen.findByRole('button',{name:/Version B/}));
+    const fourth = await play('继续播放');
+    expect(fourth).toMatchObject({mediaSourceId:'B', startPositionTicks:1810e7});
+    stop(fourth.playbackId,'B',1811e7);
+    expect(await play('从头播放')).toMatchObject({mediaSourceId:'B', startPositionTicks:0});
+  });
+
   it('pauses before sending the exact payload and resumes Details from a host event', async () => {
     let resolvePlayback!: (value: unknown) => void;
     const playback = new Promise((resolve) => {

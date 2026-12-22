@@ -1,3 +1,4 @@
+import { measureTabs } from './tab-performance.mjs';
 import { chromium } from 'playwright-core';
 import { preview } from 'vite';
 import { join } from 'node:path';
@@ -17,6 +18,9 @@ const tab=['rightShoulder',library], play='details-action:play';
 // An independent path oracle. Every pair specifies exactly ONE input and its destination.
 // Never use click(), focus() or the app's own "nearest" function to obtain an expected key.
 const paths={
+  'keyboard-parity':[right,['ArrowRight',resume(2)],['ArrowLeft',resume(1)],up,['ArrowDown',resume(1)]],
+  'host-parity':[['moveRight',resume(1)],['moveRight',resume(2)],['moveLeft',resume(1)],
+    ['moveUp','guide:home'],['moveDown',resume(1)]],
   language:[...changeLanguage,['Enter','choice:0'],['ArrowDown','choice:1'],['Enter',resume(0)],
     ...changeLanguage,['Enter','choice:1'],['ArrowUp','choice:0'],['Enter',resume(0)]],
   'expired-session':[['start','auth:password'],['ArrowUp','auth:username'],
@@ -41,6 +45,10 @@ const paths={
   'bootstrap-error':[['start','auth:retry'],['ArrowUp','auth:retry'],['Enter',resume(0)]],
   guide:[right,up,['ArrowRight','guide:libraries'],['ArrowDown',library]],
   'guide-back':[right,up,['Escape',resume(1)],['ArrowLeft',resume(0)]],
+  'empty-favorites':[['leftShoulder','guide:favorites'],['rightShoulder',resume(0)],
+    ['leftShoulder','guide:favorites'],['leftShoulder',library],['rightShoulder','guide:favorites']],
+  'tab-reversal':[right,tab,['leftShoulder',resume(1)],up,['ArrowRight','guide:libraries'],
+    ['leftShoulder',resume(1)],['leftShoulder','favorite-card:id0'],['rightShoulder',resume(1)]],
   'tab-history':[right,['ArrowDown',latest(3)],tab,['Enter',grid(0)],
     ['ArrowRight',grid(1)],['ArrowDown',grid(10)],['rightShoulder','favorite-card:id0'],
     ['ArrowRight','favorite-card:id1'],['rightShoulder',latest(3)],
@@ -71,6 +79,17 @@ const paths={
     ['ArrowRight',latestShow],['ArrowLeft',latest(10)],['ArrowRight',latestShow]],
   'viewport-tall':[['ArrowDown'],['ArrowDown'],['ArrowUp'],['ArrowUp',resume(0)]],
   'viewport-offset':[['ArrowDown'],['ArrowUp',resume(0)]],
+  'viewport-return':[['ArrowDown',latest(2)],['accept',play],['back',latest(2)],
+    ['ArrowDown','home-card:nextUp:media:id0'],['ArrowUp',latest(2)],
+    ['accept',play],['back',latest(2)],tab,['leftShoulder',latest(2)],['ArrowRight',latest(3)]],
+  'viewport-stack':[['ArrowDown',latest(2)],['ArrowDown','home-card:nextUp:media:id0'],
+    ['ArrowDown',library],['Enter',grid(0)],['ArrowDown',grid(9)],['ArrowDown',grid(18)],
+    ['ArrowDown',grid(27)],['ArrowUp',grid(18)],['Enter',play],['Escape',grid(18)],
+    ['Escape',library],['ArrowUp','home-card:nextUp:media:id0']],
+  'viewport-reflow':[['ArrowDown'],['ArrowDown','home-card:nextUp:media:id0'],
+    ['ArrowDown',library],['ArrowUp','home-card:nextUp:media:id0'],['Enter',play],
+    ['ArrowRight','details-action:favorite'],['ArrowRight','details-action:played'],
+    ['Enter','details-action:played'],['Escape','home-card:nextUp:media:id0']],
   'viewport-resize':[right,['ArrowDown'],['resize',latest(3)],['ArrowUp',resume(1)]],
   'empty-row':[right,['ArrowDown','home-card:nextUp:media:id0'],['ArrowUp',resume(1)]],
   refresh:[right,up,['Enter',resume(1)],['ArrowRight',resume(2)]],
@@ -108,6 +127,10 @@ const paths={
   'details-back':[['details',play],['ArrowUp','details-action:back'],['Enter',resume(0)]],
   'details-menu':[['details',play],['ArrowRight','details-action:favorite'],
     ['menu','guide:home'],['menu','details-action:favorite'],['ArrowLeft',play],['Escape',resume(0)]],
+  'source-resume':[right,['details',play],['play-return',play],['ArrowDown','details-action:source'],
+    ['Enter','choice:0'],['ArrowDown','choice:1'],['Enter','details-action:source'],
+    // The center of the source tile projects to Restart once a stop exists.
+    ['ArrowUp','details-action:restart'],['ArrowLeft',play],['play-return',play],['Escape',resume(1)]],
   tracks:[['details',play],['ArrowDown','details-action:source'],['Enter','choice:0'],
     ['ArrowDown','choice:1'],['Enter','details-action:source'],['ArrowRight','details-action:audio'],
     ['Enter','choice:0'],['Escape','details-action:audio'],['ArrowRight','details-action:subtitle'],
@@ -134,21 +157,27 @@ async function mount(page,id){
         window.playedItem=payload.itemId;
         window.playedName=payload.itemName;
         window.playedTicks=payload.startPositionTicks;
+        window.playedSource=payload.mediaSourceId;
+        window.playbackId=payload.playbackId;
       }
       const session=id.startsWith('login')?null:{serverUrl:'https://media.test',userId:'me',userName:'me',
         accessToken:'fixture',authorization:'fixture'};
       const ok=!(id==='bootstrap-error' && type==='auth.bootstrap' && !booted);
       if(type==='auth.bootstrap') booted=true;
       const result=type==='auth.bootstrap'?{session,isXbox:true,
-        language:id==='login-store-en'||id==='episodes'?'en-US':sessionStorage.getItem('hostLanguage')??'zh-CN'}:type==='search.editQuery'?{value:'movie'}:{};
+        language:id==='login-store-en'||id==='episodes'?'en-US':sessionStorage.getItem('hostLanguage')??'zh-CN'}:
+        type==='emby.setUserData'?{[payload.field]:payload.value}:type==='search.editQuery'?{value:'movie'}:{};
       setTimeout(()=>host.dispatchEvent(new MessageEvent('message',{data:{
         id:request,ok,result,error:ok?undefined:{code:'test',message:'test'},
       }})),type==='search.editQuery'?100:0);
     };
     window.chrome.webview=host;
   },id);
-  const movies=Array.from({length:id==='generated-grid'?31:13},(_,i)=>({Name:'Movie '+i,Id:'id'+i,Type:'Movie'}));
-  if(id==='library' || id==='details') for(const movie of movies) movie.ImageTags={Primary:'p'};
+  const stress=id==='tab-performance' || id==='viewport-deep';
+  const views=stress ? Array.from({length:8},(_,i)=>({Id:'movies'+i,Name:'Movies '+i,CollectionType:'movies'}))
+    : [{Id:'movies',Name:'Movies',CollectionType:'movies'}];
+  const movies=Array.from({length:stress?24:['generated-grid','viewport-stack'].includes(id)?31:13},(_,i)=>({Name:'Movie '+i,Id:'id'+i,Type:'Movie'}));
+  if(stress || id==='library' || id==='details') for(const movie of movies) movie.ImageTags={Primary:'p'};
   if(id==='episodes'||id==='latest-series') for(const i of [0,1]) Object.assign(movies[i],{
     Type:'Episode', SeriesId:'show', SeriesName:'North', Name:i?'Night':'Day',
     ParentIndexNumber:i+1, IndexNumber:1, SeasonId:'season'+i,
@@ -168,6 +197,8 @@ async function mount(page,id){
       if(path.endsWith('/Items') && url.searchParams.get('Filters')==='IsFavorite') requests.favorites++;
       if(path.endsWith('/Items') && url.searchParams.get('ParentId')==='movies') requests.library++;
     }
+    if(id==='empty-favorites' && url.searchParams.get('Filters')==='IsFavorite')
+      return route.fulfill({headers,json:{Items:[],TotalRecordCount:0}});
     if(id==='latest-wrap'){
       if(path.endsWith('/Resume')) return route.fulfill({headers,json:{Items:[]}});
       if(path.endsWith('/Latest') && !url.searchParams.has('ParentId'))
@@ -212,7 +243,7 @@ async function mount(page,id){
     const item=movies.find(m=>path.endsWith('/Items/'+m.Id));
     if(item) opened.push(item.Id);
     if(path.endsWith('/Resume') && ++loads>1 && id==='removal') movies.splice(1,1);
-    if(item && id==='tracks') item.MediaSources=[0,1].map(i=>({Id:'source'+i,Name:'Version '+i,
+    if(item && (id==='tracks'||id==='source-resume')) item.MediaSources=[0,1].map(i=>({Id:'source'+i,Name:'Version '+i,
       Container:'mkv',DefaultSubtitleStreamIndex:3,MediaStreams:[
         {Type:'Video',Index:0,Codec:'h264',Height:1080},{Type:'Audio',Index:1,Language:'eng',IsDefault:true},
         {Type:'Audio',Index:2,Language:'zho'},{Type:'Subtitle',Index:3,Language:'chs',Codec:'srt'}]}));
@@ -221,9 +252,9 @@ async function mount(page,id){
       Chapters:Array.from({length:20},(_,i)=>({Name:'Chapter '+i,StartPositionTicks:i*1000000000}))});
     if(item && id==='long-info') item.Overview='Long text to exercise the dialog scroll actions. '.repeat(100);
     const json=item ??
-      (path.endsWith('/Resume')?{Items:movies.map(m=>({...m,ImageTags:{Primary:'cover'},
+      (path.endsWith('/Resume')?{Items:(id==='viewport-reflow'?movies.slice(0,1):movies).map(m=>({...m,ImageTags:{Primary:'cover'},
         RunTimeTicks:36000000000,UserData:{PlaybackPositionTicks:1200000000}}))}
-      :path.endsWith('/Views')?{Items:[{Id:'movies',Name:'Movies',CollectionType:'movies'}]}
+      :path.endsWith('/Views')?{Items:views}
       :path.endsWith('/Latest')?(id==='empty-row'?[]:movies):path.endsWith('/NextUp')?{Items:movies.slice(0,1)}
       :{Items:path.endsWith('/Items')?movies:[],TotalRecordCount:movies.length});
     const failureStatus=id==='library-forbidden'?403:500;
@@ -242,6 +273,10 @@ async function blockedDomFocus() {
   try {
     await mount(page,'host-handoff');
     await page.addInitScript(()=>{
+      window.generatedKeys=0;
+      for (const type of ['keydown','keyup']) addEventListener(type,event=>{
+        if (!event.isTrusted) window.generatedKeys++;
+      },true);
       const original=HTMLElement.prototype.focus;
       HTMLElement.prototype.focus=function(...args){
         if(!this.matches('button[data-focus-key]')) original.apply(this,args);
@@ -281,10 +316,10 @@ async function blockedDomFocus() {
           visible:box.left>=0 && box.right<=innerWidth+1 && box.top>=0 && box.bottom<=innerHeight,
           pill:lit.length===1 && (play ? lit[0]===play : lit[0]===lens && aligned),glow:glow?.includes('rgb(145, 87, 255)'),
           outline:getComputedStyle(el).outlineStyle,current:el.getAttribute('aria-current'),lane,
-          played:window.playedItem,nativeBackCount:window.nativeBackCount??0};
+          generatedKeys:window.generatedKeys,played:window.playedItem,nativeBackCount:window.nativeBackCount??0};
       });
       trace.push({command,expected:key,...result});
-      if(key!==result.key || !result.visible || result.nativeBackCount!==0 ||
+      if(key!==result.key || result.generatedKeys!==0 || !result.visible || result.nativeBackCount!==0 ||
           (key.startsWith('home-card:resume') && (!result.wide || result.width<500 || !result.glow || !result.pill)) ||
           (key.startsWith('guide:') && (!result.pill || result.outline!=='none' || result.current!=='page')) ||
           (key.startsWith('favorite-card:') && !result.lane) ||
@@ -301,7 +336,7 @@ async function blockedDomFocus() {
 const [, ,outDir,dir]=process.argv;
 const server=await preview({build:{outDir},preview:{host:'127.0.0.1',port:0}});
 const cases=[];
-let handoff;
+let handoff,tabPerformance;
 let browser;
 // Compare actual, decoded artwork on the first return frame, before the normal
 // settling wait. Include the same movie in different rows and lazy grid slots.
@@ -350,6 +385,21 @@ async function exercise([id,steps,width=1920]){
       const returnToProfile = checkArt && action==='Escape' && expected.startsWith('choice:');
       const returnToCards = checkArt && action==='Escape' && !returnToProfile && !expected.startsWith('details-action:');
       if(returnToCards) await page.evaluate(watchArtReturn);
+      const returning=['viewport-return','viewport-stack','scrolled-return','viewport-reflow','viewport-deep'].includes(id) &&
+        ['back','Escape','leftShoulder'].includes(action);
+      if(returning) await page.evaluate(key=>{
+        window.returnFrames=[];
+        const sample=()=>{
+          const el=document.querySelector('main [data-focus-key="'+CSS.escape(key)+'"]');
+          if(el){
+            const box=el.getBoundingClientRect();
+            const point=[scrollY,box.top,box.left];
+            if(point.some((n,i)=>n!==window.returnFrames.at(-1)?.[i])) window.returnFrames.push(point);
+          }
+          window.returnFrame=requestAnimationFrame(sample);
+        };
+        window.returnFrame=requestAnimationFrame(sample);
+      },expected);
       const trackScroll=(id==='generated-rails' || id==='generated-grid') && /^Arrow(Up|Down)$/.test(action);
       if(trackScroll) await page.evaluate(()=>{
         window.scrollSteps=[scrollY];
@@ -375,14 +425,27 @@ async function exercise([id,steps,width=1920]){
         await page.keyboard.press('Enter');
         await page.waitForFunction(()=>window.playedItem);
         if(await page.evaluate(()=>window.playedItem)!=='id1') errors.push('wrong-playback-item');
+        const secondLaunch=trace.some(step=>step.action==='play-return');
+        if(id==='source-resume'){
+          const [source,ticks]=await page.evaluate(()=>[window.playedSource,window.playedTicks]);
+          if(source!==(secondLaunch?'source1':'source0') || ticks!==(secondLaunch?1020e7:0))
+            errors.push('wrong-source-resume:'+source+':'+ticks);
+        }
         if(id==='episodes' && await page.evaluate(()=>window.playedName)!=='North · S2 E1 · Night')
           errors.push('wrong-episode-title');
         if(id==='episodes' && await page.evaluate(()=>window.playedTicks)!==(origin===showCard?9000000000:0))
           errors.push('wrong-episode-offset');
         const returnId=trace.length+1;
+        const playbackId=await page.evaluate(()=>window.playbackId);
+        const before=await page.evaluate(()=>window.readyId);
+        await page.evaluate(()=>window.chrome.webview.dispatchEvent(new MessageEvent('message',
+          {data:{type:'host.lifecycle',event:'playback-report-result',playbackId:window.playbackId,outcome:'accepted'}})));
+        if(await page.evaluate(()=>window.readyId)!==before) errors.push('receipt-acknowledged-as-return');
         await page.evaluate(progress=>window.chrome.webview.dispatchEvent(new MessageEvent('message',
           {data:{type:'host.lifecycle',event:'playback-returned',...progress}})),
-          id==='episodes'?{returnId,itemId:'id1',positionTicks:9000000000}:{returnId});
+          id==='source-resume'?{returnId,playbackId,completed:false,itemId:'id1',
+            mediaSourceId:secondLaunch?'source1':'source0',positionTicks:1020e7}:
+          id==='episodes'?{returnId,playbackId,completed:false,itemId:'id1',positionTicks:9000000000}:{returnId});
         if(await page.evaluate(()=>window.readyId)!==returnId) errors.push('missing-return-ack');
       } else if(action==='append'){
         if(await page.locator('[data-focus-scope="home-row:latest%3Amovies"]').count()) errors.push('row-not-delayed');
@@ -421,6 +484,27 @@ async function exercise([id,steps,width=1920]){
         snapshot=await page.evaluate(collectFocus);
       }
       const issues=inspect(snapshot,expected);
+      if(returning){
+        const prior=id==='viewport-deep'?trace.find(step=>step.active===expected && step.action==='ArrowUp'):
+          trace.findLast(step=>step.active===expected);
+        snapshot.returnFrames=await page.evaluate(()=>{
+          cancelAnimationFrame(window.returnFrame);
+          return window.returnFrames;
+        });
+        const before=[prior.viewport.scrollY,prior.bounds.top,prior.bounds.left];
+        if(id==='viewport-deep' && (before[0]<width*9/16 || snapshot.viewport.scrollY!==before[0]))
+          issues.push('accumulated-deep-scroll');
+        if(id==='viewport-reflow'){
+          if(snapshot.rows.some(r=>r.scope==='home-row:resume') ||
+            snapshot.viewport.scrollY>=prior.viewport.scrollY) issues.push('return-reflow-not-exercised');
+          // A removed row must change document scroll, not the card's screen position.
+          before[0]=snapshot.viewport.scrollY;
+        }
+        if(!snapshot.returnFrames.length || [...snapshot.returnFrames,
+          [snapshot.viewport.scrollY,snapshot.bounds.top,snapshot.bounds.left]]
+          .some(frame=>frame.some((n,i)=>Math.abs(n-before[i])>1))) issues.push('return-viewport-drift');
+        if((id==='viewport-stack' || prior.action==='ArrowUp') && !before[0]) issues.push('return-offset-not-exercised');
+      }
       if(returnToProfile && !(await page.locator('.details-page .credits-panel .credits-intro').isVisible()))
         issues.push('missing-cast-profile-after-biography');
       if(returnToCards){
@@ -593,9 +677,14 @@ try{
   browser=await chromium.launch(process.env.NOIRA_CHROMIUM?{executablePath:process.env.NOIRA_CHROMIUM}:{channel:'msedge'});
   const queue=Object.entries({...paths,'generated-rails':[['start',resume(0)]],
     'generated-grid':[tab,['Enter',grid(0)]]});
+  queue.push(['viewport-return',paths['viewport-return'],1280]);
+  const deepCard='home-card:latest%3Amovies4:media:id1';
+  queue.push(['viewport-deep',[...Array.from({length:9},()=>['ArrowDown']),['ArrowUp',deepCard],
+    ['accept',play],['back',deepCard],['accept',play],['back',deepCard],['ArrowRight']],960]);
   for(const width of [960,1280,3840]) queue.push(['generated-rails',[['start',resume(0)]],width]);
   await Promise.all(Array.from({length:3},async()=>{while(queue.length) await exercise(queue.shift());}));
   handoff=await blockedDomFocus();
+  tabPerformance=await measureTabs(browser,server.resolvedUrls.local[0],mount);
 } finally {await browser?.close();await server.close();}
 const missing=regions.filter(([name,,id])=>!cases.find(c=>c.id===id)?.trace.some(step=>
   step.issues.length===0 && (region(step.scope)?.[0]===name ||
@@ -607,9 +696,10 @@ const failures=cases.filter(c=>c.errors.length).map(({id,errors,trace})=>{
   return {id,errors,action,expected,active};
 });
 if(handoff?.status!=='pass') failures.push({id:'host-handoff',errors:[handoff?.error??'not-run']});
+if(tabPerformance?.status!=='pass') failures.push({id:'tab-performance',errors:tabPerformance?.errors??['not-run']});
 const projections=cases.flatMap(c=>c.trace).filter(t=>t.projected).length;
 if(!projections) missing.push('rail-geometry');
 const status=failures.length?'fail':missing.length || roles.unreached.length || roles.noExit.length?'unverified':'pass';
-writeFileSync(join(dir,'focus.json'),JSON.stringify({status,missing,roles,cases,handoff},null,2));
-console.log(JSON.stringify({status,validated:status==='pass',missing,roles,failures,projections,paths:cases.length,
+writeFileSync(join(dir,'focus.json'),JSON.stringify({status,missing,roles,cases,handoff,tabPerformance},null,2));
+console.log(JSON.stringify({status,validated:status==='pass',missing,roles,failures,projections,tabs:tabPerformance?.summary,paths:cases.length,
   steps:cases.reduce((n,c)=>n+c.trace.length,0)}));

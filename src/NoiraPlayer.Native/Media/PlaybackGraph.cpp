@@ -391,7 +391,8 @@ namespace winrt::NoiraPlayer::Native::implementation
 
         auto const stateResetStartedAt = std::chrono::steady_clock::now();
         m_positionTicks = positionTicks;
-        m_positionSnapshotTicks.store(positionTicks, std::memory_order_relaxed);
+        // Do not publish a requested position before decode succeeds. The audio clock
+        // or a presented frame below publishes the actual landing, including while paused.
         m_pendingVideoFrame.reset();
         m_lastPresentedFrame.reset();
         ResetRuntimeStats(true);
@@ -1341,10 +1342,6 @@ namespace winrt::NoiraPlayer::Native::implementation
                 m_qualityMetrics.RecordVideoRenderPhaseSample(renderSample);
             }
             m_positionTicks = frame.PositionTicks;
-            if (!audioPosition)
-            {
-                m_positionSnapshotTicks.store(frame.PositionTicks, std::memory_order_relaxed);
-            }
             UpdateSubtitleCue();
             auto presentStartedAt = std::chrono::steady_clock::now();
             auto presented = m_deviceResources.Present();
@@ -1358,6 +1355,8 @@ namespace winrt::NoiraPlayer::Native::implementation
 
             if (rendered && presented)
             {
+                if (!audioPosition)
+                    m_positionSnapshotTicks.store(frame.PositionTicks, std::memory_order_relaxed);
                 if (auto elapsed = m_renderIntervalTracker.Observe(renderedAt))
                 {
                     m_qualityMetrics.RecordRenderIntervalMs(*elapsed);

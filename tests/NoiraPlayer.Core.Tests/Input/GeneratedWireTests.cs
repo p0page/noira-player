@@ -9,6 +9,13 @@ namespace NoiraPlayer.Core.Tests.Input;
 public class GeneratedWireTests
 {
     [Fact]
+    public void ReportReceiptIsNotANavigationReturn()
+    {
+        var wire = Wire.Serialize(new Wire.HostPlaybackReportEvent { PlaybackId = "run-1", Outcome = "accepted" });
+        Assert.Equal("""{"type":"host.lifecycle","event":"playback-report-result","playbackId":"run-1","outcome":"accepted"}""", wire);
+    }
+
+    [Fact]
     public void PlaybackCorrelationAndConfirmedZeroRoundTripWithoutRequiringNewFields()
     {
         using var fixture = JsonDocument.Parse("""{"payload":{"itemId":"example","playbackId":"run-1"}}""");
