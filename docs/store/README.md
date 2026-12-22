@@ -8,6 +8,21 @@
 
 本轮已完成的检查及候选包哈希见[验证记录](verification.md)。
 
+## 日常更新
+
+在已配置正式身份的 Windows 开发目录中，确认待发布改动已提交，先在 Partner Center 核对上次使用的最高包版本，再执行下面的命令。示例版本只用于演示。
+
+```powershell
+node tools/prepare-store.mjs 1.0.1
+```
+
+- 输入前三段版本，自动补上用于商店的末段 0。版本只覆盖本轮独立布局，保留 `.private/store-identity.json`、源码清单和现有安装。可以重跑同版本的本地测试。只校验本机配置的最低版本，无法判断远端是否已用过该版本。
+- 脚本要求工作树干净以便按提交导出源码。执行身份及版本测试、协议与 Web 检查、Release 打包、资源和依赖核对、会话隔离、回环传输、拆包播放、品牌图与双语页面核对。仅在缺缓存时拉取固定的公开上游材料，在线核对隐私与支持链接。没有上传、安装、签名、UAC 或 Partner Center 写操作。
+- 查看 `artifacts/store/releases/<版本>/<run>/` 下的 MSIX、`source.zip` 和 `review.json`。后者记录提交、包摘要、上游归档与素材位置、待核验事项。源码压缩包仅有该次 Git 提交的文件，发行前另核实第三方源码和补丁、安装脚本及实际可访问的对应源码地址。
+- 底层 harness 在仅剩 `store-submission` 未核实时返回 2。外层命令核对本机各项通过、文件一致且仅剩该外部项后才写出 review.json 并正常退出。其他失败按日志中的 run 查 `artifacts/harness/<run>.json`。**本地准备成功不代表已过认证或已发布。**
+- [更新已有产品](https://learn.microsoft.com/windows/apps/publish/publish-your-app/msix/publish-update-to-your-app-on-store)时，从上一轮资料开始，核对新包、更新说明、Xbox 可用地区及定价。按变化复核隐私、权限、截图、审核访问和分级，避免重复填写未变内容。商店由微软签名。完整安装和 WACK 是独立验证环节，按变更风险安排，保留未通过记录。
+- 首次提交并完成分级后，可评估 [Store 提交 API](https://learn.microsoft.com/windows/uwp/monetize/manage-app-submissions) 生成更新草稿。预先配置授权和凭据保管，先核对[定价版本的 API 限制](https://learn.microsoft.com/windows/uwp/monetize/create-and-manage-submissions-using-windows-store-services)，保留人工审核发布。
+
 ## 正式身份与候选包
 
 在 Partner Center 保留名称并复制[产品身份](https://learn.microsoft.com/en-us/windows/apps/publish/view-app-identity-details)。在被 Git 忽略的 `.private/store-identity.json` 中写入四个字符串字段。用 `Name` 对应 Package/Identity/Name，`Publisher` 对应 Package/Identity/Publisher，`PublisherDisplayName` 对应发布者显示名称，`Version` 使用高于已发布版本的四段版本号，末位保留为 0。该文件不接受密码、证书或额外字段。
