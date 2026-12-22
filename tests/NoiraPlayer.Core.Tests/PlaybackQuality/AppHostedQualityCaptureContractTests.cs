@@ -196,7 +196,7 @@ public sealed class AppHostedQualityCaptureContractTests
     }
 
     [Fact]
-    public void Debug_Quality_Run_Item_Playback_Guards_PlaybackInfo_With_Interactive_Timeout()
+    public void Interactive_Playback_Requests_All_Versions_And_Only_Pins_Diagnostics()
     {
         var root = FindRepositoryRoot();
         var playbackPage = File.ReadAllText(Path.Combine(root, "src", "NoiraPlayer.App", "Views", "PlaybackPage.xaml.cs"));
@@ -209,9 +209,10 @@ public sealed class AppHostedQualityCaptureContractTests
         Assert.Contains("playbackInfoItemId", startItemPlaybackMethod, StringComparison.Ordinal);
         var compactMethod = new string(startItemPlaybackMethod.Where(value => !char.IsWhiteSpace(value)).ToArray());
         Assert.Contains(
-            "playbackInfoClient.GetPlaybackInfoAsync(playbackInfoSession,playbackInfoItemId,request.MediaSourceId)",
+            "playbackInfoClient.GetPlaybackInfoAsync(playbackInfoSession,playbackInfoItemId,request.IsQualityRun?request.MediaSourceId:string.Empty)",
             compactMethod,
             StringComparison.Ordinal);
+        Assert.Contains("_orchestrator.StartAsync(request.ItemId,sources,request.StartPositionTicks,request.MediaSourceId,", compactMethod, StringComparison.Ordinal);
         Assert.Contains("EmbyRequestTimeoutPolicy.InteractiveRequestTimeout", startItemPlaybackMethod, StringComparison.Ordinal);
     }
 

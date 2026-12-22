@@ -1615,10 +1615,11 @@ namespace NoiraPlayer.App.Views
                 {
                     await PlaybackDiagnosticsLog.WriteLineAsync(
                         "PlaybackInfo request factory begin item=" + playbackInfoItemId).ConfigureAwait(false);
+                    // Interactive playback needs the full picker. A preferred source is not a filter.
                     var playbackInfoSources = await playbackInfoClient.GetPlaybackInfoAsync(
                         playbackInfoSession,
                         playbackInfoItemId,
-                        request.MediaSourceId).ConfigureAwait(false);
+                        request.IsQualityRun ? request.MediaSourceId : string.Empty).ConfigureAwait(false);
                     await PlaybackDiagnosticsLog.WriteLineAsync(
                         "PlaybackInfo request factory end count=" + playbackInfoSources.Count).ConfigureAwait(false);
                     return playbackInfoSources;
@@ -1640,27 +1641,6 @@ namespace NoiraPlayer.App.Views
             if (sources.Count == 0)
             {
                 throw new InvalidOperationException("No playable media source was returned by Emby.");
-            }
-
-            if (!string.IsNullOrWhiteSpace(request.MediaSourceId))
-            {
-                var requestedSource = sources.FirstOrDefault(source =>
-                    string.Equals(source.Id, request.MediaSourceId, StringComparison.Ordinal));
-                if (requestedSource != null)
-                {
-                    await PlaybackDiagnosticsLog.WriteLineAsync(
-                        "Requested source found name=" + requestedSource.Name +
-                        " hdr=" + requestedSource.HdrProfile.Kind +
-                        " strategy=" + requestedSource.HdrProfile.PlaybackStrategy +
-                        " direct=" + requestedSource.HdrProfile.IsDirectPlayable);
-                    sources = new[] { requestedSource }
-                        .Concat(sources.Where(source => !string.Equals(source.Id, request.MediaSourceId, StringComparison.Ordinal)))
-                        .ToList();
-                }
-                else
-                {
-                    await PlaybackDiagnosticsLog.WriteLineAsync("Requested source not found");
-                }
             }
 
 #if DEBUG
@@ -1736,7 +1716,7 @@ namespace NoiraPlayer.App.Views
 #endif
                 return;
             }
-            _playback.Observe(request.StartPositionTicks, confirmed: true);
+            _playback.Observe(_orchestrator.CurrentDescriptor.StartPositionTicks, confirmed: true);
             _hasPlaybackContext = _orchestrator.CurrentDescriptor != null;
             // Opening can focus Back before Pause becomes available.
             SetTransportTarget(null);
@@ -2309,6 +2289,43 @@ namespace NoiraPlayer.App.Views
             }
         }
 
+        private async Task VerifySourceSwitchAsync()
+        {
+            // Use the transport and native picker, not a direct call to the orchestrator.
+            if (!SourceButton.IsEnabled || !SourceBox.IsEnabled || SourceBox.Items.Count != 2)
+                throw new InvalidOperationException("Missing alternative source");
+            ShowOverlay();
+            FocusTransportTarget(PlaybackTransportFocusTarget.Pause);
+            foreach (var key in new[] { VirtualKey.GamepadDPadLeft,
+                VirtualKey.GamepadDPadLeft, VirtualKey.GamepadDPadLeft, VirtualKey.GamepadA })
+            {
+                if (!await HandlePlaybackKeyAsync(key, false, InputPhase.Pressed))
+                    throw new InvalidOperationException("Unrouted source action");
+                await HandlePlaybackKeyAsync(key, false, InputPhase.Released);
+            }
+            for (int i = 0; i < 30 && !SourceBox.IsDropDownOpen; i++) await Task.Delay(50);
+            HarnessSession.Mark($"source-menu {_transportNavigation.DrawerOrigin} {GetFocusedMoreDrawerTarget()} {SourceBox.IsDropDownOpen} {SourceBox.SelectedIndex}");
+            if (!SourceBox.IsDropDownOpen || SourceBox.SelectedIndex != 0)
+                throw new InvalidOperationException("Source menu did not open");
+            var before = GetCurrentPositionTicks();
+            HarnessSession.Mark("source-picker " + before);
+            // XAML owns the popup. Simulate its commit, exercising the real SelectionChanged path.
+            SourceBox.SelectedIndex = 1;
+            SourceBox.IsDropDownOpen = false;
+            for (int i = 0; i < 100 && (_playback.Busy || _orchestrator.CurrentMediaSource?.Id != "fixture-alt"); i++)
+                await Task.Delay(50);
+            var descriptor = _orchestrator.CurrentDescriptor;
+            if (descriptor?.MediaSource.Id != "fixture-alt" || descriptor.AvailableSources.Count != 2 ||
+                Math.Abs(descriptor.StartPositionTicks - before) > TimeSpan.TicksPerSecond)
+                throw new InvalidOperationException("Switch failed");
+            for (var i = 0; i < 3; ++i)
+            {
+                await Task.Delay(450);
+                if (TryReadQualityRunMetrics(out var m))
+                    HarnessSession.Mark($"source-clock {m.ObservedVideoWidth} {m.VideoPositionTicks} {m.AudioClockTicks} {m.RenderedVideoFrames}");
+            }
+        }
+
         private async Task ObserveHarnessPlaybackAsync()
         {
             try
@@ -2323,7 +2340,8 @@ namespace NoiraPlayer.App.Views
                         if (TryReadQualityRunMetrics(out var replay))
                             HarnessSession.Mark($"replay-clock {replay.VideoPositionTicks} {replay.AudioClockTicks} {replay.RenderedVideoFrames}");
                     }
-                    if (controls) await VerifyScrubRoutingAsync();
+                    if (controls)
+                        await VerifyScrubRoutingAsync();
                     if (Frame != null && ReferenceEquals(Frame.Content, this) && Frame.CanGoBack) Frame.GoBack();
                     return;
                 }
@@ -2399,6 +2417,8 @@ namespace NoiraPlayer.App.Views
                         }
                     }
                 }
+                if (controls) await VerifySourceSwitchAsync();
+                HarnessSession.Mark($"return-attempt {Frame?.CanGoBack}");
                 if (Frame != null && ReferenceEquals(Frame.Content, this) && Frame.CanGoBack) Frame.GoBack();
             }
             catch (Exception ex) { HarnessSession.Mark("observe-failed " + ex.GetType().Name); }

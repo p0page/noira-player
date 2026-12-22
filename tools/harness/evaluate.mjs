@@ -1,4 +1,4 @@
-import {verifiedInputs,resumeEvidence} from './remote-evidence.mjs';
+import {verifiedInputs,resumeEvidence,matchingFrames} from './remote-evidence.mjs';
 
 // Diagnostic thresholds for the 30 fps numbered fixture only, not a calibrated L2 policy.
 const maxGap = rows => rows.slice(1).reduce((m, r, i) => Math.max(m, r[0] - rows[i][0]), 0);
@@ -106,6 +106,23 @@ export function checkReports(reports, lines) {
     ['GamepadDPadLeft','GamepadLeftShoulder'].every(k=>lines.some(l=>l.endsWith(' preview-canceled '+k)));
 }
 
+export function verifiedSourceSwitch(lines, events, reports, observation) {
+  const before = Number(lines.find(l=>l.includes(' source-picker '))?.split(' ')[2]);
+  const rows = lines.filter(l=>l.includes(' source-clock ')).map(l=>l.split(' '));
+  const samples = rows.map(r=>r.slice(2).map(Number));
+  const stop = reports.findIndex(r=>r.kind==='stopped');
+  const switched = reports.findIndex(r=>r.kind==='progress' && r.source==='fixture-alt');
+  return before>0 && events.includes('stream-alt') && samples.length===3 &&
+    samples.every(([width,video,audio,frames],i)=>width===320 && frames>0 &&
+      [video,audio,frames].every(Number.isSafeInteger) &&
+      (i ? video>samples[i-1][1] && audio>samples[i-1][2] && frames>samples[i-1][3]
+         : Math.abs(video-before)<2e7 && Math.abs(audio-before)<2e7)) &&
+    matchingFrames(observation, +rows[0][0], +rows.at(-1)[0], samples[0][1])>=18 &&
+    reports[0]?.source==='fixture-source' && switched>0 && stop>switched &&
+    reports.slice(switched,stop+1).every(r=>r.source==='fixture-alt') &&
+    Math.abs(reports[switched].ticks-before)<2e7 && reports[stop].ticks>before;
+}
+
 export function assessDiagnostic({mode, lines, events, reports=[], observation, scenario}) {
   const stages = lines.map(l=>l.split(' ')[1]);
   const metrics = lines.filter(l=>l.includes(' metrics ')).map(l=>l.split(' ').slice(2).map(Number));
@@ -125,13 +142,14 @@ export function assessDiagnostic({mode, lines, events, reports=[], observation, 
   const landing = lines.find(l=>l.includes(' landing '))?.match(/ first=(\d+) /);
   const resume = controls ? events.includes('readback') && !events.includes('invalid-report') &&
     checkReports(reports,lines) && resumeEvidence(lines,observation,true) : undefined;
-  const interaction = !controls || (resume && verifiedInputs(lines) && Math.abs(ticks('resume')-ticks('paused'))<=1000000 &&
+  const switched = controls ? verifiedSourceSwitch(lines,events,reports,observation) : undefined;
+  const interaction = !controls || (resume && switched && verifiedInputs(lines) && Math.abs(ticks('resume')-ticks('paused'))<=1000000 &&
     Math.abs(Number(landing?.[1])-ticks('seek')-100000000)<=1000000);
   const ok = route && (injected ? injectionDetected :
     mode==='normal' && !failure && stages.includes('navigated') && stages.includes('returned') &&
     events.includes('info') && events.includes('stream') && events.includes('session') &&
     progress && interaction && external.status==='pass');
-  return { diagnostic:ok?'pass':'fail', external, resume, failure:failure ?? null,
+  return { diagnostic:ok?'pass':'fail', external, resume, switched, failure:failure ?? null,
     acceptance:'unverified', reason:'Loopback fixture is not Emby Server', stages:[...new Set(stages)],
     first:metrics[0], last:metrics.at(-1) };
 }

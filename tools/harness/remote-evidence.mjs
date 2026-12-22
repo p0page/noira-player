@@ -43,6 +43,22 @@ export function verifiedInputs(lines) {
     events[9][0]-events[8][0]>=480;
 }
 
+// Count distinct 30 fps fixture markers aligned with the native video clock.
+export function matchingFrames(observation, startMs, endMs, videoTicks) {
+  if (observation?.error || !observation?.data?.[0]?.startsWith('t ')) return 0;
+  const [,qpc,utc]=observation.data[0].split(' ').map(Number);
+  const matched=new Set();
+  for(const line of observation.data) {
+    const [kind,stamp,code]=line.split(' ');
+    const time=stamp/10000-qpc+utc;
+    if(kind!=='v'||!(time>=startMs && time<=endMs) || !Number.isInteger(+code) || code<2048 || code>=4096 || (code&1)) continue;
+    let frame=0;
+    for(let gray=(code-2048)>>1;gray;gray>>=1) frame^=gray;
+    if(Math.abs(frame/30-videoTicks/1e7-(time-startMs)/1000)<0.25) matched.add(frame);
+  }
+  return matched.size;
+}
+
 // A matching launch parameter alone is not evidence of actual nonzero playback.
 export function resumeEvidence(lines, observation, numbered=false) {
   const rows=lines.map(line=>line.split(' '));
@@ -56,19 +72,7 @@ export function resumeEvidence(lines, observation, numbered=false) {
         (i && !(+r[2]>+clocks[i-1][2] && +r[3]>+clocks[i-1][3] && +r[4]>+clocks[i-1][4]))) ||
       Math.abs(first[2]-target)>1.5e7 || Math.abs(first[3]-target)>1.5e7 ||
       last[2]-first[2]<1.5e7 || last[3]-first[3]<1.5e7 || observation?.error) return false;
-  if (numbered) {
-    const [,qpc,utc]=observation.data[0].split(' ').map(Number);
-    const matched=new Set();
-    for(const line of observation.data) {
-      const [kind,stamp,code]=line.split(' ');
-      const time=stamp/10000-qpc+utc;
-      if(kind!=='v'||!(time>=+first[0] && time<=+last[0]) || code<2048 || code>=4096 || (code&1)) continue;
-      let frame=0;
-      for(let gray=(code-2048)>>1;gray;gray>>=1) frame^=gray;
-      if(Math.abs(frame/30-first[2]/1e7-(time-first[0])/1000)<0.25) matched.add(frame);
-    }
-    return matched.size>=40;
-  }
+  if (numbered) return matchingFrames(observation, +first[0], +last[0], +first[2])>=40;
   const output=windowEvidence(observation.data,+first[0],+last[0]);
   return output.changes>=10 && output.videoGapMs<250 && output.audibleMs>=100;
 }

@@ -120,7 +120,7 @@ export function runPlayback({root,dir,layout,files,plan,record,localOnly,build})
     return {status:'unverified',reason:'system-suspended-before-web-ready',environment,attempt:raw.run};
   }
   for(const scenario of ['navigation',...(deep?['freeze','mute','late']:[]),'normal',
-    ...(plan.cases.includes('seek') || plan.cases.includes('pause') ? ['controls'] : []),...(deep?['hdr']:[])]) {
+    ...(plan.cases.includes('marked-av') || plan.cases.includes('seek') || plan.cases.includes('pause') ? ['controls'] : []),...(deep?['hdr']:[])]) {
     record('fixture-'+scenario,()=>{
       if(suspended) return {status:'unverified',reason:'system-suspended',attempted:false};
       const raw=attempt('fixture','scenario',scenario);
@@ -132,7 +132,7 @@ export function runPlayback({root,dir,layout,files,plan,record,localOnly,build})
       const pq=scenario==='hdr' ? hdrEvidence(raw.lines)&&assessHighlights(raw.observation).verified : undefined;
       const returnKey=scenario==='navigation'?undefined:observed.stages.includes('return-focus') && observed.stages.includes('return-key');
       return {status:!ok || pq===false?'fail':returnKey===false?'unverified':'pass',scenario,environment:'fixture',attempt:raw.run,returnKey,
-        injected:negative||scenario==='navigation',pq,resume:observed.resume,external:observed.external,failure:observed.failure};
+        injected:negative||scenario==='navigation',pq,resume:observed.resume,switched:observed.switched,external:observed.external,failure:observed.failure};
     });
   }
   if(localOnly) return;

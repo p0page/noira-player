@@ -35,6 +35,27 @@ public sealed class PlaybackTransportFocusPolicyTests
         Assert.Equal(PlaybackTransportFocusTarget.Resume, target);
     }
 
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void Source_Reachability_Agrees_With_The_Native_Picker(bool multipleVersions, bool audioEnabled)
+    {
+        var target = PlaybackTransportFocusPolicy.Move(
+            audioEnabled ? PlaybackTransportFocusTarget.Audio : PlaybackTransportFocusTarget.SeekBack,
+            PlaybackTransportFocusDirection.Left,
+            pauseEnabled: true, resumeEnabled: false, seekBackEnabled: true, seekForwardEnabled: true,
+            moreEnabled: true, stopEnabled: true, sourceEnabled: multipleVersions, audioEnabled: audioEnabled);
+        Assert.Equal(multipleVersions ? PlaybackTransportFocusTarget.Source : PlaybackTransportFocusTarget.Stop, target);
+
+        var origin = multipleVersions ? target : PlaybackTransportFocusTarget.More;
+        var (field, activate) = PlaybackMoreDrawerFocusPolicy.Entry(origin, multipleVersions, audioEnabled, false);
+        Assert.Equal(multipleVersions, activate);
+        Assert.Equal(multipleVersions ? PlaybackMoreDrawerFocusTarget.Source :
+            audioEnabled ? PlaybackMoreDrawerFocusTarget.Audio : PlaybackMoreDrawerFocusTarget.Info, field);
+    }
+
     [Fact]
     public void Right_Follows_Visual_Order_And_Stops_At_More()
     {

@@ -40,24 +40,33 @@ if (!existsSync(clip)) execFileSync('ffmpeg', ['-v','error','-nostdin','-f','lav
   'testsrc2=s=640x360:r=30:d='+seconds,'-f','lavfi','-i','sine=frequency=997:duration='+seconds+':sample_rate=48000',
   ...filter,'-af',sound.join(','),
   ...videoEncoder(hdr),'-preset','veryfast','-g','30','-c:a','aac','-movflags','+faststart',clip]);
-const media = readFileSync(clip);
+const primary = readFileSync(clip);
+const alternateClip = join(output,'moving-tone-v5-controls-alt.mp4');
+if (controls && !existsSync(alternateClip)) execFileSync('ffmpeg',['-v','error','-nostdin','-i',clip,
+  '-vf','scale=320:180','-c:v','libx264','-preset','veryfast','-g','30','-c:a','copy','-movflags','+faststart',alternateClip]);
+const alternate = controls ? readFileSync(alternateClip) : undefined;
 const source = { Id:'fixture-source', Name:'Motion', Container:'mp4', RunTimeTicks:seconds*10000000,
   SupportsDirectPlay:true, SupportsDirectStream:true, MediaStreams:[
     { Index:0, Type:'Video', Codec:hdr?'hevc':'h264', Width:640, Height:360, RealFrameRate:30,
       ...(hdr ? {VideoRange:'HDR10',ColorTransfer:'smpte2084',ColorSpace:'bt2020nc',ColorPrimaries:'bt2020'} : {}) },
     { Index:1, Type:'Audio', Codec:'aac', Channels:1, SampleRate:48000, IsDefault:true }] };
+const sources = controls ? [source, {...source,Id:'fixture-alt',Name:'Alternative',
+  MediaStreams:[{...source.MediaStreams[0],Width:320,Height:180},source.MediaStreams[1]]}] : [source];
 const item = { Id:'fixture', Type:'Movie', Name:'Noira motion fixture', MediaType:'Video',
-  RunTimeTicks:source.RunTimeTicks, MediaSources:[source] };
+  RunTimeTicks:source.RunTimeTicks, MediaSources:sources };
 const reports = [];
 const events = new Set();
 const server = createServer((req,res) => {
-  const path = new URL(req.url, 'http://localhost').pathname.toLowerCase();
+  const url = new URL(req.url, 'http://localhost');
+  const path = url.pathname.toLowerCase();
   const reply = obj => {
     res.setHeader('Content-Type','application/json');
     res.end(JSON.stringify(obj));
   };
   if (path === '/videos/fixture/stream') {
-    events.add('stream');
+    const alt = controls && url.searchParams.get('mediaSourceId') === 'fixture-alt';
+    const media = alt ? alternate : primary;
+    events.add(alt ? 'stream-alt' : 'stream');
     const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
     const start = Number(range?.[1] ?? 0);
     const end = Math.min(media.length-1, Number(range?.[2] || media.length-1));
@@ -67,7 +76,9 @@ const server = createServer((req,res) => {
     res.end(media.subarray(start,end+1)); return;
   }
   if (path === '/items/fixture/playbackinfo') {
-    events.add('info'); return reply({ PlaySessionId:run, MediaSources:[source] });
+    // Some servers narrow PlaybackInfo to a single requested version.
+    const filter = url.searchParams.get('MediaSourceId');
+    events.add('info'); return reply({ PlaySessionId:run, MediaSources:filter ? sources.filter(s=>s.Id===filter) : sources });
   }
   if (path === '/users/fixture/items/fixture') {
     events.add('details');
@@ -82,10 +93,10 @@ const server = createServer((req,res) => {
       try {
         const {ItemId,MediaSourceId,PositionTicks,IsPaused} = JSON.parse(body);
         const kind = path.split('/')[3] ?? 'start';
-        if (req.method !== 'POST' || ItemId !== item.Id || MediaSourceId !== source.Id ||
+        if (req.method !== 'POST' || ItemId !== item.Id || !sources.some(s=>s.Id===MediaSourceId) ||
             !Number.isSafeInteger(PositionTicks) || PositionTicks<0 || PositionTicks>source.RunTimeTicks)
           throw Error('invalid report');
-        reports.push({kind,ticks:PositionTicks,paused:IsPaused});
+        reports.push({kind,ticks:PositionTicks,paused:IsPaused,source:MediaSourceId});
         events.add('session');
         res.writeHead(204);
       } catch { events.add('invalid-report'); res.writeHead(400); }
@@ -115,7 +126,7 @@ try {
   }
   const observation = await capture;
   const evidence = { run, mode, scenario, ...build, reports, events:[...events], lines, observation,
-    marker:hdr?'gray10-pq-v7':'gray10-v5',clipSha256:createHash('sha256').update(media).digest('hex') };
+    marker:hdr?'gray10-pq-v7':'gray10-v5',clipSha256:createHash('sha256').update(primary).digest('hex') };
   const verdict = assessDiagnostic(evidence);
   if (hdr) {
     verdict.highlights = assessHighlights(observation);

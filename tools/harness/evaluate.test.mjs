@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkReports, assessDiagnostic, assessOutput, assessHighlights } from './evaluate.mjs';
+import { verifiedSourceSwitch, checkReports, assessDiagnostic, assessOutput, assessHighlights } from './evaluate.mjs';
 
 function capture(fault = '') {
   const data = [];
@@ -80,4 +80,26 @@ test('resume requires a real stop and matching re-open, not just session traffic
   for(const index of [1,2,3,4,5]) assert.ok(!checkReports(reports.filter((_,i)=>i!==index),lines));
   for(const index of [3,4,5]) assert.ok(!checkReports(reports.map((r,i)=>i===index?{...r,ticks:0}:r),lines));
   assert.ok(!checkReports(reports,lines.filter(l=>!l.includes('accepted'))));
+});
+
+test('native source switch needs alternate bytes, advancing new video and audio, and the switched stop',()=>{
+  const events=['stream-alt'];
+  const reports=[{kind:'start',source:'fixture-source'},{kind:'progress',source:'fixture-alt',ticks:270000000},
+    {kind:'stopped',source:'fixture-alt',ticks:283000000}];
+  const lines=['1 source-picker 270000000',...[1,2,3].map(i=>
+    (i*450)+' source-clock 320 '+(270000000+i*4500000)+' '+(270000000+i*4500000)+' '+(i*12))];
+  const observation={data:['t 1000 0',...Array.from({length:28},(_,i)=>{
+    const frame=824+i;
+    return 'v '+Math.round(14500000+i*1e7/30)+' '+(2048+2*(frame^(frame>>1)));
+  })]};
+  const verify=(rows,streams,posts)=>verifiedSourceSwitch(rows,streams,posts,observation);
+  assert.ok(!verifiedSourceSwitch(lines,events,reports,{data:[]}));
+  assert.ok(verify(lines,events,reports));
+  assert.ok(!verify(lines,[],reports));
+  assert.ok(!verify(lines,events,reports.slice(0,-1)));
+  assert.ok(!verify(lines,events,reports.map(r=>({...r,ticks:0}))));
+  assert.ok(!verify(lines,events,[...reports.slice(0,-1),{...reports.at(-1),source:'fixture-source'}]));
+  for(const fault of [lines.map(l=>l.replace('320 ','640 ')),[...lines.slice(0,3),lines[2]],
+    ['1 source-picker 100000000',...lines.slice(1)]])
+    assert.ok(!verify(fault,events,reports));
 });
