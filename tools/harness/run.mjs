@@ -7,6 +7,7 @@ import { digest, packageFiles, matchesWeb } from './identity.mjs';
 import { runNative } from './native.mjs';
 import { reviewSources } from './ffmpeg-sources.mjs';
 import { runStoreEngine } from './store-engine.mjs';
+import { verifyStorePages } from './store-pages.mjs';
 import { verifyListing } from './store-listing.mjs';
 import { command, runFocusLogic, runWeb, runTransport, runPlayback } from './suites.mjs';
 
@@ -14,8 +15,9 @@ const root=fileURLToPath(new URL('../../',import.meta.url));
 const dir=join(root,'artifacts','harness');
 const run=randomUUID(), folder=join(dir,run);
 const flags=process.argv.slice(2);
-if(flags.some(x=>!['--focus-logic','--focus','--native','--full','--plan','--local-only','--store','--fetch-sources'].includes(x)) ||
-    (flags.includes('--fetch-sources') && (!flags.includes('--store') || flags.includes('--local-only'))) ||
+if(flags.some(x=>!['--focus-logic','--focus','--native','--full','--plan','--local-only','--store','--fetch-sources','--check-pages','--partner-identity'].includes(x)) ||
+    (flags.includes('--partner-identity') && !flags.includes('--store')) ||
+    ((flags.includes('--fetch-sources') || flags.includes('--check-pages')) && (!flags.includes('--store') || flags.includes('--local-only'))) ||
     flags.filter(x=>['--focus-logic','--focus','--native','--full','--store'].includes(x)).length>1) throw Error('Invalid harness arguments');
 const store=flags.includes('--store');
 const logic=flags.includes('--focus-logic'),focus=flags.includes('--focus'),native=flags.includes('--native');
@@ -80,8 +82,11 @@ if(store || plan.cases.includes('native-matrix')) {
 if(store) {
   const candidate=record('store-package',()=>{
     const output=command(root,'pwsh.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',
-      'tools/New-NoiraStoreCandidate.ps1'],{timeout:600000});
+      'tools/New-NoiraStoreCandidate.ps1',...(flags.includes('--partner-identity')
+        ? ['-IdentityPath',join(root,'.private','store-identity.json')] : [])],{timeout:600000});
     const receipt=JSON.parse(output.slice(output.lastIndexOf('\n{')+1));
+    if(flags.includes('--partner-identity') && receipt.partnerIdentity!=='verify-in-partner-center')
+      throw Error('Expected a staged Partner Center identity');
     const stage=join(dirname(receipt.package),'verify');
     const inventory=readFileSync(join(dirname(receipt.package),'dependencies.json'));
     if(digest(inventory)!==receipt.dependencyInventorySha256) throw Error('Dependency inventory mismatch');
@@ -109,8 +114,10 @@ if(store) {
     catch(error) { review={status:'fail',reason:error.message.slice(0,240)}; }
     record('store-upstream-inputs',()=>review);
   }
+  const pages=flags.includes('--check-pages') ? record('store-pages',()=>verifyStorePages(root)) : null;
   record('store-submission',()=>({status:'unverified',
-    pending:['publisher-identity','WACK','package-playback','Xbox','privacy-url','review-access','media-rights',
+    pending:['publisher-identity','WACK','package-playback','Xbox',
+      ...(pages?.status==='pass'?[]:['privacy-url','support-url']),'review-access','media-rights',
       'listing-review','device-screenshots','license-review']}));
 }
 if(!store && !logic && !focus && !native) record('package',()=>{

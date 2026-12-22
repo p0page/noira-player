@@ -4,6 +4,8 @@ import { digest } from './identity.mjs';
 
 const sizes = new Map([
   ['poster.png',[720,1080]], ['box.png',[1080,1080]], ['tile.png',[300,300]],
+  ['xbox-key.png',[584,800]], ['xbox-hero.png',[1920,1080]],
+  ['promo-square.png',[1080,1080]], ['promo-wide.png',[1920,1080]],
   ['sign-in-zh-CN.png',[1920,1080,'zh-CN']], ['sign-in-en-US.png',[1920,1080,'en-US']]
 ]);
 
@@ -16,9 +18,11 @@ export function validListing(row,build) {
     if(item?.width!==w || item.height!==h || !/^[A-F0-9]{64}$/.test(item.sha256)) return false;
     if(lang) return item.scope==='web-preview' && item.language===lang;
     const t=item.title;
-    return item.scope==='brand' && (file==='tile.png' || (t?.text==='NOIRA' &&
+    if(item.scope!=='brand') return false;
+    if(file==='tile.png' || file.startsWith('promo-')) return t===undefined;
+    return t?.text==='NOIRA' &&
       [t.left,t.right,t.top,t.bottom].every(Number.isFinite) && t.left>=0 && t.right<=w &&
-      t.right-t.left>=w*.4 && t.top>h/3 && t.bottom>t.top && t.bottom<=h*2/3));
+      t.right-t.left>=Math.min(w,h)*.4 && t.top>h/3 && t.bottom>t.top && t.bottom<=h*2/3;
   });
 }
 

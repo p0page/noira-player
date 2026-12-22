@@ -44,7 +44,7 @@ try {
       const png = await page.screenshot({animations:'disabled',type:'png'});
       if (errors.length) throw Error(errors.join(','));
       if (scope==='brand') {
-        const visible=await page.evaluate(async ({url,title})=>{
+        const visible=await page.evaluate(async ({url,title,wide})=>{
           const img=new Image();
           img.src=url;
           await img.decode();
@@ -61,8 +61,8 @@ try {
             return count/(pixels.length/4);
           }
           return title ? bright(title.top,title.bottom-title.top)>.03 &&
-            bright(0,title.top)>.015 : bright(0,img.height)>.12;
-        },{url:'data:image/png;base64,'+png.toString('base64'),title:extra.title});
+            bright(0,title.top)>.015 : bright(0,img.height)>(wide ? .035 : .12);
+        },{url:'data:image/png;base64,'+png.toString('base64'),title:extra.title,wide:page.viewportSize().width>300});
         if(!visible) throw Error('Missing brand artwork or wordmark: '+file);
       }
       await writeFile(join(output,file),png,{flag:'wx'});
@@ -105,12 +105,26 @@ try {
         .login-light {transform-origin:center; transform:rotate(-18deg)}
         .login-light:nth-last-child(2) {transform:rotate(-4deg)}
         .login-light:last-child {transform:rotate(-49deg)}
+        body[data-art="xbox-key.png"] .login-brand span:last-child {
+          width:100%; padding:.1em 0; text-align:center;
+          background:linear-gradient(90deg,#49229199,#150c3999,#49229199);
+          border-block:1px solid #bcacff69;
+        }
+        body[data-art="xbox-hero.png"] > .login-brand {letter-spacing:.46em;text-indent:.46em}
+        body[data-art^="promo-"] .login-brand span:last-child { display:none }
+        body[data-art^="promo-"] .login-brand .launch-mark { width:53vh }
+        body[data-art^="promo-"] .login-sky { top:40%;width:160vh;height:160vh }
+        body[data-art="promo-square.png"] > .login-brand { padding-bottom:0 }
+        body[data-art="promo-square.png"] .login-brand .launch-mark { width:66vh }
+        body[data-art="promo-square.png"] .login-sky { top:50% }
         @media(max-width:300px) {
           body > .login-brand {padding:0;background:#05070a}
           .login-brand .launch-mark {width:77vw;filter:none}
           .login-sky,.login-brand span:last-child {display:none}
         }`});
-      for (const [file,width,height] of [['poster.png',720,1080],['box.png',1080,1080],['tile.png',300,300]]) {
+      for (const [file,width,height] of [['poster.png',720,1080],['box.png',1080,1080],['tile.png',300,300],
+          ['xbox-key.png',584,800],['xbox-hero.png',1920,1080],['promo-square.png',1080,1080],['promo-wide.png',1920,1080]]) {
+        await page.evaluate(name=>document.body.dataset.art=name,file);
         await page.setViewportSize({width,height});
         await page.waitForFunction(size=>innerWidth===size.width && innerHeight===size.height,{width,height});
         await page.waitForFunction(size=>Math.abs(parseFloat(getComputedStyle(document.querySelector('.login-brand')).fontSize)
@@ -119,12 +133,17 @@ try {
         await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
         const title = await page.evaluate(()=>{
           const el=document.querySelector('.login-brand span:last-child');
-          const {top,bottom,left,right}=el.getBoundingClientRect();
+          if (!el.getClientRects().length) return null;
+          const range=document.createRange();
+          range.selectNodeContents(el);
+          const {top,bottom,left,right}=range.getBoundingClientRect();
           return {text:el.textContent,top,bottom,left,right};
         });
-        if(width!==300 && (title.text!=='NOIRA' || title.top<=height/3 || title.bottom<=title.top || title.bottom>height*2/3 ||
-          title.left<0 || title.right>width || title.right-title.left<width*.40)) throw Error('Invalid title placement: '+JSON.stringify(title));
-        await capture(file,'brand',width===300?{}:{title});
+        const noText=width===300 || file.startsWith('promo-');
+        if(noText && title) throw Error('Wordmark must be hidden: '+file);
+        if(!noText && (title?.text!=='NOIRA' || title.top<=height/3 || title.bottom<=title.top || title.bottom>height*2/3 ||
+          title.left<0 || title.right>width || title.right-title.left<Math.min(width,height)*.40)) throw Error('Invalid title placement: '+JSON.stringify(title));
+        await capture(file,'brand',noText?{}:{title});
       }
     }
     await page.close();
