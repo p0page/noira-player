@@ -1,20 +1,22 @@
-# Noira 1.0 · Store listing draft
+# Noira Player 1.0 · Store listing draft
+
+Use the reserved product name **Noira Player** for both listings. In-app branding remains Noira.
 
 ## zh-CN
 
-需要自备 Emby 服务器、有效账号及你有权播放的媒体。默认使用 HTTPS。自建局域网服务器未配置 TLS 时，可手动选择 HTTP。登录信息将以明文传输，请仅在可信网络使用。Noira 不提供影视内容、账号或订阅。服务器及网络服务可能另行收费。
+需要自备 Emby 服务器、有效账号及你有权播放的媒体。默认使用 HTTPS。自建局域网服务器未配置 TLS 时，可手动选择 HTTP。登录信息将以明文传输，请仅在可信网络使用。Noira Player 不提供影视内容、账号或订阅。服务器及网络服务可能另行收费。
 
-在电视上用手柄浏览个人媒体库、搜索影片、收藏喜欢的内容，或从上次停下的位置继续。查看剧名与当前单集，进入详情切换季和集。播放时可以调节进度，并在片源提供时切换音轨和字幕。界面支持简体中文和英语。
+在电视上用手柄浏览个人媒体库、搜索影片、收藏喜欢的内容，或从上次停下的位置继续。查看剧名与当前单集，进入详情切换季和集。浏览演职人员，查看影人简介和媒体库内的相关作品。播放时可以调节进度，并在片源提供时切换音轨和字幕。界面支持简体中文和英语。
 
-可播放的格式取决于片源、设备及服务器。音频可按片源和设备输出双声道、5.1 或 7.1 PCM，不支持多声道直通或原生 Dolby Vision 输出。Noira 是独立客户端，并非 Emby 官方应用。
+可播放的格式取决于片源、设备及服务器。音频可按片源和设备输出双声道、5.1 或 7.1 PCM，不支持多声道直通或原生 Dolby Vision 输出。Noira Player 是独立客户端，并非 Emby 官方应用。
 
 ## en-US
 
-Requires your own Emby server, a valid account and media you have permission to play. HTTPS is the default. For a self-hosted Emby server without TLS on a trusted LAN, you can select HTTP. This sends credentials unencrypted. Noira does not provide movies, shows, accounts or subscriptions. Separate server and network charges may apply.
+Requires your own Emby server, a valid account and media you have permission to play. HTTPS is the default. For a self-hosted Emby server without TLS on a trusted LAN, you can select HTTP. This sends credentials unencrypted. Noira Player does not provide movies, shows, accounts or subscriptions. Separate server and network charges may apply.
 
-Browse your own library with a controller, search for a movie, save favorites or pick up where you left off. See the show and current episode together, then open details to choose a season and episode. Seek during playback and switch audio tracks and subtitles when available. The interface supports Simplified Chinese and English.
+Browse your own library with a controller, search for a movie, save favorites or pick up where you left off. See the show and current episode together, then open details to choose a season and episode. Explore the cast, read available biographies and find other titles in your library. Seek during playback and switch audio tracks and subtitles when available. The interface supports Simplified Chinese and English.
 
-Playback depends on the file, device and server. PCM audio output supports stereo, 5.1 and 7.1 depending on the source and device. Multichannel passthrough and native Dolby Vision output are not supported. Noira is an independent client, not an official Emby app.
+Playback depends on the file, device and server. PCM audio output supports stereo, 5.1 and 7.1 depending on the source and device. Multichannel passthrough and native Dolby Vision output are not supported. Noira Player is an independent client, not an official Emby app.
 
 ## Short descriptions / 简短介绍
 
@@ -50,7 +52,7 @@ Capture the final app on the target device in each language. Use only cleared me
 
 Supply the HTTPS server address, test user and password in Partner Center, not in this repository. Keep the account active through review. Use licensed or original media, with at least one resumable movie and one series spanning two seasons. Do not use a personal library or testing credentials tied to development machines.
 
-1. Open Noira. Press Up from Server address to change the language, or Down to choose a protocol. Users specify their own Emby server. Some home NAS installations are only reachable over the LAN and have no TLS certificate. Noira supports those servers through an explicit HTTP choice or an HTTP URL. The sign-in screen explains that credentials and session traffic are unencrypted. HTTPS is the default. There is no automatic downgrade. Use the supplied HTTPS server address and sign in. Use the directional pad to focus, A to select and B to go back.
+1. Open Noira Player (branded Noira in the app). Press Up from Server address to change the language, or Down to choose a protocol. Users specify their own Emby server. Some home NAS installations are only reachable over the LAN and have no TLS certificate. Noira supports those servers through an explicit HTTP choice or an HTTP URL. The sign-in screen explains that credentials and session traffic are unencrypted. HTTPS is the default. There is no automatic downgrade. Use the supplied HTTPS server address and sign in. Use the directional pad to focus, A to select and B to go back.
 2. Search for Noira Motion. Play for one minute, pause and resume. Switch between two test tones and select an English or Chinese subtitle. Return to Home and reopen the movie to check resume.
 3. Find Noira Signals. Open Episodes, change season and select another episode. Confirm the episode title changes. Press A on Play to start it.
 4. Pause and resume with A in fullscreen. Tap Right twice, wait for one seek, then use B to return. Confirm that focus is on Play.

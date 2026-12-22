@@ -1,4 +1,4 @@
-# Noira 1.0 送审准备
+# Noira Player 1.0 送审准备
 
 当前是本地候选，**不是可提交包**。商店素材见[中英介绍和审核步骤](listing.md)、[公开隐私说明](https://github.com/p0page/noira-player/blob/main/docs/store/privacy.md)、[公开使用帮助](https://github.com/p0page/noira-player/blob/main/docs/store/support.md)。所有发行方式下，用户自行提供服务器，默认 HTTPS，可主动选 HTTP 或粘贴 HTTP 地址；不会因证书错误降级。HTTPS 连接要求受信任且匹配的证书。原生媒体由 Windows 负责 HTTPS 读取，不接受自动重定向。按音轨与设备扬声器布局选择 48 kHz 双声道、5.1 或 7.1 PCM，未知布局回退到双声道。未支持码流直通，实体环绕声仍需听测。不能宣传原生 Dolby Vision；纯 Profile 5 不作为受支持格式。
 
@@ -17,7 +17,9 @@ pwsh -NoProfile -File tools/Test-NoiraStoreIdentity.ps1
 pwsh -NoProfile -File tools/New-NoiraStoreCandidate.ps1 -IdentityPath .private/store-identity.json
 ```
 
-脚本只修改本次独立布局，原始清单、现有应用和登录态不变。使用 MakeAppx 拆包后逐项比对身份、平台、入口点、依赖、许可与程序哈希。未提供文件时继续生成开发身份的检查包。脚本无法查验发布者实际控制权、版本是否已被使用或市场设置。回执始终保留外部审核待办。不要上传默认开发包。
+中英文[商店列表的产品名](https://learn.microsoft.com/windows/apps/publish/publish-your-app/msix/add-and-edit-store-listing-info)都选 `Noira Player`。仪表板名称、商店列表和包显示名分别核对。应用内保留 Noira 标志。不要从展示名推导包标识。
+
+指定正式身份后，脚本同步更新独立布局的两个 DisplayName 字段，并用 SDK [MakePri](https://learn.microsoft.com/windows/uwp/app-resources/makepri-exe-command-options) 及本次 Release 的 priconfig.xml 按包名重建索引。拆包后逐项核对资源 URI、路径与嵌入的 XBF，只忽略名称变化和对应的资源图校验和。脚本只修改本次独立布局，原始清单、现有应用和登录态不变。使用 MakeAppx 拆包后逐项比对身份、平台、入口点、依赖、许可与程序哈希。未提供文件时继续生成开发身份的检查包。脚本无法查验发布者实际控制权、版本是否已被使用或市场设置。回执始终保留外部审核待办。不要上传默认开发包。
 
 [上传包](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/upload-app-packages)后在设备系列中明确勾选 Xbox。Windows.Universal 默认不会为新用户选中 Xbox。保留 x64、AppContainer 和所需的互联网及私网访问能力。说明 [hevcPlayback](https://learn.microsoft.com/en-us/windows/uwp/audio-video-camera/hevc-xbox) 用于兼容主机上的 4K 与 HDR 媒体播放，并告知切换游戏时应用可能被挂起和关闭。该产品是媒体播放器，无 Xbox 网络游戏服务。对照[微软准备清单](https://learn.microsoft.com/en-us/windows/apps/publish/store-readiness-checklist)核查设备、分级、隐私、价格、市场和审核入口。
 

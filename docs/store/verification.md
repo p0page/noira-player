@@ -2,7 +2,20 @@
 
 本地 x64 MSIX，未签名。当前判定：**不能提交**。本页列的是本次工作树的记录，不代表以后构建沿用。报告按运行 ID 保存在本机 artifacts/harness，未把私有媒体、账号、HAR 或会话日志纳入仓库。
 
-## Xbox 开发机升级与商店复核
+## Noira Player 正式身份候选
+
+Partner Center 的同一产品已保留 Noira 和 Noira Player，刷新确认仪表板名称为 Noira Player。两种语言的商店资料均使用 Noira Player。未上传包或提交商店列表，不能据此认定已在商店展示。开发者协议、Xbox 分发与其他审核条件以平台状态为准。
+
+| 范围 | 证据 |
+|---|---|
+| 本地未签名 MSIX | 代码 948d632，版本 1.0.0.0，目录 eabc49a07fef4c56904f5a4f33596ae1，SHA-256 BA30B19639175426E6404203AECF9689932D5F2FB6729D0A3F446E256FFA4BB1 |
+| 包身份与索引 | 包内 Name、Publisher、PublisherDisplayName 与本地保存的产品页字段一致。另用 Windows PackageFamilyNameFromId 计算包系列名并与产品页比对。包名和应用显示名均为 Noira Player。MakePri 详细转储的 24 项资源与 Release 原件对齐，嵌入内容、资源路径和新的命名空间通过核对 |
+| 自动检查 | 58a2a8e9-7ff1-4cf2-9d65-739baff07782，带 --partner-identity 和 --check-pages，9 项通过，0 项失败，仅 store-submission 待验证，退出码 2。工具回执只描述本地验证，未访问认证后台。另行通过协议生成与 Web 检查、协议边界、43 项工具测试及身份与资源索引负例 |
+| 审核样片 | 使用本轮拆包 WinRT 组件和同一探针，5 份合成 MP4 均通过打开、播放、暂停保持、恢复、定位和停止。目标 4.4 秒，首次呈现均为 4.375 秒。保留本地 review-playback.local.json。只覆盖文件播放片段，未验证外网审核账号、字幕与切轨、完整安装包或实体主机 |
+
+正式身份与开发身份分开。未替换 Xbox 上的 1.0.0.14，不能沿用该开发包的启动结果。送审前仍需完成 Windows 应用认证工具包测试、安装和实机验证、真实截图、审核账号、分级与许可核对。
+
+## Xbox 开发机升级与商店复核（开发身份）
 
 | 范围 | 核对结果 |
 |---|---|
