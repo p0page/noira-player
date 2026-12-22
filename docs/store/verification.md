@@ -22,6 +22,15 @@ Partner Center 的同一产品已保留 Noira 和 Noira Player，刷新确认仪
 
 正式身份与开发身份分开。未替换 Xbox 上的 1.0.0.14，不能沿用该开发包的启动结果。送审前仍需完成 Windows 应用认证工具包测试、正式安装和实机验证、Xbox 截图、审核账号、分级与许可核对。
 
+### WACK 前置条件复核
+
+Windows 10.0.26300.0，Windows App Certification Kit 10.0.26100.9457，检查对象为上述 BA30B196… 候选。两次尝试均未获得有效通过报告。
+
+1. 以开发模式注册的完整包名执行检查。WACK 返回 -1，XML 的 OVERALL_RESULT 为 FAIL。工具的 ProgramInventory 未找到包根目录，报告的 APP_NAME 和 APP_VERSION 都为空。27 项里 26 项标为失败，其中包含缺少清单和空路径引发的错误。此报告不能据以确认程序崩溃或不支持的 API。
+2. 按[微软命令行步骤](https://learn.microsoft.com/windows/uwp/debug-test-perf/windows-app-certification-kit)执行 reset 成功。仅注销本次临时注册并保留应用数据，原开发版仍正常。以文件路径检查未签名 MSIX，解包成功，部署返回 -4，未产生 XML。AppXDeploymentServer 报 0x80073CF0，AppxPackaging 记录 0x800B0100，指出缺少数字签名。
+
+原始记录留在本地。下一次需在支持的测试环境使用[受信任的签名副本](https://learn.microsoft.com/windows/msix/package/signing-package-overview)，单独核对其内容与待上传原件的关系，不能把本地测试证书用于公开分发。
+
 ## Xbox 开发机升级与商店复核（开发身份）
 
 | 范围 | 核对结果 |
