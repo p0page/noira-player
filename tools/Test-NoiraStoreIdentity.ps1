@@ -6,6 +6,15 @@ try {
     $sample = @{Name='Fixture.Media'; Publisher='CN=Example'; PublisherDisplayName='Example & Co'; Version='1.2.3.0'}
     $sample | ConvertTo-Json | Set-Content -LiteralPath $fixture -Encoding utf8
     $identity = Read-NoiraStoreIdentity $fixture
+    Set-NoiraStoreVersion $identity '1.2.10.0'
+    if ($identity.Version -cne '1.2.10.0' -or (Read-NoiraStoreIdentity $fixture).Version -cne '1.2.3.0') {
+        throw 'Version override failed or modified the identity file'
+    }
+    foreach ($invalidVersion in '1.2.9.0','1.2.10.1','1.2.65536.0','1.02.11.0','1.2.12') {
+        $caught = $false
+        try { Set-NoiraStoreVersion $identity $invalidVersion } catch { $caught = $true }
+        if (!$caught) { throw 'Invalid Store version accepted' }
+    }
     [xml]$manifest = Get-Content "$PSScriptRoot\..\src\NoiraPlayer.App\Package.appxmanifest" -Raw
     $manifest.Package.Identity.SetAttribute('ProcessorArchitecture','x64')
     $manifest.Package.Applications.Application.Executable = 'NoiraPlayer.App.exe'

@@ -1,5 +1,5 @@
 # Stages a local unsigned review artifact. Does not install, sign, or submit.
-param([string]$MakeAppx = '', [string]$IdentityPath = '')
+param([string]$MakeAppx = '', [string]$IdentityPath = '', [string]$StoreVersion = '')
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) {
     # Package lockfiles have an empty key, unsupported in Windows PowerShell 5.
@@ -8,12 +8,17 @@ if ($PSVersionTable.PSVersion.Major -lt 7) {
     $options = @()
     if ($MakeAppx) { $options += @('-MakeAppx', $MakeAppx) }
     if ($IdentityPath) { $options += @('-IdentityPath', $IdentityPath) }
+    if ($StoreVersion) { $options += @('-StoreVersion', $StoreVersion) }
     & $pwsh.Source -NoProfile -File $PSCommandPath @options
     if ($LASTEXITCODE) { throw 'PowerShell 7 Store packaging failed' }
     return
 }
 . "$PSScriptRoot\StoreIdentity.ps1"
 $identity = if ($IdentityPath) { Read-NoiraStoreIdentity $IdentityPath }
+if ($StoreVersion) {
+    if (!$identity) { throw 'A Store version override requires the Partner Center identity' }
+    Set-NoiraStoreVersion $identity $StoreVersion
+}
 $root = Split-Path -Parent $PSScriptRoot
 $id = [guid]::NewGuid().ToString('N')
 $layout = Join-Path $root "src\NoiraPlayer.App\bin\Modern\AppxLayouts\Release\x64\RC-$id"

@@ -14,7 +14,12 @@ import { command, runFocusLogic, runWeb, runTransport, runPlayback } from './sui
 const root=fileURLToPath(new URL('../../',import.meta.url));
 const dir=join(root,'artifacts','harness');
 const run=randomUUID(), folder=join(dir,run);
-const flags=process.argv.slice(2);
+const args=process.argv.slice(2);
+const versions=args.filter(x=>x.startsWith('--store-version='));
+const flags=args.filter(x=>!versions.includes(x));
+const version=versions[0]?.slice('--store-version='.length);
+if(versions.length && (versions.length!==1 || !flags.includes('--partner-identity') ||
+    !/^\d+\.\d+\.\d+\.0$/.test(version))) throw Error('Invalid Store version argument');
 if(flags.some(x=>!['--focus-logic','--focus','--native','--full','--plan','--local-only','--store','--fetch-sources','--check-pages','--partner-identity'].includes(x)) ||
     (flags.includes('--partner-identity') && !flags.includes('--store')) ||
     ((flags.includes('--fetch-sources') || flags.includes('--check-pages')) && (!flags.includes('--store') || flags.includes('--local-only'))) ||
@@ -83,8 +88,10 @@ if(store) {
   const candidate=record('store-package',()=>{
     const output=command(root,'pwsh.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',
       'tools/New-NoiraStoreCandidate.ps1',...(flags.includes('--partner-identity')
-        ? ['-IdentityPath',join(root,'.private','store-identity.json')] : [])],{timeout:600000});
+        ? ['-IdentityPath',join(root,'.private','store-identity.json')] : []),
+        ...(version ? ['-StoreVersion',version] : [])],{timeout:600000});
     const receipt=JSON.parse(output.slice(output.lastIndexOf('\n{')+1));
+    if(version && receipt.version!==version) throw Error('Store version mismatch');
     if(flags.includes('--partner-identity') && receipt.partnerIdentity!=='verify-in-partner-center')
       throw Error('Expected a staged Partner Center identity');
     const stage=join(dirname(receipt.package),'verify');

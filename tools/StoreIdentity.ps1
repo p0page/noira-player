@@ -17,12 +17,22 @@ function Read-NoiraStoreIdentity([string]$Path) {
         $value.PublisherDisplayName -eq 'Personal' -or $value.PublisherDisplayName.Length -gt 256) {
         throw 'Invalid or placeholder Partner Center identity'
     }
-    if ($value.Version -notmatch '^[1-9][0-9]{0,4}\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.0$' -or
-        ([version]$value.Version).Major -gt 65535 -or ([version]$value.Version).Minor -gt 65535 -or
-        ([version]$value.Version).Build -gt 65535) {
+    Assert-NoiraStoreVersion $value.Version
+    return $value
+}
+
+function Assert-NoiraStoreVersion([string]$Number) {
+    if ($Number -notmatch '^[1-9][0-9]{0,4}\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.0\z' -or
+        ([version]$Number).Major -gt 65535 -or ([version]$Number).Minor -gt 65535 -or
+        ([version]$Number).Build -gt 65535) {
         throw 'Use a UWP Store version with a positive major, components <=65535 and fourth component 0'
     }
-    return $value
+}
+
+function Set-NoiraStoreVersion($Identity, [string]$Number) {
+    Assert-NoiraStoreVersion $Number
+    if ([version]$Number -lt [version]$Identity.Version) { throw 'Version below configured baseline' }
+    $Identity.Version = $Number
 }
 
 function Set-NoiraCandidateIdentity([xml]$Document, $Identity) {
