@@ -26,7 +26,7 @@ const head=git('rev-parse','HEAD');
 const paths=(verb,...args)=>git(verb,'-z',...args).split('\0').filter(Boolean);
 const dirty=[...paths('diff','--name-only','HEAD'),...paths('ls-files','--others','--exclude-standard')];
 const changed=dirty.length?dirty:paths('diff-tree','--root','--no-commit-id','--name-only','-r','HEAD');
-const plan=store?{level:'store',cases:['session-isolation','media-transport','store-package','store-listing','store-engine','store-upstream-inputs','store-submission'],uncertain:false}:
+const plan=store?{level:'store',cases:['session-isolation','media-transport','store-package','store-listing','store-engine','store-upstream-inputs',...(flags.includes('--check-pages')?['store-pages']:[]),'store-submission'],uncertain:false}:
   select(changed,{full:flags.includes('--full'),focus,logic,native});
 if(flags.includes('--plan')) {console.log(JSON.stringify(plan));process.exit(0);}
 command(root,process.execPath,['tools/contracts/run.mjs','check',...(!native && !store ? ['--web'] : [])]);

@@ -58,6 +58,10 @@ export function gate(plan, reports, build, run) {
     } else if(name==='store-upstream-inputs') {
       if(r.msix!==build || r.scope!=='upstream-inputs-only' || !/^[A-F0-9]{64}$/.test(r.sha256) ||
         !/^[A-F0-9]{64}$/.test(r.bundleSha256) || r.sources!==11 || r.binaries!==7 || r.licenses!==8) missing.push(name);
+    } else if(name==='store-pages') {
+      if(r.environment!=='anonymous-https' || ['privacy','support'].some(key=>
+        r.pages?.[key]?.url!=='https://github.com/p0page/noira-player/blob/main/docs/store/'+key+'.md' ||
+        !/^[A-F0-9]{64}$/.test(r.pages[key].sha256))) missing.push(name);
     } else if(name==='media-transport') {
       if(r.environment!=='native-loopback' || r.untrustedCa!=='80072f0d' ||
          [r.ranges,r.boundedSegments,r.interruptedRead,r.versionChangeRejected].some(x=>x!==true)) missing.push(name);
