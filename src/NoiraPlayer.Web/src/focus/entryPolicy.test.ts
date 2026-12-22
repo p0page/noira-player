@@ -132,6 +132,7 @@ describe('transient input owners', () => {
   });
 
   it('returns from the guide by Down or Back only', () => {
-    expect(['Escape', ...directions, 'Enter'].filter(isGuideReturn)).toEqual(['Escape','ArrowDown']);
+    expect((['back', 'moveDown', 'moveUp', 'moveLeft', 'moveRight', 'accept'] as const).filter(isGuideReturn))
+      .toEqual(['back', 'moveDown']);
   });
 });

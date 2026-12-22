@@ -44,7 +44,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
         private static readonly string[] TimelineTargets =
         {
             "src/NoiraPlayer.Core/Playback/PlaybackOrchestrator.cs",
-            "src/NoiraPlayer.Core/Playback/SeekPreviewSession.cs",
+            "src/NoiraPlayer.Core/Playback/PlaybackSeekGesture.cs",
             "src/NoiraPlayer.Core/PlaybackQuality/PlaybackQualityReportMapper.cs",
             "src/NoiraPlayer.Native/NativePlaybackEngine.cpp",
             "src/NoiraPlayer.Native/Media/PlaybackGraph.cpp"

@@ -1,10 +1,6 @@
 // @vitest-environment jsdom
 
 import {
-  setFocus,
-  updateAllLayouts,
-} from '@noriginmedia/norigin-spatial-navigation';
-import {
   act,
   cleanup,
   fireEvent,
@@ -46,11 +42,12 @@ describe('authentication focus surfaces', () => {
     [serverUrl, username, password, submit].forEach((element, index) =>
       mockRect(element as HTMLElement, 120, 140 + index * 80, 480, 52),
     );
-    await updateLayoutsAndFocus('auth:server-url');
+    await focusControl('auth:server-url');
     await waitFor(() => expect(document.activeElement).toBe(serverUrl));
 
-    await waitForThrottleWindow();
-    dispatchKey(window, 'ArrowDown', 40);
+    dispatchKey(serverUrl, 'ArrowDown', 40);
+    expect((document.activeElement as HTMLElement).dataset.focusKey).toBe('auth:https');
+    dispatchKey(document.activeElement as HTMLElement, 'ArrowDown', 40);
     await waitFor(() => expect(document.activeElement).toBe(username));
 
     expect(username).toHaveProperty('readOnly', true);
@@ -95,7 +92,7 @@ describe('authentication focus surfaces', () => {
     );
     const serverUrl = await screen.findByRole('textbox', { name: '服务器地址' });
     await act(async () => {
-      await setFocus('auth:server-url');
+      serverUrl.focus();
     });
     await waitFor(() => expect(document.activeElement).toBe(serverUrl));
     dispatchKey(serverUrl, 'Enter', 13);
@@ -178,16 +175,9 @@ function mockRect(
   });
 }
 
-async function updateLayoutsAndFocus(focusKey: string): Promise<void> {
+async function focusControl(focusKey: string): Promise<void> {
   await act(async () => {
-    await updateAllLayouts();
-    await setFocus(focusKey);
-  });
-}
-
-async function waitForThrottleWindow(): Promise<void> {
-  await act(async () => {
-    await new Promise((resolve) => window.setTimeout(resolve, 110));
+    document.querySelector<HTMLElement>('[data-focus-key="' + focusKey + '"]')!.focus();
   });
 }
 

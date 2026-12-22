@@ -62,7 +62,6 @@ export function DetailsPanel({ title, entries, children, close, initialIndex, ga
         <FocusScope
           className={gallery && 'credits-grid credits-grid--' + gallery}
           scopeKey={request.target.scopeKey}
-          boundaryDirections={['left', 'right', 'up', 'down']}
           orderedKeys={['choice:up', 'choice:down', 'choice:close', ...keys]}
           restoreRequestId={request.requestId}
           restoreFocusKey={request.target.focusKey}

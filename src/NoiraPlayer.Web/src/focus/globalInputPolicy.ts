@@ -1,3 +1,4 @@
+import { browseTab, browseTabs, type BrowseTab } from '../navigation/browseTabs';
 import type { HostInputEvent } from '../bridge';
 import type { BrowseRoute, FocusTarget } from '../navigation/routes';
 import { createFocusNavigationPolicy } from './focusPolicy';
@@ -21,13 +22,6 @@ export interface GlobalInputState {
   tabsDisabled?: boolean;
   awaitingTabEntry?: boolean;
   accountOpen?: boolean;
-}
-
-const browseTabs = ['home', 'libraries', 'favorites'] as const;
-export type BrowseTab = typeof browseTabs[number];
-
-export function browseTab(route?: BrowseRoute['kind']): BrowseTab | undefined {
-  return route === 'library' ? 'libraries' : browseTabs.find(tab => tab === route);
 }
 
 // Directional travel selects a tab. Search and account are commands, not

@@ -1,4 +1,5 @@
-import { useCallback, useMemo, useRef } from 'react';
+import { usePageActive } from '../navigation/pageBoundary';
+import { useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 import { useBrowseFocusOwner } from './browseOwner';
 import { createFocusRestoreRequest, type FocusRestoreRequest } from '../navigation/focusRequests';
 import { resolveEntry, type EntryState, type ReturnIntent } from './entryPolicy';
@@ -6,9 +7,14 @@ import { resolveEntry, type EntryState, type ReturnIntent } from './entryPolicy'
 // Capture at the start of a load, not at completion. Retrying is a new
 // intention; loading another page for the same destination is not.
 export function useEntryIntent() {
+  const active = usePageActive();
   const { clock } = useBrowseFocusOwner();
   const intent = useRef<ReturnIntent | null>(null);
   const begin = useCallback(() => { intent.current = clock.capture(null); }, [clock]);
+  useLayoutEffect(() => {
+    if (active) begin();
+    return () => { intent.current = null; };
+  }, [active, begin]);
   const superseded = useCallback(() => intent.current?.current() === false, []);
   return { begin, superseded };
 }

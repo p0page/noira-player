@@ -262,14 +262,16 @@ public sealed class ModernUwpSolutionContractTests
         Assert.Contains("client.getItem(", webAppSource, StringComparison.Ordinal);
         Assert.Contains("<DetailsPage", webAppSource, StringComparison.Ordinal);
         Assert.Contains("getDetailsPlayFocusKey", detailsPageSource, StringComparison.Ordinal);
-        Assert.Contains("@noriginmedia/norigin-spatial-navigation", focusProviderSource, StringComparison.Ordinal);
+        Assert.DoesNotContain("@noriginmedia/", focusProviderSource, StringComparison.Ordinal);
+        Assert.Contains("new FocusRuntime(", focusProviderSource, StringComparison.Ordinal);
         Assert.Contains("subscribeHostLifecycle", focusProviderSource, StringComparison.Ordinal);
         Assert.Contains("FocusNavigationPolicy", focusPolicySource, StringComparison.Ordinal);
         Assert.Contains("scopeKey", focusScopeSource, StringComparison.Ordinal);
         Assert.Contains("<BrowseShell", webAppSource, StringComparison.Ordinal);
         Assert.Contains("<Guide", browseShellSource, StringComparison.Ordinal);
         Assert.DoesNotContain("<Guide", homePageSource, StringComparison.Ordinal);
-        Assert.Contains("<MediaRow", homePageSource, StringComparison.Ordinal);
+        Assert.Contains("const Rail = memo(MediaRow)", homePageSource, StringComparison.Ordinal);
+        Assert.Contains("<Rail", homePageSource, StringComparison.Ordinal);
         Assert.Contains("getItemsPage", libraryPageSource, StringComparison.Ordinal);
         Assert.Contains("resolveDetailsAtmosphereUrl", detailsPageSource, StringComparison.Ordinal);
         Assert.Contains("/Items/Resume?", embyClientSource, StringComparison.Ordinal);

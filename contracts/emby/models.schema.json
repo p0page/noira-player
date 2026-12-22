@@ -520,6 +520,11 @@
         "Played": {
           "type": "boolean"
         },
+        "LastPlayedDate": {
+          "type": "string",
+          "x-nullable": true,
+          "x-web-null": true
+        },
         "PlaybackPositionTicks": {
           "type": "integer",
           "format": "int64"

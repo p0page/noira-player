@@ -1,4 +1,5 @@
 import { t, bilingual } from '../i18n';
+import { usePageActive } from '../navigation/pageBoundary';
 import { accessDenied } from '../embyError';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -29,16 +30,20 @@ const recoveryScopeKey = 'favorites-recovery';
 const retryFocusKey = 'favorites-retry';
 
 export function FavoritesPage({ client, onOpenMedia }: FavoritesPageProps) {
+  const active = usePageActive();
   const { begin, superseded } = useEntryIntent();
-  const [items, setItems] = useState(() => normalizeItems(client.browse?.favoriteItems ?? []));
+  const [result, setResult] = useState<readonly MediaItem[]>([]);
   const [status, setStatus] = useState<FavoritesStatus>(client.browse?.favoriteItems ? 'ready' : 'loading');
   const requestIdRef = useRef(0);
-  const entries = useMemo(() => createEntries(items), [items]);
+  // Re-entry reads the current catalog synchronously, including background
+  // membership changes and denials. Never register a superseded snapshot.
+  const items = client.browse ? client.browse.favoriteItems : result;
+  const entries = useMemo(() => createEntries(normalizeItems(items ?? [])), [items]);
   const orderedKeys = entries.map(({ focusKey }) => focusKey);
 
   const restoreRequest = usePageFocus({
     superseded: superseded(),
-    pending: status === 'loading',
+    pending: status === 'loading' && !client.browse?.favoritesFresh,
     first: orderedKeys.length ? { scopeKey: favoritesScopeKey, focusKey: orderedKeys[0] } : null,
     recovery: status === 'error' || status === 'denied' ? { scopeKey: recoveryScopeKey, focusKey: retryFocusKey } : null,
   });
@@ -48,7 +53,10 @@ export function FavoritesPage({ client, onOpenMedia }: FavoritesPageProps) {
     const requestId = requestIdRef.current + 1;
     requestIdRef.current = requestId;
     const cached = client.browse?.favoriteItems;
-    if (!cached) setStatus('loading');
+    if (!cached) {
+      setResult([]);
+      setStatus('loading');
+    }
     try {
       const result = await (client.browse
         ? client.browse.loadFavorites(() => client.getFavoriteItems())
@@ -57,7 +65,7 @@ export function FavoritesPage({ client, onOpenMedia }: FavoritesPageProps) {
         return;
       }
 
-      setItems(normalizeItems(result));
+      setResult(result);
       setStatus('ready');
     } catch (cause) {
       if (requestIdRef.current !== requestId) {
@@ -66,17 +74,19 @@ export function FavoritesPage({ client, onOpenMedia }: FavoritesPageProps) {
 
       const denied = accessDenied(cause);
       if (cached && !denied) return;
-      setItems([]);
+      setResult([]);
       setStatus(denied ? 'denied' : 'error');
     }
   }, [client, begin]);
 
   useEffect(() => {
+    if (!active) return;
     if (!client.browse?.favoritesFresh) void loadFavorites();
+    else setStatus('ready');
     return () => {
       requestIdRef.current += 1;
     };
-  }, [client, loadFavorites]);
+  }, [active, client, loadFavorites]);
 
   return (
     <main

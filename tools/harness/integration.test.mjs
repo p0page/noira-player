@@ -47,6 +47,14 @@ test('arrival at the first tile is not evidence of attempting to cross its left 
   assert.ok(coverage([{trace}]).untestedLeftEdges.includes('library-grid:*'));
 });
 
+test('tab residency is not an input, data or focus authority',()=>{
+  const host='components/BrowseTabHost.tsx';
+  assert.ok(scan(host,"import {requestBridge} from '../bridge';").issues.includes('components/BrowseTabHost:tab-host-dependency'));
+  assert.ok(scan(host,"shell.restoreFocus(key)").issues.includes('components/BrowseTabHost:tab-host-authority'));
+  assert.ok(scan(host,"window.addEventListener('keydown', press)").issues.includes('components/BrowseTabHost:outside-focus-system'));
+  assert.ok(scan('navigation/browseTabs.ts',"import {useState} from 'react';").issues.includes('navigation/browseTabs:policy-dependency'));
+});
+
 test('focus policies stay DOM free and focus adapters cannot own presentation',()=>{
   const policy='focus/regionNavigation.ts', adapter='focus/FocusScope.tsx';
   assert.deepEqual(scan(policy,"import regions from './regions.json';").issues,[]);
@@ -116,6 +124,20 @@ test('prolonged natural stillness or silence cannot masquerade as continuous out
   for(let i=0;i<600;i++) rows.push('a '+i*100000+' '+(i<100?45:0)+' 480 0','v '+i*100000+' 333');
   const evidence=windowEvidence(rows,0,6000);
   assert.ok(evidence.maxQuietMs>3000 && evidence.maxStaticMs>2000 && evidence.audioGapMs<60);
+});
+
+test('the runtime alone commits DOM focus; even adapters cannot dispatch synthetic keys or restore a second engine',()=>{
+  for(const file of ['focus/adapter.ts','pages/HomePage.tsx']){
+    for(const [source,rule] of [
+      ["import('@noriginmedia/norigin-spatial-navigation')",'direct-spatial-import'],
+      ["new KeyboardEvent('keydown')",'synthetic-keyboard'],
+      ['owner.focus()','owner-focus-write'],
+      ["node.dataset.focused='true'",'owner-marker-write'],
+      ["node.setAttribute('data-focused','true')",'owner-marker-write'],
+      ['delete node.dataset.focused','owner-marker-write'],
+    ]) assert.ok(scan(file,source).issues.some(issue=>issue.endsWith(':'+rule)));
+  }
+  assert.deepEqual(scan('focus/focusRuntime.ts',"node.dataset.focused='true';node.focus()").issues,[]);
 });
 
 test('new scopes, raw buttons, page navigation shortcuts and native controls require review',()=>{

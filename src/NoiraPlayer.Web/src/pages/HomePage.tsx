@@ -1,7 +1,6 @@
 import { t, bilingual } from '../i18n';
 import { restoreProps, useContentFocus } from '../focus/usePageFocus';
-import { useMemo } from 'react';
-import { useRailNavigation } from '../focus/useRailNavigation';
+import { memo, useLayoutEffect, useMemo, useRef } from 'react';
 import type { HomeRow } from '../catalog/homeCatalog';
 import {
   getHomeRowScopeKey,
@@ -11,6 +10,8 @@ import {
 import type { FocusRestoreRequest } from '../navigation/focusRequests';
 import type { FocusTarget } from '../navigation/routes';
 import type { LibraryView, MediaItem } from '../types';
+
+const Rail = memo(MediaRow);
 
 export interface HomePageProps {
   busy?: boolean;
@@ -31,15 +32,23 @@ export function HomePage({
   restoreRequest,
   rows,
 }: HomePageProps) {
-  const navigation = useRailNavigation();
   const { request: effectiveRestoreRequest } = useContentFocus(restoreRequest);
   const visibleRows = useMemo(() => getVisibleRows(rows), [rows]);
+  // Re-entering a tab changes the shell callbacks, not every card in every rail.
+  const actions = useRef({ busy, onOpenLibrary, onOpenMedia, onResume });
+  useLayoutEffect(() => { actions.current = { busy, onOpenLibrary, onOpenMedia, onResume }; });
+  const handlers = useMemo<Pick<HomePageProps, 'onOpenLibrary' | 'onOpenMedia' | 'onResume'>>(() => ({
+    onOpenLibrary: (item, origin) => actions.current.onOpenLibrary(item, origin),
+    onOpenMedia: (item, origin) => {
+      if (!actions.current.busy) actions.current.onOpenMedia(item, origin);
+    },
+    onResume: (item, origin) => actions.current.onResume?.(item, origin),
+  }), []);
 
   return (
     <main
       aria-busy={busy || undefined}
       className="home-page"
-      {...navigation.rootProps}
     >
         <header className="home-page__header">
           <h1 className="home-page__title">{t('首页')}</h1>
@@ -49,17 +58,13 @@ export function HomePage({
           {visibleRows.map((row, index) => {
             const scopeKey = getHomeRowScopeKey(row.key);
             return (
-              <MediaRow
+              <Rail
                 key={row.key}
                 defaultFocus={index === 0}
-                onOpenLibrary={onOpenLibrary}
-                onOpenMedia={(item, origin) => {
-                  if (busy) return;
-                  onOpenMedia(item, origin);
-                }}
+                onOpenLibrary={handlers.onOpenLibrary}
+                onOpenMedia={handlers.onOpenMedia}
                 showResumeInfo={showResumeInfo}
-                onResume={row.kind === 'resume' ? onResume : undefined}
-                preferredFocusKey={navigation.preferredRowTargets[scopeKey]}
+                onResume={row.kind === 'resume' && onResume ? handlers.onResume : undefined}
                 {...restoreProps(scopeKey, effectiveRestoreRequest)}
                 row={row}
                 rowIndex={index}

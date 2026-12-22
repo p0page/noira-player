@@ -43,12 +43,45 @@ export function verifiedInputs(lines) {
     events[9][0]-events[8][0]>=480;
 }
 
+// A matching launch parameter alone is not evidence of actual nonzero playback.
+export function resumeEvidence(lines, observation, numbered=false) {
+  const rows=lines.map(line=>line.split(' '));
+  const event=name=>rows.find(r=>r[1]===name);
+  const clocks=rows.filter(r=>r[1]==='replay-clock');
+  const stop=Number(event('replay')?.[2]), target=Number(event('replay-request')?.[2]);
+  const first=clocks[0], last=clocks.at(-1);
+  if (!(stop>0 && target>0 && Math.abs(stop-target)<=2e7) || !Number.isSafeInteger(target) ||
+      !(+event('replay')[0]<=+event('replay-request')[0] && +event('replay-request')[0]<+first?.[0]) ||
+      clocks.length<5 || clocks.some((r,i)=>r.length!==5 || !r.slice(2).every(v=>Number.isSafeInteger(+v)) ||
+        (i && !(+r[2]>+clocks[i-1][2] && +r[3]>+clocks[i-1][3] && +r[4]>+clocks[i-1][4]))) ||
+      Math.abs(first[2]-target)>1.5e7 || Math.abs(first[3]-target)>1.5e7 ||
+      last[2]-first[2]<1.5e7 || last[3]-first[3]<1.5e7 || observation?.error) return false;
+  if (numbered) {
+    const [,qpc,utc]=observation.data[0].split(' ').map(Number);
+    const matched=new Set();
+    for(const line of observation.data) {
+      const [kind,stamp,code]=line.split(' ');
+      const time=stamp/10000-qpc+utc;
+      if(kind!=='v'||!(time>=+first[0] && time<=+last[0]) || code<2048 || code>=4096 || (code&1)) continue;
+      let frame=0;
+      for(let gray=(code-2048)>>1;gray;gray>>=1) frame^=gray;
+      if(Math.abs(frame/30-first[2]/1e7-(time-first[0])/1000)<0.25) matched.add(frame);
+    }
+    return matched.size>=40;
+  }
+  const output=windowEvidence(observation.data,+first[0],+last[0]);
+  return output.changes>=10 && output.videoGapMs<250 && output.audibleMs>=100;
+}
+
 export function summarize({run,category,lines,observation}) {
   const rows = lines.map(l=>l.split(' '));
   const stage = name => rows.find(r=>r[1]===name);
   const time = name => Number(stage(name)?.[0]);
   const quality = rows.filter(r=>r[1]==='quality');
   const issues=[], incomplete=[];
+  const resume=resumeEvidence(lines, observation);
+  if(!resume) incomplete.push('actual-resume');
+  if(!lines.some(l=>l.endsWith(' stop-report accepted'))) incomplete.push('stop-report');
   if(!verifiedInputs(lines)) incomplete.push('page-input');
   const failed = rows.find(r=>r[1]?.endsWith('-failed') || r[1]==='missing-control');
   const signedOut = failed?.[1]==='search-entry-failed' && failed[2]==='"login"';
@@ -73,11 +106,14 @@ export function summarize({run,category,lines,observation}) {
     const first=Number(landing.first), recovery=Number(landing.recovery), from=Number(stage('seek')?.[2]);
     if (!Number.isSafeInteger(first) || !Number.isSafeInteger(from) || !Number.isFinite(recovery) ||
         recovery<=0 || !(time('landing')>=time('seek-complete'))) incomplete.push('first-presentation');
-    else if (Math.abs(first-from-100000000)>1000000) issues.push('first-presentation');
+    else {
+      if (Math.abs(first-from-100000000)>1000000) issues.push('first-presentation');
+      if (recovery>2000 || time('seek-complete')-time('seek-start')>2000) issues.push('seek-recovery');
+    }
   }
   const segments = [];
   for (const [name,start,end] of [['play',time('metrics'),time('pause')],['resume',time('resume'),time('seek')],
-      ['seek',time('seek-complete'),time('returned')]]) {
+      ['seek',time('seek-complete'),time('return-focus')]]) {
     const q = quality.filter(r=>r[0]>=start && r[0]<=end);
     const m = rows.filter(r=>r[1]==='metrics' && r[0]>=start && r[0]<=end);
     if (q.length<15 || m.length<15) { incomplete.push(name+'-samples'); continue; }
@@ -101,8 +137,23 @@ export function summarize({run,category,lines,observation}) {
         Math.abs(q[0][2]-stage('seek')[2]-100000000)>20000000)) issues.push('seek-target');
     segments.push({name,advanceMs,frames,drops,maxGapMs,p99Ms:Number(q.at(-1)[8]),...ext});
   }
-  return {run,category,status:issues.length?'fail':incomplete.length?'unverified':'pass',issues,incomplete,
+  return {run,category,resume,status:issues.length?'fail':incomplete.length?'unverified':'pass',issues,incomplete,
     stream:stage('stream')?.slice(2).join(' '),display:stage('display')?.slice(2).join(' '),
     startupToSampleMs:time('metrics')-time('play-click'),seekMs:time('seek-complete')-time('seek'),
     timing:stage('seek-timing')?.slice(2),landing,segments};
+}
+
+// A killed seek has no normal return receipt. Only use an explicitly identified,
+// recent attempt for the same pin; the host still checks the server within 2 s.
+export function interruptedPosition(raw, run, category, selection, now = Date.now()) {
+  if (raw.run!==run || raw.category!==category || !selection || raw.selection!==selection ||
+      !/^\d+ seek-failed timeout$/.test(raw.lines.at(-1)) ||
+      raw.lines.some(l=>/ (replay|returned|seek-complete|progress-failed)\b/.test(l))) return;
+  const last=raw.lines.findLast(l=>l.includes(' metrics '))?.split(' ');
+  const seek=raw.lines.findLast(l=>/^\d+ seek \d+$/.test(l))?.split(' ');
+  const ticks=Number(last?.[4]);
+  if (!Number.isSafeInteger(ticks) || ticks<=0 || ticks>=90e7 || !seek ||
+      !(+seek[0]>=+last[0] && +seek[0]-last[0]<1000 && Math.abs(ticks-seek[2])<=2e7 &&
+        now>=+last[0] && now-last[0]<30*60*1000)) return;
+  return ticks;
 }

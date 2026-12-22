@@ -104,7 +104,7 @@ int main(int argc, char** argv) try {
     check_hresult(client->Start());
     com_ptr<ID3D11Texture2D> sample;
     const auto start = GetTickCount64();
-    if (natural) {
+    if (natural || controls) {
         FILETIME utc{};
         LARGE_INTEGER counter{}, frequency{};
         QueryPerformanceFrequency(&frequency);
@@ -116,7 +116,7 @@ int main(int argc, char** argv) try {
         printf("t %.3f %.3f\n", counter.QuadPart*1000.0/frequency.QuadPart,
             (fileTime.QuadPart-116444736000000000ull)/10000.0);
     }
-    while (GetTickCount64()-start < (natural ? 110000u : controls ? 26000u : 18000u) && IsWindow(target.window)) {
+    while (GetTickCount64()-start < (natural ? 185000u : controls ? 36000u : 18000u) && IsWindow(target.window)) {
         UINT32 count{};
         check_hresult(audio->GetNextPacketSize(&count));
         while (count) {

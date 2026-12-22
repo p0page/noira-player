@@ -236,7 +236,6 @@ export function LoginView({
         if (!engaged) beforeEdit.current = null;
         setEngagedFocusKey(engaged ? key : null);
       },
-      onCancel: cancelEdit,
       onFinish: (value: string) => setEditorError(finishField(key, value)),
     };
   }
@@ -246,7 +245,6 @@ export function LoginView({
     <main className="auth-page auth-page--login" inert={language.open}>
       <LoginBrand />
       <FocusScope
-        boundaryDirections={['left', 'right']}
         {...focus.scopeProps}
         scopeKey={loginScopeKey}
         lanes={lanes}
@@ -326,7 +324,7 @@ export function LoginView({
         </form>
       </FocusScope>
     </main>
-    {language.open && <div {...focus.pageProps}>{language.panel}</div>}
+    {language.open && language.panel}
     </>
   );
 }
@@ -348,7 +346,6 @@ interface AuthTextInputProps
   icon: LucideIcon;
   optional?: boolean;
   onFinish: (value: string) => void;
-  onCancel: () => void;
   label: string;
   onEngagedChange: (engaged: boolean) => void;
   onOpenNativeEditor?: () => void;
@@ -360,7 +357,6 @@ function AuthTextInput({
   icon: Icon,
   optional,
   onFinish,
-  onCancel,
   label,
   onEngagedChange,
   onOpenNativeEditor,
@@ -373,7 +369,6 @@ function AuthTextInput({
       onFinish(value);
       onEngagedChange(false);
     },
-    onCancel,
   });
 
   return (

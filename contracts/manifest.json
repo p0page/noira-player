@@ -44,7 +44,8 @@
   "events": [
     "HostActivatedHomeEvent",
     "HostPlaybackReturnedEvent",
-    "HostPresenceEvent"
+    "HostPresenceEvent",
+    "HostPlaybackReportEvent"
   ],
   "responses": {
     "views": "ItemListDto<ViewDto>",

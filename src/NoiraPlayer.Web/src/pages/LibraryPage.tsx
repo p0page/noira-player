@@ -4,6 +4,7 @@ import {
   initialGridArtworkPriorityCount,
   MediaCard,
 } from '../components/MediaCard';
+import { usePageActive } from '../navigation/pageBoundary';
 import { useBrowseFocusOwner } from '../focus/browseOwner';
 import { accessDenied } from '../embyError';
 import type { EmbyWebClient } from '../emby';
@@ -23,6 +24,7 @@ export interface LibraryPageProps {
   library: LibraryView;
   onOpenMedia: (item: MediaItem, origin: FocusTarget) => void;
   restoreRequest?: FocusRestoreRequest | null;
+  previewTarget?: FocusTarget | null;
 }
 
 interface LibraryLoadContext {
@@ -47,14 +49,35 @@ type LoadStatus = 'error' | 'loading' | 'ready';
 
 const libraryPageSize = 50;
 
-export function LibraryPage({
+// Use the catalog's lifetime and size limit, not a second tab TTL. If the
+// snapshot is gone, start clean before any old control can receive focus.
+export function LibraryPage(props: LibraryPageProps) {
+  const active = usePageActive();
+  const identity = createLibraryIdentity(props.library);
+  const { browse } = props.client;
+  // Only retain the exact snapshot that produced the grid. A different
+  // array means a progress patch, replacement or an uncached deep page.
+  const [rendered, setRendered] = useState<readonly MediaItem[]>();
+  const saved = browse?.library(identity);
+  const [visit, setVisit] = useState({ active, epoch: 0 });
+  if (visit.active !== active) {
+    const reset = active && browse && (!saved || saved.items !== rendered);
+    setVisit({ active, epoch: visit.epoch + (reset ? 1 : 0) });
+    if (!active && saved?.items !== rendered) setRendered(undefined);
+  }
+  if (!active && (!saved || saved.items !== rendered)) return null;
+  return <LibraryContent key={visit.epoch} {...props} active={active} onSnapshot={setRendered} />;
+}
+
+function LibraryContent({
+  active, onSnapshot, previewTarget,
   busy = false,
   client,
   library,
   onOpenMedia,
   restoreRequest: externalRestoreRequest,
-}: LibraryPageProps) {
-  const { restoreFocus } = useBrowseFocusOwner();
+}: LibraryPageProps & { active: boolean; onSnapshot: (items: readonly MediaItem[]) => void }) {
+  const { restoreFocus, holdEntry } = useBrowseFocusOwner();
   const { begin, superseded: interrupted } = useEntryIntent();
   const identity = createLibraryIdentity(library);
   const [initial] = useState(() => client.browse?.library(identity));
@@ -78,7 +101,8 @@ export function LibraryPage({
   const retryFocusKey = getLibraryRetryFocusKey(library.id);
   const orderedKeys = entries.map(({ focusKey }) => focusKey);
   const superseded = interrupted();
-  const awaitingMember = pendingMember(externalRestoreRequest?.target, scopeKey, orderedKeys, exhausted, superseded);
+  const requested = holdEntry ? previewTarget ?? undefined : externalRestoreRequest?.target;
+  const awaitingMember = pendingMember(requested, scopeKey, orderedKeys, exhausted, superseded);
   const currentLoadSettled =
     renderedIdentity === identity && loadStatus !== 'loading';
   const restoreRequest = usePageFocus({
@@ -90,6 +114,7 @@ export function LibraryPage({
   });
 
   useEffect(() => {
+    if (!active) return;
     const previous = contextRef.current;
     const reusesContext =
       previous !== null &&
@@ -122,6 +147,7 @@ export function LibraryPage({
       context.exhausted = saved?.exhausted ?? false;
       itemsRef.current = saved?.items ?? [];
       setRenderedIdentity(identity);
+      if (saved) onSnapshot(saved.items);
       setItems(saved?.items ?? []);
       setLoadStatus(saved ? 'ready' : 'loading');
       setLoadingMore(false);
@@ -131,6 +157,7 @@ export function LibraryPage({
     }
 
     context.active = true;
+    if (reusesContext && context.inFlightStart === null) setLoadingMore(false);
     if (!context.started) {
       context.started = true;
       void requestPage(context, 0);
@@ -141,7 +168,7 @@ export function LibraryPage({
     return () => {
       context.active = false;
     };
-  }, [begin, client, identity, library.collectionType, library.id]);
+  }, [active, begin, client, identity, library.collectionType, library.id]);
 
   async function requestPage(
     context: LibraryLoadContext,
@@ -180,6 +207,7 @@ export function LibraryPage({
       const addedItemCount = mergedItems.length - previousItems.length;
       itemsRef.current = mergedItems;
       setItems(mergedItems);
+      onSnapshot(mergedItems);
 
       const returnedItemCount = page.items.length;
       const pageStartIndex = normalizePageStart(page, startIndex);
@@ -204,7 +232,7 @@ export function LibraryPage({
       const cancelled = interrupted();
       const keys = mergedItems.map(item => getLibraryGridFocusKey(context.libraryId, item.id));
       continueWithoutFocus = !cancelled && !context.exhausted &&
-        (addedItemCount === 0 || pendingMember(externalRestoreRequest?.target, scopeKey, keys, context.exhausted, cancelled));
+        (addedItemCount === 0 || pendingMember(requested, scopeKey, keys, context.exhausted, cancelled));
     } catch (cause) {
       if (!isCurrentContext(context)) {
         return;

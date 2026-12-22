@@ -60,7 +60,6 @@ $ffmpegEntries = @(Get-NoiraFFmpegEntries $dependencies.FFmpeg)
 if ($ffmpegEntries.Count -ne 15) { throw 'Incomplete x64 FFmpeg archive' }
 Copy-Item -LiteralPath "$(Split-Path $dependencies.FFmpeg)\licenses" -Destination "$licenses\FFmpeg" -Recurse
 if ((Get-Content -Raw -LiteralPath "$root\LICENSE") -notmatch "GNU GENERAL PUBLIC LICENSE\s+Version 3, 29 June 2007") { throw "Check Noira GPLv3 terms" }
-$dependencies.Notices['Web/norigin-spatial-navigation.txt'] = "$root\licenses\Norigin-MIT.txt"
 foreach ($notice in $dependencies.Notices.GetEnumerator()) {
     Copy-Item -LiteralPath $notice.Value -Destination (Join-Path $licenses $notice.Key)
 }

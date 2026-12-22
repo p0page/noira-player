@@ -1,4 +1,4 @@
-import {verifiedInputs} from './remote-evidence.mjs';
+import {verifiedInputs,resumeEvidence} from './remote-evidence.mjs';
 
 // Diagnostic thresholds for the 30 fps numbered fixture only, not a calibrated L2 policy.
 const maxGap = rows => rows.slice(1).reduce((m, r, i) => Math.max(m, r[0] - rows[i][0]), 0);
@@ -22,6 +22,7 @@ export function assessOutput(observation, controls=false) {
     const [type, ...fields] = line.split(' ');
     const row = fields.map(Number);
     if (!row.every(Number.isFinite) || row[0] <= 0) return missing('invalid-data');
+    if (controls && type==='t' && fields.length===2) continue;
     if (type === 'p' && fields.length===3) continue;
     if (type === 'v' && fields.length === 2) video.push([ms(row[0]),row[1]]);
     else if (type === 'a' && fields.length === 4) audio.push([ms(row[0]),...row.slice(1)]);
@@ -90,7 +91,22 @@ export function assessOutput(observation, controls=false) {
     tonePackets:tone.length, offsetsMs:offsets };
 }
 
-export function assessDiagnostic({mode, lines, events, observation, scenario}) {
+export function checkReports(reports, lines) {
+  const stop=reports.findIndex(r=>r.kind==='stopped');
+  const expected=Number(lines.find(l=>l.includes(' replay '))?.split(' ')[2]);
+  return reports[0]?.kind==='start' && reports[0].ticks>=0 && reports[0].ticks<1e7 && stop>0 &&
+    reports.filter(r=>r.kind==='start').length===2 && reports.filter(r=>r.kind==='stopped').length===2 &&
+    reports.slice(1,stop).every(r=>r.kind==='progress') &&
+    reports.slice(1,stop).some(r=>r.paused===true) &&
+    reports.slice(1,stop).some(r=>!r.paused && r.ticks>=20e7) &&
+    expected>20e7 && reports[stop].ticks===expected &&
+    reports[stop+1]?.kind==='start' && Math.abs(reports[stop+1].ticks-expected)<2e7 &&
+    reports.at(-1).kind==='stopped' && reports.at(-1).ticks>expected+2e7 &&
+    lines.some(l=>l.endsWith(' stop-report accepted')) &&
+    ['GamepadDPadLeft','GamepadLeftShoulder'].every(k=>lines.some(l=>l.endsWith(' preview-canceled '+k)));
+}
+
+export function assessDiagnostic({mode, lines, events, reports=[], observation, scenario}) {
   const stages = lines.map(l=>l.split(' ')[1]);
   const metrics = lines.filter(l=>l.includes(' metrics ')).map(l=>l.split(' ').slice(2).map(Number));
   const route = ['cold-start','web-ready','card-click','play-click','bridge'].every(s=>stages.includes(s))
@@ -107,13 +123,15 @@ export function assessDiagnostic({mode, lines, events, observation, scenario}) {
     steady.at(-1)[1]>steady[0][1] && steady.at(-1)[2]-steady[0][2]>90000000;
   const ticks = name=>Number(lines.find(l=>l.split(' ')[1]===name)?.split(' ')[2]);
   const landing = lines.find(l=>l.includes(' landing '))?.match(/ first=(\d+) /);
-  const interaction = !controls || (verifiedInputs(lines) && Math.abs(ticks('resume')-ticks('paused'))<=1000000 &&
+  const resume = controls ? events.includes('readback') && !events.includes('invalid-report') &&
+    checkReports(reports,lines) && resumeEvidence(lines,observation,true) : undefined;
+  const interaction = !controls || (resume && verifiedInputs(lines) && Math.abs(ticks('resume')-ticks('paused'))<=1000000 &&
     Math.abs(Number(landing?.[1])-ticks('seek')-100000000)<=1000000);
   const ok = route && (injected ? injectionDetected :
     mode==='normal' && !failure && stages.includes('navigated') && stages.includes('returned') &&
     events.includes('info') && events.includes('stream') && events.includes('session') &&
     progress && interaction && external.status==='pass');
-  return { diagnostic:ok?'pass':'fail', external, failure:failure ?? null,
+  return { diagnostic:ok?'pass':'fail', external, resume, failure:failure ?? null,
     acceptance:'unverified', reason:'Loopback fixture is not Emby Server', stages:[...new Set(stages)],
     first:metrics[0], last:metrics.at(-1) };
 }

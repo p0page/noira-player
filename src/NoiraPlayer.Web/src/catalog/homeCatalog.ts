@@ -72,13 +72,17 @@ export function resumeCards(items: HomeRow['items']) {
 
 export function afterPlayback(rows: readonly HomeRow[], item: MediaItem, position: number, priorStops: string[] = []): HomeRow[] {
   const updated: MediaItem = { ...item, startPositionTicks: position };
+  // Share only the position. Existing cards keep their own source, tracks and artwork.
+  const updateCard = (card: MediaItem): MediaItem => ({
+    ...card, startPositionTicks:position,
+    resumeBase:item.resumeBase ? card.resumeBase ?? { ticks:card.startPositionTicks } : undefined,
+  });
   const result: HomeRow[] = [];
   let hasResume = false;
   for (const row of rows) {
     if (row.kind !== 'resume') {
       result.push(row.kind === 'libraries' ? row : { ...row, items:row.items.map(e =>
-        e.id === item.id && 'type' in e && (!e.mediaSourceId || !item.mediaSourceId || e.mediaSourceId === item.mediaSourceId)
-          ? { ...e, startPositionTicks:position, resumeBase:item.resumeBase } : e) });
+        e.id === item.id && 'type' in e ? updateCard(e) : e) });
       continue;
     }
     hasResume = true;
@@ -92,8 +96,10 @@ export function afterPlayback(rows: readonly HomeRow[], item: MediaItem, positio
           item.indexNumber != null && prior.parentIndexNumber === item.parentIndexNumber &&
           prior.indexNumber < item.indexNumber)) items.splice(index, 1);
       }
-    } else if (index >= 0) items[index] = updated;
-    else items.unshift(updated);
+    } else if (index >= 0) {
+      const prior = items[index];
+      items[index] = prior.id === item.id && 'type' in prior ? updateCard(prior) : updated;
+    } else items.unshift(updated);
     if (items.length) result.push({ ...row, items:items.slice(0,rowLimit) });
   }
   if (!hasResume && position > 0)

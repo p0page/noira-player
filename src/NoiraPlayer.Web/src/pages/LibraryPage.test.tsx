@@ -1,10 +1,6 @@
 // @vitest-environment jsdom
 
 import {
-  setFocus,
-  updateAllLayouts,
-} from '@noriginmedia/norigin-spatial-navigation';
-import {
   act,
   cleanup,
   fireEvent,
@@ -15,6 +11,8 @@ import {
 } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ComponentProps } from 'react';
+import { BrowseCache } from '../catalog/browseCache';
+import { PageBoundary } from '../navigation/pageBoundary';
 import { BrowseShell } from '../components/BrowseShell';
 import type { EmbyWebClient } from '../emby';
 import { FocusProvider } from '../focus/FocusProvider';
@@ -77,6 +75,57 @@ afterEach(() => {
 });
 
 describe('LibraryPage paging', () => {
+  it.each([false, true])('parks only the current catalog snapshot, over budget: %s', async overBudget => {
+    const browse = new BrowseCache();
+    const key = 'movies\u0000movies';
+    const library = { id: 'movies', name: 'Movies', collectionType: 'movies' };
+    const items = Array.from({ length: overBudget ? 500 : 12 }, (_, n) => ({
+      id: String(n), name: 'Movie ' + n, type: 'Movie' as const, runtimeTicks: 100, artwork: {},
+    }));
+    browse.saveLibrary(key, { items, nextStart: items.length, exhausted: false });
+    const getItemsPage = vi.fn<EmbyWebClient['getItemsPage']>().mockResolvedValue({
+      items: [{ ...items[0], id: 'extra', name: 'Extra' }],
+      startIndex: items.length, totalRecordCount: items.length + 1,
+    });
+    const client = { browse, getItemsPage };
+    const view = (active: boolean) => (
+      <FocusProvider><PageBoundary name="libraries" active={active}>
+        <LibraryPage client={client} library={library} libraries={[library]}
+          routeOrigin={{ scopeKey: 'home-guide', focusKey: 'guide:libraries' }}
+          onOpenLibrary={() => {}} onOpenMedia={() => {}} onLogout={() => {}} onBack={() => {}} />
+      </PageBoundary></FocusProvider>
+    );
+    const { rerender, container } = render(view(true));
+    const last = () => container.querySelectorAll<HTMLButtonElement>('.media-card')[items.length - 1];
+    if (!overBudget) {
+      rerender(view(false));
+      browse.update('0', { startPositionTicks: 42 });
+      rerender(view(true));
+      expect(container.querySelector('[role=progressbar]')?.getAttribute('aria-valuenow')).toBe('42');
+    }
+    await act(async () => last().focus());
+    await waitFor(() => expect(container.querySelector('[data-item-id=extra]')).toBeTruthy());
+    expect(getItemsPage).toHaveBeenCalledTimes(1);
+    rerender(view(false));
+    if (overBudget) expect(container.querySelectorAll('.media-card')).toHaveLength(0);
+    else expect(browse.library(key)?.items[0].startPositionTicks).toBe(42);
+  });
+  it('does not page for a previous guide preview after manual entry', async () => {
+    const library = { id: 'movies', name: 'Movies', collectionType: 'movies' };
+    const getItemsPage = vi.fn<EmbyWebClient['getItemsPage']>().mockResolvedValue({
+      items: Array.from({ length: 50 }, (_, n) => ({ id: String(n), name: 'Movie ' + n, type: 'Movie', artwork: {} })),
+      startIndex: 0, totalRecordCount: 200,
+    });
+    render(<FocusProvider>
+      <LibraryPage client={{ getItemsPage }} library={library} libraries={[library]}
+        routeOrigin={{ scopeKey: 'home-guide', focusKey: 'guide:libraries' }}
+        previewTarget={{ scopeKey: getLibraryGridScopeKey('movies'), focusKey: getLibraryGridFocusKey('movies', '101') }}
+        onOpenLibrary={() => {}} onOpenMedia={() => {}} onLogout={() => {}} onBack={() => {}} />
+    </FocusProvider>);
+    await waitFor(() => expect(document.activeElement?.getAttribute('data-item-id')).toBe('0'));
+    expect(getItemsPage).toHaveBeenCalledTimes(1);
+  });
+
   it('requests page zero with the selected real library contract', async () => {
     const getItemsPage = vi
       .fn<EmbyWebClient['getItemsPage']>()
@@ -215,7 +264,7 @@ describe('LibraryPage paging', () => {
     expect(screen.queryByText('Blank item anonymous')).toBeNull();
     expect(screen.queryByText('Duplicate B anonymous')).toBeNull();
 
-    await updateLayoutsAndFocus(
+    await focusControl(
       focusedCard.getAttribute('data-focus-key') as string,
     );
     expect(document.activeElement).toBe(focusedCard);
@@ -536,15 +585,15 @@ describe('LibraryPage paging', () => {
       );
     });
 
-    await updateLayoutsAndFocus(cards[4].getAttribute('data-focus-key') as string);
+    await focusControl(cards[4].getAttribute('data-focus-key') as string);
     expect(getItemsPage).toHaveBeenCalledTimes(1);
 
-    await updateLayoutsAndFocus(cards[8].getAttribute('data-focus-key') as string);
+    await focusControl(cards[8].getAttribute('data-focus-key') as string);
     await waitFor(() => expect(getItemsPage).toHaveBeenCalledTimes(2));
     expect(getItemsPage.mock.calls[1]?.[1]).toBe(13);
 
-    await updateLayoutsAndFocus(cards[9].getAttribute('data-focus-key') as string);
-    await updateLayoutsAndFocus(cards[12].getAttribute('data-focus-key') as string);
+    await focusControl(cards[9].getAttribute('data-focus-key') as string);
+    await focusControl(cards[12].getAttribute('data-focus-key') as string);
     expect(getItemsPage).toHaveBeenCalledTimes(2);
 
     await act(async () => {
@@ -686,7 +735,7 @@ describe('LibraryPage paging', () => {
     const cards = await screen.findAllByRole('button', {
       name: /打开 Retry page item/,
     });
-    await updateLayoutsAndFocus(
+    await focusControl(
       cards[3].getAttribute('data-focus-key') as string,
     );
     expect((await screen.findByRole('alert')).textContent).toBe(
@@ -701,16 +750,16 @@ describe('LibraryPage paging', () => {
     if (!retryScope) {
       throw new Error('Retry focus scope was not rendered.');
     }
+    getScopeElement(getLibraryGridScopeKey(libraryId)).style.gridTemplateColumns = '150px 150px 150px 150px';
     mockRect(getScopeElement(getLibraryGridScopeKey(libraryId)), 128, 0, 600, 220);
     cards.forEach((card, index) => {
       mockRect(card, 128 + index * 150, 100, 140, 100);
     });
     mockRect(retryScope, 128, 280, 220, 64);
     mockRect(retry, 128, 280, 220, 64);
-    await updateLayoutsAndFocus(
+    await focusControl(
       cards[3].getAttribute('data-focus-key') as string,
     );
-    await waitForThrottleWindow();
     dispatchKey(cards[3], 'ArrowDown', 40);
     await waitFor(() => expect(document.activeElement).toBe(retry));
 
@@ -807,34 +856,27 @@ describe('LibraryPage focus and Back behavior', () => {
       );
     });
 
-    await updateLayoutsAndFocus(cards[3].getAttribute('data-focus-key') as string);
-    await waitForThrottleWindow();
+    await focusControl(cards[3].getAttribute('data-focus-key') as string);
     dispatchKey(cards[3], 'ArrowLeft', 37);
-    await waitForThrottleWindow();
     expect(document.activeElement).toBe(cards[3]);
     expect(guide.getAttribute('aria-expanded')).toBe('false');
 
     // The spatial fallback must not open an exit either.
-    dispatchKey(window, 'ArrowLeft', 37);
-    await waitForThrottleWindow();
+    dispatchKey(document.activeElement as HTMLElement, 'ArrowLeft', 37);
     expect(document.activeElement).toBe(cards[3]);
 
-    await updateLayoutsAndFocus(cards[2].getAttribute('data-focus-key') as string);
-    await waitForThrottleWindow();
-    dispatchKey(window, 'ArrowRight', 39);
+    await focusControl(cards[2].getAttribute('data-focus-key') as string);
+    dispatchKey(document.activeElement as HTMLElement, 'ArrowRight', 39);
     await waitFor(() => expect(document.activeElement).toBe(cards[2]));
 
-    await updateLayoutsAndFocus(cards[5].getAttribute('data-focus-key') as string);
-    await waitForThrottleWindow();
-    dispatchKey(window, 'ArrowDown', 40);
+    await focusControl(cards[5].getAttribute('data-focus-key') as string);
+    dispatchKey(document.activeElement as HTMLElement, 'ArrowDown', 40);
     await waitFor(() => expect(document.activeElement).toBe(cards[7]));
 
-    await waitForThrottleWindow();
-    dispatchKey(window, 'ArrowDown', 40);
+    dispatchKey(document.activeElement as HTMLElement, 'ArrowDown', 40);
     await waitFor(() => expect(document.activeElement).toBe(cards[7]));
 
-    await waitForThrottleWindow();
-    dispatchKey(window, 'ArrowUp', 38);
+    dispatchKey(document.activeElement as HTMLElement, 'ArrowUp', 38);
     await waitFor(() => expect(document.activeElement).toBe(cards[4]));
   });
 
@@ -961,7 +1003,7 @@ describe('LibraryPage focus and Back behavior', () => {
     const original = await screen.findByRole('button', {
       name: '打开 Restore B anonymous',
     });
-    await updateLayoutsAndFocus(original.getAttribute('data-focus-key') as string);
+    await focusControl(original.getAttribute('data-focus-key') as string);
     const target = {
       scopeKey: original.closest<HTMLElement>('[data-focus-scope]')?.dataset
         .focusScope as string,
@@ -1160,8 +1202,7 @@ describe('LibraryPage focus and Back behavior', () => {
     mockRect(home, 0, 0, 120, 64);
     mockRect(libraryDestination, 130, 0, 120, 64);
     mockRect(logout, 440, 0, 120, 64);
-    await updateLayoutsAndFocus('guide:home');
-    await waitForThrottleWindow();
+    await focusControl('guide:home');
     dispatchKey(home, 'ArrowRight', 39);
     await waitFor(() =>
       expect(document.activeElement).toBe(libraryDestination),
@@ -1251,8 +1292,8 @@ describe('LibraryPage focus and Back behavior', () => {
     const home = within(
       screen.getByRole('navigation', { name: '主导航' }),
     ).getByRole('button', { name: '首页' });
-    await updateLayoutsAndFocus('guide:home');
-    fireEvent.keyDown(home, { key: 'Shift' });
+    await focusControl('guide:home');
+    fireEvent.keyDown(home, { key: 'ArrowLeft' });
 
     await act(async () => {
       resolveDuplicatePage({
@@ -1316,10 +1357,6 @@ describe('LibraryPage focus and Back behavior', () => {
     mockRect(libraryDestination, 130, 0, 120, 64);
     mockRect(logout, 440, 0, 120, 64);
 
-    await act(async () => {
-      await updateAllLayouts();
-    });
-    await waitForThrottleWindow();
     dispatchKey(home, 'ArrowRight', 39);
     await waitFor(() =>
       expect(document.activeElement).toBe(libraryDestination),
@@ -1598,16 +1635,9 @@ function createRect(
   };
 }
 
-async function updateLayoutsAndFocus(focusKey: string): Promise<void> {
+async function focusControl(focusKey: string): Promise<void> {
   await act(async () => {
-    await updateAllLayouts();
-    await setFocus(focusKey);
-  });
-}
-
-async function waitForThrottleWindow(): Promise<void> {
-  await act(async () => {
-    await new Promise((resolve) => window.setTimeout(resolve, 110));
+    document.querySelector<HTMLElement>('[data-focus-key="' + focusKey + '"]')!.focus();
   });
 }
 

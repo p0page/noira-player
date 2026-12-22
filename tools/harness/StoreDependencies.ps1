@@ -52,13 +52,13 @@ function Get-NoiraStoreDependencies([string]$Root) {
     }
 
     $lock = Get-Content -Raw -LiteralPath "$web\package-lock.json" | ConvertFrom-Json -AsHashtable
-    $norigin = '@noriginmedia/norigin-spatial-navigation'
+    $webPackages = @('react','react-dom','lucide-react','scheduler')
     foreach ($entry in $lock.packages.GetEnumerator()) {
         if (!$entry.Key -or $entry.Value.dev) { continue }
         $name = $entry.Key -replace '^node_modules/', ''
-        if ($name -cin @('react','react-dom','lucide-react','scheduler','lodash-es')) {
+        if ($name -cin $webPackages) {
             $notices["Web/$name.txt"] = "$web\node_modules\$name\LICENSE"
-        } elseif ($name -cnotin @($norigin,"$norigin-react","$norigin-core")) {
+        } else {
             throw "Review new Web dependency: $name"
         }
         $expected = if ($name -eq 'lucide-react') { 'ISC' } else { 'MIT' }
@@ -69,8 +69,8 @@ function Get-NoiraStoreDependencies([string]$Root) {
         }
         $versions[$name] = $installed.version
     }
-    if (!$versions.Contains($norigin) -or !$versions.Contains('Microsoft.Windows.CppWinRT')) {
-        throw 'Missing known dependency'
+    foreach ($required in ($webPackages + 'Microsoft.Windows.CppWinRT')) {
+        if (!$versions.Contains($required)) { throw "Missing known dependency: $required" }
     }
     [pscustomobject]@{ Versions=$versions; Notices=$notices; Binaries=$binaries; FFmpeg=$ffmpeg }
 }

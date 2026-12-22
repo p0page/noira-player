@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { assessDiagnostic, assessOutput, assessHighlights } from './evaluate.mjs';
+import { checkReports, assessDiagnostic, assessOutput, assessHighlights } from './evaluate.mjs';
 
 function capture(fault = '') {
   const data = [];
@@ -69,4 +69,15 @@ test('navigation fault must be observed on the detail path, never accepted as pl
   assert.equal(assessDiagnostic({...input,mode:'normal'}).diagnostic,'fail');
   assert.equal(assessDiagnostic({...input,lines:input.lines.slice(0,-1)}).diagnostic,'fail');
   assert.equal(assessDiagnostic({...input,events:[]}).diagnostic,'fail');
+});
+
+test('resume requires a real stop and matching re-open, not just session traffic',()=>{
+  const lines=['0 replay 270000000','1 stop-report accepted','2 preview-canceled GamepadDPadLeft','3 preview-canceled GamepadLeftShoulder'];
+  const reports=[{kind:'start',ticks:0},{kind:'progress',ticks:120000000,paused:true},
+    {kind:'progress',ticks:240000000,paused:false},{kind:'stopped',ticks:270000000},
+    {kind:'start',ticks:270000000},{kind:'stopped',ticks:310000000}];
+  assert.ok(checkReports(reports,lines));
+  for(const index of [1,2,3,4,5]) assert.ok(!checkReports(reports.filter((_,i)=>i!==index),lines));
+  for(const index of [3,4,5]) assert.ok(!checkReports(reports.map((r,i)=>i===index?{...r,ticks:0}:r),lines));
+  assert.ok(!checkReports(reports,lines.filter(l=>!l.includes('accepted'))));
 });

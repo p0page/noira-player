@@ -86,54 +86,67 @@ public sealed class PlaybackSeekGestureTests
         Assert.Equal(SeekPreviewDecisionKind.None, _gesture.TakeDue(2000, false).Kind);
         _gesture.Confirm(_gesture.TargetTicks);
         Assert.Equal(SeekPreviewDecisionKind.None, _gesture.TakeDue(2000, true).Kind);
-        Assert.Equal(112 * Second, _gesture.TakeDue(2001, false).PositionTicks);
-    }
-
-    private void HoldUntilFast()
-    {
-        Send(1, InputPhase.Pressed, 0);
-        for (var ms = 400; ms <= 3520; ms += 120)
-        {
-            Send(1, InputPhase.Repeated, ms);
-            Assert.True(_gesture.IsPreviewing);
-            if (ms == 400 || ms == 520) Assert.Equal(102 * Second, _gesture.TargetTicks);
-            if (ms == 1600) Assert.Equal(115 * Second, _gesture.TargetTicks);
-            if (ms == 3400) Assert.Equal(150 * Second, _gesture.TargetTicks);
-        }
-        Assert.Equal(160 * Second, _gesture.TargetTicks);
+        Assert.Equal(120 * Second, _gesture.TakeDue(2001, false).PositionTicks);
     }
 
     [Theory]
-    [InlineData(1, 3581)]
-    [InlineData(1, 5200)]
-    [InlineData(-1, 5200)]
-    public void Any_New_Press_Starts_Fine_At_The_Last_Preview(int direction, long start)
+    [InlineData(16)]
+    [InlineData(120)]
+    [InlineData(333)]
+    [InlineData(9000)]
+    public void SixSecondsTravelByElapsedTimeNotRepeats(int interval)
     {
-        HoldUntilFast();
-        Send(1, InputPhase.Released, 3580);
-        Send(1, InputPhase.Repeated, start - 1);
-        Assert.Equal(160 * Second, _gesture.TargetTicks);
-        Send(direction, InputPhase.Pressed, start);
-        Assert.Equal((160 + direction * 2) * Second, _gesture.TargetTicks);
-        Send(direction, InputPhase.Repeated, start + 400);
-        Send(direction, InputPhase.Released, start + 480);
+        _gesture.Handle(1, InputPhase.Pressed, 0, 0, 7200 * Second);
+        for (var ms = interval; ms < 6000; ms += interval)
+            _gesture.Handle(1, InputPhase.Repeated, ms, 0, 7200 * Second);
+        _gesture.Handle(1, InputPhase.Released, 6000, 0, 7200 * Second);
+        Assert.Equal(916 * Second, _gesture.TargetTicks);
+        Assert.Equal(SeekPreviewDecisionKind.None, _gesture.TakeDue(8000, false).Kind);
+    }
+
+    [Theory]
+    [InlineData(400, 60)]
+    [InlineData(1000, 96)]
+    [InlineData(2000, 216)]
+    [InlineData(3000, 396)]
+    [InlineData(4000, 696)]
+    [InlineData(5000, 1146)]
+    public void ShoulderAcceleratesWithoutRepeatsAndSupportsFineCorrection(int ms, int distance)
+    {
+        _gesture.Handle(1, InputPhase.Pressed, 0, 0, 7200 * Second, profile: SeekProfile.Fast);
+        _gesture.Advance(ms, 7200 * Second);
+        Assert.Equal(distance * Second, _gesture.TargetTicks);
+        _gesture.Handle(1, InputPhase.Released, ms, 0, 7200 * Second, profile: SeekProfile.Fast);
+        Assert.False(_gesture.HasDeadline);
+        _gesture.Tap(-1, ms + 25, 0, 7200 * Second);
+        Assert.Equal((distance - 2) * Second, _gesture.TargetTicks);
         _gesture.Confirm(_gesture.TargetTicks);
-        var result = _gesture.TakeDue(start + 480, false);
-        Assert.Equal(SeekPreviewDecisionKind.Commit, result.Kind);
-        Assert.Equal((160 + direction * 4) * Second, result.PositionTicks);
-        Assert.False(_gesture.IsPreviewing);
+        Assert.Equal((distance - 2) * Second, _gesture.TakeDue(ms + 30, false).PositionTicks);
     }
 
     [Fact]
-    public void Interrupted_Repeats_Restart_Fine_Even_Without_A_Release_Event()
+    public void MixedTapsMergeAndProfileChangeResetsSpeedAndIgnoresOldRelease()
     {
-        HoldUntilFast();
-        Send(1, InputPhase.Repeated, 4500);
-        Assert.Equal(162 * Second, _gesture.TargetTicks);
-        Send(1, InputPhase.Repeated, 4620);
-        Assert.Equal(162 * Second, _gesture.TargetTicks);
-        Send(1, InputPhase.Repeated, 4900);
-        Assert.Equal(164 * Second, _gesture.TargetTicks);
+        _gesture.Handle(1, InputPhase.Pressed, 0, 0, 0, profile: SeekProfile.Fast);
+        _gesture.Handle(1, InputPhase.Released, 100, 0, 0, profile: SeekProfile.Fast);
+        _gesture.Tap(-1, 200, 0, 0);
+        Assert.Equal(50 * Second, _gesture.TakeDue(700, false).PositionTicks);
+        _gesture.Handle(1, InputPhase.Pressed, 1000, 0, 0, profile: SeekProfile.Fast);
+        _gesture.Handle(-1, InputPhase.Pressed, 5000, 0, 0);
+        _gesture.Handle(1, InputPhase.Released, 5100, 0, 0, profile: SeekProfile.Fast);
+        Assert.True(_gesture.IsHeld);
+        _gesture.Handle(-1, InputPhase.Released, 6000, 0, 0);
+        Assert.Equal(688 * Second, _gesture.TargetTicks);
+        Assert.False(_gesture.HasDeadline);
+    }
+
+    [Fact]
+    public void AbsoluteDragReplacesPendingTapAndClampsToDuration()
+    {
+        _gesture.Tap(1, 0, 0, 0);
+        _gesture.MoveTo(200 * Second, 0, 100 * Second, 300);
+        Assert.Equal(SeekPreviewDecisionKind.None, _gesture.TakeDue(799, false).Kind);
+        Assert.Equal(100 * Second, _gesture.TakeDue(800, false).PositionTicks);
     }
 
     [Fact]

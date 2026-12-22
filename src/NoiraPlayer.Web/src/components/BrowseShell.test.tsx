@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { setFocus } from '@noriginmedia/norigin-spatial-navigation';
 import { useEffect, useMemo, useState } from 'react';
 import type { ComponentProps } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Focusable } from '../focus/Focusable';
+import { Focusable, useFocusableInput } from '../focus/Focusable';
 import { FocusProvider } from '../focus/FocusProvider';
 import { FocusScope } from '../focus/FocusScope';
 import {
@@ -18,7 +17,6 @@ afterEach(async () => {
   cleanup();
   // This is a process-global spatial engine; an owner left by one shell
   // must not attach to a matching key in the next isolated test.
-  await setFocus('unmounted-test-root');
   Reflect.deleteProperty(window, 'chrome');
   vi.restoreAllMocks();
 });
@@ -31,7 +29,7 @@ describe('BrowseShell', () => {
     expect(fireEvent.keyDown(document.body, { key: 'PageDown', repeat: true })).toBe(false);
     expect(fireEvent.keyDown(document.body, { key: 'PageDown', altKey: true })).toBe(true);
     expect(fireEvent.keyDown(document.body, { key: 'PageUp', isComposing: true })).toBe(true);
-    expect(onSwitchTab.mock.calls).toEqual([['libraries']]);
+    expect(onSwitchTab.mock.calls).toEqual([['libraries', 'content']]);
   });
 
   it('keeps an overlay-only Guide out of the focus graph until Menu opens it', async () => {
@@ -343,6 +341,14 @@ function renderTextInputShell(onNavigateBack: () => void) {
   );
 }
 
+function TestEditor({ engaged, query, change, begin }: {
+  engaged: boolean; query: string; change: (value: string) => void; begin: () => void;
+}) {
+  const registration = useFocusableInput('search-input', { engaged, onBegin: begin, onCommit: change });
+  return <input aria-label="Search query" ref={registration.ref} data-focus-key={registration.focusKey}
+    {...registration.inputProps} value={query} onChange={event => change(event.currentTarget.value)} />;
+}
+
 function TextInputContent() {
   const restoreRequest = useBrowseShellContentRestoreRequest();
   const [engaged, setEngaged] = useState(false);
@@ -383,23 +389,12 @@ function TextInputContent() {
           Before search
         </Focusable>
       </FocusScope>
-      <div data-focus-scope={inputTarget.scopeKey}>
-        <input
-          aria-label="Search query"
-          data-focus-key={inputTarget.focusKey}
-          onChange={(event) => setQuery(event.currentTarget.value)}
-          onKeyDown={(event) => {
-            if (event.key !== 'Enter' || engaged) {
-              return;
-            }
-            event.preventDefault();
-            engageTextInput(inputTarget, () => setEngaged(false));
-            setEngaged(true);
-          }}
-          readOnly={!engaged}
-          value={query}
-        />
-      </div>
+      <FocusScope scopeKey={inputTarget.scopeKey} orderedKeys={[inputTarget.focusKey]}>
+        <TestEditor engaged={engaged} query={query} change={setQuery} begin={() => {
+          engageTextInput(inputTarget, () => setEngaged(false));
+          setEngaged(true);
+        }} />
+      </FocusScope>
     </main>
   );
 }

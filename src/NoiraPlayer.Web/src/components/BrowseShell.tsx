@@ -1,6 +1,7 @@
+import { flushSync } from 'react-dom';
 import { t, bilingual } from '../i18n';
 import { useLanguagePicker } from './LanguagePicker';
-import { spatialOwner, useOwnerChange } from '../focus/spatialOwner';
+import { useOwnerChange, useOwnerReader } from '../focus/spatialOwner';
 import { useGridRowFeedback } from './useGridRowFeedback';
 import { BrowseShellContext, useBrowseFocusOwner } from '../focus/browseOwner';
 import { createInteractionClock, type ReturnIntent } from '../focus/entryPolicy';
@@ -13,7 +14,7 @@ import {
 import type { ReactNode } from 'react';
 import { DetailsPanel } from '../pages/DetailsPanel';
 import { isTextInput, useBrowseInput } from '../focus/useBrowseInput';
-import { browseTab, type BrowseTab } from '../focus/globalInputPolicy';
+import { browseTab, type BrowseTab } from '../navigation/browseTabs';
 import {
   createFocusRestoreRequest,
   type FocusRestoreRequest,
@@ -45,8 +46,7 @@ export interface BrowseShellProps {
   guideOverlayOnly?: boolean;
   modalLayer?: BrowseShellLayer;
   previewEntry?: FocusTarget | null;
-  onSwitchTab?: (tab: BrowseTab) => void;
-  onNavigateTab?: (tab: BrowseTab) => void;
+  onSwitchTab?: (tab: BrowseTab, entry: 'guide' | 'content') => void;
   onLibraries?: () => void;
   onFavorites: () => void;
   onHome: (intent: ReturnIntent) => void;
@@ -69,7 +69,6 @@ export function BrowseShell({
   modalLayer,
   previewEntry,
   onSwitchTab,
-  onNavigateTab,
   onLibraries,
   onFavorites,
   onHome,
@@ -81,6 +80,7 @@ export function BrowseShell({
   restoreRequest,
   routeStack,
 }: BrowseShellProps) {
+  const { ownerNode: spatialOwner } = useOwnerReader();
   const shell = useRef<HTMLDivElement>(null);
   useGridRowFeedback(shell);
   const clock = useRef(createInteractionClock()).current;
@@ -99,22 +99,8 @@ export function BrowseShell({
     useState<FocusRestoreRequest | null>(null);
   const [textInputEngagement, setTextInputEngagement] =
     useState<TextInputEngagement | null>(null);
-  const [deferCollapsedGuide, setDeferCollapsedGuide] = useState(
-    guideOverlayOnly === true,
-  );
-  const guideUnavailable =
-    guideHidden === true ||
-    ((guideOverlayOnly === true || deferCollapsedGuide) && !guideExpanded);
-
-  useEffect(() => {
-    if (guideOverlayOnly) {
-      setDeferCollapsedGuide(true);
-      return;
-    }
-
-    const timeout = window.setTimeout(() => setDeferCollapsedGuide(false), 0);
-    return () => window.clearTimeout(timeout);
-  }, [guideOverlayOnly]);
+  // The returning page must measure its final safe area on the first layout.
+  const guideUnavailable = guideHidden === true || (guideOverlayOnly === true && !guideExpanded);
 
   const restoreFocus = useCallback((target: FocusTarget) => {
     const request = createFocusRestoreRequest(target);
@@ -160,11 +146,12 @@ export function BrowseShell({
     setGuideExpanded(true);
     const guideRoute = !onLibraries && activeRoute.kind === 'library' ? { kind: 'home' as const } : activeRoute;
     setGuideRestoreRequest(createFocusRestoreRequest(getGuideFocusTarget(guideRoute)));
-  }, [activeRoute, onLibraries, textInputEngagement]);
+  }, [activeRoute, onLibraries, textInputEngagement, spatialOwner]);
 
   useEffect(() => {
     guideReturnTargetRef.current = null;
-    setLocalRequest(null);
+    // A child can already have requested entry for the new route (native search).
+    setLocalRequest(current => current?.route === routeStack ? current : null);
   }, [routeStack]);
 
   const closeActiveLayer = useCallback(
@@ -203,6 +190,20 @@ export function BrowseShell({
     restoreFocus({ scopeKey: 'home-guide', focusKey: 'guide:logout' });
   }, [restoreFocus, about, language.open, language.close]);
 
+  // Guide travel and shoulders are two entry intents for the same route change.
+  function switchTab(tab: BrowseTab, entry: 'guide' | 'content') {
+    // Host messages are not discrete React events. Give the handoff the
+    // same commit boundary as a key press, before the next paint/input.
+    flushSync(() => {
+      contentTargetRef.current = null;
+      guideReturnTargetRef.current = null;
+      setGuideRestoreRequest(null);
+      setGuideExpanded(entry === 'guide');
+      setTabPreview(entry === 'guide' ? tab : null);
+      onSwitchTab?.(tab, entry);
+    });
+  }
+
   const inputProps = useBrowseInput({
     interact: clock.advance,
     state: () => {
@@ -228,12 +229,7 @@ export function BrowseShell({
         case 'closeAccount':
           return closeAccount();
         case 'switchTab':
-          contentTargetRef.current = null;
-          guideReturnTargetRef.current = null;
-          setTabPreview(null);
-          setGuideExpanded(false);
-          setGuideRestoreRequest(null);
-          return onSwitchTab?.(decision.tab);
+          return switchTab(decision.tab, 'content');
         case 'openGuide':
           if (!guideHidden) openGuide();
           return;
@@ -278,14 +274,7 @@ export function BrowseShell({
           expanded={!guideHidden && guideExpanded}
           hidden={guideUnavailable}
           onLibraries={onLibraries}
-          onNavigateTab={onNavigateTab && (tab => {
-            contentTargetRef.current = null;
-            guideReturnTargetRef.current = null;
-            setGuideRestoreRequest(null);
-            setGuideExpanded(true);
-            setTabPreview(tab);
-            onNavigateTab(tab);
-          })}
+          onNavigateTab={onSwitchTab && (tab => switchTab(tab, 'guide'))}
           onFavorites={onFavorites}
           onHome={() => {
             const here = routeStack.at(-1)?.kind === 'home';

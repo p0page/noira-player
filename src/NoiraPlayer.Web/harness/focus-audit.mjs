@@ -13,18 +13,35 @@ const pages=['Home','Details','Search','Favorites','Library'];
 const routes=['home','libraries','library','search','favorites','details'];
 const policies=new Set(['./focusPolicy','./globalInputPolicy','./entryPolicy','./regionNavigation']);
 
+// No exceptions inside focus/: an adapter must not become another engine.
+function checkAuthority(name,node,issues) {
+  const field=n=>n?.computed?n.property.value:n?.property?.name;
+  if(node.type==='Literal' && typeof node.value==='string' && node.value.startsWith('@noriginmedia/'))
+    issues.add('direct-spatial-import');
+  if(node.type==='NewExpression' && (node.callee.name??field(node.callee))==='KeyboardEvent')
+    issues.add('synthetic-keyboard');
+  if(name==='focus/focusRuntime') return;
+  const target=node.type==='AssignmentExpression'?node.left:node.operator==='delete'?node.argument:null;
+  if((field(target)==='focused' && field(target.object)==='dataset') ||
+      (node.type==='JSXIdentifier' && node.name==='data-focused') ||
+      (node.type==='CallExpression' && ['setAttribute','removeAttribute','toggleAttribute'].includes(field(node.callee)) &&
+        node.arguments[0]?.value==='data-focused')) issues.add('owner-marker-write');
+  if(node.type==='CallExpression' && field(node.callee)==='focus') issues.add('owner-focus-write');
+}
+
 // The DOM adapters may measure controls. Neither adapters nor policies own
 // presentation. Policies must also remain executable without React or a DOM.
 function checkFocusBoundary(name,program){
   const issues=new Set();
-  const pure=policies.has(name.replace(/^focus\//,'./'));
+  const pure=name==='navigation/browseTabs' || policies.has(name.replace(/^focus\//,'./'));
   function walk(node){
     if(!node || typeof node!=='object') return;
+    checkAuthority(name,node,issues);
     if(node.type==='ImportDeclaration' || node.type==='ExportNamedDeclaration' || node.type==='ExportAllDeclaration'){
       const path=node.source?.value;
       if(path && (/(^|\/)(components|pages)\//.test(path) || /\.(css|svg)$/.test(path))) issues.add('view-dependency');
       if(pure && path && node.importKind!=='type' && node.exportKind!=='type' &&
-          !policies.has(path) && path!=='./regions.json' && path!=='../navigation/routes')
+          !policies.has(path) && path!=='./regions.json' && path!=='../navigation/routes' && path!=='../navigation/browseTabs')
         issues.add('policy-dependency');
     }
     if(pure && node.type==='Identifier' && /^(window|document|getComputedStyle|ResizeObserver|MutationObserver)$/.test(node.name))
@@ -47,12 +64,19 @@ export function scan(file,source){
   const {program,errors}=parseSync(file,source);
   if(errors.length) throw Error(file+': invalid TSX');
   const name=file.replace(/\.tsx?$/,''), found=[], issues=[], local=[];
-  if(file.startsWith('focus/')) return checkFocusBoundary(name,program);
+  if(file.startsWith('focus/') || name==='navigation/browseTabs') return checkFocusBoundary(name,program);
   let controls=0;
+  const violations=new Set();
   const code=node=>source.slice(node.start,node.end);
   function walk(node){
     if(!node || typeof node!=='object') return;
-    if(node.type==='ImportDeclaration' && node.source.value.startsWith('@noriginmedia/')) issues.push('direct-spatial-import');
+    checkAuthority(name,node,violations);
+    if(name==='components/BrowseTabHost' && node.type==='ImportDeclaration' &&
+        !['react','react-dom','../navigation/browseTabs','../navigation/pageBoundary','../focus/browseOwner']
+          .includes(node.source.value)) violations.add('tab-host-dependency');
+    if(name==='components/BrowseTabHost' && node.type==='Identifier' &&
+        /^(restoreFocus|routeRequest|contentRestoreRequest|fetch|requestBridge|subscribeHostInput)$/.test(node.name))
+      violations.add('tab-host-authority');
     if(node.type==='JSXOpeningElement'){
       const tag=code(node.name);
       if(['Focusable','OrbitAction','input','PointerShortcut'].includes(tag)) controls++;
@@ -99,6 +123,7 @@ export function scan(file,source){
   }
   for(const key of expected) issues.push('missing-scope:'+key);
   if(local.length) issues.push('outside-focus-system');
+  issues.push(...violations);
   return {issues:issues.map(x=>name+':'+x),local};
 }
 export function audit(){

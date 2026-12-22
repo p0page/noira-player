@@ -1,14 +1,5 @@
 import type { HostInputEvent } from '../bridge';
 
-const domKeyByCommand = {
-  accept: 'Enter',
-  details: 'i',
-  moveDown: 'ArrowDown',
-  moveLeft: 'ArrowLeft',
-  moveRight: 'ArrowRight',
-  moveUp: 'ArrowUp',
-} as const;
-
 const dedupeKeysByCommand = {
   accept: ['Enter'],
   leftShoulder: ['PageUp'],
@@ -22,8 +13,11 @@ const dedupeKeysByCommand = {
 
 const dedupeKeys = new Set<string>(Object.values(dedupeKeysByCommand).flat());
 
-export function isBackKey(key: string) {
-  return dedupeKeysByCommand.back.some(alias => alias === key);
+export function keyboardCommand(event: KeyboardEvent): HostInputEvent['command'] | undefined {
+  const key = platformKey(event);
+  if (key === 'i' || key === 'I') return 'details';
+  return (Object.keys(dedupeKeysByCommand) as (keyof typeof dedupeKeysByCommand)[])
+    .find(command => dedupeKeysByCommand[command].some(name => name === key));
 }
 
 const defaultDedupeWindowMilliseconds = 80;
@@ -80,10 +74,17 @@ interface NativeKeyboardEventLike {
 }
 
 // After Xbox native text entry, WebView can send a trusted arrow without
-// an Arrow* key name. Norigin also recognizes physical codes and VK_LEFT..VK_DOWN.
-function isDirectionEvent(event: NativeKeyboardEventLike): boolean {
-  return directionKeys.has(event.key) || directionKeys.has(event.code ?? '') ||
-    (event.keyCode !== undefined && event.keyCode >= 37 && event.keyCode <= 40);
+// an Arrow* key name. Also recognize physical codes and VK_LEFT..VK_DOWN.
+function platformKey(event: NativeKeyboardEventLike) {
+  if (directionKeys.has(event.key)) return event.key;
+  if (event.code && directionKeys.has(event.code)) return event.code;
+  if (event.keyCode && event.keyCode >= 37 && event.keyCode <= 40)
+    return ['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'][event.keyCode - 37];
+  return event.key;
+}
+
+export function commandKey(command: HostInputEvent['command']) {
+  return dedupeKeysByCommand[command as keyof typeof dedupeKeysByCommand]?.[0];
 }
 
 export class HostInputKeyDeduper {
@@ -131,7 +132,7 @@ export class HostInputKeyDeduper {
     }
 
     if (singlePress.some(command => command === input.command) && this.xbox()) return;
-    const key = domKeyByCommand[input.command as keyof typeof domKeyByCommand];
+    const key = commandKey(input.command);
     if (directionKeys.has(key)) {
       if (input.phase === 'released') {
         // A short flick can finish in the poller before WebView delivers
@@ -159,7 +160,7 @@ export class HostInputKeyDeduper {
     const now = this.now();
     const command = singlePress.find(command => command === input.command);
     if (command && this.xbox()) return this.presses.suppress(command, 'host', input.phase, now);
-    const key = domKeyByCommand[input.command as keyof typeof domKeyByCommand];
+    const key = commandKey(input.command);
     if (directionKeys.has(key)) {
       if (input.phase === 'repeated') {
         // The pump owns repeat timing. Discard stale messages batched by a busy WebView.
@@ -198,32 +199,33 @@ export class HostInputKeyDeduper {
       return false;
     }
 
+    const key = platformKey(event);
     // Xbox may project a single stick gesture onto several ordinary arrows,
     // before or after the physical samples. Only the pump knows its real edges.
-    if (this.gamepadConnected && this.xbox() && isDirectionEvent(event)) return true;
-    const command = singlePressKeys.get(event.key);
+    if (this.gamepadConnected && this.xbox() && directionKeys.has(key)) return true;
+    const command = singlePressKeys.get(key);
     if (command && this.xbox()) {
       return this.presses.suppress(command, 'dom',
         event.type === 'keyup' ? 'released' : event.repeat ? 'repeated' : 'pressed', this.now());
     }
-    const signature = createKeySignature(event.type, event.key);
-    if (directionKeys.has(event.key)) {
+    const signature = createKeySignature(event.type, key);
+    if (directionKeys.has(key)) {
       if (event.type === 'keyup') {
         // A complete platform tap can precede its matching gamepad message.
         // Only arm for a down we actually delivered, never a suppressed echo.
-        if (this.keyboardHeld.delete(event.key))
-          this.completedTapUntil.set(event.key, this.now() + this.windowMilliseconds);
-        if (this.hostRepeatDue.has(event.key)) return true;
+        if (this.keyboardHeld.delete(key))
+          this.completedTapUntil.set(key, this.now() + this.windowMilliseconds);
+        if (this.hostRepeatDue.has(key)) return true;
       } else {
-        if (this.hostRepeatDue.has(event.key) || (this.xbox() && this.hostRepeatDue.size > 0) ||
-            this.now() < (this.directionEchoUntil.get(event.key) ?? 0)) {
+        if (this.hostRepeatDue.has(key) || (this.xbox() && this.hostRepeatDue.size > 0) ||
+            this.now() < (this.directionEchoUntil.get(key) ?? 0)) {
           this.expiresAtByKey.delete(signature);
           return true;
         }
-        const due = this.keyboardHeld.get(event.key);
+        const due = this.keyboardHeld.get(key);
         if (event.repeat || due !== undefined) {
           if (due === undefined || this.now() < due) return true;
-          this.keyboardHeld.set(event.key, this.now() + repeatMs);
+          this.keyboardHeld.set(key, this.now() + repeatMs);
           return false;
         }
       }
@@ -236,9 +238,9 @@ export class HostInputKeyDeduper {
       }
     }
 
-    if (dedupeKeys.has(event.key)) {
-      if (directionKeys.has(event.key) && event.type === 'keydown') {
-        this.keyboardHeld.set(event.key, this.now() + initialRepeatMs);
+    if (dedupeKeys.has(key)) {
+      if (directionKeys.has(key) && event.type === 'keydown') {
+        this.keyboardHeld.set(key, this.now() + initialRepeatMs);
       }
       this.nativeExpiresAtByKey.set(
         signature,
@@ -264,8 +266,11 @@ export function installHostInputDedupeCapture(
   onKeyDown?: (event: KeyboardEvent) => void,
 ): () => void {
   const handleKeyboardEvent = (event: KeyboardEvent) => {
-    if (event.type === 'keydown' && isDirectionEvent(event) &&
-        event.target instanceof HTMLInputElement && !event.target.readOnly) return;
+    if (event.type === 'keydown' && directionKeys.has(platformKey(event)) &&
+        event.target instanceof HTMLInputElement && !event.target.readOnly) {
+      onKeyDown?.(event);
+      return;
+    }
     if (!deduper.shouldSuppressNativeEvent(event)) {
       if (event.type === 'keydown') onKeyDown?.(event);
       return;
@@ -283,25 +288,6 @@ export function installHostInputDedupeCapture(
     window.removeEventListener('keydown', handleKeyboardEvent, true);
     window.removeEventListener('keyup', handleKeyboardEvent, true);
   };
-}
-
-export function dispatchHostInput(input: HostInputEvent, owner?: HTMLElement): boolean {
-  const key = domKeyByCommand[input.command as keyof typeof domKeyByCommand];
-  if (!key) {
-    return false;
-  }
-
-  // Norigin consumes DOM key events; keep gamepad-to-engine translation at this boundary.
-  const event = new KeyboardEvent(input.phase === 'released' ? 'keyup' : 'keydown', {
-    bubbles: true,
-    cancelable: true,
-    key,
-    repeat: input.phase === 'repeated',
-  });
-  const target =
-    document.activeElement instanceof HTMLElement ? document.activeElement : window;
-  (owner ?? target).dispatchEvent(event);
-  return true;
 }
 
 function getHostInputKeySignatures(input: HostInputEvent): readonly string[] {

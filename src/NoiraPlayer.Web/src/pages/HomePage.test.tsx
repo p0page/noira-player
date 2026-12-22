@@ -1,9 +1,5 @@
 // @vitest-environment jsdom
 import {
-  setFocus,
-  updateAllLayouts,
-} from '@noriginmedia/norigin-spatial-navigation';
-import {
   act,
   cleanup,
   fireEvent,
@@ -57,7 +53,6 @@ function HomePage({
 
 afterEach(async () => {
   cleanup();
-  await setFocus('unmounted-test-root');
   vi.restoreAllMocks();
 });
 
@@ -460,7 +455,7 @@ describe('HomePage', () => {
     const coreFocusKey = coreCard.getAttribute('data-focus-key');
     expect(coreFocusKey).toContain('core-row-anonymous');
 
-    await updateLayoutsAndFocus(coreFocusKey as string);
+    await focusControl(coreFocusKey as string);
     expect(document.activeElement).toBe(coreCard);
 
     rerender(
@@ -520,7 +515,7 @@ describe('HomePage', () => {
         <HomePage
           rows={[
             {
-              key: 'column-row-one-anonymous',
+              key: 'resume',
               title: 'Column row one anonymous',
               kind: 'resume',
               items: Array.from({ length: 3 }, (_, index) => ({
@@ -531,7 +526,7 @@ describe('HomePage', () => {
               })),
             },
             {
-              key: 'column-row-two-anonymous',
+              key: 'latest',
               title: 'Column row two anonymous',
               kind: 'latest',
               items: Array.from({ length: 3 }, (_, index) => ({
@@ -556,21 +551,19 @@ describe('HomePage', () => {
     const secondRow = Array.from({ length: 3 }, (_, index) =>
       screen.getByRole('button', { name: `打开 Column two ${index} anonymous` }),
     );
-    mockRect(getScopeElement('home-row:column-row-one-anonymous'), 128, 0, 760, 170);
-    mockRect(getScopeElement('home-row:column-row-two-anonymous'), 128, 220, 760, 170);
+    mockRect(getScopeElement('home-row:resume'), 128, 0, 760, 170);
+    mockRect(getScopeElement('home-row:latest'), 128, 220, 760, 170);
     firstRow.forEach((card, index) => mockRect(card, 136 + index * 250, 20, 230, 130));
     secondRow.forEach((card, index) => mockRect(card, 30 + index * 175, 240, 100, 130));
 
-    await updateLayoutsAndFocus(
+    await focusControl(
       firstRow[1].getAttribute('data-focus-key') as string,
     );
-    await waitForThrottleWindow();
-    dispatchKey(window, 'ArrowDown', 40);
+    dispatchKey(document.activeElement as HTMLElement, 'ArrowDown', 40);
 
     await waitFor(() => expect(document.activeElement).toBe(secondRow[2]));
 
-    await waitForThrottleWindow();
-    dispatchKey(window, 'ArrowUp', 38);
+    dispatchKey(document.activeElement as HTMLElement, 'ArrowUp', 38);
 
     await waitFor(() => expect(document.activeElement).toBe(firstRow[1]));
   });
@@ -581,7 +574,7 @@ describe('HomePage', () => {
         <HomePage
           rows={[
             {
-              key: 'geometry-row-anonymous',
+              key: 'resume',
               title: 'Geometry row anonymous',
               kind: 'resume',
               items: [
@@ -607,7 +600,7 @@ describe('HomePage', () => {
     const logout = screen.getByRole('button', { name: '退出登录' });
     const guide = screen.getByRole('navigation', { name: '主导航' });
     const guideScope = getScopeElement('home-guide');
-    const rowScope = getScopeElement('home-row:geometry-row-anonymous');
+    const rowScope = getScopeElement('home-row:resume');
 
     mockRect(guideScope, 0, 0, 800, 64);
     mockRect(home, 120, 4, 96, 52);
@@ -615,11 +608,10 @@ describe('HomePage', () => {
     mockRect(rowScope, 56, 80, 600, 240);
     mockRect(card, 64, 90, 240, 135);
 
-    await updateLayoutsAndFocus(card.getAttribute('data-focus-key') as string);
+    await focusControl(card.getAttribute('data-focus-key') as string);
     expect(document.activeElement).toBe(card);
 
-    await waitForThrottleWindow();
-    dispatchKey(window, 'ArrowUp', 38);
+    dispatchKey(document.activeElement as HTMLElement, 'ArrowUp', 38);
     await waitFor(() => {
       expect(document.activeElement).toBe(home);
       expect(guide.getAttribute('aria-expanded')).toBe('true');
@@ -628,15 +620,13 @@ describe('HomePage', () => {
     expect(home.getBoundingClientRect().left).toBeGreaterThanOrEqual(8);
     expect(rowScope.getBoundingClientRect().left).toBe(56);
 
-    await waitForThrottleWindow();
     dispatchKey(home, 'ArrowDown', 40);
     await waitFor(() => {
       expect(document.activeElement).toBe(card);
       expect(guide.getAttribute('aria-expanded')).toBe('false');
     });
 
-    await waitForThrottleWindow();
-    dispatchKey(window, 'ArrowUp', 38);
+    dispatchKey(document.activeElement as HTMLElement, 'ArrowUp', 38);
     await waitFor(() => {
       expect(document.activeElement).toBe(home);
     });
@@ -647,8 +637,7 @@ describe('HomePage', () => {
       expect(guide.getAttribute('aria-expanded')).toBe('false');
     });
 
-    await waitForThrottleWindow();
-    dispatchKey(window, 'ArrowUp', 38);
+    dispatchKey(document.activeElement as HTMLElement, 'ArrowUp', 38);
     await waitFor(() => {
       expect(document.activeElement).toBe(home);
     });
@@ -667,7 +656,7 @@ describe('HomePage', () => {
           contentKey="first-home-mount-anonymous"
           rows={[
             {
-              key: 'remount-row-anonymous',
+              key: 'resume',
               title: 'Remount row anonymous',
               kind: 'resume',
               items: [
@@ -694,12 +683,11 @@ describe('HomePage', () => {
     mockRect(getScopeElement('home-guide'), 0, 0, 800, 64);
     mockRect(firstHome, 120, 4, 96, 52);
     mockRect(firstLogout, 700, 4, 80, 52);
-    mockRect(getScopeElement('home-row:remount-row-anonymous'), 56, 80, 600, 240);
+    mockRect(getScopeElement('home-row:resume'), 56, 80, 600, 240);
     mockRect(firstCard, 64, 90, 240, 135);
 
-    await updateLayoutsAndFocus(firstCard.getAttribute('data-focus-key') as string);
-    await waitForThrottleWindow();
-    dispatchKey(window, 'ArrowUp', 38);
+    await focusControl(firstCard.getAttribute('data-focus-key') as string);
+    dispatchKey(document.activeElement as HTMLElement, 'ArrowUp', 38);
     await waitFor(() => {
       expect(document.activeElement).toBe(firstHome);
     });
@@ -715,7 +703,7 @@ describe('HomePage', () => {
           contentKey="second-home-mount-anonymous"
           rows={[
             {
-              key: 'remount-row-anonymous',
+              key: 'resume',
               title: 'Remount row anonymous',
               kind: 'resume',
               items: [
@@ -745,12 +733,11 @@ describe('HomePage', () => {
     mockRect(getScopeElement('home-guide'), 0, 0, 800, 64);
     mockRect(remountedHome, 120, 4, 96, 52);
     mockRect(remountedLogout, 700, 4, 80, 52);
-    mockRect(getScopeElement('home-row:remount-row-anonymous'), 56, 80, 600, 240);
+    mockRect(getScopeElement('home-row:resume'), 56, 80, 600, 240);
     mockRect(remountedCard, 64, 90, 240, 135);
 
-    await updateLayoutsAndFocus(remountedCard.getAttribute('data-focus-key') as string);
-    await waitForThrottleWindow();
-    dispatchKey(window, 'ArrowUp', 38);
+    await focusControl(remountedCard.getAttribute('data-focus-key') as string);
+    dispatchKey(document.activeElement as HTMLElement, 'ArrowUp', 38);
     await waitFor(() => {
       expect(document.activeElement).toBe(remountedHome);
     });
@@ -1088,16 +1075,9 @@ function createRect(
   };
 }
 
-async function updateLayoutsAndFocus(focusKey: string): Promise<void> {
+async function focusControl(focusKey: string): Promise<void> {
   await act(async () => {
-    await updateAllLayouts();
-    await setFocus(focusKey);
-  });
-}
-
-async function waitForThrottleWindow(): Promise<void> {
-  await act(async () => {
-    await new Promise((resolve) => window.setTimeout(resolve, 110));
+    document.querySelector<HTMLElement>('[data-focus-key="' + focusKey + '"]')!.focus();
   });
 }
 
