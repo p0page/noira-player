@@ -18,6 +18,7 @@ namespace NoiraPlayer.App.Web
     {
         private readonly ISessionStore _sessionStore;
         private readonly EmbyMetadataTransport _metadataTransport;
+        private PlaybackInfoHandoff? _playbackInfo;
         private (EmbySession Session, EmbyClientOptions Options)? _artworkContext;
         internal Func<string, string, EditorBounds, Task<string?>>? EditTextField { get; set; }
 
@@ -184,6 +185,7 @@ namespace NoiraPlayer.App.Web
         // settings once per sign-in, not once per image on every tab change.
         private void BindArtwork(EmbySession? session)
         {
+            _playbackInfo = null;
             _metadataTransport.ClearArtwork();
             _artworkContext = session == null ? null : (session, EmbyClientFactory.CreateOptions(session));
         }
@@ -209,10 +211,14 @@ namespace NoiraPlayer.App.Web
                 return Result(Error(id, "invalid-emby-path", "The requested Emby path is not allowed."));
             }
 
-            var response = await _metadataTransport.GetAsync(
+            var pending = _metadataTransport.GetAsync(
                 new Uri(session.ServerUrl.TrimEnd('/') + "/" + path),
                 EmbyClientFactory.CreateOptions(session),
                 session);
+            if (ReferenceEquals(artworkSession, _artworkContext?.Session) &&
+                PlaybackInfoHandoff.Capture(session, path, pending, Environment.TickCount64) is { } handoff)
+                _playbackInfo = handoff;
+            var response = await pending;
 #if DEBUG
             if (HarnessSession.Remote && response.StatusCode >= 300)
                 HarnessSession.Mark("metadata-http " + response.StatusCode);
@@ -257,7 +263,7 @@ namespace NoiraPlayer.App.Web
             return Result(Wire.ReplyEmbySetUserData(id, result));
         }
 
-        private static NoiraWebBridgeResult CreatePlaybackResult(string id, JsonElement root)
+        private NoiraWebBridgeResult CreatePlaybackResult(string id, JsonElement root)
         {
             var play = Wire.ReadPlayPayload(root);
             var itemId = play.ItemId;
@@ -275,7 +281,10 @@ namespace NoiraPlayer.App.Web
                 audioStreamIndex: play.AudioStreamIndex >= 0 ? play.AudioStreamIndex : null,
                 subtitleStreamIndex: play.SubtitleStreamIndex >= -1 ? play.SubtitleStreamIndex : null,
                 subtitleLanguage: play.SubtitleLanguage ?? "",
-                playbackId: play.PlaybackId);
+                playbackId: play.PlaybackId,
+                preview: PlaybackPreview.FromVersions(play.Versions),
+                playbackInfo: _playbackInfo);
+            _playbackInfo = null;
             return new NoiraWebBridgeResult(
                 Wire.ReplyPlaybackNativePlayItem(id, new Wire.PlayResult { Started = true }),
                 request,

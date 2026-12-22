@@ -249,7 +249,9 @@ describe('App native playback handoff', () => {
           mediaSourceId, positionTicks, completed:false});
     });
     const first = await play('播放');
-    expect(first).toMatchObject({mediaSourceId:'A',startPositionTicks:0});
+    expect(first).toMatchObject({mediaSourceId:'A',startPositionTicks:0,versions:[
+      {id:'A',tracks:[{index:1,kind:'Audio'}]}, {id:'B',tracks:[{index:2,kind:'Audio'}]},
+    ]});
     stop(first.playbackId,'A',1020e7);
     fireEvent.click(await screen.findByRole('button',{name:/片源/}));
     fireEvent.click(await screen.findByRole('button',{name:/Version B/}));
@@ -311,6 +313,7 @@ describe('App native playback handoff', () => {
         subtitleLanguage: 'zh-CN',
         startPositionTicks: 1800000000,
         mediaSourceId: 'media-source-anonymous',
+        versions: [{id:'media-source-anonymous', tracks:[]}],
         runtimeTicks: 72000000000,
       },
     ]);

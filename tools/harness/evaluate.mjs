@@ -123,6 +123,14 @@ export function verifiedSourceSwitch(lines, events, reports, observation) {
     Math.abs(reports[switched].ticks-before)<2e7 && reports[stop].ticks>before;
 }
 
+export function verifiedOpening(lines, events, reports) {
+  const menu = lines.findIndex(l=>l.endsWith(' page-input opening GamepadA'));
+  const edit = lines.findIndex(l=>l.endsWith(' opening-edited'));
+  return menu>=0 && edit>menu && edit<lines.findIndex(l=>l.includes(' metrics ')) &&
+    reports[0]?.source==='fixture-source' && !events.includes('duplicate-info') &&
+    !events.includes('unexpected-subtitle');
+}
+
 export function assessDiagnostic({mode, lines, events, reports=[], observation, scenario}) {
   const stages = lines.map(l=>l.split(' ')[1]);
   const metrics = lines.filter(l=>l.includes(' metrics ')).map(l=>l.split(' ').slice(2).map(Number));
@@ -143,13 +151,15 @@ export function assessDiagnostic({mode, lines, events, reports=[], observation, 
   const resume = controls ? events.includes('readback') && !events.includes('invalid-report') &&
     checkReports(reports,lines) && resumeEvidence(lines,observation,true) : undefined;
   const switched = controls ? verifiedSourceSwitch(lines,events,reports,observation) : undefined;
-  const interaction = !controls || (resume && switched && verifiedInputs(lines) && Math.abs(ticks('resume')-ticks('paused'))<=1000000 &&
+  const opening = controls ? verifiedOpening(lines, events, reports) : undefined;
+  const interaction = !controls || (opening && resume && switched &&
+    verifiedInputs(lines.filter(l=>!l.endsWith(' page-input opening GamepadA'))) && Math.abs(ticks('resume')-ticks('paused'))<=1000000 &&
     Math.abs(Number(landing?.[1])-ticks('seek')-100000000)<=1000000);
   const ok = route && (injected ? injectionDetected :
     mode==='normal' && !failure && stages.includes('navigated') && stages.includes('returned') &&
     events.includes('info') && events.includes('stream') && events.includes('session') &&
     progress && interaction && external.status==='pass');
-  return { diagnostic:ok?'pass':'fail', external, resume, switched, failure:failure ?? null,
+  return { diagnostic:ok?'pass':'fail', external, opening, resume, switched, failure:failure ?? null,
     acceptance:'unverified', reason:'Loopback fixture is not Emby Server', stages:[...new Set(stages)],
     first:metrics[0], last:metrics.at(-1) };
 }

@@ -1,6 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { verifiedSourceSwitch, checkReports, assessDiagnostic, assessOutput, assessHighlights } from './evaluate.mjs';
+import { verifiedOpening, verifiedSourceSwitch, checkReports, assessDiagnostic, assessOutput, assessHighlights } from './evaluate.mjs';
+
+test('opening requires early edits, one info request per launch and the requested stream',()=>{
+  const lines=['1 page-input opening GamepadA','2 opening-edited','3 metrics 1'];
+  const reports=[{source:'fixture-source'}];
+  assert.ok(verifiedOpening(lines,[],reports));
+  assert.ok(!verifiedOpening(lines.slice(1),[],reports));
+  assert.ok(!verifiedOpening(lines,['duplicate-info'],reports));
+  assert.ok(!verifiedOpening(lines,['unexpected-subtitle'],reports));
+  assert.ok(!verifiedOpening(lines,[],[{source:'fixture-alt'}]));
+});
 
 function capture(fault = '') {
   const data = [];

@@ -108,6 +108,12 @@ const readers = [...new Set(rpc.map(([,p])=>p[0]))].filter(n=>n!=='Empty').map(n
       case 'integer': value=p.format==='int64'?'Number(root, '+field+')':
         'Int32Value(root, '+field+')'; break;
       case 'boolean': value='Flag(root, '+field+')'; break;
+      case 'array': {
+        assert(p.items.$ref && !bridge[n].required.includes(key));
+        const model = ident(p.items.$ref.slice(8));
+        value='OptionalList(root, '+field+', BridgeJson.Default.List'+model+')';
+        break;
+      }
       default: throw Error('Unsupported payload '+key);
     }
     if(p.type==='integer' && bridge[n].required.includes(key) && !p['x-nullable'])

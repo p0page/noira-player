@@ -665,6 +665,7 @@ export function App() {
         startPositionTicks: explicit ? item.startPositionTicks ?? 0 :
           activeClient.current?.progress.resolvePosition(item) ?? 0,
         mediaSourceId: item.mediaSourceId ?? '',
+        ...(item.versions?.length && { versions: item.versions }),
         ...(item.audioStreamIndex != null && { audioStreamIndex: item.audioStreamIndex }),
         subtitleLanguage: document.documentElement.lang || 'zh-CN',
         ...(item.subtitleStreamIndex != null && { subtitleStreamIndex: item.subtitleStreamIndex }),

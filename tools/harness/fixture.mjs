@@ -52,13 +52,19 @@ const source = { Id:'fixture-source', Name:'Motion', Container:'mp4', RunTimeTic
     { Index:1, Type:'Audio', Codec:'aac', Channels:1, SampleRate:48000, IsDefault:true }] };
 const sources = controls ? [source, {...source,Id:'fixture-alt',Name:'Alternative',
   MediaStreams:[{...source.MediaStreams[0],Width:320,Height:180},source.MediaStreams[1]]}] : [source];
+// Start with a different version from the one the user wants. Missing tracks on
+// that version make details request PlaybackInfo while the picker is usable.
+if (controls) source.MediaStreams.push({ Index:2, Type:'Subtitle', Language:'chi',
+  Codec:'srt', IsExternal:true, IsTextSubtitleStream:true });
 const item = { Id:'fixture', Type:'Movie', Name:'Noira motion fixture', MediaType:'Video',
-  RunTimeTicks:source.RunTimeTicks, MediaSources:sources };
+  RunTimeTicks:source.RunTimeTicks, MediaSources:controls ? [{...sources[1],MediaStreams:[]},source] : sources };
+let infoRequests = 0;
 const reports = [];
 const events = new Set();
 const server = createServer((req,res) => {
   const url = new URL(req.url, 'http://localhost');
   const path = url.pathname.toLowerCase();
+  if (controls && path.includes('/subtitles/') && !reports.length) events.add('unexpected-subtitle');
   const reply = obj => {
     res.setHeader('Content-Type','application/json');
     res.end(JSON.stringify(obj));
@@ -78,7 +84,11 @@ const server = createServer((req,res) => {
   if (path === '/items/fixture/playbackinfo') {
     // Some servers narrow PlaybackInfo to a single requested version.
     const filter = url.searchParams.get('MediaSourceId');
-    events.add('info'); return reply({ PlaySessionId:run, MediaSources:filter ? sources.filter(s=>s.Id===filter) : sources });
+    events.add('info');
+    if (controls && ++infoRequests>(reports.some(r=>r.kind==='stopped') ? 2 : 1)) events.add('duplicate-info');
+    const respond = () => reply({ PlaySessionId:run, MediaSources:filter ? sources.filter(s=>s.Id===filter) : sources });
+    if (controls && infoRequests===1) return setTimeout(respond,700);
+    return respond();
   }
   if (path === '/users/fixture/items/fixture') {
     events.add('details');

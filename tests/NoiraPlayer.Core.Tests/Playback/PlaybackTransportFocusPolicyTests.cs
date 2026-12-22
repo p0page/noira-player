@@ -5,6 +5,17 @@ namespace NoiraPlayer.Core.Tests.Playback;
 
 public sealed class PlaybackTransportFocusPolicyTests
 {
+    [Theory]
+    [InlineData(true, true, true, PlaybackTransportFocusTarget.Source)]
+    [InlineData(false, true, true, PlaybackTransportFocusTarget.Subtitles)]
+    [InlineData(false, true, false, PlaybackTransportFocusTarget.Audio)]
+    [InlineData(false, false, false, PlaybackTransportFocusTarget.Stop)]
+    public void Opening_Offers_Only_Available_Pickers(bool source, bool audio, bool subtitle, PlaybackTransportFocusTarget expected)
+    {
+        Assert.Equal(expected, PlaybackTransportFocusPolicy.GetDefaultTarget(
+            PlaybackState.Opening, false, false, false, false, true, true, source, audio, subtitle));
+    }
+
     [Fact]
     public void Default_Target_Uses_Pause_While_Playing()
     {

@@ -32,8 +32,10 @@ public sealed class PlaybackTransportNavigation
 
     // Dispatcher callbacks must not reopen a picker after a close/reopen or
     // after a different control has already taken ownership.
-    public bool CanEnterDrawer(int generation, bool editing, bool hasFocus) =>
-        DrawerOrigin.HasValue && generation == DrawerGeneration && !editing && !hasFocus;
+    public bool CanEnterDrawer(int generation, bool editing, PlaybackMoreDrawerFocusTarget? focused,
+        PlaybackMoreDrawerFocusTarget target) =>
+        DrawerOrigin.HasValue && generation == DrawerGeneration && !editing &&
+        (!focused.HasValue || focused == target);
 
     public void Focus(PlaybackTransportFocusTarget? target)
     {

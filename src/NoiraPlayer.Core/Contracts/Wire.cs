@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Text.Json.Serialization.Metadata;
 using System.Globalization;
 using System.Text.Json;
 
@@ -10,6 +12,15 @@ public static partial class Wire
     private static JsonElement Field(JsonElement root, string name) =>
         root.TryGetProperty("payload", out var p) && p.ValueKind == JsonValueKind.Object &&
         p.TryGetProperty(name, out var value) ? value : default;
+
+    // A malformed optional preview must never prevent the normal native lookup.
+    private static List<T>? OptionalList<T>(JsonElement root, string name, JsonTypeInfo<List<T>> type)
+    {
+        var field = Field(root, name);
+        if (field.ValueKind != JsonValueKind.Array || field.GetArrayLength() > 64) return null;
+        try { return field.Deserialize(type); }
+        catch (JsonException) { return null; }
+    }
 
     private static string Text(JsonElement root, string name)
     {

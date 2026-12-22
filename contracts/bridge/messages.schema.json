@@ -236,6 +236,39 @@
       },
       "required": []
     },
+    "MediaTrack": {
+      "type": "object",
+      "properties": {
+        "index": {"type": "integer", "format": "int32"},
+        "kind": {"type": "string", "enum": ["Audio", "Subtitle", "Video"]},
+        "title": {"type": "string"},
+        "language": {"type": "string"},
+        "codec": {"type": "string"},
+        "channels": {"type": "integer", "format": "int32"},
+        "width": {"type": "integer", "format": "int32"},
+        "height": {"type": "integer", "format": "int32"},
+        "external": {"type": "boolean"},
+        "isDefault": {"type": "boolean"},
+        "isForced": {"type": "boolean"},
+        "isText": {"type": "boolean"}
+      },
+      "required": ["index", "kind"]
+    },
+    "MediaVersion": {
+      "type": "object",
+      "properties": {
+        "id": {"type": "string"},
+        "name": {"type": "string"},
+        "container": {"type": "string"},
+        "size": {"type": "integer", "format": "int64"},
+        "bitrate": {"type": "integer", "format": "int64"},
+        "runtimeTicks": {"type": "integer", "format": "int64"},
+        "tracks": {"type": "array", "items": {"$ref": "#/$defs/MediaTrack"}},
+        "defaultAudio": {"type": "integer", "format": "int32"},
+        "defaultSubtitle": {"type": "integer", "format": "int32"}
+      },
+      "required": ["id", "tracks"]
+    },
     "PlayPayload": {
       "type": "object",
       "properties": {
@@ -249,6 +282,7 @@
           "type": "integer",
           "format": "int64"
         },
+        "versions": { "type": "array", "items": { "$ref": "#/$defs/MediaVersion" } },
         "mediaSourceId": {
           "type": "string"
         },

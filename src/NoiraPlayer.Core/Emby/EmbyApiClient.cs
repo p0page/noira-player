@@ -495,6 +495,11 @@ namespace NoiraPlayer.Core.Emby
             using var response = await _http.SendAsync(request).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
             var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            return ParsePlaybackInfo(session, itemId, body);
+        }
+
+        internal static IReadOnlyList<EmbyMediaSource> ParsePlaybackInfo(EmbySession session, string itemId, string body)
+        {
             var dto = JsonSerializer.Deserialize(body, EmbyApiJsonContext.Default.PlaybackInfoDto) ?? new PlaybackInfoDto();
             var mediaSources = dto.MediaSources ?? new List<MediaSourceDto>();
             return mediaSources.Select(source => MapMediaSource(session, itemId, dto.PlaySessionId, source)).ToList();

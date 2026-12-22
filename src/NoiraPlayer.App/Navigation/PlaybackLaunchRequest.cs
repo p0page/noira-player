@@ -1,5 +1,7 @@
 ﻿using System;
+using System.Collections.Generic;
 using NoiraPlayer.Core.Diagnostics;
+using NoiraPlayer.Core.Emby;
 using NoiraPlayer.Core.PlaybackQuality;
 
 namespace NoiraPlayer.App.Navigation
@@ -55,8 +57,12 @@ namespace NoiraPlayer.App.Navigation
             int? audioStreamIndex = null,
             int? subtitleStreamIndex = null,
             string subtitleLanguage = "",
-            string? playbackId = null)
+            string? playbackId = null,
+            IReadOnlyList<EmbyMediaSource>? preview = null,
+            PlaybackInfoHandoff? playbackInfo = null)
         {
+            Preview = preview ?? Array.Empty<EmbyMediaSource>();
+            PlaybackInfo = playbackInfo;
             PlaybackId = playbackId;
             ItemId = itemId ?? "";
             ItemName = itemName ?? "";
@@ -91,6 +97,8 @@ namespace NoiraPlayer.App.Navigation
             QualityCommandReceivedAtUtc = qualityCommandReceivedAtUtc ?? DateTimeOffset.UtcNow;
         }
 
+        public IReadOnlyList<EmbyMediaSource> Preview { get; }
+        public PlaybackInfoHandoff? PlaybackInfo { get; }
         public string? PlaybackId { get; }
         public string ItemId { get; }
 

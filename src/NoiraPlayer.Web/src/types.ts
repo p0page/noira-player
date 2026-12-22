@@ -1,3 +1,4 @@
+import type { MediaVersion } from './generated/bridge.generated';
 import type { SessionBootstrap as HostSession } from './generated/bridge.generated';
 export type { BootstrapResult } from './generated/bridge.generated';
 
@@ -23,32 +24,7 @@ export interface MediaArtwork {
   backdrop?: string;
 }
 
-export interface MediaTrack {
-  index: number;
-  kind: 'Audio' | 'Subtitle' | 'Video';
-  title?: string;
-  language?: string;
-  codec?: string;
-  channels?: number;
-  width?: number;
-  height?: number;
-  external?: boolean;
-  isDefault?: boolean;
-  isForced?: boolean;
-  isText?: boolean;
-}
-
-export interface MediaVersion {
-  id: string;
-  name?: string;
-  container?: string;
-  size?: number;
-  bitrate?: number;
-  runtimeTicks?: number;
-  tracks: MediaTrack[];
-  defaultAudio?: number;
-  defaultSubtitle?: number;
-}
+export type { MediaVersion, MediaTrack } from './generated/bridge.generated';
 
 export interface Credit {
   id?: string;

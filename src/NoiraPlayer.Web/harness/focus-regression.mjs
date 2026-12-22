@@ -158,6 +158,7 @@ async function mount(page,id){
         window.playedName=payload.itemName;
         window.playedTicks=payload.startPositionTicks;
         window.playedSource=payload.mediaSourceId;
+        window.playedVersions=payload.versions;
         window.playbackId=payload.playbackId;
       }
       const session=id.startsWith('login')?null:{serverUrl:'https://media.test',userId:'me',userName:'me',
@@ -427,6 +428,9 @@ async function exercise([id,steps,width=1920]){
         if(await page.evaluate(()=>window.playedItem)!=='id1') errors.push('wrong-playback-item');
         const secondLaunch=trace.some(step=>step.action==='play-return');
         if(id==='source-resume'){
+          if(!await page.evaluate(()=>window.playedVersions?.length===2 && window.playedVersions.every((v,i)=>
+            v.id==='source'+i && v.tracks.some(t=>t.kind==='Subtitle' && t.index===3))))
+            errors.push('missing-launch-choices');
           const [source,ticks]=await page.evaluate(()=>[window.playedSource,window.playedTicks]);
           if(source!==(secondLaunch?'source1':'source0') || ticks!==(secondLaunch?1020e7:0))
             errors.push('wrong-source-resume:'+source+':'+ticks);

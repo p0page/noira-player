@@ -655,6 +655,58 @@ public sealed class PlaybackOrchestratorTests
         Assert.Null(backend.LastDescriptor);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Opening_serializes_latest_choice_and_respects_exit(bool failFirst, bool leave)
+    {
+        var gate = new TaskCompletionSource<bool>();
+        var backend = new RecordingStreamSwitchingPlaybackBackend { OpenGate = gate.Task };
+        var player = new PlaybackOrchestrator(backend);
+        var sources = new[] { Source("a"), Source("b", Stream(3, EmbyStreamKind.Subtitle)), Source("c") };
+        var intent = new PlaybackOpeningSelection("movie", 123, "a", null, -1, "en", new[] { Source("a") });
+        var leaving = false;
+        var opening = intent.OpenAsync(player, sources, () => {}, () => leaving);
+        intent.SelectSource("c");
+        intent.SelectSource("b");
+        intent.SelectTrack("c", EmbyStreamKind.Subtitle, 3);
+        Assert.Equal(1, backend.StartCount);
+        leaving = leave;
+        backend.OpenGate = null;
+        if (failFirst) gate.SetException(new InvalidOperationException());
+        else gate.SetResult(true);
+        await opening;
+        Assert.Equal(leave ? 1 : 2, backend.StartCount);
+        Assert.Same(sources[leave ? 0 : 1], backend.LastDescriptor!.MediaSource);
+        Assert.Equal(123, backend.LastDescriptor.StartPositionTicks);
+        Assert.Null(backend.LastDescriptor.SubtitleStreamIndex);
+    }
+
+    [Fact]
+    public async Task Opening_validates_preview_and_applies_late_track_edits_without_reopening()
+    {
+        var gate = new TaskCompletionSource<bool>();
+        var backend = new RecordingStreamSwitchingPlaybackBackend { OpenGate = gate.Task };
+        var player = new PlaybackOrchestrator(backend);
+        var intent = new PlaybackOpeningSelection("movie", 0, "a", null, null, "en",
+            new[] { Source("a"), Source("b", Stream(7, EmbyStreamKind.Audio)) });
+        intent.SelectSource("b");
+        intent.SelectTrack("b", EmbyStreamKind.Audio, 7);
+        var real = Source("b", Stream(1, EmbyStreamKind.Audio), Stream(2, EmbyStreamKind.Audio), Stream(3, EmbyStreamKind.Subtitle));
+        var opening = intent.OpenAsync(player, new[] {real}, () => {}, () => false);
+        Assert.Same(real, backend.LastDescriptor!.MediaSource);
+        Assert.Null(backend.LastDescriptor.AudioStreamIndex);
+        intent.SelectTrack("b", EmbyStreamKind.Audio, 2);
+        intent.SelectTrack("b", EmbyStreamKind.Subtitle, null);
+        gate.SetResult(true);
+        await opening;
+        Assert.Equal(1, backend.StartCount);
+        Assert.Equal(2, backend.LastSwitchedAudioStreamIndex);
+        Assert.Equal(1, backend.SubtitleSwitchCount);
+        Assert.Null(player.CurrentDescriptor!.SubtitleStreamIndex);
+    }
+
     private static EmbyMediaSource Source(string id, params EmbyMediaStream[] streams)
     {
         var source = new EmbyMediaSource
@@ -738,6 +790,7 @@ public sealed class PlaybackOrchestratorTests
         public int? LastSwitchedAudioStreamIndex { get; private set; }
         public int? LastSwitchedSubtitleStreamIndex { get; private set; }
         public int SubtitleSwitchCount { get; private set; }
+        public Task? OpenGate { get; set; }
 
         public event EventHandler<PlaybackStateChangedEventArgs>? StateChanged;
 
@@ -745,7 +798,7 @@ public sealed class PlaybackOrchestratorTests
         {
             StartCount++;
             LastDescriptor = descriptor;
-            return Task.CompletedTask;
+            return OpenGate ?? Task.CompletedTask;
         }
 
         public Task PauseAsync() => Task.CompletedTask;

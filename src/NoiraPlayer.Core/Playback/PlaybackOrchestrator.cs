@@ -72,27 +72,31 @@ namespace NoiraPlayer.Core.Playback
                 throw new InvalidOperationException("Playback requires at least one media source.");
             }
 
+            _subtitleLanguage = string.IsNullOrWhiteSpace(subtitleLanguage) ? SubtitleSelection.UiLanguage : subtitleLanguage;
+            var selection = ResolveSelection(itemId, sources, resumeTicks, preferredMediaSourceId,
+                audioStreamIndex, subtitleStreamIndex, _subtitleLanguage);
+            await StartBackendAsync(selection.MediaSource, resumeTicks, itemId, sources,
+                selection.AudioStreamIndex, selection.SubtitleStreamIndex, restoreOnFailure: false).ConfigureAwait(false);
+            _subtitlesDisabled = subtitleStreamIndex == -1;
+        }
+
+        internal static PlaybackDescriptor ResolveSelection(string itemId, IReadOnlyList<EmbyMediaSource> sources,
+            long resumeTicks, string preferredMediaSourceId, int? audioStreamIndex, int? subtitleStreamIndex, string language)
+        {
             var selected = SelectInitialMediaSource(sources, preferredMediaSourceId);
             // Stream indices are local to a version. PlaybackInfo may return a different version.
             var sameVersion = !string.IsNullOrWhiteSpace(preferredMediaSourceId) &&
                 string.Equals(selected.Id, preferredMediaSourceId, StringComparison.Ordinal);
             int? Available(int? index, EmbyStreamKind kind) =>
-                sameVersion && index >= 0 && selected.Streams.Any(s => s.Kind == kind && s.Index == index)
+                sameVersion && index >= 0 && selected.Streams.Any(s => s.Kind == kind && s.Index == index &&
+                    (kind != EmbyStreamKind.Subtitle || SubtitleSelection.IsSupported(s)))
                     ? index : null;
 
             // null means automatic. Only an explicit -1 should suppress subtitles across versions.
-            _subtitleLanguage = string.IsNullOrWhiteSpace(subtitleLanguage) ? SubtitleSelection.UiLanguage : subtitleLanguage;
             var subtitle = subtitleStreamIndex == -1 ? null :
-                Available(subtitleStreamIndex, EmbyStreamKind.Subtitle) ?? SubtitleSelection.Choose(selected, _subtitleLanguage);
-            await StartBackendAsync(
-                selected,
-                resumeTicks,
-                itemId,
-                sources,
-                Available(audioStreamIndex, EmbyStreamKind.Audio),
-                subtitle,
-                restoreOnFailure: false).ConfigureAwait(false);
-            _subtitlesDisabled = subtitleStreamIndex == -1;
+                Available(subtitleStreamIndex, EmbyStreamKind.Subtitle) ?? SubtitleSelection.Choose(selected, language);
+            return new PlaybackDescriptor(itemId, selected, sources, resumeTicks,
+                Available(audioStreamIndex, EmbyStreamKind.Audio), subtitle);
         }
 
         private static EmbyMediaSource SelectInitialMediaSource(

@@ -49,6 +49,12 @@ namespace NoiraPlayer.Core.Playback
                 audioEnabled,
                 subtitlesEnabled);
 
+            if (state == PlaybackState.Opening)
+            {
+                if (sourceEnabled) return PlaybackTransportFocusTarget.Source;
+                if (subtitlesEnabled) return PlaybackTransportFocusTarget.Subtitles;
+                if (audioEnabled) return PlaybackTransportFocusTarget.Audio;
+            }
             var preferred = state == PlaybackState.Paused
                 ? PlaybackTransportFocusTarget.Resume
                 : PlaybackTransportFocusTarget.Pause;

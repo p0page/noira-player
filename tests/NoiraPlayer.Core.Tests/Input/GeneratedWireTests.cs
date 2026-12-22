@@ -9,6 +9,23 @@ namespace NoiraPlayer.Core.Tests.Input;
 public class GeneratedWireTests
 {
     [Fact]
+    public void Launch_preview_is_optional_and_carries_no_playable_url()
+    {
+        using var fixture = JsonDocument.Parse("""
+            {"payload":{"itemId":"example","versions":[
+              {"id":"a","name":"A","directStreamUrl":"https://invalid.test/video","tracks":[
+                {"kind":"Audio","index":1},{"kind":"Audio","index":1},{"kind":"Subtitle","index":-1}]},
+              {"id":"a","tracks":[]}]}}
+            """);
+        var preview = PlaybackPreview.FromVersions(Wire.ReadPlayPayload(fixture.RootElement).Versions);
+        var source = Assert.Single(preview);
+        Assert.Equal(1, Assert.Single(source.Streams).Index);
+        Assert.True(string.IsNullOrEmpty(source.DirectStreamUrl));
+        using var bad = JsonDocument.Parse("""{"payload":{"itemId":"example","versions":[{"tracks":false}]}}""");
+        Assert.Empty(PlaybackPreview.FromVersions(Wire.ReadPlayPayload(bad.RootElement).Versions));
+    }
+
+    [Fact]
     public void ReportReceiptIsNotANavigationReturn()
     {
         var wire = Wire.Serialize(new Wire.HostPlaybackReportEvent { PlaybackId = "run-1", Outcome = "accepted" });

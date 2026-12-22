@@ -25,13 +25,14 @@ public sealed class PlaybackTransportNavigationTests
         _navigation.Focus(Target.Pause);
         Assert.Null(_navigation.Current);
         Assert.Equal(PlaybackHorizontalAction.Consume, Right());
-        Assert.True(_navigation.CanEnterDrawer(generation, false, false));
-        Assert.False(_navigation.CanEnterDrawer(generation, true, false));
-        Assert.False(_navigation.CanEnterDrawer(generation, false, true));
+        Assert.True(_navigation.CanEnterDrawer(generation, false, null, expected));
+        Assert.True(_navigation.CanEnterDrawer(generation, false, expected, expected));
+        Assert.False(_navigation.CanEnterDrawer(generation, true, expected, expected));
+        Assert.False(_navigation.CanEnterDrawer(generation, false, PlaybackMoreDrawerFocusTarget.Info, expected));
         Assert.Equal((expected, activate), PlaybackMoreDrawerFocusPolicy.Entry(_navigation.DrawerOrigin, true, true, true));
         Assert.Equal(origin, _navigation.CloseDrawer(Target.Pause));
         _navigation.OpenDrawer(origin);
-        Assert.False(_navigation.CanEnterDrawer(generation, false, false));
+        Assert.False(_navigation.CanEnterDrawer(generation, false, expected, expected));
     }
 
     [Fact]
