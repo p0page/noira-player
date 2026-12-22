@@ -20,7 +20,7 @@ export function validListing(row,build) {
     const t=item.title;
     if(item.scope!=='brand') return false;
     if(file==='tile.png' || file.startsWith('promo-')) return t===undefined;
-    return t?.text==='NOIRA' &&
+    return t?.text==='NOIRA PLAYER' &&
       [t.left,t.right,t.top,t.bottom].every(Number.isFinite) && t.left>=0 && t.right<=w &&
       t.right-t.left>=Math.min(w,h)*.4 && t.top>h/3 && t.bottom>t.top && t.bottom<=h*2/3;
   });

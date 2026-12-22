@@ -91,6 +91,7 @@ try {
       // Isolate a copy only after the unmodified login view has been captured.
       await page.evaluate(()=>{
         const mark=document.querySelector('.login-brand').cloneNode(true);
+        mark.querySelector('span:last-child').textContent='NOIRA PLAYER';
         document.body.replaceChildren(mark);
       });
       await page.addStyleTag({content:`
@@ -100,6 +101,8 @@ try {
           font-size:min(10vw,9vh); font-weight:600; letter-spacing:.33em;
           text-indent:.33em; gap:.38em; background:radial-gradient(ellipse at 50% 36%,#211747,#05050c 78%); }
         .login-brand .launch-mark {width:min(37vw,33vh)}
+        .login-brand span:last-child {font-size:.62em;letter-spacing:.16em;text-indent:.16em;white-space:nowrap}
+        body[data-art="xbox-hero.png"] .login-brand span:last-child {font-size:.86em;letter-spacing:.26em;text-indent:.26em}
         .login-sky {width:max(140vw,128vh);height:max(140vw,128vh);top:40%;transform:translateY(-50%)}
         .login-ripple {opacity:.16}
         .login-light {transform-origin:center; transform:rotate(-18deg)}
@@ -141,7 +144,7 @@ try {
         });
         const noText=width===300 || file.startsWith('promo-');
         if(noText && title) throw Error('Wordmark must be hidden: '+file);
-        if(!noText && (title?.text!=='NOIRA' || title.top<=height/3 || title.bottom<=title.top || title.bottom>height*2/3 ||
+        if(!noText && (title?.text!=='NOIRA PLAYER' || title.top<=height/3 || title.bottom<=title.top || title.bottom>height*2/3 ||
           title.left<0 || title.right>width || title.right-title.left<Math.min(width,height)*.40)) throw Error('Invalid title placement: '+JSON.stringify(title));
         await capture(file,'brand',noText?{}:{title});
       }

@@ -82,7 +82,7 @@ function Get-MsBuildProperties(
         "/p:Configuration=$Configuration",
         "/p:Platform=$Platform",
         "/p:RuntimeIdentifier=win-$Platform",
-        '/getProperty:MSBuildProjectName,OutDir,NativeOutputPath,PublishDir',
+        '/getProperty:MSBuildProjectName,OutDir,NativeOutputPath,PublishDir,IntermediateOutputPath',
         '/nologo'
     )
 
@@ -232,6 +232,10 @@ $report = [ordered]@{
 }
 
 if ($ValidateOnly) {
+    if ($Candidate) {
+        $report['priConfig'] = [IO.Path]::GetFullPath(
+            (Join-Path $properties.IntermediateOutputPath 'priconfig.xml'), $projectDirectory)
+    }
     $report.registrationAction = 'validated'
     $report | ConvertTo-Json -Depth 4
     return

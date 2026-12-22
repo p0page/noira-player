@@ -30,6 +30,8 @@ function Set-NoiraCandidateIdentity([xml]$Document, $Identity) {
         $Document.Package.Identity.SetAttribute($key, $Identity[$key])
     }
     $Document.Package.Properties.PublisherDisplayName = $Identity.PublisherDisplayName
+    $Document.Package.Properties.DisplayName = 'Noira Player'
+    $Document.Package.Applications.Application.VisualElements.SetAttribute('DisplayName','Noira Player')
 }
 
 function Assert-NoiraCandidateManifest([xml]$Document, $Identity) {
@@ -37,7 +39,9 @@ function Assert-NoiraCandidateManifest([xml]$Document, $Identity) {
     if ($Identity -and ($package.Identity.Name -cne $Identity.Name -or
         $package.Identity.Publisher -cne $Identity.Publisher -or
         $package.Identity.Version -cne $Identity.Version -or
-        $package.Properties.PublisherDisplayName -cne $Identity.PublisherDisplayName)) {
+        $package.Properties.PublisherDisplayName -cne $Identity.PublisherDisplayName -or
+        $package.Properties.DisplayName -cne 'Noira Player' -or
+        $package.Applications.Application.VisualElements.DisplayName -cne 'Noira Player')) {
         throw 'Packaged identity differs from the supplied Partner Center identity'
     }
     $device = @($package.Dependencies.TargetDeviceFamily)
@@ -48,4 +52,24 @@ function Assert-NoiraCandidateManifest([xml]$Document, $Identity) {
         $apps[0].Executable -cne 'NoiraPlayer.App.exe' -or $package.Identity.ProcessorArchitecture -cne 'x64') {
         throw 'Unexpected Xbox UWP target family, architecture or activation entry point'
     }
+}
+
+# Compare the full resource tree, including embedded XBF. Only the package
+# namespace and its derived map checksum may change when reindexing.
+function Get-NoiraResourceContent([xml]$Dump, [string]$PackageName) {
+    $maps = @($Dump.SelectNodes('/PriInfo/ResourceMap'))
+    $map = $maps[0]
+    if ($maps.Count -ne 1 -or $map.name -cne $PackageName -or $map.primary -cne 'true' -or
+        $map.uniqueName -cne "ms-appx://$PackageName/") { throw 'PRI identity differs from manifest' }
+    $resources = @($map.SelectNodes('.//NamedResource'))
+    if (!$resources.Count -or $resources.Count -ne [int]$map.VersionInfo.numItems) { throw 'Incomplete resource index' }
+    $prefix = "ms-resource://$PackageName/"
+    foreach ($item in $resources) {
+        if (!$item.uri.StartsWith($prefix,[StringComparison]::Ordinal)) { throw 'Wrong package in resource URI' }
+        $item.SetAttribute('uri',$item.uri.Substring($prefix.Length))
+    }
+    $map.RemoveAttribute('name')
+    $map.RemoveAttribute('uniqueName')
+    $map.VersionInfo.RemoveAttribute('checksum')
+    return $Dump.OuterXml
 }

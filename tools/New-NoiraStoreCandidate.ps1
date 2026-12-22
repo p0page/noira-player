@@ -29,13 +29,24 @@ $report = $staged | ConvertFrom-Json
 if ($report.registered -or $report.packageVersion -notmatch '^\d+\.\d+\.\d+\.0$') { throw 'Invalid candidate version or registration' }
 $stagedManifest = Join-Path $layout 'AppxManifest.xml'
 $document = [xml](Get-Content -LiteralPath $stagedManifest -Raw -Encoding UTF8)
+$makePri = Join-Path (Split-Path -Parent (Get-Command $MakeAppx -CommandType Application).Source) 'makepri.exe'
+New-Item -ItemType Directory -Path $output | Out-Null
+function Read-ResourceIndex([string]$Source, [string]$Name, [string]$Label) {
+    $dump = Join-Path $output "$Label.xml"
+    & $makePri dump /if $Source /of $dump /dt detailed | Out-Null
+    if ($LASTEXITCODE) { throw 'Could not inspect PRI' }
+    Get-NoiraResourceContent ([xml](Get-Content -LiteralPath $dump -Raw -Encoding UTF8)) $Name
+}
+$resourceFile = Join-Path $layout 'resources.pri'
+$reference = Read-ResourceIndex $resourceFile $document.Package.Identity.Name 'original-pri'
 if ($identity) {
     Set-NoiraCandidateIdentity $document $identity
     $document.Save($stagedManifest)
+    & $makePri new /pr (Split-Path -Parent $report.projectPath) /cf $report.priConfig /in $identity.Name /of $resourceFile /o | Out-Null
+    if ($LASTEXITCODE) { throw 'Store resource indexing failed' }
     $report.packageVersion = $identity.Version
 }
 Assert-NoiraCandidateManifest $document $identity
-New-Item -ItemType Directory -Path $output | Out-Null
 $licenses = New-Item -ItemType Directory -Path "$layout\Licenses"
 New-Item -ItemType Directory -Path "$licenses\Web" | Out-Null
 . "$PSScriptRoot\harness\StoreDependencies.ps1"
@@ -57,6 +68,8 @@ $verify = "$output\verify"
 $unpacked = [xml](Get-Content -LiteralPath "$verify\AppxManifest.xml" -Encoding UTF8 -Raw)
 Assert-NoiraCandidateManifest $unpacked $identity
 $manifest = $unpacked.Package
+$packaged = Read-ResourceIndex "$verify\resources.pri" $manifest.Identity.Name 'packaged-pri'
+if ($reference -cne $packaged) { throw 'Packaged resources differ from the Release build' }
 if (($manifest.Resources.Resource.Language | Sort-Object) -join ',' -ne 'en-US,zh-CN') { throw 'Unexpected languages' }
 $capabilities = @($manifest.Capabilities.ChildNodes | Where-Object NodeType -eq Element)
 if (($capabilities.Name | Sort-Object) -join ',' -ne 'hevcPlayback,internetClient,privateNetworkClientServer' -or
@@ -81,6 +94,7 @@ $inventory | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "$output\depende
     package = $package
     sha256 = (Get-FileHash $package).Hash
     version = $manifest.Identity.Version
+    resourceIndexSha256 = (Get-FileHash "$verify\resources.pri").Hash
     node = (& node --version)
     partnerIdentity = if ($manifest.Identity.Publisher -eq 'CN=NoiraPlayer') { 'placeholder' } else { 'verify-in-partner-center' }
     partnerCenterVerified = $false

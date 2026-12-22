@@ -97,6 +97,7 @@ if(store) {
     }
     build=digest(readFileSync(receipt.package));
     if(build!==receipt.sha256 || receipt.status!=='local-package-only' ||
+        digest(readFileSync(join(stage,'resources.pri')))!==receipt.resourceIndexSha256 ||
         !matchesWeb(join(root,'src','NoiraPlayer.Web','dist'),packageFiles(stage)))
       throw Error('Store artifact mismatch');
     return {status:'pass',environment:'unsigned-msix',receipt,
