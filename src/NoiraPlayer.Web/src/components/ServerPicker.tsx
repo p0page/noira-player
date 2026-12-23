@@ -26,7 +26,7 @@ const orbitScope = 'server-orbit';
 const renameScope = 'server-rename';
 type Panel = 'orbit' | 'add' | 'renew' | 'manage' | 'rename' | 'remove' | 'clear';
 const wrap = (i: number, n: number) => ((i % n) + n) % n;
-const lanes = [
+const multiLanes = [
   {
     id: 'tools',
     cells: [
@@ -45,6 +45,12 @@ const lanes = [
     fromAbove: 'server:select',
   },
 ];
+const singleLanes = [
+  { id: 'tools', cells: [{ key: 'server:close', center: 0 }, { key: 'server:account', center: 2 }] },
+  multiLanes[1],
+  { id: 'add', cells: [{ key: 'server:add', center: 1 }] },
+];
+
 export function serverName(server: SavedServer) {
   return server.alias || new URL(server.serverUrl).hostname;
 }
@@ -87,6 +93,8 @@ function failure(code: string) {
 }
 export function ServerPicker({ directory, xbox, onClose, onResult, onSettings }: Props) {
   const list = directory.servers!;
+  const single = list.length === 1;
+  const lanes = single ? singleLanes : multiLanes;
   const active = list.find((s) => s.id === directory.activeServerId);
   const [focusId, select] = useState(active?.id ?? list[0]?.id);
   const current = list.find((s) => s.id === focusId) ?? list[0];
@@ -204,7 +212,7 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings }:
     void update('select');
   }
   useServerInput({
-    enabled: !form && panel !== 'rename', active: !!active, pending, dialog, retrySync,
+    enabled: !form && panel !== 'rename', active: !!active, single, pending, dialog, retrySync,
     move, back, manage: () => go('manage'), add: () => go('add'),
   });
   const caption = pending
@@ -236,7 +244,7 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings }:
   const gallery = list.map((s, i) => {
     const offset = wrap(i - index + Math.floor((total - 1) / 2), total) - Math.floor((total - 1) / 2);
     if (Math.abs(offset) > 2) return null;
-    const angle = offset * 0.257;
+    const angle = single ? -0.135 : offset * 0.257;
     const x = radius * Math.cos(angle),
       y = radius * Math.sin(angle);
     const chosen = s === current;
@@ -245,9 +253,9 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings }:
       const [lx, ly] = landing[offset + 2];
       return (
         <span key={s.id} aria-hidden="true" className="planet-landing" style={{
-          '--start-x': (370 + x) / 19.2 + 'vw', '--start-y': y / 19.2 + 'vw',
+          '--start-x': x / 19.2 + 'vw', '--start-y': y / 19.2 + 'vw',
           '--end-x': (lx - 535) / 1070, '--end-y': (ly - 540) / 1070,
-          width: chosen ? '2.85em' : '1.365em',
+          width: chosen ? 'var(--selected-size)' : '1.365em',
         } as CSSProperties}>
           <Planet seed={s.iconSeed} active={chosen} angle={light} />
         </span>
@@ -274,8 +282,15 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings }:
       </PointerShortcut>
     );
   });
+  const addButton = (
+    <Focusable className="orbit-add" focusKey="server:add" disabled={pending || retrySync} onSelect={() => go('add')}>
+      <Plus />
+      {b('添加服务器', 'Add server')}
+    </Focusable>
+  );
   return (
     <section
+      data-single={single || undefined}
       className={'server-stage' + (form ? ' adding' : '')}
       role="dialog"
       aria-modal="true"
@@ -294,22 +309,21 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings }:
           >
             {gallery}
             <header className="orbit-head">
-              <Focusable focusKey="server:close" disabled={!active || pending || retrySync} onSelect={back}>
-                <ChevronLeft />
-                {b('切换服务器', 'Switch server')}
-              </Focusable>
-              <Focusable focusKey="server:add" disabled={pending || retrySync} onSelect={() => go('add')}>
-                <Plus />
-                {b('添加服务器', 'Add server')}
-              </Focusable>
-              <Focusable
+              {active ? (
+                <Focusable className="orbit-title" focusKey="server:close" disabled={pending || retrySync} onSelect={back}>
+                  <ChevronLeft />
+                  {b('切换服务器', 'Switch server')}
+                </Focusable>
+              ) : <h1 className="orbit-title">{b('选择服务器', 'Choose a server')}</h1>}
+              {!single && addButton}
+              {active && <Focusable
                 focusKey="server:account"
-                disabled={!active || pending || retrySync}
+                disabled={pending || retrySync}
                 onSelect={onSettings}
               >
                 <UserRound />
                 {b('账户设置', 'Account')}
-              </Focusable>
+              </Focusable>}
             </header>
             <div className="orbit-preview">
               <div className="orbit-id" aria-live="polite">
@@ -318,7 +332,8 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings }:
                   {status(current)}
                 </div>
                 <small>
-                  {current.userName}　·　{address(current)}
+                  {current.userName}
+                  {serverName(current) !== address(current) && '　·　' + address(current)}
                 </small>
               </div>
               <OrbitAction
@@ -339,9 +354,10 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings }:
                 <Ellipsis />
               </Focusable>
             </div>
+            {single && addButton}
             <footer className="orbit-foot">
               <span>
-                {active && (
+                {!single && active && (
                   <>
                     <Check />
                     {b('当前使用', 'Current')} <b>{serverName(active)}</b>
@@ -349,11 +365,14 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings }:
                 )}
               </span>
               <span>
-                ↑ ↓　{b('选择', 'Choose')}　 {xbox ? 'A' : 'Enter'}　{b('确认', 'Select')}　 Y　
-                {b('添加', 'Add')}　 X　{b('管理', 'Manage')}　 {xbox ? 'B' : 'Esc'}　{b('返回', 'Back')}
+                {!single && <span>↑ ↓　{b('选择', 'Choose')}</span>}
+                <span>{xbox ? 'A' : 'Enter'}　{b('确认', 'Select')}</span>
+                <span>Y　{b('添加', 'Add')}</span>
+                <span>X　{b('管理', 'Manage')}</span>
+                <span>{xbox ? 'B' : 'Esc'}　{b('返回', 'Back')}</span>
               </span>
               <span>
-                {number(index + 1)}　/　{number(total)}
+                {!single && <>{number(index + 1)}　/　{number(total)}</>}
               </span>
             </footer>
           </FocusScope>

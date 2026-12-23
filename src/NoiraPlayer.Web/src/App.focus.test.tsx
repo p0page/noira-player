@@ -66,6 +66,27 @@ describe('route handoff without measured layout', () => {
     };
   }
 
+  it('places Add below the only saved account and restores the expired account after Back', async () => {
+    setup(false, {
+      session: null, revision: 'one', activeServerId: '',
+      servers: [{ ...servers[0], expired: true, alias: '' }],
+    });
+    await active('server:select');
+    expect(document.querySelector('.orbit-id strong')?.textContent).toBe('alpha.invalid');
+    expect(document.querySelector('.orbit-id small')?.textContent).toBe('viewer');
+    expect(target('server:account')).toBeNull();
+    expect(target('server:close')).toBeNull();
+    press('ArrowDown');
+    await active('server:add');
+    press('ArrowUp');
+    await active('server:select');
+    press('Enter');
+    await active('auth:password');
+    press('Escape');
+    await active('server:select');
+    expect(requestBridge).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps home on failed selection and rebuilds it only after a confirmed switch', async () => {
     setup(false, directory(0));
     await active(resume(0));

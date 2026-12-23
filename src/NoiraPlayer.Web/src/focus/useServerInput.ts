@@ -3,6 +3,7 @@ import { useGlobalInputHandler, useNoiraFocusRegistry } from './FocusProvider';
 interface ServerInput {
   enabled: boolean;
   active: boolean;
+  single: boolean;
   pending: boolean;
   dialog: boolean;
   retrySync: boolean;
@@ -12,7 +13,7 @@ interface ServerInput {
   add: () => void;
 }
 
-export function useServerInput({ enabled, active, pending, dialog, retrySync, move, back, manage, add }: ServerInput) {
+export function useServerInput({ enabled, active, single, pending, dialog, retrySync, move, back, manage, add }: ServerInput) {
   const registry = useNoiraFocusRegistry();
   useGlobalInputHandler(
     (input) => {
@@ -36,7 +37,7 @@ export function useServerInput({ enabled, active, pending, dialog, retrySync, mo
         return true;
       }
       if (registry.ownerNode()?.dataset.focusKey === 'server:select') {
-        if (input.command === 'moveUp' || input.command === 'moveDown') {
+        if (!single && (input.command === 'moveUp' || input.command === 'moveDown')) {
           move(input.command === 'moveDown' ? 1 : -1);
           return true;
         }

@@ -18,6 +18,9 @@ const tab=['rightShoulder',library], play='details-action:play';
 // An independent path oracle. Every pair specifies exactly ONE input and its destination.
 // Never use click(), focus() or the app's own "nearest" function to obtain an expected key.
 const paths={
+  'server-single':[['start','server:select'],['ArrowDown','server:add'],['ArrowUp','server:select'],
+    ['Enter','auth:password'],['Escape','server:select'],['moveDown','server:add'],['accept','auth:server-url'],
+    ['back','server:select']],
   servers:[...search,['ArrowRight','guide:logout'],['Enter','server:select'],
     ['moveDown','server:select'],['moveUp','server:select'],['ArrowLeft','server:close'],
     ['ArrowRight','server:add'],['ArrowRight','server:account'],['ArrowLeft','server:add'],
@@ -171,11 +174,15 @@ async function mount(page,id){
         window.playedVersions=payload.versions;
         window.playbackId=payload.playbackId;
       }
-      const session=id.startsWith('login')?null:{serverUrl:'https://media.test',userId:'me',userName:'me',
+      const single=id==='server-single';
+      const session=single||id.startsWith('login')?null:{serverUrl:'https://media.test',userId:'me',userName:'me',
         accessToken:'fixture',authorization:'fixture'};
       const ok=!(id==='bootstrap-error' && type==='auth.bootstrap' && !booted);
       if(type==='auth.bootstrap') booted=true;
-      const result=type==='auth.bootstrap'?{session,isXbox:true,
+      const result=type==='auth.bootstrap'?{session,isXbox:!single,
+        ...(single?{revision:'v1',activeServerId:'',servers:[
+          {id:'saved',serverUrl:'https://media.test',userName:'user',alias:'',iconSeed:42,expired:true},
+        ]}:{}),
         ...(id==='servers'?{revision:'v1',activeServerId:'home',servers:[
           {id:'home',serverUrl:session.serverUrl,userName:'me',alias:'Home',iconSeed:4,expired:false},
           {id:'movies',serverUrl:'https://movies.test',userName:'me',alias:'Movies',iconSeed:5,expired:false},
@@ -596,6 +603,16 @@ async function exercise([id,steps,width=1920]){
           await page.locator('[data-focus-key="home-card:latest:media:id0"]').getAttribute('aria-label')!==(en?'Open Movie 0':'打开 Movie 0')
         )) issues.push('wrong-home-language');
       }
+      if(id==='server-single' && action==='start'){
+        const layout=await page.evaluate(()=>{
+          const box=selector=>document.querySelector(selector).getBoundingClientRect();
+          const star=box('.planet-slot.selected'), name=box('.orbit-id strong');
+          const login=box('.orbit-switch'), add=box('.orbit-add');
+          return star.width>=innerWidth*.04 && name.height>=innerHeight*.04 &&
+            login.top>=name.bottom && Math.abs(login.left-name.left)<2 && add.top>login.bottom && add.bottom<innerHeight;
+        });
+        if(!layout) issues.push('single-server-density');
+      }
       if(id==='expired-session' && action==='start' &&
           (await page.locator('[data-focus-key="auth:server-url"]').inputValue()!=='media.test' ||
            await page.locator('[data-focus-key="auth:username"]').inputValue()!=='me' ||
@@ -695,6 +712,7 @@ try{
   browser=await chromium.launch(process.env.NOIRA_CHROMIUM?{executablePath:process.env.NOIRA_CHROMIUM}:{channel:'msedge'});
   const queue=Object.entries({...paths,'generated-rails':[['start',resume(0)]],
     'generated-grid':[tab,['Enter',grid(0)]]});
+  queue.push(['server-single',paths['server-single'],3840]);
   queue.push(['viewport-return',paths['viewport-return'],1280]);
   const deepCard='home-card:latest%3Amovies4:media:id1';
   queue.push(['viewport-deep',[...Array.from({length:9},()=>['ArrowDown']),['ArrowUp',deepCard],
