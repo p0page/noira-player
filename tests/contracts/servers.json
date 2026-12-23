@@ -1,0 +1,5 @@
+{
+  "id": "fixture-selection",
+  "type": "servers.change",
+  "payload": { "action": "select", "serverId": "fixture-secondary", "revision": "fixture-directory" }
+}

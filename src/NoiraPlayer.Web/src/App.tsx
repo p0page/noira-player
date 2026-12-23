@@ -1,3 +1,5 @@
+import { ServerPicker, serverName } from './components/ServerPicker';
+import type { BootstrapResult } from './bridge';
 import { t, bilingual, useLanguage } from './i18n';
 import type { ServerAddress } from './serverAddress';
 import { useEffect, useRef, useState } from 'react';
@@ -63,6 +65,10 @@ type AuthState = 'loading' | 'login' | 'browse';
 
 export function App() {
   const focusPolicy = useFocusNavigationPolicy();
+  const [directory, setDirectory] = useState<BootstrapResult>();
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [accountRequested, setAccountRequested] = useState(false);
+  const currentServer = directory?.servers?.find(s => s.id === directory.activeServerId);
   const [isXbox, setIsXbox] = useState(false);
   const searchSnapshot = useRef<SearchSnapshot | undefined>(undefined);
   const [openSearchKeyboard, setOpenSearchKeyboard] = useState(false);
@@ -151,7 +157,7 @@ export function App() {
     return subscribeHostLifecycle((event) => {
       if (event.event === 'activated-home') {
         // A second launch is navigation, not cancellation of session work.
-        if (authState !== 'browse' || !activeClient.current || logoutPendingRef.current ||
+        if (pickerOpen || authState !== 'browse' || !activeClient.current || logoutPendingRef.current ||
             playbackLaunchInFlightRef.current) return;
         const activationRestoreTarget =
           currentRoute.kind === 'home' ? null : currentRoute.origin;
@@ -237,7 +243,7 @@ export function App() {
         }),
       );
     });
-  }, [authState, currentRoute.kind, currentRoute.kind === 'details' ? currentRoute.itemId : '']);
+  }, [pickerOpen, authState, currentRoute.kind, currentRoute.kind === 'details' ? currentRoute.itemId : '']);
 
   async function bootstrap() {
     const generation = beginOperation();
@@ -251,6 +257,8 @@ export function App() {
         return;
       }
 
+      setDirectory(result);
+      setPickerOpen(!result.session && !!result.servers?.length);
       verifyHome.current = result.reportHome === true;
       if (result.language) useLanguage(result.language);
       setIsXbox(result.isXbox === true);
@@ -297,6 +305,7 @@ export function App() {
         'auth.login',
         {
           serverUrl: address.url,
+          ...(directory?.revision && { revision: directory.revision }),
           username,
           password,
         },
@@ -309,6 +318,7 @@ export function App() {
         throw new Error('Native login completed without a saved Emby session.');
       }
 
+      setDirectory(result);
       const nextClient = bindSession(result.session);
       await loadHome(nextClient, generation);
     } catch (cause) {
@@ -344,7 +354,7 @@ export function App() {
     const previousScopes = homeRowsRef.current.map(row => getHomeRowScopeKey(row.key));
     const destinations = initialRows.map(firstHomeTarget).filter((t): t is FocusTarget => !!t);
     const entry = intent?.current() ? resolveSection(intent.target, previousScopes, destinations)
-      : authState === 'login' ? destinations[0] : null;
+      : authState === 'login' || (nextClient.scope && client !== nextClient) ? destinations[0] : null;
     replaceHomeRows(initialRows);
     navigation.reset();
     setActiveLibrary(null);
@@ -622,7 +632,7 @@ export function App() {
     if (!selectedItem) return;
     const itemId = selectedItem.id;
     const updated = await requestBridge(
-      'emby.setUserData', { itemId, field, value },
+      'emby.setUserData', { itemId, field, value, ...(client?.scope && { scope: client.scope }) },
     );
     if (!mountedRef.current || activeClient.current !== client) return;
     const patch = field === 'played' ? { ...updated, resumeBase:undefined } : updated;
@@ -659,6 +669,7 @@ export function App() {
     setRestoreRequest(null);
     try {
       await requestBridge('playback.nativePlayItem', {
+        ...(client?.scope && { scope: client.scope }),
         itemId: item.id,
         itemName: playbackTitle(item),
         playbackId: playbackId.current,
@@ -691,6 +702,32 @@ export function App() {
     }
   }
 
+  async function applyServers(result: BootstrapResult) {
+    if (!mountedRef.current) return;
+    setDirectory(result);
+    if (result.session && result.session.scope === activeClient.current?.scope) return;
+    const generation = beginOperation();
+    focusPolicy.clear();
+    resetAuthenticatedState();
+    setError('');
+    setAccountRequested(false);
+    setPickerOpen(!result.session && !!result.servers?.length);
+    if (!result.session) {
+      setBusy(false);
+      setAuthState('login');
+      return;
+    }
+    setAuthState('loading');
+    setBusy(true);
+    try {
+      await loadHome(bindSession(result.session), generation);
+    } catch (cause) {
+      if (isCurrentOperation(generation)) setError(describeError(cause));
+    } finally {
+      if (isCurrentOperation(generation)) setBusy(false);
+    }
+  }
+
   async function logout() {
     if (logoutPendingRef.current) {
       return;
@@ -701,6 +738,14 @@ export function App() {
     setBusy(true);
     setError('');
     try {
+      if (currentServer && directory?.revision) {
+        const result = await requestBridge('servers.change', {
+          action:'remove', serverId:currentServer.id, revision:directory.revision,
+        });
+        logoutPendingRef.current=false;
+        await applyServers(result);
+        return;
+      }
       await requestBridge('auth.logout');
       if (!isCurrentOperation(generation)) {
         return;
@@ -741,6 +786,7 @@ export function App() {
 
   function requireAuthentication() {
     if (!activeClient.current) return;
+    const scoped = !!activeClient.current.scope;
     const previous = activeClient.current.loginHint;
     activeClient.current.progress.clearStops();
     activeClient.current.artwork.dispose();
@@ -753,6 +799,7 @@ export function App() {
 
       focusPolicy.clear();
       resetAuthenticatedState();
+      if (scoped) { setPickerOpen(false); void bootstrap(); return; }
       setReauth(previous);
       setCredentialError(!!previous?.userName);
       setBusy(false);
@@ -777,6 +824,7 @@ export function App() {
   }
 
   function resetAuthenticatedState() {
+    playbackId.current = '';
     navigation.clear();
     setPreviewEntry(null);
     activeClient.current?.progress.clearStops();
@@ -817,7 +865,7 @@ export function App() {
         />
       ) : null}
 
-      {authState === 'login' ? (
+      {authState === 'login' && !pickerOpen ? (
         <LoginView
           initialAccount={reauth}
           busy={busy}
@@ -832,7 +880,16 @@ export function App() {
 
       {authState === 'browse' ? (
         <BrowseShell
+          key={client?.scope}
           userName={client?.userName || t('我的账户')}
+          serverName={currentServer && serverName(currentServer)}
+          iconSeed={currentServer?.iconSeed}
+          serversOpen={pickerOpen}
+          showAccount={accountRequested}
+          onAccountClosed={() => setAccountRequested(false)}
+          onServers={currentServer ? () => {
+            if (!playbackLaunchInFlightRef.current && !logoutPendingRef.current) setPickerOpen(true);
+          } : undefined}
           activeRoute={guideActiveRoute}
           defaultGuideFocus={
             currentRoute.kind === 'home' && !hasFocusableHomeContent(homeRows)
@@ -932,6 +989,17 @@ export function App() {
           ) : null}
           </ArtworkContext.Provider>
         </BrowseShell>
+      ) : null}
+      {pickerOpen && directory?.servers?.length ? (
+        <ServerPicker directory={directory} xbox={isXbox}
+          onResult={result => void applyServers(result)}
+          onClose={() => {
+            if (!currentServer) { void postNativeBack(); return; }
+            setPickerOpen(false);
+            setRestoreRequest(createFocusRestoreRequest({scopeKey:guideScopeKey,focusKey:'guide:logout'}));
+          }}
+          onSettings={() => { setPickerOpen(false); setAccountRequested(true); }}
+        />
       ) : null}
     </div>
   );

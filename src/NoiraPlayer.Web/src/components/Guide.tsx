@@ -1,3 +1,4 @@
+import { Planet } from './Planet';
 import { t, bilingual } from '../i18n';
 import { restoreProps } from '../focus/usePageFocus';
 import { ChevronRight, LogOut, Search } from 'lucide-react';
@@ -17,6 +18,7 @@ export type GuideActiveRoute =
 
 export interface GuideProps {
   userName?: string;
+  iconSeed?: number;
   activeRoute: GuideActiveRoute;
   defaultFocus?: boolean;
   disabled?: boolean;
@@ -40,7 +42,7 @@ const favoritesFocusKey = 'guide:favorites';
 const logoutFocusKey = 'guide:logout';
 
 export function Guide({
-  userName,
+  userName, iconSeed,
   activeRoute,
   defaultFocus = false,
   disabled,
@@ -116,7 +118,7 @@ export function Guide({
           <Search aria-hidden="true" strokeWidth={1.8} />
         </Focusable>
         <Focusable
-          aria-label={userName ? bilingual(`账户 · ${userName}`, `Account · ${userName}`) : t('退出登录')}
+          aria-label={iconSeed != null ? bilingual(`切换服务器 · ${userName}`, `Switch server · ${userName}`) : userName ? bilingual(`账户 · ${userName}`, `Account · ${userName}`) : t('退出登录')}
           aria-haspopup={userName ? 'dialog' : undefined}
           className="guide__button guide__button--logout"
           disabled={disabled}
@@ -125,7 +127,7 @@ export function Guide({
           onSelect={onLogout}
         >
           {userName ? <>
-            <span className="account-orbit" />
+            {iconSeed != null ? <Planet seed={iconSeed} /> : <span className="account-orbit" />}
             <span className="account-name">{userName}</span>
             <ChevronRight aria-hidden="true" />
           </> : <LogOut aria-hidden="true" size={24} strokeWidth={1.8} />}

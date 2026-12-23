@@ -200,6 +200,7 @@ namespace NoiraPlayer.App.Input
             reading.LeftThumbstickY,
             reading.Buttons.HasFlag(GamepadButtons.X),
             reading.Buttons.HasFlag(GamepadButtons.LeftShoulder),
-            reading.Buttons.HasFlag(GamepadButtons.RightShoulder));
+            reading.Buttons.HasFlag(GamepadButtons.RightShoulder),
+            reading.Buttons.HasFlag(GamepadButtons.Y));
     }
 }

@@ -16,10 +16,10 @@ Noira 是连接个人 Emby 媒体库的独立播放器。你决定连接哪台�
 
 ### 本机保存和清理
 
-- 本机保存语言偏好、服务器地址、用户名和用户标识。访问令牌保存在 Windows 凭据保管库。应用不会把密码保存为登录设置。
-- 为加快浏览，媒体列表和封面缓存在会话内存中。最近的停止位置最多保留两分钟，供立即续播。退出登录或进程结束会清除这些内存记录。
+- 本机保存语言偏好、当前账号的选择，以及各账号的服务器地址、用户名、用户标识、显示名称和图标随机种子。使用同一设备的人可以直接进入已保存的账号。访问令牌保存在 Windows 凭据保管库。应用不会把密码保存为登录设置。
+- 为加快浏览，媒体列表和封面缓存在会话内存中。最近的停止位置最多保留两分钟，供立即续播。切换账号、退出登录或进程结束会清除这些内存记录。
 - 应用生成一个设备标识供 Emby 识别客户端，另用一个不发送给服务器的安装标识在本机区分凭据。退出登录保留语言偏好和这两个标识。系统凭据服务和 WebView 可能按平台设置同步凭据或缓存数据。
-- 在账户菜单选择“退出登录”可清除应用保存的登录信息。如果清除失败，请重试。要撤销令牌、结束其他设备的会话、访问或删除服务器上的账号和观看记录，请使用服务器账户设置或联系服务器运营者。
+- 在账户设置中选择“退出登录”可移除当前账号。在服务器选择页打开管理菜单可移除选中的账号或清除全部登录信息。如果清除失败，请重试。要撤销令牌、结束其他设备的会话、访问或删除服务器上的账号和观看记录，请使用服务器账户设置或联系服务器运营者。
 
 ### 影人资料与第三方服务
 
@@ -39,10 +39,10 @@ HTTPS is the default. HTTP is available for self-hosted Emby servers without TLS
 
 ### Local storage and removal
 
-- Noira stores your language preference, server address, username and user ID locally. The access token is kept in Windows Credential Locker. The app does not save your password as a login setting.
-- Media lists and artwork are cached in session memory for faster browsing. Recent stop positions are kept in memory for up to two minutes for quick resume. Signing out or ending the process clears these in-memory records.
+- Noira stores your language preference, active account selection and each saved account’s server address, username, user ID, display name and random icon seed locally. Anyone using the device can open saved accounts. The access token is kept in Windows Credential Locker. The app does not save your password as a login setting.
+- Media lists and artwork are cached in session memory for faster browsing. Recent stop positions are kept in memory for up to two minutes for quick resume. Switching accounts, signing out or ending the process clears these in-memory records.
 - Noira generates a device ID for Emby to recognize the client. A separate installation ID distinguishes credentials locally and is never sent to the server. Signing out retains the language preference and both IDs. System credential services and WebView may sync credentials or cache data according to platform settings.
-- Choose **Sign out** in the account menu to clear the saved sign-in. If removal fails, retry. Use your server’s account settings or contact its operator to revoke tokens, end other sessions, or access or delete server accounts and viewing history.
+- Choose **Sign out** in account settings to remove the current account. In the server picker, open **Manage server** to remove a specific account or clear all saved sign-ins. If removal fails, retry. Use your server’s account settings or contact its operator to revoke tokens, end other sessions, or access or delete server accounts and viewing history.
 
 ### People and external services
 

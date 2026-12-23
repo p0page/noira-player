@@ -5,6 +5,17 @@ namespace NoiraPlayer.Core.Tests.Input;
 
 public sealed class GamepadInputNormalizerTests
 {
+    [Fact]
+    public void Add_server_shortcut_emits_one_press_while_held()
+    {
+        var stick = new GamepadInputNormalizerState();
+        var repeats = new InputRepeatState();
+        var y = Physical(0, 0) with { Secondary = true };
+        Assert.Equal(InputCommand.Secondary, Assert.Single(repeats.Update(stick.Normalize(y, 0), 0)).Command);
+        Assert.Empty(repeats.Update(stick.Normalize(y, 750), 750));
+        Assert.Equal(InputPhase.Released, Assert.Single(repeats.Update(InputButtonState.None, 800)).Phase);
+    }
+
     [Theory]
     [InlineData(1, 0)]
     [InlineData(-1, 0)]

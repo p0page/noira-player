@@ -15,6 +15,7 @@ public enum InputCommand
     Details,
     LeftShoulder,
     RightShoulder,
+    Secondary,
 }
 
 public enum InputPhase
@@ -78,4 +79,5 @@ public enum InputButtonState
     Details = 1 << 12,
     LeftShoulder = 1 << 13,
     RightShoulder = 1 << 14,
+    Secondary = 1 << 15,
 }

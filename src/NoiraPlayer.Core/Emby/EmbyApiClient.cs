@@ -26,7 +26,7 @@ namespace NoiraPlayer.Core.Emby
             _http.BaseAddress = new Uri(options.ServerUrl.TrimEnd('/') + "/");
         }
 
-        public async Task<EmbySession> AuthenticateAsync(string username, string password)
+        public async Task<EmbySession> AuthenticateAsync(string username, string password, System.Threading.CancellationToken cancellation = default)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, "Users/AuthenticateByName");
             EmbyAuthorization.Apply(request, _options);
@@ -35,7 +35,7 @@ namespace NoiraPlayer.Core.Emby
                 EmbyApiJsonContext.Default.AuthRequestDto);
             request.Content = new StringContent(json, Encoding.UTF8, "application/json");
 
-            using var response = await _http.SendAsync(request).ConfigureAwait(false);
+            using var response = await _http.SendAsync(request, cancellation).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
             var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             var dto = JsonSerializer.Deserialize(body, EmbyApiJsonContext.Default.AuthResponseDto)
@@ -115,7 +115,8 @@ namespace NoiraPlayer.Core.Emby
             return (dto.Items ?? new List<ItemDto>()).Select(MapItem).ToList();
         }
 
-        public async Task<IReadOnlyList<EmbyLibraryView>> GetUserViewsAsync(EmbySession session)
+        public async Task<IReadOnlyList<EmbyLibraryView>> GetUserViewsAsync(EmbySession session,
+            System.Threading.CancellationToken cancellation = default, bool requireItems = false)
         {
             var parameters = new List<string>();
             AddImageQueryParameters(parameters);
@@ -125,10 +126,20 @@ namespace NoiraPlayer.Core.Emby
                 $"Users/{EscapeUriComponent(session.UserId)}/Views?{string.Join("&", parameters)}");
             EmbyAuthorization.Apply(request, _options, session);
 
-            using var response = await _http.SendAsync(request).ConfigureAwait(false);
+            using var response = await _http.SendAsync(request, cancellation).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
             var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-            var dto = JsonSerializer.Deserialize(body, EmbyApiJsonContext.Default.ViewDtoItemList) ?? new ItemListDto<ViewDto>();
+            // An empty library is valid. An absent Items property must not inherit the DTO default.
+            if (requireItems)
+            {
+                using var views = JsonDocument.Parse(body);
+                if (views.RootElement.ValueKind != JsonValueKind.Object ||
+                    !views.RootElement.TryGetProperty("Items", out var items) ||
+                    items.ValueKind != JsonValueKind.Array)
+                    throw new HttpRequestException("Invalid Views response.");
+            }
+            var dto = JsonSerializer.Deserialize(body, EmbyApiJsonContext.Default.ViewDtoItemList);
+            dto ??= new ItemListDto<ViewDto>();
             return (dto.Items ?? new List<ViewDto>()).Select(MapView).ToList();
         }
 

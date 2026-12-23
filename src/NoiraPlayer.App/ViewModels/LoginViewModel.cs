@@ -79,7 +79,9 @@ namespace NoiraPlayer.App.ViewModels
 
         public string ErrorCode { get; private set; } = "login-failed";
 
-        public async Task<bool> ConnectAsync()
+        internal EmbySession? AuthenticatedSession { get; private set; }
+
+        public async Task<bool> ConnectAsync(bool persist = true, System.Threading.CancellationToken cancellation = default)
         {
             if (IsBusy)
             {
@@ -109,8 +111,9 @@ namespace NoiraPlayer.App.ViewModels
                 using (var http = _httpClientFactory(options))
                 {
                     var client = new EmbyApiClient(http, options);
-                    var session = await client.AuthenticateAsync(UserName.Trim(), Password);
-                    try { await _sessionStore.SaveAsync(session); }
+                    var session = await client.AuthenticateAsync(UserName.Trim(), Password, cancellation);
+                    AuthenticatedSession = session;
+                    try { if (persist) await _sessionStore.SaveAsync(session); }
                     catch (Exception)
                     {
                         ErrorCode = "session-unavailable";

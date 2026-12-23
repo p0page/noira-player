@@ -27,6 +27,9 @@ namespace NoiraPlayer.App.Services
             };
         }
 
+        public static HttpClient CreateValidationClient() =>
+            new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
+
         public static EmbyApiClient Create(HttpClient httpClient, EmbySession session)
         {
             httpClient.Timeout = EmbyRequestTimeoutPolicy.InteractiveRequestTimeout;

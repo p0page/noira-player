@@ -1,0 +1,438 @@
+.server-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  isolation: isolate;
+  overflow: hidden;
+  color: var(--text);
+  background: #05050c;
+  font-size: var(--detail-unit);
+}
+.server-stage > .login-brand {
+  display: grid;
+  position: absolute;
+  z-index: -1;
+  left: 19.2708vw;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 55.7292vw;
+  transition:
+    left 0.84s cubic-bezier(0.42, 0, 0.2, 1),
+    width 0.8s ease;
+}
+.server-stage .login-sky {
+  height: auto;
+  aspect-ratio: 1070/1080;
+  overflow: visible;
+}
+.server-stage.adding > .login-brand {
+  left: 27.8646vw;
+  width: min(55.7292vw, calc(1070 * var(--unit)), 99vh);
+}
+.server-stage .login-sky :is(circle, ellipse) {
+  transition:
+    r 0.85s ease,
+    cx 0.85s ease,
+    cy 0.85s ease,
+    rx 0.85s ease,
+    ry 0.85s ease,
+    opacity 0.7s ease;
+}
+.server-stage:not(.adding) .login-sky ellipse {
+  rx: 825px;
+  ry: 825px;
+}
+.server-stage:not(.adding) .login-sky > circle:nth-of-type(6) {
+  cx: 635px;
+  cy: 915px;
+  r: 344px;
+  opacity: 0.47;
+  transform-origin: 635px 915px;
+  transform: rotate(37deg);
+}
+.server-stage .login-sky > circle:nth-of-type(6) {
+  transition: all 0.85s ease;
+}
+.server-stage:not(.adding) .login-sky > circle:nth-of-type(4) {
+  opacity: 0.33;
+}
+.server-stage:not(.adding) .login-sky .login-light {
+  opacity: 0;
+}
+.server-stage .login-sky .login-light {
+  transition: opacity 0.4s 0.45s;
+}
+.server-stage:not(.adding) .login-sky > circle:nth-of-type(1),
+.server-stage:not(.adding) .login-ripple:nth-of-type(2) circle {
+  r: 225px;
+}
+.server-stage:not(.adding) .login-sky > circle:nth-of-type(2),
+.server-stage:not(.adding) .login-ripple:nth-of-type(3) circle {
+  r: 374px;
+}
+.server-stage:not(.adding) .login-sky > circle:nth-of-type(3),
+.server-stage:not(.adding) .login-ripple:nth-of-type(4) circle {
+  r: 506px;
+}
+.server-stage:not(.adding) .login-sky > circle:nth-of-type(4),
+.server-stage:not(.adding) .login-ripple:nth-of-type(5) circle {
+  r: 640px;
+}
+.server-stage:not(.adding) .login-sky > circle:nth-of-type(5),
+.server-stage:not(.adding) .login-ripple:nth-of-type(6) circle {
+  r: 795px;
+}
+.server-stage .auth-page--login {
+  background: none;
+}
+.server-stage .auth-page--login .login-form {
+  animation-delay: 0.32s;
+  gap: 0.42em;
+  --auth-height: 2.6em;
+}
+.login-choices {
+  display: flex;
+  gap: 0.5em;
+}
+.login-choices > button:first-child {
+  flex: 1.65;
+}
+.login-choices > button:nth-child(2) {
+  flex: 1;
+}
+.server-stage .login-choices button {
+  padding-inline: 0.55em;
+}
+.login-heading button.server-close {
+  width: 2.3em;
+  height: 2.3em;
+  min-height: 0;
+  margin: 0;
+  border-radius: 50%;
+  padding: 0;
+}
+.shared-login {
+  font-size: 0.76em;
+  color: var(--text-muted);
+}
+.server-stage .login-heading h1 {
+  font-size: 1.36em;
+  flex: 1;
+}
+.server-stage .login-heading .login-language {
+  max-width: 39%;
+}
+.server-stage .login-heading .login-language span {
+  max-width: 5em;
+}
+.orbit-ui {
+  transition: opacity 0.3s;
+  position: absolute;
+  inset: 0;
+}
+.orbit-ui[inert] {
+  opacity: 0.18;
+}
+.adding .orbit-ui {
+  opacity: 0;
+}
+.orbit-ui button {
+  background: none;
+  border: none;
+  color: inherit;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+.orbit-head,
+.orbit-foot,
+.orbit-preview {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 0.65em;
+}
+.orbit-head,
+.orbit-foot {
+  left: 5vw;
+  right: 5vw;
+}
+.orbit-head {
+  top: 5vh;
+}
+.orbit-head button,
+.orbit-ui .orbit-more,
+.orbit-ui .orbit-switch {
+  height: 2.85em;
+  border-radius: 5em;
+  gap: 0.55em;
+  padding: 0 0.9em;
+  font-size: 0.91em;
+  background: #151423;
+  box-shadow: var(--surface-edge);
+}
+.orbit-head button:first-child {
+  background: none;
+  margin-right: auto;
+  font-size: 1.28em;
+  font-weight: 600;
+  padding-inline: 0.18em 0.55em;
+  box-shadow: none;
+  height: 2.07em;
+}
+.orbit-head button:nth-child(2) {
+  background: #211d38;
+}
+.orbit-head svg,
+.orbit-preview svg,
+.orbit-foot svg,
+.planet-state svg {
+  width: 1.15em;
+  height: 1.15em;
+  flex: none;
+}
+.orbit-preview {
+  top: 50%;
+  transform: translateY(-50%);
+  left: calc(52.604vw + 2.75em);
+  right: 5vw;
+}
+.orbit-id {
+  min-width: 0;
+  flex: 1;
+}
+.orbit-id > div,
+.orbit-label,
+.planet-state,
+.orbit-foot > span,
+.server-summary {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+}
+.orbit-id strong {
+  font-size: 1.28em;
+  font-weight: 600;
+}
+.orbit-id small {
+  display: block;
+  color: var(--text-muted);
+  font-size: 0.95em;
+  margin-top: 0.23em;
+}
+.orbit-id strong,
+.orbit-id small,
+.orbit-label b,
+.orbit-foot b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.planet-state {
+  font-size: 0.8em;
+  flex: none;
+  color: #d0c8ef;
+  gap: 0.35em;
+}
+.planet-state.expired {
+  color: #e1bb77;
+}
+.orbit-ui .orbit-more {
+  padding: 0;
+  width: 2.85em;
+}
+.orbit-ui .orbit-switch {
+  font-size: 0.96em;
+  padding-inline: 1.2em;
+}
+.orbit-ui button:is([data-focused='true'], :hover):not(.planet-slot) {
+  background: #372d61;
+  box-shadow:
+    inset 0 0 0 1px #c3b4ff35,
+    0 0 1.3em #946eff38;
+  outline: 0;
+}
+.orbit-ui .planet-slot {
+  position: absolute;
+  top: 50%;
+  left: 19.27083vw;
+  transform: translate(-50%, -50%) rotate(var(--angle)) translateX(33.33333vw) rotate(calc(-1 * var(--angle)));
+  width: 1.365em;
+  height: 1.365em;
+  transition:
+    width 0.4s,
+    height 0.4s,
+    transform 0.42s ease,
+    top 0.42s ease;
+  animation: orbit-arrive 0.27s ease-out;
+}
+.planet-slot:not(.selected) .server-planet {
+  animation: orbit-drift 5.9s ease-in-out var(--delay) infinite alternate;
+}
+@keyframes orbit-drift {
+  from { transform: translateY(-.13vw); }
+  to { transform: translateY(.13vw); }
+}
+.planet-landing {
+  --sky-size: min(55.7292vw, calc(1070 * var(--unit)), 99vh);
+  position: absolute;
+  pointer-events: none;
+  aspect-ratio: 1;
+  left: calc(27.8646vw + var(--end-x) * var(--sky-size));
+  top: calc(50% + var(--end-y) * var(--sky-size));
+  transform: translate(-50%, -50%) scale(.16);
+  opacity: 0;
+  animation: orbit-landing .84s cubic-bezier(.42, 0, .2, 1) both;
+}
+@keyframes orbit-landing {
+  from {
+    left: var(--start-x);
+    top: calc(50% + var(--start-y));
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 1;
+  }
+  65% { opacity: .72; filter: brightness(2); }
+  to { opacity: 0; filter: brightness(3); }
+}
+@keyframes orbit-arrive {
+  from {
+    opacity: 0;
+  }
+}
+.planet-slot.selected {
+  width: 2.85em;
+  height: 2.85em;
+}
+.planet-slot.selected .server-planet {
+  filter: drop-shadow(-0.16em 0 0.55em #7945fc36);
+}
+.server-planet {
+  overflow: visible;
+  display: block;
+  flex: none;
+  width: 100%;
+  height: 100%;
+}
+.guide .guide__button--logout svg.server-planet {
+  width: 1.5em;
+  height: 1.5em;
+}
+.orbit-label {
+  position: absolute;
+  left: calc(100% + 0.55em);
+  color: #beb9d2;
+  white-space: nowrap;
+}
+.orbit-label b {
+  max-width: 15em;
+  font-weight: 560;
+}
+.planet-slot:hover .orbit-label {
+  color: white;
+}
+.orbit-foot {
+  bottom: 5vh;
+  justify-content: space-between;
+  font-size: 0.82em;
+  color: #c6c1d7;
+}
+.orbit-foot > span:first-child,
+.orbit-foot > span:last-child {
+  width: 22%;
+  white-space: nowrap;
+}
+.orbit-foot > span:last-child {
+  justify-content: flex-end;
+}
+.orbit-foot b {
+  color: white;
+}
+.server-summary {
+  padding: 1em 0;
+  overflow-wrap: anywhere;
+}
+.server-summary .server-planet {
+  width: 2.5em;
+  height: 2.5em;
+}
+.server-summary small {
+  display: block;
+  color: var(--text-muted);
+}
+.server-error {
+  position: absolute;
+  bottom: 9vh;
+  left: 50%;
+  transform: translateX(-50%);
+  color: #ffd5df;
+  background: #291b30;
+  padding: 0.6em 1em;
+  border-radius: 0.8em;
+  z-index: 500;
+}
+.rename-server {
+  background: #04040bec;
+}
+.rename-server .login-form {
+  width: min(21em, 90vw);
+}
+@media (max-aspect-ratio: 5/4), (max-width: 800px) {
+  .server-stage:not(.adding) > .login-brand {
+    left: -17vw;
+  }
+  .server-stage .planet-slot {
+    left: -17vw;
+  }
+  .server-stage .orbit-preview {
+    left: calc(16.33vw + 2.45em);
+  }
+  .orbit-foot > span:nth-child(2) {
+    display: none;
+  }
+  .orbit-foot > span:first-child {
+    width: 65%;
+  }
+  .server-stage.adding > .login-brand,
+  .planet-landing,
+  .sky-space {
+    display: none;
+  }
+  .server-stage .auth-page--login {
+    grid-template-columns: 1fr;
+    padding-inline: 6vw;
+  }
+}
+@media (max-width: 560px) {
+  .orbit-head button:first-child {
+    font-size: 0;
+    width: 30px;
+  }
+  .orbit-head button:first-child svg {
+    width: 20px;
+    height: 20px;
+  }
+  .orbit-ui .orbit-switch .play-orbit {
+    display: none;
+  }
+  .orbit-ui .orbit-switch {
+    padding-inline: 0.7em;
+  }
+  .orbit-id .planet-state {
+    font-size: 0;
+  }
+  .orbit-ui .planet-slot {
+    top: calc(50% + var(--slot-y) * 0.55);
+  }
+  .orbit-label b {
+    max-width: 10em;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .server-stage * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

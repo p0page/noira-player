@@ -32,6 +32,8 @@ Audio uses 48 kHz stereo, 5.1 or 7.1 PCM according to the track and output devic
 | Select | A | Enter |
 | Go back | B | Esc |
 
+Select the **server name** at the right of the top bar to open the server picker. Move up or down and press **A** or **Enter** to switch. Press **Y** to add a server and choose **Add and switch** or **Save only**. Press **X** to rename, sign in again, or remove the selected account. Anyone using this device can open saved accounts.
+
 Move left or right along the top bar to switch between Home, Libraries, and Favorites. Noira reuses content from the current session when you switch back. To refresh Home, press **A** or **Enter** on the already selected Home tab.
 
 On **Continue Watching**, move left or right by one title. Press **A** or **Enter** to resume. Press **X** on the controller, press **I** on the keyboard, or click **ⓘ** to choose a video version, switch audio tracks, select subtitles, or jump to a chapter when available. You can also search the library, save favorites, and mark titles as watched.

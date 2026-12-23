@@ -67,6 +67,8 @@ export function checkBoundaries(root, groups, parse) {
       names.add(name);
       const keys = Object.keys(def.properties);
       if (keys.length >= 3) shapes.set(keys.sort().join(','), name);
+      // Adding an optional field must not let a duplicate of the required payload bypass the guard.
+      if (def.required?.length >= 3) shapes.set([...def.required].sort().join(','), name);
     }
   }
   for (const dir of ['Core', 'App', 'Web/src']) {

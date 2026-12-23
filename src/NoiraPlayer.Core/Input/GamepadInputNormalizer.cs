@@ -15,7 +15,8 @@ public readonly record struct GamepadPhysicalState(
     double LeftThumbstickY,
     bool Details = false,
     bool LeftShoulder = false,
-    bool RightShoulder = false);
+    bool RightShoulder = false,
+    bool Secondary = false);
 
 public static class GamepadInputNormalizer
 {
@@ -51,6 +52,7 @@ public static class GamepadInputNormalizer
             result |= InputButtonState.View;
         }
 
+        if (state.Secondary) result |= InputButtonState.Secondary;
         if (state.Details)
         {
             result |= InputButtonState.Details;

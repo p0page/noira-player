@@ -13,6 +13,7 @@ namespace NoiraPlayer.App.Web
             {
                 Sequence = input.Sequence,
                 Command = Command(input.Command),
+                Shortcut = input.Command == InputCommand.Secondary ? "Y" : null,
                 Phase = Phase(input.Phase),
                 Source = Source(input.DeviceKind),
                 Control = input.ControlKind == InputControlKind.LeftThumbstick ? Wire.Stick : null,
@@ -28,7 +29,7 @@ namespace NoiraPlayer.App.Web
             InputCommand.MoveRight => Wire.Command.MoveRight,
             InputCommand.Accept => Wire.Command.Accept,
             InputCommand.Back => Wire.Command.Back,
-            InputCommand.Menu => Wire.Command.Menu,
+            InputCommand.Menu or InputCommand.Secondary => Wire.Command.Menu,
             InputCommand.View => Wire.Command.View,
             InputCommand.Details => Wire.Command.Details,
             InputCommand.LeftShoulder => Wire.Command.LeftShoulder,

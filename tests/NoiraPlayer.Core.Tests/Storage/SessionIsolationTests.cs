@@ -1,4 +1,7 @@
 using System;
+using System.IO;
+using System.Text.Json;
+using NoiraPlayer.Core.Contracts;
 using System.Threading.Tasks;
 using NoiraPlayer.App.Storage;
 using NoiraPlayer.Core.Emby;
@@ -17,6 +20,104 @@ public sealed class SessionIsolationTests
     {
         ServerUrl = "https://" + server + ".test", UserId = "same", UserName = server, AccessToken = server + "-token"
     };
+
+    private async Task<Wire.BootstrapResult> DirectoryAsync()
+    {
+        var session = await Store.LoadAsync();
+        var result = new Wire.BootstrapResult
+        {
+            Session = session == null ? null : new Wire.SessionBootstrap
+            {
+                UserId = session.UserId, UserName = session.UserName, ServerUrl = session.ServerUrl
+            }
+        };
+        Store.Describe(result);
+        return result;
+    }
+
+    private static Wire.LoginPayload Login(string name, string revision, bool saveOnly = false) => new()
+    {
+        ServerUrl = Account(name).ServerUrl, Username = name, Password = "", Revision = revision, SaveOnly = saveOnly
+    };
+
+    [Fact]
+    public void Redacted_server_selection_preserves_revision_and_id()
+    {
+        using var message = JsonDocument.Parse(File.ReadAllText(Path.Combine(
+            AppContext.BaseDirectory, "Contracts", "servers.json")));
+        Assert.Equal(Wire.ServersChange, message.RootElement.GetProperty("type").GetString());
+        var request = Wire.ReadServerChange(message.RootElement);
+        Assert.Equal("select", request.Action);
+        Assert.Equal("fixture-secondary", request.ServerId);
+        Assert.Equal("fixture-directory", request.Revision);
+    }
+
+    [Fact]
+    public async Task Upgrade_save_only_switch_and_remove_preserve_the_correct_server_identity()
+    {
+        await Store.SaveAsync(Account("first"));
+        var old = await DirectoryAsync();
+        var first = Assert.Single(old.Servers!);
+        Assert.Equal(first.Id, old.ActiveServerId);
+        Assert.False(_settings.Values.ContainsKey("Session.Current"));
+        Store.SaveProfile(Account("second"), Login("second", old.Revision!, true));
+        var pair = await DirectoryAsync();
+        var second = pair.Servers![1];
+        Assert.NotEqual(first.IconSeed, second.IconSeed);
+        Assert.Equal(first.Id, pair.ActiveServerId);
+        Assert.Equal("first-token", (await Store.LoadAsync())?.AccessToken);
+        Assert.Equal("second-token", Store.Candidate(second.Id, pair.Revision!)?.AccessToken);
+        Assert.DoesNotContain("-token", Wire.ReplyAuthBootstrap("test", pair));
+        Assert.Throws<ServerProblem>(() => Store.Change("clear", null, null, old.Revision!));
+        Store.Change("select", second.Id, null, pair.Revision!);
+        Assert.Equal("second-token", (await Store.LoadAsync())?.AccessToken);
+        Store.Change("remove", second.Id, null, (await DirectoryAsync()).Revision!);
+        var remainder = await DirectoryAsync();
+        Assert.Null(remainder.Session);
+        Assert.Equal(first.IconSeed, Assert.Single(remainder.Servers!).IconSeed);
+        Assert.Equal("first-token", Assert.Single(_vault.Items).Password);
+        Store.Change("clear", null, null, remainder.Revision!);
+        Assert.Empty(_vault.Items);
+        Assert.Empty((await DirectoryAsync()).Servers!);
+    }
+
+    [Fact]
+    public async Task Expiry_rename_and_targeted_reauthentication_keep_seed_and_replace_only_the_same_account()
+    {
+        var empty = await DirectoryAsync();
+        Store.SaveProfile(Account("home"), Login("home", empty.Revision!));
+        var home = await DirectoryAsync();
+        var first = Assert.Single(home.Servers!);
+        Store.Change("rename", first.Id, "Library", home.Revision!);
+        Store.Change("expire", first.Id, null, (await DirectoryAsync()).Revision!);
+        var expired = await DirectoryAsync();
+        Assert.True(Assert.Single(expired.Servers!).Expired);
+        Assert.Null(Store.Candidate(first.Id, expired.Revision!));
+        var form = Login("home", expired.Revision!);
+        form.ServerId = first.Id;
+        Assert.Throws<ServerProblem>(() => Store.SaveProfile(Account("other"), form));
+        var renewed = Account("home");
+        renewed.AccessToken = "renewed-token";
+        Store.SaveProfile(renewed, form);
+        var updated = Assert.Single((await DirectoryAsync()).Servers!);
+        Assert.Equal(first.Id, updated.Id);
+        Assert.Equal(first.IconSeed, updated.IconSeed);
+        Assert.Equal("Library", updated.Alias);
+        Assert.False(updated.Expired);
+        Assert.Equal("renewed-token", Assert.Single(_vault.Items).Password);
+    }
+
+    [Fact]
+    public async Task Failed_vault_write_cannot_publish_a_new_active_server()
+    {
+        await Store.SaveAsync(Account("home"));
+        var initial = await DirectoryAsync();
+        _vault.RejectAdd = true;
+        Assert.NotNull(Record.Exception(() => Store.SaveProfile(Account("other"), Login("other", initial.Revision!))));
+        Assert.Equal(initial.Revision, (await DirectoryAsync()).Revision);
+        Assert.Equal("home-token", (await Store.LoadAsync())?.AccessToken);
+        Assert.Single(_vault.Items);
+    }
 
     [Fact]
     public async Task Reused_user_ids_do_not_match_a_different_server_or_installation()

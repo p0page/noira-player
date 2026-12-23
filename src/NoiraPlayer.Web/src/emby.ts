@@ -100,6 +100,7 @@ export class EmbyWebClient {
     this.fetcher = (input, init) => fetcher(input, init);
   }
 
+  get scope() { return this.session.scope; }
   get userName() { return this.session.userName; }
 
   get loginHint() {
@@ -411,7 +412,7 @@ export class EmbyWebClient {
       ...(this.session.nativeTransport ? {} : { api_key: this.session.accessToken ?? '' }),
     });
     const path = `Items/${encodeURIComponent(itemId)}/Images/${encodeURIComponent(imageType)}?${query}`;
-    return this.session.nativeTransport ? 'https://art.noira.local/' + path : this.createUrl(path);
+    return this.session.nativeTransport ? 'https://art.noira.local/' + (this.scope ? this.scope + '/' : '') + path : this.createUrl(path);
   }
 
   private addImageQueryParameters(query: URLSearchParams): void {

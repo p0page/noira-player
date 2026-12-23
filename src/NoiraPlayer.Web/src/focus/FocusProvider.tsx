@@ -98,14 +98,16 @@ export function FocusProvider({ children, policy }: FocusProviderProps) {
 
     const unsubscribeCapture = installHostInputDedupeCapture(deduper, event => {
       if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
-      const command = keyboardCommand(event);
+      const shortcut = registry.ownerNode()?.dataset.focusKey?.startsWith('server:') &&
+        !(document.activeElement instanceof HTMLInputElement) ? event.key.toUpperCase() : undefined;
+      const command = shortcut === 'Y' ? 'menu' : shortcut === 'X' ? 'details' : keyboardCommand(event);
       if (!command || (event.shiftKey && command.endsWith('Shoulder'))) return;
       const active = document.activeElement;
       if (active instanceof HTMLInputElement && !active.readOnly &&
           (command === 'details' || editorOwnsKey(commandKey(command) ?? event.key, true, false, registry.owner?.reserveVertical))) return;
       if (!dispatch({
         type: 'host.input', version: 1, sequence: 0, source: 'keyboard', timestamp: event.timeStamp,
-        command, phase: event.repeat ? 'repeated' : 'pressed',
+        command, ...(shortcut === 'Y' ? { shortcut } : {}), phase: event.repeat ? 'repeated' : 'pressed',
       })) return;
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -151,13 +153,13 @@ export function FocusProvider({ children, policy }: FocusProviderProps) {
   );
 }
 
-export function useGlobalInputHandler(handler: GlobalInputHandler): void {
+export function useGlobalInputHandler(handler: GlobalInputHandler, enabled = true): void {
   const registry = useContext(GlobalInputHandlerContext);
   if (!registry) {
     throw new Error('Global input handlers must be rendered inside FocusProvider.');
   }
 
-  useLayoutEffect(() => registry.register(handler), [handler, registry]);
+  useLayoutEffect(() => enabled ? registry.register(handler) : undefined, [handler, registry, enabled]);
 }
 
 export function useFocusNavigationPolicy(): FocusNavigationPolicy {

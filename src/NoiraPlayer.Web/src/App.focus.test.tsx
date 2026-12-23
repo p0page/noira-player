@@ -26,7 +26,7 @@ async function open(key: string) {
   fireEvent.click(target(key)!);
 }
 
-function setup(failure = false) {
+function setup(failure = false, directory?: unknown) {
   const movies = [0,1,2].map(n => ({ Id: 'id' + n, Name: 'Title ' + n, Type: 'Movie' }));
   const catalog = (indices = [0,1,2]) => ({
     failedKinds: [],
@@ -38,7 +38,7 @@ function setup(failure = false) {
         items: [{ id: 'movies', name: 'Movies', collectionType: 'movies' }] },
     ],
   });
-  mockBridge().mockResolvedValueOnce({
+  mockBridge().mockResolvedValueOnce(directory ?? {
     session: { serverUrl: 'https://fixture.invalid', userId: 'me', accessToken: 'test', authorization: 'test' },
   });
   vi.mocked(loadHomeCatalog).mockResolvedValue(catalog());
@@ -54,6 +54,59 @@ function setup(failure = false) {
 }
 
 describe('route handoff without measured layout', () => {
+  const servers = ['alpha', 'beta'].map((id, index) => ({
+    id, alias: id, serverUrl: 'https://' + id + '.invalid', iconSeed: index + 1, userName: 'viewer', expired: false,
+  }));
+  function directory(index: number) {
+    const server = servers[index];
+    return {
+      servers, activeServerId: server.id, revision: 'rev' + index,
+      session: { serverUrl: server.serverUrl, userName: server.userName, userId: 'same',
+        nativeTransport: true, scope: server.id },
+    };
+  }
+
+  it('keeps home on failed selection and rebuilds it only after a confirmed switch', async () => {
+    setup(false, directory(0));
+    await active(resume(0));
+    const home = target(resume(0))!;
+    await open('guide:logout');
+    await active('server:select');
+    press('ArrowDown');
+    mockBridge().mockRejectedValueOnce(Object.assign(new Error('offline'), { code: 'login-connection' }));
+    press('Enter');
+    await waitFor(() => expect(document.querySelector('.server-error')).toBeTruthy());
+    expect(home.isConnected).toBe(true);
+    expect(loadHomeCatalog).toHaveBeenCalledTimes(1);
+    expect(requestBridge).toHaveBeenCalledWith('servers.change',
+      { action: 'select', revision: 'rev0', serverId: 'beta', alias: undefined }, expect.anything());
+    mockBridge().mockResolvedValueOnce(directory(1));
+    press('Enter');
+    await active(resume(0));
+    expect(home.isConnected).toBe(false);
+    expect(loadHomeCatalog).toHaveBeenCalledTimes(2);
+    expect(target('guide:logout')?.textContent).toContain('beta');
+  });
+
+  it('returns from add and manage through the planet to the guide without loading home again', async () => {
+    setup(false, directory(0));
+    await active(resume(0));
+    await open('guide:logout');
+    await active('server:select');
+    press('y');
+    await active('auth:server-url');
+    expect(target('auth:only')).toBeTruthy();
+    press('Escape');
+    await active('server:select');
+    press('x');
+    await active('choice:0');
+    press('Escape');
+    await active('server:select');
+    press('Escape');
+    await active('guide:logout');
+    expect(loadHomeCatalog).toHaveBeenCalledTimes(1);
+  });
+
   it('restores independent shoulder destinations including the open library and its Back stack', async () => {
     setup();
     await active(resume(0));

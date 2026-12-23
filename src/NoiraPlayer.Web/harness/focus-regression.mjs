@@ -18,6 +18,16 @@ const tab=['rightShoulder',library], play='details-action:play';
 // An independent path oracle. Every pair specifies exactly ONE input and its destination.
 // Never use click(), focus() or the app's own "nearest" function to obtain an expected key.
 const paths={
+  servers:[...search,['ArrowRight','guide:logout'],['Enter','server:select'],
+    ['moveDown','server:select'],['moveUp','server:select'],['ArrowLeft','server:close'],
+    ['ArrowRight','server:add'],['ArrowRight','server:account'],['ArrowLeft','server:add'],
+    ['Enter','auth:server-url'],['ArrowUp','auth:language'],['ArrowRight','auth:close'],
+    ['ArrowDown','auth:server-url'],['ArrowDown','auth:https'],['ArrowDown','auth:username'],
+    ['ArrowDown','auth:password'],['ArrowDown','auth:alias'],['ArrowDown','auth:submit'],
+    ['ArrowRight','auth:only'],['Escape','server:select'],['ArrowRight','server:manage'],
+    ['Enter','choice:0'],['Enter','server:alias'],['ArrowDown','server:save'],
+    ['ArrowDown','server:cancel'],['Escape','choice:0'],['Escape','server:select'],
+    ['Escape','guide:logout'],['ArrowLeft','guide:search']],
   'keyboard-parity':[right,['ArrowRight',resume(2)],['ArrowLeft',resume(1)],up,['ArrowDown',resume(1)]],
   'host-parity':[['moveRight',resume(1)],['moveRight',resume(2)],['moveLeft',resume(1)],
     ['moveUp','guide:home'],['moveDown',resume(1)]],
@@ -39,7 +49,7 @@ const paths={
     ['ArrowUp','choice:0'],['Enter','choice:0'],['ArrowDown','choice:1'],['Enter','choice:0'],
     ['ArrowDown','choice:1'],['Enter',play],['play-return',play],['Escape',showCard],
     ['play-return',showCard],['ArrowRight',resume(2)],['ArrowLeft',showCard],up,['Enter',showCard]],
-  login:[['start','auth:server-url'],['ArrowDown','auth:https'],['ArrowLeft','auth:http'],
+  login:[['start','auth:server-url'],['ArrowUp','auth:language'],['ArrowDown','auth:server-url'],['ArrowDown','auth:https'],['ArrowLeft','auth:http'],
     ['ArrowRight','auth:https'],['ArrowRight','auth:port'],['ArrowDown','auth:username'],
     ['ArrowDown','auth:password'],['ArrowDown','auth:submit'],['ArrowDown','auth:submit'],['ArrowUp','auth:password']],
   'bootstrap-error':[['start','auth:retry'],['ArrowUp','auth:retry'],['Enter',resume(0)]],
@@ -166,6 +176,10 @@ async function mount(page,id){
       const ok=!(id==='bootstrap-error' && type==='auth.bootstrap' && !booted);
       if(type==='auth.bootstrap') booted=true;
       const result=type==='auth.bootstrap'?{session,isXbox:true,
+        ...(id==='servers'?{revision:'v1',activeServerId:'home',servers:[
+          {id:'home',serverUrl:session.serverUrl,userName:'me',alias:'Home',iconSeed:4,expired:false},
+          {id:'movies',serverUrl:'https://movies.test',userName:'me',alias:'Movies',iconSeed:5,expired:false},
+        ]}:{}),
         language:id==='login-store-en'||id==='episodes'?'en-US':sessionStorage.getItem('hostLanguage')??'zh-CN'}:
         type==='emby.setUserData'?{[payload.field]:payload.value}:type==='search.editQuery'?{value:'movie'}:{};
       setTimeout(()=>host.dispatchEvent(new MessageEvent('message',{data:{

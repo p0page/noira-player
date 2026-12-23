@@ -52,7 +52,7 @@ export function createEmbyFetchTransport(
     const bridgeStartedAt = now();
     let result: NativeEmbyGetResult;
     try {
-      result = await bridgeRequest('emby.get', { path });
+      result = await bridgeRequest('emby.get', { path, ...(session.scope && { scope: session.scope }) });
     } catch (cause) {
       // If the stored session disappeared, notify the same session owner as an HTTP 401.
       if (cause instanceof Error && 'code' in cause && cause.code === 'not-authenticated')

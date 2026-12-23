@@ -20,6 +20,10 @@
       "EditorPayload",
       "EditorResult"
     ],
+    "servers.change": [
+      "ServerChange",
+      "BootstrapResult"
+    ],
     "auth.logout": [
       "Empty",
       "LogoutResult"

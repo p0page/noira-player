@@ -19,6 +19,7 @@ public sealed class InputRepeatState
         InputCommand.Menu,
         InputCommand.View,
         InputCommand.Details,
+        InputCommand.Secondary,
         InputCommand.LeftShoulder,
         InputCommand.RightShoulder,
     ];
@@ -146,6 +147,7 @@ public sealed class InputRepeatState
             InputCommand.Back => InputButtonState.Back,
             InputCommand.Menu => InputButtonState.Menu,
             InputCommand.View => InputButtonState.View,
+            InputCommand.Secondary => InputButtonState.Secondary,
             InputCommand.Details => InputButtonState.Details,
             InputCommand.LeftShoulder => InputButtonState.LeftShoulder,
             InputCommand.RightShoulder => InputButtonState.RightShoulder,

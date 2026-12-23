@@ -54,6 +54,7 @@ namespace NoiraPlayer.App
         public MainPage()
         {
             InitializeComponent();
+            _webBridge.PlaybackBusy = () => _playbackLaunchInFlight || _playbackNavigationPending;
             // SplashScreen has a 120-unit mark viewport within its 620-unit canvas.
             // Match the WebView loading state even before bootstrap reports the device.
             LaunchCover.SizeChanged += (_, args) =>
@@ -377,6 +378,7 @@ namespace NoiraPlayer.App
             {
                 "serverUrl" => AppLanguage.Text("服务器地址", "Server address"),
                 "port" => AppLanguage.Text("端口", "Port"),
+                "alias" => AppLanguage.Text("显示名称", "Display name"),
                 "username" => AppLanguage.Text("用户名", "Username"),
                 "password" => AppLanguage.Text("密码", "Password"),
                 "search" => AppLanguage.Text("搜索影片或剧集", "Search movies and shows"),

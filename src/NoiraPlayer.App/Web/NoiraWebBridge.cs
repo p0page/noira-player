@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Net.Http;
+using System.Threading;
 using System.Text.Json;
 using System.Threading.Tasks;
 using NoiraPlayer.App.Navigation;
@@ -65,12 +67,16 @@ namespace NoiraPlayer.App.Web
                 switch (ReadString(root, "type"))
                 {
                     case Wire.AuthBootstrap:
-                        var saved = await _sessionStore.LoadAsync();
+                        await _write.WaitAsync();
+                        try
+                        {
+                            var saved = await SnapshotAsync();
 #if DEBUG
-                        if (HarnessSession.Remote) HarnessSession.Mark(saved == null ? "session-missing" : "session-loaded");
+                            if (HarnessSession.Remote) HarnessSession.Mark(saved.Session == null ? "session-missing" : "session-loaded");
 #endif
-                        BindArtwork(saved);
-                        return Result(Wire.ReplyAuthBootstrap(id, CreateBootstrap(saved)));
+                            return Result(Wire.ReplyAuthBootstrap(id, saved));
+                        }
+                        finally { _write.Release(); }
 
                     case Wire.DiagnosticsHomeRendered:
                         if (!HomeEvidenceRequested || _artworkContext == null)
@@ -87,8 +93,20 @@ namespace NoiraPlayer.App.Web
                         AppLanguage.Set(Wire.ReadSettingsPayload(root).Language);
                         return Result(Wire.ReplySettingsLanguage(id, new Wire.Empty()));
 
+                    case Wire.ServersChange:
+                        var change = Wire.ReadServerChange(root);
+                        if (change.Action == "cancel")
+                        {
+                            _cancellation?.Cancel();
+                            await _write.WaitAsync();
+                            try { return Result(Wire.ReplyServersChange(id, await SnapshotAsync())); }
+                            finally { _write.Release(); }
+                        }
+                        return await MutateAsync(id, async () =>
+                            Result(Wire.ReplyServersChange(id, await ChangeServerAsync(change))));
+
                     case Wire.AuthLogin:
-                        return await LoginAsync(id, root);
+                        return await MutateAsync(id, () => LoginAsync(id, root));
 
                     case Wire.AuthEditField:
                     case Wire.SearchEditQuery:
@@ -106,6 +124,8 @@ namespace NoiraPlayer.App.Web
                         return Result(search ? Wire.ReplySearchEditQuery(id, edited) : Wire.ReplyAuthEditField(id, edited));
 
                     case Wire.AuthLogout:
+                        if (PlaybackBusy?.Invoke() == true || _write.CurrentCount == 0)
+                            return Result(Error(id, "server-busy", "Server busy."));
                         try { await _sessionStore.ClearAsync(); }
                         catch (Exception)
                         {
@@ -121,6 +141,8 @@ namespace NoiraPlayer.App.Web
                         return await SetUserDataAsync(id, root);
 
                     case Wire.PlaybackNativePlayItem:
+                        if (_write.CurrentCount == 0 || !Matches(Wire.ReadPlayPayload(root).Scope))
+                            return Result(Error(id, "server-busy", "Playback session unavailable."));
                         return CreatePlaybackResult(id, root);
 
                     default:
@@ -153,38 +175,109 @@ namespace NoiraPlayer.App.Web
                 StringComparison.OrdinalIgnoreCase) == 0;
         }
 
+        private string _scope = "";
+        private readonly SemaphoreSlim _write = new(1, 1);
+        private CancellationTokenSource? _cancellation;
+        internal Func<bool>? PlaybackBusy { get; set; }
+
+        private ApplicationDataSessionStore? Directory
+        {
+            get
+            {
+#if DEBUG
+                if (HarnessSession.Active) return null;
+#endif
+                return _sessionStore as ApplicationDataSessionStore;
+            }
+        }
+
+        private async Task<NoiraWebBridgeResult> MutateAsync(string id, Func<Task<NoiraWebBridgeResult>> operation)
+        {
+            if (PlaybackBusy?.Invoke() == true || !_write.Wait(0))
+                return Result(Error(id, "server-busy", "A server change or playback is in progress."));
+            using var cancellation = new CancellationTokenSource();
+            _cancellation = cancellation;
+            try { return await operation(); }
+            catch (ServerProblem problem) { return Result(Error(id, problem.Code, "Unable to change server.")); }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+            { return Result(Error(id, "server-cancelled", "Cancelled.")); }
+            catch (OperationCanceledException) { return Result(Error(id, "login-timeout", "Timed out.")); }
+            catch (JsonException) { return Result(Error(id, "login-connection", "Invalid server response.")); }
+            catch (HttpRequestException) { return Result(Error(id, "login-connection", "Unable to connect.")); }
+            finally { _cancellation = null; _write.Release(); }
+        }
+
+        private async Task ValidateAsync(EmbySession candidate)
+        {
+            using var http = EmbyClientFactory.CreateValidationClient();
+            var token = _cancellation!.Token;
+            token.ThrowIfCancellationRequested();
+            await EmbyClientFactory.Create(http, candidate).GetUserViewsAsync(candidate, token, requireItems: true);
+            token.ThrowIfCancellationRequested();
+            if (PlaybackBusy?.Invoke() == true) throw new ServerProblem("server-busy");
+        }
+
+        private async Task<Wire.BootstrapResult> ChangeServerAsync(Wire.ServerChange change)
+        {
+            var store = Directory ?? throw new ServerProblem("server-readonly");
+            var target = change.ServerId ?? "";
+            if (change.Action == "select")
+            {
+                var candidate = store.Candidate(target, change.Revision) ?? throw new ServerProblem("server-expired");
+                try { await ValidateAsync(candidate); }
+                catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+                {
+                    store.Change("expire", target, null, change.Revision);
+                    throw new ServerProblem("server-expired");
+                }
+            }
+            else if (change.Action is not ("rename" or "remove" or "clear"))
+                throw new ServerProblem("invalid-action");
+            store.Change(change.Action, target, change.Alias, change.Revision);
+            return await SnapshotAsync();
+        }
+
+        private async Task<Wire.BootstrapResult> SnapshotAsync()
+        {
+            var session = await _sessionStore.LoadAsync();
+            var old = _artworkContext?.Session;
+            if (old?.ServerUrl != session?.ServerUrl || old?.UserId != session?.UserId ||
+                old?.AccessToken != session?.AccessToken)
+                BindArtwork(session);
+            return CreateBootstrap(session);
+        }
+
         private async Task<NoiraWebBridgeResult> LoginAsync(string id, JsonElement root)
         {
             var credentials = Wire.ReadLoginPayload(root);
-            var server = credentials.ServerUrl;
-            if (!ApplicationDataSessionStore.Allowed(server))
+            if (!ApplicationDataSessionStore.Allowed(credentials.ServerUrl))
                 return Result(Error(id, "login-tls", "Invalid server endpoint."));
             var login = new LoginViewModel(_sessionStore)
             {
-                ServerUrl = server,
-                UserName = credentials.Username,
-                Password = credentials.Password
+                ServerUrl = credentials.ServerUrl, UserName = credentials.Username, Password = credentials.Password
             };
-
-            if (!await login.ConnectAsync())
+            var store = Directory;
+            if (!await login.ConnectAsync(persist: store == null, cancellation: _cancellation!.Token))
             {
+                _cancellation.Token.ThrowIfCancellationRequested();
                 return Result(Error(id, login.ErrorCode, login.Status));
             }
-
-            var session = await _sessionStore.LoadAsync();
-            BindArtwork(session);
-            if (session == null)
+            if (store != null)
             {
-                return Result(Error(id, "session-unavailable", "Login succeeded, but the saved session is unavailable."));
+                var candidate = login.AuthenticatedSession!;
+                try { await ValidateAsync(candidate); }
+                catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+                { throw new ServerProblem("login-credentials"); }
+                store.SaveProfile(candidate, credentials);
             }
-
-            return Result(Wire.ReplyAuthLogin(id, CreateBootstrap(session)));
+            return Result(Wire.ReplyAuthLogin(id, await SnapshotAsync()));
         }
 
         // WebResourceRequested runs on the UI thread. Read the vault and device
         // settings once per sign-in, not once per image on every tab change.
         private void BindArtwork(EmbySession? session)
         {
+            _scope = session != null && Directory != null ? Guid.NewGuid().ToString("N") : "";
             _playbackInfo = null;
             _metadataTransport.ClearArtwork();
             _artworkContext = session == null ? null : (session, EmbyClientFactory.CreateOptions(session));
@@ -193,7 +286,14 @@ namespace NoiraPlayer.App.Web
         internal Task<(byte[] Bytes, string Mime)> GetArtworkAsync(string request)
         {
             var context = _artworkContext ?? throw new InvalidOperationException();
-            return _metadataTransport.ArtworkAsync(new Uri(request), context.Options, context.Session);
+            var uri = new Uri(request);
+            if (_scope.Length > 0)
+            {
+                var prefix = "/" + _scope + "/";
+                if (!uri.AbsolutePath.StartsWith(prefix, StringComparison.Ordinal)) throw new InvalidOperationException();
+                uri = new Uri(uri.GetLeftPart(UriPartial.Authority) + uri.PathAndQuery.Substring(prefix.Length - 1));
+            }
+            return _metadataTransport.ArtworkAsync(uri, context.Options, context.Session);
         }
 
         private async Task<NoiraWebBridgeResult> GetEmbyAsync(string id, JsonElement root)
@@ -205,7 +305,9 @@ namespace NoiraPlayer.App.Web
                 return Result(Error(id, "not-authenticated", "Sign in before requesting Emby data."));
             }
 
-            var path = Wire.ReadGetPayload(root).Path;
+            var get = Wire.ReadGetPayload(root);
+            if (!Matches(get.Scope)) return Result(Error(id, "stale-session", "Session has changed."));
+            var path = get.Path;
             if (!EmbyWebPathPolicy.IsAllowed(session, path))
             {
                 return Result(Error(id, "invalid-emby-path", "The requested Emby path is not allowed."));
@@ -224,7 +326,15 @@ namespace NoiraPlayer.App.Web
                 HarnessSession.Mark("metadata-http " + response.StatusCode);
 #endif
             if (response.StatusCode == 401 && ReferenceEquals(artworkSession, _artworkContext?.Session))
+            {
+                if (Directory is { } store)
+                {
+                    var snapshot = CreateBootstrap(session);
+                    if (!string.IsNullOrEmpty(snapshot.ActiveServerId))
+                        store.Change("expire", snapshot.ActiveServerId, null, snapshot.Revision!);
+                }
                 BindArtwork(null);
+            }
             var result = new Wire.NativeEmbyGetResult
             {
                 Status = response.StatusCode, StatusText = response.ReasonPhrase, Body = response.Body,
@@ -250,6 +360,7 @@ namespace NoiraPlayer.App.Web
                 value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
                 return Result(Error(id, "invalid-user-data", "Invalid item or flag."));
             var update = Wire.ReadUpdatePayload(root);
+            if (!Matches(update.Scope)) return Result(Error(id, "stale-session", "Session has changed."));
             var itemId = update.ItemId;
             var field = update.Field;
             if (string.IsNullOrWhiteSpace(itemId) || itemId == "." || itemId == ".." ||
@@ -298,19 +409,24 @@ namespace NoiraPlayer.App.Web
             Windows.Storage.ApplicationData.Current.LocalFolder.Path, "home-page-evidence.json");
         private static bool HomeEvidenceRequested => File.Exists(HomeEvidencePath + ".requested");
 
-        private static Wire.BootstrapResult CreateBootstrap(EmbySession? session)
+        private bool Matches(string? scope) => Directory == null ||
+            (_scope.Length != 0 && _scope == scope && _artworkContext != null);
+
+        private Wire.BootstrapResult CreateBootstrap(EmbySession? session)
         {
             var xbox = Windows.System.Profile.AnalyticsInfo.VersionInfo.DeviceFamily == "Windows.Xbox";
-            return new Wire.BootstrapResult
+            var result = new Wire.BootstrapResult
             {
                 Language = AppLanguage.Current, IsXbox = xbox,
                 ReportHome = HomeEvidenceRequested ? true : null,
                 Session = session == null ? null : new Wire.SessionBootstrap
                 {
                     ServerUrl = session.ServerUrl, UserId = session.UserId,
-                    UserName = session.UserName, NativeTransport = true
+                    UserName = session.UserName, NativeTransport = true, Scope = _scope.Length == 0 ? null : _scope
                 }
             };
+            Directory?.Describe(result);
+            return result;
         }
 
         private static string ReadString(JsonElement root, string propertyName)

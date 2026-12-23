@@ -7,7 +7,7 @@ import { formInput } from './entryPolicy';
 // Editor completion, validation and host re-entry all use the same one-shot
 // handoff. The scope resolves availability after its controls have committed.
 export function useFormFocus({
-  root, scopeKey, defaultFocusKey, editing, blocked, cancel, next, closeModal,
+  root, scopeKey, defaultFocusKey, editing, blocked, cancel, next, closeModal, onBack,
 }: {
   root: RefObject<HTMLFormElement | null>;
   scopeKey: string;
@@ -16,6 +16,7 @@ export function useFormFocus({
   blocked: () => boolean;
   cancel: () => void;
   closeModal?: () => void;
+  onBack?: () => void;
   next: Readonly<Partial<Record<string, string>>>;
 }) {
   const [request, setRequest] = useState<FocusRestoreRequest | null>(null);
@@ -24,6 +25,9 @@ export function useFormFocus({
   }, [scopeKey]);
   const { ownerNode: spatialOwner } = useNoiraFocusRegistry();
   useGlobalInputHandler(input => {
+    if (!editing && !closeModal && onBack && input.command === 'back' && input.phase === 'pressed') {
+      onBack(); return true;
+    }
     if (editing && input.source === 'keyboard' && input.command === 'accept' && !blocked()) return false;
     const decision = formInput(input, {
       blocked: blocked(), editing, inside: !!root.current?.contains(spatialOwner()), modal: !!closeModal,

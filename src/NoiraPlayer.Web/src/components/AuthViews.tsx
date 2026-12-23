@@ -1,4 +1,4 @@
-import { t } from '../i18n';
+import { t, bilingual } from '../i18n';
 import { useLanguagePicker } from './LanguagePicker';
 import { useFormFocus } from '../focus/useFormFocus';
 import { loginLanes } from '../focus/regionNavigation';
@@ -13,7 +13,7 @@ import type {
   InputHTMLAttributes,
 } from 'react';
 import { OrbitAction } from './OrbitAction';
-import { ArrowRight, ChevronDown, Globe, Hash, LockKeyhole, Server, UserRound, type LucideIcon } from 'lucide-react';
+import { ArrowRight, ChevronDown, Pencil, X, Globe, Hash, LockKeyhole, Server, UserRound, type LucideIcon } from 'lucide-react';
 import { editWithHost } from '../editorBounds';
 import { connectionFields, type ConnectionDraft, type ServerAddress, type ServerProtocol } from '../serverAddress';
 import { Focusable, useFocusableInput } from '../focus/Focusable';
@@ -33,6 +33,7 @@ const fieldByFocusKey = {
   [portFocusKey]: 'port',
   [usernameFocusKey]: 'username',
   [passwordFocusKey]: 'password',
+  'auth:alias': 'alias',
 } as const;
 type LoginField = keyof typeof fieldByFocusKey;
 
@@ -94,6 +95,8 @@ export function LoadingSessionView({
 }
 
 export interface LoginViewProps {
+  serverMode?: 'add' | 'renew';
+  onBack?: () => void;
   initialAccount?: { serverUrl: string; userName: string };
   busy: boolean;
   error: string;
@@ -101,11 +104,11 @@ export interface LoginViewProps {
   nativeTextEntry?: boolean;
   credentialError?: boolean;
   onClearError?: () => void;
-  onSubmit: (event: FormEvent<HTMLFormElement>, address: ServerAddress | null) => void;
+  onSubmit: (event: FormEvent<HTMLFormElement>, address: ServerAddress | null, saveOnly?: boolean) => void;
 }
 
 export function LoginView({
-  initialAccount,
+  initialAccount, serverMode, onBack,
   busy,
   error,
   errorRequestId,
@@ -122,6 +125,14 @@ export function LoginView({
   }).normalized);
   const fields = connectionFields(draft);
   const lanes = loginLanes(fields.protocol);
+  const only = useRef(false);
+  if (serverMode) {
+    lanes[0] = {id:'heading', cells:[{key:'auth:language',center:0},{key:'auth:close',center:1}]};
+    if (serverMode === 'add') {
+      lanes.splice(-1,1, {id:'alias', cells:[{key:'auth:alias',center:0}]},
+        {id:'submit',cells:[{key:submitFocusKey,center:0},{key:'auth:only',center:1}]});
+    }
+  }
   const language = useLanguagePicker(() => recover('auth:language'));
   const [editorError, setEditorError] = useState('');
   const beforeEdit = useRef<{ draft: ConnectionDraft; value: string } | null>(null);
@@ -140,15 +151,19 @@ export function LoginView({
   }, [engagedFocusKey]);
 
   const focus = useFormFocus({
-    root: formRef, scopeKey: loginScopeKey, defaultFocusKey: serverUrlFocusKey,
+    root: formRef, scopeKey: loginScopeKey, defaultFocusKey: serverMode === 'renew' ? passwordFocusKey : serverUrlFocusKey,
+    onBack: onBack && (() => { if(!nativeEditorPending.current) onBack(); }),
     editing: !!engagedFocusKey, blocked: () => busy || nativeEditorPending.current, cancel: cancelEdit,
     closeModal: language.open ? language.close : undefined,
     next: {
       [serverUrlFocusKey]: usernameFocusKey, [portFocusKey]: usernameFocusKey,
-      [usernameFocusKey]: passwordFocusKey, [passwordFocusKey]: submitFocusKey,
+      [usernameFocusKey]: passwordFocusKey, [passwordFocusKey]: serverMode === 'add' ? 'auth:alias' : submitFocusKey, 'auth:alias': submitFocusKey,
     },
   });
   const { recover } = focus;
+  useEffect(() => {
+    if(serverMode) recover(serverMode === 'renew' ? passwordFocusKey : serverUrlFocusKey);
+  }, [serverMode,recover]);
 
   function clearError() {
     setEditorError('');
@@ -191,7 +206,7 @@ export function LoginView({
     try {
       const result = await editWithHost(input, field, input.value);
       if (input.isConnected && typeof result.value === 'string') {
-        if (field === 'username' || field === 'password') input.value = result.value;
+        if (field === 'username' || field === 'password' || field === 'alias') input.value = result.value;
         const issue = finishField(focusKey, result.value);
         if (issue) setEditorError(issue);
         else accepted = true;
@@ -219,7 +234,7 @@ export function LoginView({
     }
     setEditorError('');
     setDraft(fields.normalized);
-    onSubmit(event, fields.address);
+    onSubmit(event, fields.address, only.current);
   }
 
   function binding(key: LoginField) {
@@ -243,7 +258,7 @@ export function LoginView({
   return (
     <>
     <main className="auth-page auth-page--login" inert={language.open}>
-      <LoginBrand />
+      {serverMode ? <div className="sky-space"/> : <LoginBrand />}
       <FocusScope
         {...focus.scopeProps}
         scopeKey={loginScopeKey}
@@ -259,7 +274,7 @@ export function LoginView({
           onSubmit={handleSubmit}
         >
           <div className="login-heading">
-            <h1>{t('连接服务器')}</h1>
+            <h1>{serverMode === 'add' ? bilingual('添加服务器','Add server') : serverMode === 'renew' ? bilingual('重新登录','Sign in again') : t('连接服务器')}</h1>
             <Focusable className="login-language" focusKey="auth:language" type="button"
               disabled={busy} aria-haspopup="dialog" aria-expanded={language.open}
               aria-label={t('语言') + ' · ' + language.current.name}
@@ -270,6 +285,7 @@ export function LoginView({
               }}>
               <Globe aria-hidden="true" /><span>{language.current.name}</span><ChevronDown aria-hidden="true" />
             </Focusable>
+            {onBack && <Focusable focusKey="auth:close" className="server-close" onSelect={onBack} aria-label={t('关闭')}><X/></Focusable>}
           </div>
           <div className="login-server">
             <AuthTextInput {...binding(serverUrlFocusKey)} autoComplete="url" icon={Server}
@@ -302,15 +318,22 @@ export function LoginView({
             icon={UserRound} label={t('用户名')} placeholder={t('输入用户名')} required />
           <AuthTextInput {...binding(passwordFocusKey)} autoComplete="current-password"
             icon={LockKeyhole} label={t('密码')} placeholder={t('无密码可留空')} type="password" />
+          {serverMode === 'add' && <AuthTextInput {...binding('auth:alias')} icon={Pencil} optional maxLength={32}
+            label={bilingual('显示名称','Display name')} placeholder={bilingual('默认使用主机名','Defaults to hostname')} />}
+          {serverMode === 'add' && <small className="shared-login">{bilingual('此设备上的使用者可直接进入已保存的账号。','Anyone on this device can use saved accounts.')}</small>}
+          <div className="login-choices">
           <OrbitAction
             icon={ArrowRight}
             className="login-form__submit"
             disabled={busy}
             focusKey={submitFocusKey}
-            onSelect={() => formRef.current?.requestSubmit()}
+            onSelect={() => { only.current=false; formRef.current?.requestSubmit(); }}
           >
-            {busy ? t('正在登录…') : t('登录 Emby')}
+            {busy ? t('正在登录…') : serverMode === 'add' ? bilingual('添加并切换','Add and switch') : t('登录 Emby')}
           </OrbitAction>
+          {serverMode === 'add' && <Focusable focusKey="auth:only" disabled={busy}
+            onSelect={() => { only.current=true; formRef.current?.requestSubmit(); only.current=false; }}>{bilingual('仅保存','Save only')}</Focusable>}
+          </div>
           <p
             className="login-form__status"
             role={editorError || error ? 'alert' : 'status'}
@@ -351,7 +374,7 @@ interface AuthTextInputProps
   onOpenNativeEditor?: () => void;
 }
 
-function AuthTextInput({
+export function AuthTextInput({
   engaged,
   focusKey,
   icon: Icon,

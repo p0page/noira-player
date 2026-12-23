@@ -6,6 +6,28 @@
       "properties": {},
       "required": []
     },
+    "SavedServer": {
+      "type": "object",
+      "properties": {
+        "id": {"type": "string"},
+        "serverUrl": {"type": "string"},
+        "userName": {"type": "string"},
+        "alias": {"type": "string"},
+        "iconSeed": {"type": "integer", "format": "int64"},
+        "expired": {"type": "boolean"}
+      },
+      "required": ["id", "serverUrl", "userName", "alias", "iconSeed", "expired"]
+    },
+    "ServerChange": {
+      "type": "object",
+      "properties": {
+        "action": {"type": "string"},
+        "serverId": {"type": "string"},
+        "revision": {"type": "string"},
+        "alias": {"type": "string"}
+      },
+      "required": ["action", "revision"]
+    },
     "SessionBootstrap": {
       "type": "object",
       "properties": {
@@ -18,6 +40,7 @@
         "userName": {
           "type": "string"
         },
+        "scope": {"type": "string"},
         "nativeTransport": {
           "type": "boolean"
         }
@@ -45,6 +68,9 @@
           "$ref": "#/$defs/SessionBootstrap",
           "x-nullable": true
         },
+        "servers": {"type": "array", "items": {"$ref": "#/$defs/SavedServer"}},
+        "activeServerId": {"type": "string"},
+        "revision": {"type": "string"},
         "reportHome": {
           "type": "boolean"
         }
@@ -62,6 +88,10 @@
         "username": {
           "type": "string"
         },
+        "saveOnly": {"type": "boolean"},
+        "serverId": {"type": "string"},
+        "alias": {"type": "string"},
+        "revision": {"type": "string"},
         "password": {
           "type": "string"
         }
@@ -150,6 +180,7 @@
     "GetPayload": {
       "type": "object",
       "properties": {
+        "scope": {"type": "string"},
         "path": {
           "type": "string"
         }
@@ -200,6 +231,7 @@
     "UpdatePayload": {
       "type": "object",
       "properties": {
+        "scope": {"type": "string"},
         "itemId": {
           "type": "string"
         },
@@ -272,6 +304,7 @@
     "PlayPayload": {
       "type": "object",
       "properties": {
+        "scope": {"type": "string"},
         "itemId": {
           "type": "string"
         },
@@ -355,6 +388,7 @@
           "type": "integer",
           "format": "int64"
         },
+        "shortcut": {"type": "string"},
         "command": {
           "type": "string",
           "enum": [

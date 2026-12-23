@@ -39,6 +39,12 @@ interface TextInputEngagement {
 
 export interface BrowseShellProps {
   userName?: string;
+  serverName?: string;
+  iconSeed?: number;
+  serversOpen?: boolean;
+  onServers?: () => void;
+  showAccount?: boolean;
+  onAccountClosed?: () => void;
   activeRoute: GuideActiveRoute;
   children: ReactNode;
   defaultGuideFocus?: boolean;
@@ -60,7 +66,7 @@ export interface BrowseShellProps {
 }
 
 export function BrowseShell({
-  userName,
+  userName, serverName, iconSeed, serversOpen, onServers, showAccount, onAccountClosed,
   activeRoute,
   children,
   defaultGuideFocus,
@@ -186,9 +192,10 @@ export function BrowseShell({
     if (language.open) { language.close(); return; }
     setAccountIndex(0);
     setAccountOpen(false);
+    onAccountClosed?.();
     setGuideExpanded(true);
     restoreFocus({ scopeKey: 'home-guide', focusKey: 'guide:logout' });
-  }, [restoreFocus, about, language.open, language.close]);
+  }, [restoreFocus, about, language.open, language.close, onAccountClosed]);
 
   // Guide travel and shoulders are two entry intents for the same route change.
   function switchTab(tab: BrowseTab, entry: 'guide' | 'content') {
@@ -204,7 +211,11 @@ export function BrowseShell({
     });
   }
 
+  useEffect(() => {
+    if (showAccount) setAccountOpen(true);
+  }, [showAccount]);
   const inputProps = useBrowseInput({
+    suspended: serversOpen,
     interact: clock.advance,
     state: () => {
       const returnTarget = previewing ? previewEntry : guideReturnTargetRef.current ?? contentTargetRef.current;
@@ -264,10 +275,10 @@ export function BrowseShell({
   });
 
   return (
-    <div ref={shell} className="tv-shell" data-focus-shell {...inputProps}>
+    <div ref={shell} inert={serversOpen} className="tv-shell" data-focus-shell {...inputProps}>
       <div className="browse-content" inert={accountOpen}>
         <Guide
-          userName={userName}
+          userName={serverName || userName} iconSeed={iconSeed}
           activeRoute={activeRoute}
           defaultFocus={defaultGuideFocus}
           disabled={guideUnavailable}
@@ -282,7 +293,8 @@ export function BrowseShell({
               (previewing ? previewEntry ?? null : null) : null));
           }}
           onLogout={() => {
-            if (userName) setAccountOpen(true);
+            if (onServers) onServers();
+            else if (userName) setAccountOpen(true);
             else onLogout();
           }}
           onSearch={onSearch}

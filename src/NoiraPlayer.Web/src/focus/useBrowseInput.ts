@@ -11,8 +11,9 @@ export function isTextInput(target: Element | null): target is HTMLElement {
 // Hardware and keyboard equivalents share a single policy. Physical Page
 // keys retain their browser behaviour where tab switching isn't available.
 export function useBrowseInput({
-  state, apply, interact,
+  state, apply, interact, suspended,
 }: {
+  suspended?: boolean;
   state: () => GlobalInputState;
   apply: (decision: Exclude<GlobalInputDecision, {kind: 'consume' | 'spatial'}>) => void;
   interact: () => void;
@@ -37,6 +38,7 @@ export function useBrowseInput({
     return snapshot;
   }
   useGlobalInputHandler(input => {
+    if (input.shortcut === "Y") return true;
     const snapshot = currentState();
     const node = spatialOwner();
     const enterTab = input.command === 'accept' && node?.matches('[data-focus-tabs] [aria-current=page]') &&
@@ -49,6 +51,6 @@ export function useBrowseInput({
     if (decision.kind === 'spatial') return false;
     apply(decision);
     return true;
-  });
+  }, !suspended);
   return { onPointerDownCapture: interact };
 }

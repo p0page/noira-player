@@ -243,6 +243,26 @@ public sealed class EmbyLibraryTests
         Assert.Equal("/Users/user-1/PlayedItems/episode-1/Delete", handler.LastRequest.RequestUri!.AbsolutePath);
     }
 
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("{\"Items\":null}")]
+    [InlineData("{\"Items\":{}}")]
+    public async Task Server_validation_rejects_missing_or_invalid_views(string body)
+    {
+        using var http = new HttpClient(new TestHttpMessageHandler(_ =>
+            TestHttpMessageHandler.Json(HttpStatusCode.OK, body)));
+        await Assert.ThrowsAsync<HttpRequestException>(() =>
+            CreateClient(http).GetUserViewsAsync(Session(), requireItems: true));
+    }
+
+    [Fact]
+    public async Task Server_validation_allows_an_empty_library()
+    {
+        using var http = new HttpClient(new TestHttpMessageHandler(_ =>
+            TestHttpMessageHandler.Json(HttpStatusCode.OK, "{\"Items\":[]}")));
+        Assert.Empty(await CreateClient(http).GetUserViewsAsync(Session(), requireItems: true));
+    }
+
     [Fact]
     public async Task GetUserViewsAsync_Parses_Movie_And_Tv_Libraries()
     {
