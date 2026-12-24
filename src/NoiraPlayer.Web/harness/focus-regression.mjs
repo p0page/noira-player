@@ -627,7 +627,7 @@ async function exercise([id,steps,width=1920]){
       if(id==='server-single' && action==='start'){
         const layout=await page.evaluate(()=>{
           const box=selector=>document.querySelector(selector).getBoundingClientRect();
-          const star=box('.planet-slot.selected .server-planet'), name=box('.orbit-id strong');
+          const star=box('.orbit-body.selected .server-planet'), name=box('.orbit-id strong');
           const login=box('.orbit-switch'), add=box('.orbit-add');
           return star.width>=innerHeight*.075 && star.width<=innerHeight*.10 &&
             Math.abs(star.x+star.width/2+add.x+add.width/2-innerWidth)<innerWidth*.05 &&

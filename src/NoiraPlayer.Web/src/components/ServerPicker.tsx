@@ -212,24 +212,27 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings }:
   const { first, slots, selected, add } = serverOrbit(total, index, compact);
   const position = ({ x, y }: typeof selected) => ({ '--x': x, '--y': y } as CSSProperties);
   const landing = [[260, 540], [260, 540], [605, 726], [605, 726], [783, 292]];
-  const gallery = list.slice(first, first + slots.length - 1).map((server, j) => {
+  const visible = list.slice(first, first + slots.length - 1);
+  // The visual survives focus-scope changes, including a reversal mid-flight.
+  const planets = visible.map((server, j) => {
+    const slot = slots[j];
+    const chosen = server === current;
+    const [lx, ly] = landing[j];
+    return (
+      <span key={server.id} aria-hidden="true" className={'orbit-body' + (chosen ? ' selected' : '')}
+        style={{
+          ...position(slot), '--delay': -j * 2.6 + 's',
+          '--end-x': (lx - 535) / 1070, '--end-y': (ly - 540) / 1070,
+        } as CSSProperties}>
+        <Planet seed={server.iconSeed} active={chosen} angle={slot.angle} />
+      </span>
+    );
+  });
+  const gallery = visible.map((server, j) => {
     const slot = slots[j];
     const chosen = server === current;
     const name = serverName(server);
     const status = server === active ? b('当前使用', 'Current') : server.expired ? b('需登录', 'Sign in') : '';
-    const planet = <Planet seed={server.iconSeed} active={chosen} angle={slot.angle} />;
-    if (form) {
-      const [lx, ly] = landing[j];
-      return (
-        <span key={server.id} aria-hidden="true" className="planet-landing" style={{
-          ...position(slot),
-          '--end-x': (lx - 535) / 1070, '--end-y': (ly - 540) / 1070,
-          width: chosen ? 'var(--selected-size)' : 'var(--planet-size)',
-        } as CSSProperties}>
-          {planet}
-        </span>
-      );
-    }
     return (
       <PointerShortcut
         key={server.id}
@@ -238,10 +241,9 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings }:
         className={'planet-slot' + (chosen ? ' selected' : '')}
         label={[name, server.userName, status].filter(Boolean).join(' · ')}
         disabled={pending || retrySync}
-        style={{ ...position(slot), '--delay': -j * 2.6 + 's' } as CSSProperties}
+        style={position(slot)}
         onInvoke={() => chosen ? activate() : move(first + j - index)}
       >
-        {planet}
         <span className="orbit-id" title={name + ' · ' + server.userName + ' · ' + address(server)}>
           <strong>{name}</strong>
           <small>
@@ -261,8 +263,9 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings }:
       aria-label={b('切换服务器', 'Switch server')}
     >
       <LoginBrand />
-      {form && gallery}
+      {(form || panel === 'orbit') && planets}
       <div className="orbit-ui" inert={panel !== 'orbit'}>
+        {(form || panel === 'orbit') && <h1>{b('选择服务器', 'Choose a server')}</h1>}
         {panel === 'orbit' && (
           <FocusScope
             scopeKey={orbitScope}
@@ -284,7 +287,6 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings }:
                 </Focusable>
               </>}
             </header>
-            <h1>{b('选择服务器', 'Choose a server')}</h1>
             <Focusable className="orbit-add" style={position(add)} focusKey="server:add"
               disabled={pending || retrySync} onSelect={() => go('add')}>
               <Plus />

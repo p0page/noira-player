@@ -13,6 +13,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\Register-NoiraModernUw
 
 注册会替换当前用户的同标识应用，可能关闭正在运行的实例。多工作树共享注册位置，验证前确认启动的是目标构建。只检查现有发布布局时，用 `-SkipBuild -ValidateOnly` 替换 `-Launch`。
 
+单独更新已注册的 Debug 包里的 Web 页面时，在目标目录内创建临时文件再替换，避免从其他目录移入文件时丢失应用的读取权限。检查 `WebCode/index.html` 和新资源是否继承了安装目录的应用包权限。冷启动后，确认本次启动的 `LocalState/input-diagnostics.log` 出现 `web input transport ready`，再在客户端窗口确认目标页面可见，并实际进入子页面后返回。进程存活和文件内容一致都不能证明页面已加载。
+
 ## 公共模型与协议
 
 WebBridge 请求、应答、事件、嵌套结构，以及双方读取的 Emby 原始数据，必须先在 `contracts/` 定义。原来只有一端使用的模型，在第二端开始使用前提取共享部分。Web 视图状态和原生业务对象仍可各自维护。

@@ -24,8 +24,8 @@ try {
             { data: { id, ok: true, result: { value: '192.168.1.10' } } })));
         }
         if (type === 'auth.bootstrap') {
-          window.showLogin = () => host.dispatchEvent(
-            new MessageEvent('message', { data: { id, ok: true, result: { session: null, isXbox } } }));
+          window.showLogin = servers => host.dispatchEvent(
+            new MessageEvent('message', { data: { id, ok: true, result: { session: null, isXbox, servers } } }));
         }
       };
       window.chrome.webview = host;
@@ -129,6 +129,7 @@ try {
           Math.abs(x - reference[0]) <= 1 && Math.abs(w - reference[1]) <= 1));
     results.push({ isXbox, width, ok, widths: samples.map(s => s.bounds[0][1]) });
     if (isXbox && width === 1920) await checkLoginMotion(page);
+    if (width === 1920) await checkServerMotion(page, isXbox);
     await page.close();
   }
   console.log(JSON.stringify({ kind: 'browser-layout', results }));
@@ -136,6 +137,76 @@ try {
 } finally {
   await browser?.close();
   await server.close();
+}
+
+async function checkServerMotion(page, isXbox) {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.reload();
+  await page.waitForFunction(() => Boolean(window.showLogin));
+  await page.evaluate(tv => window.showLogin(Array.from({ length: tv ? 2 : 1 }, (_, i) => ({
+    id: 'saved' + i, serverUrl: 'https://media.test', userName: 'user' + i,
+    alias: '', iconSeed: 42 + i, expired: true,
+  }))), isXbox);
+  const selected = page.locator('[data-focus-key="server:select"][data-focused="true"]');
+  await selected.waitFor({ timeout: 3000 });
+  for (const add of [false, true]) {
+    const planet = await page.locator('.orbit-body.selected').elementHandle();
+    const sky = page.locator('.server-stage .login-sky');
+    await sky.evaluate(sky => {
+      const circles = [...sky.querySelectorAll(':scope > circle')].map(c => getComputedStyle(c));
+      const cap = circles[5];
+      if (circles.some(c => c.cx !== cap.cx || c.cy !== cap.cy) ||
+          parseFloat(cap.cy) - parseFloat(cap.r) !== 858) throw Error('Orbit and lower disc are misaligned');
+    });
+    if (add) await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('Enter');
+    const field = add ? 'auth:server-url' : 'auth:password';
+    await page.locator('[data-focus-key="' + field + '"][data-focused="true"]').waitFor({ timeout: 3000 });
+    const sampleSky = (sky, reverse) => {
+      const frames = [];
+      const rings = [...sky.querySelectorAll(':scope > circle')];
+      const haze = [...sky.querySelectorAll('.login-ripple circle[filter]')];
+      const motions = sky.parentElement.getAnimations({ subtree: true }).filter(a => a instanceof CSSTransition);
+      if (rings.length !== 6 || haze.length !== 5 || !motions.length) throw Error('Missing orbit transition');
+      for (const animation of motions) animation.pause();
+      let previous;
+      for (const time of [0, 220, 417, 700, 800, 980]) {
+        for (const animation of motions) animation.currentTime = reverse ? 980 - time : time;
+        const disc = rings[5].getBoundingClientRect();
+        frames.push([disc.x, disc.y, disc.width, ...[...sky.querySelectorAll('stop')].map(s => +getComputedStyle(s).stopOpacity)]);
+        const radii = rings.map(ring => parseFloat(getComputedStyle(ring).r));
+        if (previous && radii.some((r, i) => r >= previous[i])) throw Error('Orbit or disc stopped contracting');
+        previous = radii;
+        haze.forEach((circle, i) => {
+          const line = getComputedStyle(rings[i]), blur = getComputedStyle(circle);
+          if (['cx', 'cy', 'r'].some(k => line[k] !== blur[k])) throw Error('Detached haze on orbit ' + i);
+          if ((time <= 417 && +blur.opacity !== 0) || (time === 980 && +blur.opacity !== .37))
+            throw Error('Unexpected orbit haze at ' + time);
+        });
+      }
+      for (const animation of motions) animation.finish();
+      return frames;
+    };
+    const forward = await sky.evaluate(sampleSky, false);
+    await planet.evaluate(el => el.getAnimations().forEach(a => a.finish()));
+    await page.keyboard.press('Escape');
+    await selected.waitFor({ timeout: 3000 });
+    await planet.evaluate(el => {
+      if (!el.isConnected) throw Error('Server icon was remounted on return');
+      const transitions = el.getAnimations().filter(a => a instanceof CSSTransition);
+      const sample = t => {
+        for (const a of transitions) a.currentTime = t;
+        return { size: el.getBoundingClientRect().width, alpha: +getComputedStyle(el).opacity };
+      };
+      const start = sample(0), middle = sample(300), end = sample(980);
+      if (!(start.size < middle.size && middle.size < end.size &&
+          start.alpha === 0 && middle.alpha > 0 && middle.alpha < 1 && end.alpha === 1))
+        throw Error('Server icon must return gradually');
+    });
+    const backward = await sky.evaluate(sampleSky, true);
+    if (forward.some((frame, i) => frame.some((value, j) => Math.abs(value - backward[i][j]) > .01)))
+      throw Error('Background disc did not retrace its path and gradient');
+  }
 }
 
 async function checkLoginMotion(page) {

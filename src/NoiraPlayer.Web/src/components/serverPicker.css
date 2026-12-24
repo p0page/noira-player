@@ -11,12 +11,18 @@
   --planet-size: calc(58 * var(--u));
   --selected-size: calc(78 * var(--u));
   --slot-width: calc(196 * var(--u));
-  --fold: .98s cubic-bezier(.42, 0, .2, 1);
+  /* Return samples the same 980 ms motion backwards, including the fade delays. */
+  --fold: 980ms cubic-bezier(.8, 0, .58, 1);
+  --ring-fade: 700ms 280ms cubic-bezier(.75, 0, .75, .9);
   --slide: .36s cubic-bezier(.25, .7, .25, 1);
   font-size: var(--detail-unit);
   /* The wordmark and symbol share the guide's 1 : 2.05 proportion. */
   --wordmark: clamp(12px, 20 * var(--u), 1.65 * var(--detail-unit));
   --brand-y: calc(-291 * var(--u));
+}
+.server-stage.adding {
+  --fold: 980ms cubic-bezier(.42, 0, .2, 1);
+  --ring-fade: 700ms ease;
 }
 .server-stage[data-single] {
   --planet-size: calc(72 * var(--u));
@@ -55,7 +61,8 @@
 }
 .server-stage .login-brand > span {
   position: absolute;
-  transition: transform var(--fold), width var(--fold), font-size var(--fold), letter-spacing var(--fold);
+  transition: transform var(--fold), width var(--fold), font-size var(--fold),
+    letter-spacing var(--fold), text-indent var(--fold), font-weight var(--fold);
 }
 .server-stage .login-brand .launch-mark {
   transform: translateY(-.96em);
@@ -74,50 +81,72 @@
   text-indent: var(--brand-tracking);
   transform: translate(1.365em, var(--brand-y));
 }
-.server-stage .login-sky :is(circle, ellipse) {
-  transition: r var(--fold), cx var(--fold), cy var(--fold), opacity .7s ease, transform var(--fold);
+.server-stage .login-sky circle {
+  transition: r var(--fold), cx var(--fold), cy var(--fold), opacity var(--ring-fade), transform var(--fold);
 }
 .server-stage:not(.adding) .login-sky ellipse,
 .server-stage:not(.adding) .login-light { opacity: 0; }
-.server-stage .login-light { transition: opacity .4s .49s; }
+.server-stage .login-sky ellipse { transition: opacity 430ms 30ms ease-in-out; }
+.server-stage.adding .login-sky ellipse { transition: opacity 430ms 520ms ease-in-out; }
+.server-stage .login-light { transition: opacity 280ms ease-in-out; }
+.server-stage.adding .login-light { transition: opacity 280ms 700ms ease-in-out; }
 .server-stage:not(.adding) .login-sky > g:first-of-type {
   transform: translate(-428px, 0) scale(1.8, 1);
 }
-.server-stage:not(.adding) .login-sky > g:first-of-type circle {
+.server-stage .login-sky > g:first-of-type circle {
   transform-box: fill-box;
   transform-origin: center;
+}
+.server-stage:not(.adding) .login-sky > g:first-of-type circle {
   transform: scaleX(.55);
 }
 .server-stage .login-sky > g:first-of-type { transition: transform var(--fold); }
-/* The same five circles contract into the login illustration. */
-.server-stage:not(.adding) .login-sky {
+/* Share the picker geometry with the haze even when it starts out hidden. */
+.server-stage .login-sky {
   --cy: 2340px;
   --radius: 1812px;
 }
-.server-stage[data-single]:not(.adding) .login-sky {
+.server-stage[data-single] .login-sky {
   --cy: 1764px;
   --radius: 1250.4px;
 }
+.server-stage .login-sky > circle:nth-of-type(1),
+.server-stage .login-ripple:nth-of-type(2) { --orbit-r: calc(var(--radius) - 176.4px); --orbit-alpha: .12; }
+.server-stage .login-sky > circle:nth-of-type(2),
+.server-stage .login-ripple:nth-of-type(3) { --orbit-r: calc(var(--radius) - 87.6px); --orbit-alpha: .16; }
+.server-stage .login-sky > circle:nth-of-type(3),
+.server-stage .login-ripple:nth-of-type(4) { --orbit-r: var(--radius); --orbit-alpha: .31; }
+.server-stage .login-sky > circle:nth-of-type(4),
+.server-stage .login-ripple:nth-of-type(5) { --orbit-r: calc(var(--radius) + 97.2px); --orbit-alpha: .107; }
+.server-stage .login-sky > circle:nth-of-type(5),
+.server-stage .login-ripple:nth-of-type(6) { --orbit-r: calc(var(--radius) + 205.2px); --orbit-alpha: .061; }
 .server-stage:not(.adding) .login-sky > circle:nth-of-type(-n+5),
-.server-stage:not(.adding) .login-ripple circle { cy: var(--cy); }
-.server-stage:not(.adding) .login-sky > circle:nth-of-type(1),
-.server-stage:not(.adding) .login-ripple:nth-of-type(2) circle { r: calc(var(--radius) - 176.4px); opacity: .12; }
-.server-stage:not(.adding) .login-sky > circle:nth-of-type(2),
-.server-stage:not(.adding) .login-ripple:nth-of-type(3) circle { r: calc(var(--radius) - 87.6px); opacity: .16; }
-.server-stage:not(.adding) .login-sky > circle:nth-of-type(3),
-.server-stage:not(.adding) .login-ripple:nth-of-type(4) circle { r: var(--radius); opacity: .31; }
-.server-stage:not(.adding) .login-sky > circle:nth-of-type(4),
-.server-stage:not(.adding) .login-ripple:nth-of-type(5) circle { r: calc(var(--radius) + 97.2px); opacity: .107; }
-.server-stage:not(.adding) .login-sky > circle:nth-of-type(5),
-.server-stage:not(.adding) .login-ripple:nth-of-type(6) circle { r: calc(var(--radius) + 205.2px); opacity: .061; }
-.server-stage:not(.adding) .login-ripple circle[filter] { display: none; }
-/* A quiet, unlit silhouette. Only the small planets face the lower cap. */
+.server-stage:not(.adding) .login-ripple circle {
+  cy: var(--cy);
+  r: var(--orbit-r);
+  opacity: var(--orbit-alpha);
+}
+.server-stage:not(.adding) .login-ripple circle[filter] {
+  opacity: 0;
+  transition: r var(--fold), cy var(--fold), opacity 300ms ease-in-out;
+}
+.server-stage.adding .login-ripple circle[filter] {
+  transition: r var(--fold), cy var(--fold), opacity 300ms 680ms ease-in-out;
+}
+/* Interpolate the gradient from the picker silhouette without changing the disc. */
+.server-stage:not(.adding) #login-planet stop { stop-color: #35266d; stop-opacity: 1; }
+.server-stage:not(.adding) #login-limb stop { stop-color: #685499; stop-opacity: 1; }
+.server-stage :is(#login-planet, #login-limb) stop {
+  transition: stop-color var(--fold), stop-opacity var(--fold);
+}
+.server-stage .login-sky > circle:nth-of-type(6) {
+  transition: r var(--fold), cy var(--fold), cx var(--fold), opacity var(--ring-fade), stroke-width var(--fold);
+}
+/* Keep the cap concentric with the rail and its apex at y=858 in the SVG. */
 .server-stage:not(.adding) .login-sky > circle:nth-of-type(6) {
   cx: 535px;
-  cy: 2136px;
-  r: 1278px;
-  fill: #35266d;
-  stroke: #685499;
+  cy: var(--cy);
+  r: calc(var(--cy) - 858px);
   stroke-width: 1.4px;
   opacity: .56;
 }
@@ -246,20 +275,22 @@
   height: 100%;
 }
 .guide .guide__button--logout svg.server-planet { width: 1.5em; height: 1.5em; }
-.planet-slot .server-planet, .orbit-ui .orbit-add svg {
+.orbit-body, .orbit-ui .orbit-add svg {
   width: var(--planet-size);
   height: var(--planet-size);
   transition: width var(--slide), height var(--slide);
 }
-.planet-slot .server-planet > g, .planet-slot .server-planet g[mask] image {
+.orbit-body .server-planet > g, .orbit-body .server-planet g[mask] image {
   transition: transform var(--slide);
 }
-.planet-slot.selected .server-planet {
+.orbit-body.selected {
   width: var(--selected-size);
   height: var(--selected-size);
+}
+.orbit-body.selected .server-planet {
   filter: drop-shadow(0 0 .55em #7945fc36);
 }
-.planet-slot:not(.selected) .server-planet {
+.orbit-body:not(.selected) .server-planet {
   animation: orbit-drift 5.9s ease-in-out var(--delay) infinite alternate;
 }
 @keyframes orbit-drift {
@@ -276,7 +307,7 @@
   width: calc(70 * var(--u));
   height: calc(70 * var(--u));
 }
-.planet-slot.selected::before, .orbit-add::before {
+.orbit-body.selected::before, .orbit-add::before {
   content: '';
   position: absolute;
   width: calc(var(--selected-size) + 28 * var(--u));
@@ -287,12 +318,12 @@
   opacity: 0;
   transition: opacity .2s;
 }
-.orbit-ui:has(.orbit-switch[data-focused='true']) .selected::before,
+.server-stage:has(.orbit-switch[data-focused='true']) .orbit-body.selected::before,
 .orbit-add[data-focused='true']::before { opacity: 1; }
 .orbit-id, .orbit-add span {
   position: absolute;
   font-size: clamp(12px, 21 * var(--u), .96 * var(--detail-unit));
-  top: calc(50% + 53 * var(--u) + .55em);
+  top: calc(50% + 55 * var(--u) + .95em);
   line-height: 1.4;
   left: 0;
   width: 100%;
@@ -313,7 +344,7 @@
   color: #aaa6c1;
   font-size: .84em;
   font-weight: 400;
-  margin-top: .21em;
+  margin-top: .1em;
 }
 .orbit-id small > span + span { white-space: pre; color: #c3badf; flex: none; }
 .orbit-id small > span.expired { color: #e1bb77; }
@@ -357,25 +388,33 @@
   font: 530 .875em/1.2 "Segoe UI", sans-serif;
   color: #e6e3fc;
 }
-.planet-landing {
+.orbit-body {
   position: absolute;
+  display: grid;
+  place-items: center;
   pointer-events: none;
-  aspect-ratio: 1;
-  left: calc(27.8646vw + var(--end-x) * var(--sky-size));
-  top: calc(50% + var(--end-y) * var(--sky-size));
-  transform: translate(-50%, -50%) scale(.16);
-  opacity: 0;
-  animation: orbit-landing var(--fold) both;
+  left: calc(50% + var(--x) * var(--u));
+  top: calc(50% + var(--y) * var(--u));
+  transform: translate(-50%, -50%);
+  --flight: transform var(--fold), left var(--slide), top var(--slide),
+    width var(--slide), height var(--slide);
+  transition: var(--flight), opacity 720ms 100ms ease-in-out, filter 850ms 130ms ease-out;
 }
-@keyframes orbit-landing {
-  from {
-    left: calc(50% + var(--x) * var(--u));
-    top: calc(50% + var(--y) * var(--u));
-    transform: translate(-50%, -50%) scale(1);
-    opacity: 1;
-  }
-  65% { opacity: .72; filter: brightness(2); }
-  to { opacity: 0; filter: brightness(3); }
+.server-stage.adding .orbit-body {
+  transform: translate(-50%, -50%) translate(
+    calc(27.8646vw - 50vw + var(--end-x) * var(--sky-size) - var(--x) * var(--u)),
+    calc(var(--end-y) * var(--sky-size) - var(--y) * var(--u))
+  ) scale(.16);
+  filter: brightness(3);
+  opacity: 0;
+  transition: var(--flight), opacity 720ms 160ms ease-in-out, filter 850ms ease-in;
+}
+.server-stage.adding .orbit-ui { opacity: 0; transition: none; }
+@media (min-aspect-ratio: 5/4) and (min-width: 801px) {
+  /* The moving wordmark crosses the heading's final position on its way up. */
+  .server-stage .orbit-ui h1 { transition: opacity 135ms 845ms ease-out; }
+  .server-stage.adding .orbit-ui h1 { opacity: 0; transition: none; }
+  .server-stage .orbit-ui { transition: opacity 520ms 225ms ease-in-out; }
 }
 .server-summary {
   padding: 1em 0;
@@ -413,12 +452,12 @@
 [data-device="xbox"] .orbit-id small { font-size: .9em; }
 [data-device="xbox"] .orbit-preview {
   font-size: calc(.92 * var(--detail-unit));
-  margin-top: calc(53 * var(--u) + 5.05em);
+  margin-top: calc(55 * var(--u) + 5.55em);
 }
 [data-device="xbox"] .orbit-foot { font-size: calc(.8 * var(--detail-unit)); }
 [data-device="xbox"] .orbit-foot kbd { font-size: .92em; }
 @media (max-aspect-ratio: 5/4), (max-width: 800px) {
-  .server-stage.adding > .login-brand, .planet-landing, .sky-space { display: none; }
+  .server-stage.adding > .login-brand, .server-stage.adding .orbit-body, .sky-space { display: none; }
   .server-stage .auth-page--login { grid-template-columns: 1fr; padding-inline: 6vw; }
 }
 @media (max-width: 680px) {
@@ -434,7 +473,7 @@
   .orbit-ui .orbit-preview { margin-top: calc(6vw + 49px); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .server-stage * { animation: none !important; transition: none !important; }
+  .server-stage *, .server-stage::before { animation: none !important; transition: none !important; }
 }
 .orbit-enter .selected .server-planet,
 .orbit-enter .app-root:not(:has(.server-stage)) .guide__button--logout .server-planet {
