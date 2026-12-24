@@ -112,6 +112,13 @@ float3 Hable(float3 x)
 float4 PSMain(VertexOutput input) : SV_TARGET
 {
     float4 color = SourceTexture.Sample(LinearSampler, input.TexCoord);
+)"
+#ifdef NOIRA_ENABLE_DV5
+R"(
+    if (g_mode == 2) return float4(color.rgb, 1.0f);
+)"
+#endif
+R"(
     color.rgb = saturate(color.rgb);
     if (g_mode == 1)
     {
@@ -259,7 +266,8 @@ float4 PSMain(VertexOutput input) : SV_TARGET
         ID3D11Texture2D* sourceTexture,
         ID3D11Texture2D* targetTexture,
         float sourcePeakLuminance,
-        HdrToneMappingMode mode)
+        HdrToneMappingMode mode,
+        RECT const* destination)
     {
         if (device == nullptr || context == nullptr || sourceTexture == nullptr || targetTexture == nullptr)
         {
@@ -323,6 +331,13 @@ float4 PSMain(VertexOutput input) : SV_TARGET
         viewport.Height = static_cast<float>(targetDescription.Height);
         viewport.MinDepth = 0.0f;
         viewport.MaxDepth = 1.0f;
+        if (destination)
+        {
+            viewport.TopLeftX = static_cast<float>(destination->left);
+            viewport.TopLeftY = static_cast<float>(destination->top);
+            viewport.Width = static_cast<float>(destination->right - destination->left);
+            viewport.Height = static_cast<float>(destination->bottom - destination->top);
+        }
 
         ID3D11RenderTargetView* renderTargets[] = {targetView.Get()};
         ID3D11ShaderResourceView* resources[] = {sourceView.Get()};

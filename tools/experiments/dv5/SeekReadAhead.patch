@@ -1,0 +1,247 @@
+diff --git a/src/NoiraPlayer.Native/Media/HttpMediaInput.cpp b/src/NoiraPlayer.Native/Media/HttpMediaInput.cpp
+index ae92946..c2ff872 100644
+--- a/src/NoiraPlayer.Native/Media/HttpMediaInput.cpp
++++ b/src/NoiraPlayer.Native/Media/HttpMediaInput.cpp
+@@ -190,6 +190,36 @@ namespace winrt::NoiraPlayer::Native::implementation
+         return true;
+     }
+
++    // After reading the index at EOF, the demuxer can restore its old
++    // cursor and immediately replace it with the keyframe position. Only
++    // defer that absolute restore within av_seek_frame. The next read or
++    // EndSeek must validate a still-pending Range before reporting success.
++    int HttpMediaInput::ResolveRange() noexcept
++    {
++        if (m_pendingRange < 0) return m_seekError;
++        auto const position = m_pendingRange;
++        m_pendingRange = -1;
++        if (m_seekError < 0) return m_seekError;
++        auto const startedAt = std::chrono::steady_clock::now();
++        auto const result = m_secure->Seek(position, SEEK_SET, true);
++        auto const waitMs = ElapsedMilliseconds(startedAt);
++        m_snapshot.SeekWaitMs += waitMs;
++        m_snapshot.DataSeekWaitMs += waitMs;
++        if (position > m_pendingFrom) m_snapshot.ForwardDataSeekWaitMs += waitMs;
++        else if (position < m_pendingFrom) m_snapshot.BackwardDataSeekWaitMs += waitMs;
++        else m_snapshot.NoOpDataSeekWaitMs += waitMs;
++        if (result < 0) m_snapshot.LastError = m_seekError = static_cast<int>(result);
++        return m_seekError;
++    }
++
++    int HttpMediaInput::EndSeek() noexcept
++    {
++        ResolveRange();
++        if (m_secure) m_secure->FinishProbe();
++        m_seeking = false;
++        return m_seekError;
++    }
++
+     int HttpMediaInput::ReadCallback(void* opaque, uint8_t* buffer, int bufferLength) noexcept
+     {
+         auto self = static_cast<HttpMediaInput*>(opaque);
+@@ -198,8 +228,8 @@ namespace winrt::NoiraPlayer::Native::implementation
+             return AVERROR(EINVAL);
+         }
+
++        if (self->ResolveRange() < 0) return self->m_seekError;
+         auto startedAt = std::chrono::steady_clock::now();
+-        if (self->m_seekError < 0) return self->m_seekError;
+         auto result = self->m_secure ? self->m_secure->Read(buffer, bufferLength)
+             : avio_read(self->m_innerContext, buffer, bufferLength);
+         // An interrupted body is a byte-stream failure. Once a short packet
+@@ -252,12 +282,33 @@ namespace winrt::NoiraPlayer::Native::implementation
+         }
+
+         auto startedAt = std::chrono::steady_clock::now();
+-        auto before = self->m_secure ? self->m_secure->Position() : avio_tell(self->m_innerContext);
++        auto before = self->m_pendingRange >= 0 ? self->m_pendingRange :
++            self->m_secure ? self->m_secure->Position() : avio_tell(self->m_innerContext);
+         auto const isSizeQuery = (whence & AVSEEK_SIZE) != 0;
+         if (!isSizeQuery && self->m_seekError < 0) return self->m_seekError;
+-        auto result = self->m_secure ? self->m_secure->Seek(offset, whence) : isSizeQuery
+-            ? avio_size(self->m_innerContext)
+-            : avio_seek(self->m_innerContext, offset, whence);
++        auto const absolute = (whence & ~AVSEEK_FORCE) == SEEK_SET;
++        int64_t result;
++        if (!self->m_secure)
++            result = isSizeQuery ? avio_size(self->m_innerContext)
++                : avio_seek(self->m_innerContext, offset, whence);
++        else if (isSizeQuery)
++            result = self->m_secure->Size();
++        else if (self->m_seeking && absolute && self->m_secure->CanResume() &&
++            self->m_secure->Position() == self->m_secure->Size() &&
++            offset >= 0 && offset < self->m_secure->Size())
++        {
++            self->m_pendingFrom = before;
++            result = self->m_pendingRange = offset;
++        }
++        else
++        {
++            if (self->m_pendingRange >= 0)
++            {
++                if (self->ResolveRange() < 0) return self->m_seekError;
++                startedAt = std::chrono::steady_clock::now();
++            }
++            result = self->m_secure->Seek(offset, whence, self->m_seeking);
++        }
+         auto const waitMs = ElapsedMilliseconds(startedAt);
+         self->m_snapshot.SeekWaitMs += waitMs;
+         ++self->m_snapshot.SeekCalls;
+@@ -320,6 +371,7 @@ namespace winrt::NoiraPlayer::Native::implementation
+
+         m_secure.reset();
+         m_retryRead = {};
++        m_pendingRange = -1;
+         m_seeking = false;
+         m_seekError = 0;
+         m_source.clear();
+diff --git a/src/NoiraPlayer.Native/Media/HttpMediaInput.h b/src/NoiraPlayer.Native/Media/HttpMediaInput.h
+index cb98e82..e270703 100644
+--- a/src/NoiraPlayer.Native/Media/HttpMediaInput.h
++++ b/src/NoiraPlayer.Native/Media/HttpMediaInput.h
+@@ -67,11 +67,7 @@ namespace winrt::NoiraPlayer::Native::implementation
+         bool IsOpen() const noexcept;
+         int PendingReadError() const noexcept;
+         void BeginSeek() noexcept { m_seeking = true; m_seekError = 0; }
+-        int EndSeek() noexcept
+-        {
+-            m_seeking = false;
+-            return m_seekError;
+-        }
++        int EndSeek() noexcept;
+         HttpMediaInputSnapshot Snapshot() const noexcept;
+
+     private:
+@@ -88,6 +84,8 @@ namespace winrt::NoiraPlayer::Native::implementation
+         std::function<bool(int)> m_retryRead;
+         // Only latch errors during explicit seeks. After a failure, the old
+         // response is not readable again until a new seek or fresh open.
++        int ResolveRange() noexcept;
++        int64_t m_pendingRange{-1}, m_pendingFrom{};
+         bool m_seeking{false};
+         int m_seekError{0};
+         bool m_open{false};
+diff --git a/src/NoiraPlayer.Native/Media/MediaReadAhead.h b/src/NoiraPlayer.Native/Media/MediaReadAhead.h
+index 7d45a60..ed35a2d 100644
+--- a/src/NoiraPlayer.Native/Media/MediaReadAhead.h
++++ b/src/NoiraPlayer.Native/Media/MediaReadAhead.h
+@@ -194,7 +194,18 @@ namespace winrt::NoiraPlayer::Native::implementation
+             return {m_state->Target, m_state->Blocks.Allocated(), m_state->Peak,
+                 m_state->Blocks.Used(), m_state->Downloaded, m_state->DelayedMs};
+         }
+-        ~MediaReadAhead()
++        ~MediaReadAhead() { Stop(); }
++
++        // Only bytes committed under Mutex before Stop may cross the probe.
++        // The cancelled read still owns its own buffer and cannot publish.
++        uint32_t ConsumeStopped(uint8_t* data, uint32_t count)
++        {
++            std::lock_guard lock(m_state->Mutex);
++            if (!m_state->Stopped) throw winrt::hresult_error(E_FAIL);
++            return m_state->Blocks.Consume(data, count);
++        }
++
++        void Stop() noexcept
+         {
+             Windows::Foundation::IAsyncInfo pending{nullptr};
+             {
+diff --git a/src/NoiraPlayer.Native/Media/ReadAheadBlocks.h b/src/NoiraPlayer.Native/Media/ReadAheadBlocks.h
+index aabedf9..f914f6a 100644
+--- a/src/NoiraPlayer.Native/Media/ReadAheadBlocks.h
++++ b/src/NoiraPlayer.Native/Media/ReadAheadBlocks.h
+@@ -89,7 +89,7 @@ namespace winrt::NoiraPlayer::Native::implementation
+             {
+                 auto& head = m_blocks.front();
+                 auto n = (std::min)(bytes - offset, head.End - head.Begin);
+-                std::memcpy(data + offset, head.Data.get() + head.Begin, n);
++                if (data) std::memcpy(data + offset, head.Data.get() + head.Begin, n);
+                 offset += n;
+                 head.Begin += n;
+                 if (head.Begin == head.End && (m_blocks.size() > 1 || !m_pending))
+diff --git a/src/NoiraPlayer.Native/Media/SecureMediaStream.h b/src/NoiraPlayer.Native/Media/SecureMediaStream.h
+index 97cb5d2..c27b757 100644
+--- a/src/NoiraPlayer.Native/Media/SecureMediaStream.h
++++ b/src/NoiraPlayer.Native/Media/SecureMediaStream.h
+@@ -25,6 +25,8 @@ namespace winrt::NoiraPlayer::Native::implementation
+         std::shared_ptr<ReadAheadSignals> m_signals;
+         std::shared_ptr<ReadAheadMemory> m_memory{std::make_shared<ReadAheadMemory>()};
+         std::unique_ptr<MediaReadAhead> m_ahead;
++        std::unique_ptr<MediaReadAhead> m_saved, m_prefix;
++        int64_t m_savedStart{}, m_savedEnd{};
+         std::chrono::steady_clock::time_point m_retry{};
+         AVIOInterruptCB m_interrupt;
+         int64_t m_size{-1};
+@@ -35,6 +37,7 @@ namespace winrt::NoiraPlayer::Native::implementation
+
+         void DiscardResponse() noexcept
+         {
++            m_prefix.reset();
+             m_ahead.reset();
+             m_stream = nullptr;
+             if (m_response)
+@@ -191,6 +194,14 @@ namespace winrt::NoiraPlayer::Native::implementation
+             try
+             {
+                 if (m_position == m_size) return AVERROR_EOF;
++                if (m_prefix)
++                {
++                    auto const n = m_prefix->ConsumeStopped(data, static_cast<uint32_t>(length));
++                    if (!n) return AVERROR(EIO);
++                    m_position += n;
++                    if (m_position == m_savedEnd) m_prefix.reset();
++                    return static_cast<int>(n);
++                }
+                 // A second timeout is terminal at this offset. FFmpeg may
+                 // call Read again for another stream before surfacing the error.
+                 if (!m_stream) return AVERROR(ETIMEDOUT);
+@@ -247,7 +258,9 @@ namespace winrt::NoiraPlayer::Native::implementation
+             catch (...) { return AVERROR(EIO); }
+         }
+
+-        int64_t Seek(int64_t offset, int whence) noexcept
++        void FinishProbe() noexcept { m_saved.reset(); }
++
++        int64_t Seek(int64_t offset, int whence, bool demuxSeek = false) noexcept
+         {
+             whence &= ~AVSEEK_FORCE;
+             if (whence == AVSEEK_SIZE) return m_size;
+@@ -257,13 +270,38 @@ namespace winrt::NoiraPlayer::Native::implementation
+             if (offset < -base || offset > m_size - base) return AVERROR(EINVAL);
+             auto position = base + offset;
+             if (position == m_position && m_stream) return position;
++            // Trial only. Freeze the old queue on the first tiny index probe.
++            // Never keep two live producers or reuse bytes from a weak tag.
++            auto saved = std::move(m_saved);
++            if (demuxSeek && !saved && CanResume() && m_ahead &&
++                m_responseEnd == m_size && position > m_position &&
++                position < m_size && m_size - position <= 65536)
++            {
++                m_ahead->Stop();
++                m_savedStart = m_position;
++                m_savedEnd = m_position + m_ahead->Snapshot().Available;
++                m_saved = std::move(m_ahead);
++            }
+             // Do not keep a producer filling the old range while waiting for
+             // a new one. Keep its size and validator, never its unread bytes.
+             DiscardResponse();
+             if (position == m_size) return m_position = position;
+             try
+             {
+-                Open(position, true);
++                if (demuxSeek && saved && position >= m_savedStart && position < m_savedEnd &&
++                    m_savedEnd < m_size && m_savedEnd - position >= 1024 * 1024)
++                {
++                    saved->ConsumeStopped(nullptr, static_cast<uint32_t>(position - m_savedStart));
++                    // Revalidate before publishing even the first cached byte.
++                    Open(m_savedEnd, true);
++                    m_prefix = std::move(saved);
++                    m_position = position;
++                }
++                else
++                {
++                    saved.reset();
++                    Open(position, true);
++                }
+                 return position;
+             }
+             catch (winrt::hresult_canceled const&) { return AVERROR(ETIMEDOUT); }

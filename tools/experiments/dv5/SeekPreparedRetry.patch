@@ -1,0 +1,193 @@
+diff --git a/src/NoiraPlayer.Native/Media/FfmpegMediaSource.cpp b/src/NoiraPlayer.Native/Media/FfmpegMediaSource.cpp
+index c79218c..d1530a5 100644
+--- a/src/NoiraPlayer.Native/Media/FfmpegMediaSource.cpp
++++ b/src/NoiraPlayer.Native/Media/FfmpegMediaSource.cpp
+@@ -702,6 +702,12 @@ namespace winrt::NoiraPlayer::Native::implementation
+             {
+                 if (!m_readRecoveryEnabled || InterruptCallback(this)) return false;
+                 return ObserveReadError(error, true) == FfmpegReadDisposition::Retry;
++            }, [this]
++            {
++                // Do not count recovery while old packets are still draining.
++                // The ordinary callback consumes the budget at actual EIO.
++                return m_readRecoveryEnabled && !InterruptCallback(this) &&
++                    m_readRecovery.Snapshot().ConsecutiveReadErrors == 0;
+             });
+         }
+         m_open = true;
+diff --git a/src/NoiraPlayer.Native/Media/HttpMediaInput.cpp b/src/NoiraPlayer.Native/Media/HttpMediaInput.cpp
+index c2ff872..7a26f24 100644
+--- a/src/NoiraPlayer.Native/Media/HttpMediaInput.cpp
++++ b/src/NoiraPlayer.Native/Media/HttpMediaInput.cpp
+@@ -246,6 +246,16 @@ namespace winrt::NoiraPlayer::Native::implementation
+             catch (winrt::hresult_canceled const&) { result = AVERROR(ETIMEDOUT); break; }
+             catch (...) { break; }
+         }
++        // A denied/exhausted byte retry or rejected validator is final for
++        // this demux operation. Matroska resync must not issue an overlapping
++        // Range after EIO. The next explicit BeginSeek can start afresh.
++        if (result == AVERROR(EIO) && self->HandlesReadRetry() && self->m_secure->CanRetryBody())
++            self->m_seekError = result;
++        if (result > 0 && !self->m_seeking && self->m_secure && self->m_canPrepare)
++        {
++            auto const missing = self->m_secure->MissingOffset();
++            if (missing >= 0 && self->m_canPrepare()) self->m_secure->PrepareRetry(missing);
++        }
+         self->m_snapshot.ReadWaitMs += ElapsedMilliseconds(startedAt);
+         ++self->m_snapshot.ReadCalls;
+         if (result > 0)
+@@ -371,6 +381,7 @@ namespace winrt::NoiraPlayer::Native::implementation
+
+         m_secure.reset();
+         m_retryRead = {};
++        m_canPrepare = {};
+         m_pendingRange = -1;
+         m_seeking = false;
+         m_seekError = 0;
+diff --git a/src/NoiraPlayer.Native/Media/HttpMediaInput.h b/src/NoiraPlayer.Native/Media/HttpMediaInput.h
+index e270703..28245eb 100644
+--- a/src/NoiraPlayer.Native/Media/HttpMediaInput.h
++++ b/src/NoiraPlayer.Native/Media/HttpMediaInput.h
+@@ -55,7 +55,11 @@ namespace winrt::NoiraPlayer::Native::implementation
+             AVIOInterruptCB const& interruptCallback,
+             std::shared_ptr<ReadAheadSignals> signals = {});
+         void Attach(AVFormatContext* formatContext);
+-        void SetReadRetryPolicy(std::function<bool(int)> policy) { m_retryRead = std::move(policy); }
++        void SetReadRetryPolicy(std::function<bool(int)> policy, std::function<bool()> canPrepare)
++        {
++            m_retryRead = std::move(policy);
++            m_canPrepare = std::move(canPrepare);
++        }
+         bool HandlesReadRetry() const noexcept { return m_secure && bool(m_retryRead); }
+         bool ReopenAt(
+             int64_t byteOffset,
+@@ -82,7 +86,8 @@ namespace winrt::NoiraPlayer::Native::implementation
+         int64_t m_expectedSize{-1};
+         int m_pendingReadError{0};
+         std::function<bool(int)> m_retryRead;
+-        // Only latch errors during explicit seeks. After a failure, the old
++        std::function<bool()> m_canPrepare;
++        // Latch explicit seek errors and terminal body retry failures. The old
+         // response is not readable again until a new seek or fresh open.
+         int ResolveRange() noexcept;
+         int64_t m_pendingRange{-1}, m_pendingFrom{};
+diff --git a/src/NoiraPlayer.Native/Media/MediaReadAhead.h b/src/NoiraPlayer.Native/Media/MediaReadAhead.h
+index ed35a2d..fbddff0 100644
+--- a/src/NoiraPlayer.Native/Media/MediaReadAhead.h
++++ b/src/NoiraPlayer.Native/Media/MediaReadAhead.h
+@@ -64,7 +64,7 @@ namespace winrt::NoiraPlayer::Native::implementation
+             bool Direct{};
+             bool Running{false};
+             bool Stopped{false};
+-            bool Failed{false};
++            std::atomic_bool Failed{false};
+             Windows::Foundation::IAsyncInfo Pending{nullptr};
+         };
+
+@@ -188,6 +188,12 @@ namespace winrt::NoiraPlayer::Native::implementation
+             uint32_t Target, Allocated, Peak, Available;
+             uint64_t Downloaded, DelayedMs;
+         };
++        uint32_t FailedTail() const noexcept
++        {
++            if (!m_state->Failed) return 0;
++            std::lock_guard lock(m_state->Mutex);
++            return !m_state->Stopped && m_state->Left > 0 ? m_state->Blocks.Used() : 0;
++        }
+         Metrics Snapshot() const
+         {
+             std::lock_guard lock(m_state->Mutex);
+diff --git a/src/NoiraPlayer.Native/Media/SecureMediaStream.h b/src/NoiraPlayer.Native/Media/SecureMediaStream.h
+index c27b757..c7e5c65 100644
+--- a/src/NoiraPlayer.Native/Media/SecureMediaStream.h
++++ b/src/NoiraPlayer.Native/Media/SecureMediaStream.h
+@@ -35,8 +35,21 @@ namespace winrt::NoiraPlayer::Native::implementation
+         winrt::hstring m_strongTag;
+         bool m_seekable{false};
+
++        using Send = Windows::Foundation::IAsyncOperationWithProgress<
++            Windows::Web::Http::HttpResponseMessage, Windows::Web::Http::HttpProgress>;
++        Send m_prepared{nullptr};
++        int64_t m_preparedOffset{-1};
++
++        void CancelPrepared() noexcept
++        {
++            if (!m_prepared) return;
++            try { m_prepared.Cancel(); } catch (...) {}
++            m_prepared = nullptr;
++        }
++
+         void DiscardResponse() noexcept
+         {
++            CancelPrepared();
+             m_prefix.reset();
+             m_ahead.reset();
+             m_stream = nullptr;
+@@ -82,8 +95,7 @@ namespace winrt::NoiraPlayer::Native::implementation
+             return Windows::Web::Http::HttpClient(filter);
+         }
+
+-        Windows::Web::Http::HttpResponseMessage Request(Windows::Web::Http::HttpClient const& client,
+-            int64_t offset, std::chrono::seconds timeout)
++        Send StartRange(Windows::Web::Http::HttpClient const& client, int64_t offset)
+         {
+             using namespace Windows::Web::Http;
+             HttpRequestMessage request(HttpMethod::Get(), m_uri);
+@@ -91,7 +103,7 @@ namespace winrt::NoiraPlayer::Native::implementation
+                 throw winrt::hresult_invalid_argument();
+             if (!m_strongTag.empty() && !request.Headers().TryAppendWithoutValidation(L"If-Range", m_strongTag))
+                 throw winrt::hresult_invalid_argument();
+-            return Await(client.SendRequestAsync(request, HttpCompletionOption::ResponseHeadersRead), timeout);
++            return client.SendRequestAsync(request, HttpCompletionOption::ResponseHeadersRead);
+         }
+
+     public:
+@@ -104,6 +116,26 @@ namespace winrt::NoiraPlayer::Native::implementation
+             Open(0);
+         }
+
++        ~SecureMediaStream() { CancelPrepared(); }
++
++        // Only the demux thread may initiate a request. The failed producer
++        // will never commit more bytes, so position + unread is stable.
++        int64_t MissingOffset() const noexcept
++        {
++            if (!m_ahead || m_prepared || m_responseEnd != m_size || !CanResume() ||
++                !m_signals->Presented || m_signals->Paused) return -1;
++            auto const left = m_ahead->FailedTail();
++            return left >= 128 * 1024 && left < m_size - m_position ? m_position + left : -1;
++        }
++        void PrepareRetry(int64_t offset) noexcept
++        {
++            // At most one send for this failed response. A synchronous send
++            // failure is not permission to repeat on every buffered read.
++            if (offset == m_preparedOffset) return;
++            m_preparedOffset = offset;
++            try { m_prepared = StartRange(m_client, offset); } catch (...) {}
++        }
++
+         void Open(int64_t offset, bool reposition = false)
+         {
+             using namespace Windows::Web::Http;
+@@ -114,7 +146,11 @@ namespace winrt::NoiraPlayer::Native::implementation
+             // deadline. Initial opens and sequential read recovery have their own budgets.
+             auto const timedRange = reposition && m_seekable && !m_strongTag.empty();
+             auto const timeout = std::chrono::seconds(timedRange ? 3 : 20);
+-            try { response = Request(m_client, offset, timeout); }
++            Send pending{nullptr};
++            if (!reposition && offset == m_preparedOffset) pending = std::move(m_prepared);
++            CancelPrepared();
++            m_preparedOffset = -1;
++            try { response = Await(pending ? pending : StartRange(m_client, offset), timeout); }
+             catch (winrt::hresult_error const& error)
+             {
+                 // WinHTTP may abort the next send during rapid seeks while the
+@@ -126,7 +162,7 @@ namespace winrt::NoiraPlayer::Native::implementation
+                 std::this_thread::sleep_for(std::chrono::milliseconds(25));
+                 if (m_interrupt.callback && m_interrupt.callback(m_interrupt.opaque)) throw winrt::hresult_canceled();
+                 auto fresh = CreateClient();
+-                response = Request(fresh, offset, timeout);
++                response = Await(StartRange(fresh, offset), timeout);
+                 m_client = fresh;
+             }
+             auto status = response.StatusCode();

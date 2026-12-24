@@ -1,0 +1,12 @@
+{"name":"ffmpeg","variant":"reference","recovery":1877.15,"gap":54.5075,"drops":0,"first":119580000,"issues":[]}
+{"name":"ffmpeg","variant":"candidate","recovery":1866.21,"gap":54.7196,"drops":0,"first":119580000,"issues":[]}
+{"name":"ffmpeg","variant":"candidate","recovery":1868.59,"gap":49.802,"drops":0,"first":119580000,"issues":[]}
+{"name":"ffmpeg","variant":"reference","recovery":1869.1,"gap":49.6015,"drops":0,"first":119580000,"issues":[]}
+{"name":"jitter","variant":"reference","recovery":1668.46,"gap":48.3678,"drops":0,"first":119580000,"issues":[]}
+{"name":"jitter","variant":"candidate","recovery":1722.7,"gap":48.8181,"drops":0,"first":119580000,"issues":[]}
+{"name":"dip","variant":"candidate","recovery":1918.9,"gap":48.4888,"drops":0,"first":119580000,"issues":[]}
+{"name":"dip","variant":"reference","recovery":1956.06,"gap":50.7848,"drops":0,"first":119580000,"issues":[]}
+{"name":"blackout","variant":"reference","recovery":5460.58,"gap":48.3208,"drops":0,"first":119580000,"issues":[]}
+{"name":"blackout","variant":"candidate","recovery":5432.17,"gap":51.0153,"drops":0,"first":119580000,"issues":[]}
+{"name":"slow","variant":"candidate","recovery":11063.9,"gap":48.2574,"drops":0,"first":119580000,"issues":[]}
+{"name":"slow","variant":"reference","recovery":7135.29,"gap":278.959,"drops":6,"first":119580000,"issues":["continuity"]}

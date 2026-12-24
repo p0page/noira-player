@@ -535,6 +535,11 @@ namespace winrt::NoiraPlayer::Native::implementation
                 case VideoRenderPath::VideoProcessor:
                     ++m_videoRenderVideoProcessorFrameCount;
                     break;
+#ifdef NOIRA_ENABLE_DV5
+                case VideoRenderPath::RgbShader:
+                    ++m_videoRenderPostProcessFrameCount;
+                    return;
+#endif
                 case VideoRenderPath::None:
                 default:
                     return;

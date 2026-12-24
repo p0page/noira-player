@@ -27,6 +27,9 @@ namespace winrt::NoiraPlayer::Native::implementation
         return metadata;
     }
 
+#ifdef NOIRA_ENABLE_DV5
+    namespace dv5 { class Pipeline; }
+#endif
     class VideoRenderer
     {
     public:
@@ -34,8 +37,17 @@ namespace winrt::NoiraPlayer::Native::implementation
 
         VideoRenderPhaseSample Render(DecodedVideoFrame const& frame, bool hdrDisplayActive);
         void ClearToBlack();
+#ifdef NOIRA_ENABLE_DV5
+        void PrimeDolbyVision(DecodedVideoFrame const& frame, bool hdr);
+        void ResetDolbyVisionAfterSeek() noexcept;
+        bool HasDolbyVisionPipeline() const noexcept { return !!m_dv; }
+#endif
 
     private:
+#ifdef NOIRA_ENABLE_DV5
+        void PrepareDolbyVision(DecodedVideoFrame const& frame, bool hdr);
+        std::shared_ptr<dv5::Pipeline> m_dv;
+#endif
         DxDeviceResources& m_deviceResources;
         VideoHdrKind m_currentHdrKind{VideoHdrKind::None};
     };

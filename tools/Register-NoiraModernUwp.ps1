@@ -9,12 +9,17 @@ param(
     [string]$MsBuildPath = '',
     [string]$LayoutDirectory = '',
     [switch]$SkipBuild,
+    [switch]$EnableDv5,
+    [switch]$Dv5Lab,
     [switch]$Candidate,
     [switch]$ValidateOnly,
     [switch]$Launch
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Dv5Lab -and !$Candidate) {
+    throw 'Use the isolated DV5 Lab layout only.'
+}
 if ($Candidate -and ($Configuration -ne 'Release' -or !$ValidateOnly -or !$LayoutDirectory)) {
     throw "Candidate staging requires Release, ValidateOnly and a fresh explicit layout."
 }
@@ -82,6 +87,8 @@ function Get-MsBuildProperties(
         "/p:Configuration=$Configuration",
         "/p:Platform=$Platform",
         "/p:RuntimeIdentifier=win-$Platform",
+        "/p:NoiraEnableDv5=$($EnableDv5.IsPresent)",
+        "/p:NoiraDv5Lab=$($Dv5Lab.IsPresent)",
         '/getProperty:MSBuildProjectName,OutDir,NativeOutputPath,PublishDir,IntermediateOutputPath',
         '/nologo'
     )
@@ -115,6 +122,8 @@ if (-not $SkipBuild) {
 
     $buildArguments += @('-MsBuildPath', $resolvedMsBuildPath)
 
+    if ($EnableDv5) { $buildArguments += '-EnableDv5' }
+    if ($Dv5Lab) { $buildArguments += '-Dv5Lab' }
     Invoke-CheckedProcess 'powershell' $buildArguments
 }
 
@@ -148,7 +157,8 @@ if (-not (Test-Path -LiteralPath $nativeExePath)) {
 }
 
 if ([string]::IsNullOrWhiteSpace($LayoutDirectory)) {
-    $LayoutDirectory = Join-Path $projectDirectory "bin\Modern\AppxLayouts\$Configuration\$Platform\NativeAot"
+    $flavor = if ($EnableDv5) { 'Dv5' } else { 'Modern' }
+    $LayoutDirectory = Join-Path $projectDirectory "bin\$flavor\AppxLayouts\$Configuration\$Platform\NativeAot"
 }
 elseif (-not [System.IO.Path]::IsPathRooted($LayoutDirectory)) {
     $LayoutDirectory = Join-Path $repoRoot $LayoutDirectory

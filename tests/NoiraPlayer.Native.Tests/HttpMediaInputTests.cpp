@@ -48,6 +48,44 @@ int main(int argc, char** argv)
     assert(ReadAheadBlocks::Total() == 0);
     using namespace winrt::NoiraPlayer::Native::implementation;
     {
+        // Never make healthy, short, or already buffered reads wait.
+        assert(ReadAheadPolicy::SeekReserve(60000000, 6000000, 1000000, 32*mb, 0) > 20*mb);
+        assert(!ReadAheadPolicy::SeekReserve(60000000, 8000000, 1000000, 32*mb, 0));
+        assert(!ReadAheadPolicy::SeekReserve(0, 6000000, 1000000, 32*mb, 0));
+        assert(!ReadAheadPolicy::SeekReserve(60000000, 65536, 1000000, 32*mb, 0));
+        assert(!ReadAheadPolicy::SeekReserve(60000000, 6000000, 1000000, 32*mb, 9*mb));
+        assert(!ReadAheadPolicy::SeekReserve(60000000, 6000000, 1000000, 0, 0));
+        assert(ReadAheadPolicy::SeekReserve(60000000, 6000000, 1000000, 8*mb, 0) == 6*mb);
+        assert(ReadAheadPolicy::SeekReserve(60000000, 6000000, 1000000, 32*mb, 0, true) == 6000000);
+        assert(!ReadAheadPolicy::SeekReserve(60000000, 6000000, 1000000, 4*mb, 0, true));
+        assert(!ReadAheadPolicy::SeekReserve(60000000, 7125000, 1000000, 32*mb, 0));
+    }
+    {
+        SeekHistory h, other;
+        std::vector<uint8_t> original(2*mb), copy(2*mb);
+        for (size_t i = 0; i < original.size(); ++i) original[i] = static_cast<uint8_t>(i % 251);
+        constexpr int64_t size = 256*mb;
+        assert(!h.Select(5, size, false) && !SeekHistory::Total());
+        assert(!h.Select(size-10, size, true) && !SeekHistory::Total());
+        assert(!h.Select(5, size, true));
+        h.Record(6, original.data(), mb); // no holes
+        h.Record(5, original.data(), mb);
+        h.Record(5+mb, original.data()+mb, mb);
+        assert(h.Select(5, size, true) == 2*mb);
+        assert(h.Copy(5, copy.data(), mb+7) == mb+7);
+        assert(h.Copy(5+mb+7, copy.data()+mb+7, mb) == mb-7);
+        assert(copy == original && !h.Copy(4, copy.data(), 1));
+        for (int i=1; i<6; ++i) assert(!h.Select(i*20*mb, size, true));
+        assert(SeekHistory::Total() == SeekHistory::Capacity);
+        assert(!other.Select(100, size, true));
+        other.Record(100, original.data(), mb);
+        assert(!other.Copy(100, copy.data(), mb));
+        assert(h.Select(5, size, true) == 2*mb);
+        assert(!h.Select(150*mb, size, true));
+        assert(h.Select(5, size, true) == 2*mb); // recently touched, retained
+        assert(!h.Select(5, size, false) && !SeekHistory::Total());
+    }
+    {
         ReadAheadBudget budget{1024ull*mb,640ull*mb,0,128};
         auto target = [&](uint64_t rate = 80000000) { return ReadAheadPolicy::Target(budget,rate,32*mb); };
         assert(target() == 128*mb && target(10000000) == 32*mb && target(0) == 32*mb);
@@ -140,6 +178,45 @@ int main(int argc, char** argv)
         AVIOInterruptCB interrupt{};
         const std::string scenario(argv[1]);
 #ifdef NOIRA_BUFFER_TEST
+        if (scenario.starts_with("history"))
+        {
+            auto signals = std::make_shared<ReadAheadSignals>();
+            signals->Presented = true;
+            SecureMediaStream stream(argv[2], interrupt, signals);
+            stream.SimulateBudget({1024ull*mb,500ull*mb,0,32});
+            auto check = [&](int bytes) {
+                std::array<uint8_t,65536> out{};
+                while (bytes > 0)
+                {
+                    auto pos = stream.Position();
+                    auto n = stream.Read(out.data(), (std::min)(bytes, static_cast<int>(out.size())));
+                    assert(n > 0 && n <= bytes);
+                    for (int i=0; i<n; ++i) assert(out[i] == (pos+i)%251);
+                    bytes -= n;
+                }
+            };
+            auto seek = [&](int64_t offset) { return stream.Seek(offset, SEEK_SET, true); };
+            assert(seek(100) == 100);
+            check(2*mb);
+            assert(seek(24*mb) == 24*mb);
+            check(65536);
+            if (scenario=="history-pressure")
+                stream.SimulateBudget({1024ull*mb,950ull*mb,0,32,true});
+            auto result = seek(100);
+            if (scenario=="history-changed" || scenario=="history-offset")
+            {
+                assert(result < 0);
+                uint8_t byte{};
+                assert(stream.Read(&byte, 1) < 0);
+            }
+            else
+            {
+                assert(result == 100);
+                if (scenario=="history-pressure") assert(!SeekHistory::Total());
+                check(2*mb+4096); // verify both sides of the join
+            }
+            return 0;
+        }
         if (scenario == "capacity")
         {
             for (int round = 0; round < 5; ++round)

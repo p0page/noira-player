@@ -1,6 +1,6 @@
 param([int]$ProcessId, [long]$Started, [guid]$Run)
 $ErrorActionPreference = 'Stop'
-$package = Get-AppxPackage -Name NoiraPlayer.App
+$package = if ($env:NOIRA_DV5_INTEGRATION -eq '1') { Get-AppxPackage -Name Noira.DV5.Integration } else { Get-AppxPackage -Name NoiraPlayer.App }
 $target = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
 if (!$target) { return }
 $trace = Join-Path $env:LOCALAPPDATA "Packages\$($package.PackageFamilyName)\LocalState\fixture-$($Run.ToString('N')).log"

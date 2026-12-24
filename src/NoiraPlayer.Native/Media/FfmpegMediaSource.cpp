@@ -29,6 +29,8 @@ namespace
     using SteadyClock = std::chrono::steady_clock;
     constexpr int64_t OpenTimeoutMilliseconds = 30'000;
     constexpr int64_t ReadTimeoutMilliseconds = 20'000;
+    constexpr int64_t SeekTimeoutMilliseconds = 8'000;
+    constexpr int64_t LandingTimeoutMilliseconds = 12'000;
     constexpr int64_t PacketRecoveryBudgetNs = 24'000'000'000;
     constexpr uint64_t MaxSwitchPacketCacheBytesPerStream = 8ULL * 1024ULL * 1024ULL;
     constexpr size_t MaxSwitchPacketCachePacketsPerStream = 4096;
@@ -692,6 +694,22 @@ namespace winrt::NoiraPlayer::Native::implementation
 
         m_url = url;
         m_avformatVersion = static_cast<uint32_t>(avformat_version());
+        if (m_httpMediaInput)
+        {
+            // Share the packet recovery budget and counters. Only a complete
+            // demux packet (not a successful HTTP response) proves recovery.
+            m_httpMediaInput->SetReadRetryPolicy([this](int error)
+            {
+                if (!m_readRecoveryEnabled || InterruptCallback(this)) return false;
+                return ObserveReadError(error, true) == FfmpegReadDisposition::Retry;
+            }, [this]
+            {
+                // Do not count recovery while old packets are still draining.
+                // The ordinary callback consumes the budget at actual EIO.
+                return m_readRecoveryEnabled && !InterruptCallback(this) &&
+                    m_readRecovery.Snapshot().ConsecutiveReadErrors == 0;
+            });
+        }
         m_open = true;
     }
 
@@ -773,6 +791,8 @@ namespace winrt::NoiraPlayer::Native::implementation
         m_url.clear();
         m_avformatVersion = 0;
         m_ioDeadlineNanoseconds.store(0, std::memory_order_release);
+        m_pendingLanding.reset();
+        m_bufferSignals.reset();
         m_timeline.Reset();
         m_lastSeekDemuxTargetTicks = -1;
         m_readTiming = {};
@@ -1114,6 +1134,9 @@ namespace winrt::NoiraPlayer::Native::implementation
         int64_t targetPositionTicks,
         int64_t currentPositionTicks)
     {
+        // The previous worker has been joined. A cache hit supersedes any
+        // pending network landing just as a new physical seek would.
+        m_pendingLanding.reset();
         if (m_seekInterruptedRead)
         {
             // A partial packet cannot be resumed via the replay cache.
@@ -1205,6 +1228,18 @@ namespace winrt::NoiraPlayer::Native::implementation
         return snapshot;
     }
 
+    FfmpegReadDisposition FfmpegMediaSource::ObserveReadError(int error, bool allowRetry) noexcept
+    {
+        if (!m_readRecovery.Snapshot().ConsecutiveReadErrors)
+            m_readRecoveryStartedNanoseconds = SteadyClockNanoseconds();
+        auto const disposition = m_readRecovery.ObserveError(
+            error, error == AVERROR_EOF, error == AVERROR(EAGAIN) || error == AVERROR(EINTR),
+            m_isHttpSource, m_interruptRequested.load(std::memory_order_acquire),
+            m_readRecoveryEnabled && allowRetry && error != AVERROR(ETIMEDOUT));
+        m_readTiming.Recovery = m_readRecovery.Snapshot();
+        return disposition;
+    }
+
     bool FfmpegMediaSource::TryReadPacket(int32_t streamIndex, AVPacket* packet)
     {
         std::lock_guard lock(m_demuxMutex);
@@ -1233,6 +1268,15 @@ namespace winrt::NoiraPlayer::Native::implementation
             while (true)
             {
                 if (!deadline) deadline = SteadyClockNanoseconds() + PacketRecoveryBudgetNs;
+                if (m_pendingLanding)
+                {
+                    deadline = (std::min)(deadline, m_pendingLanding->DeadlineNs);
+                    if (SteadyClockNanoseconds() >= deadline)
+                    {
+                        readResult = AVERROR(ETIMEDOUT);
+                        break;
+                    }
+                }
                 auto const attemptDeadline = SteadyClockNanoseconds() + ReadTimeoutMilliseconds * 1000000;
                 m_ioDeadlineNanoseconds.store((std::min)(deadline, attemptDeadline), std::memory_order_release);
                 auto const readStartedAt = SteadyClock::now();
@@ -1262,23 +1306,11 @@ namespace winrt::NoiraPlayer::Native::implementation
                         effectiveReadResult = AVERROR(ETIMEDOUT);
                     }
 
-                    auto const recoveryBefore = m_readRecovery.Snapshot();
-                    if (recoveryBefore.ConsecutiveReadErrors == 0)
-                    {
-                        m_readRecoveryStartedNanoseconds = SteadyClockNanoseconds();
-                    }
-
                     auto const transientReadError =
                         effectiveReadResult == AVERROR(EAGAIN) || effectiveReadResult == AVERROR(EINTR);
-                    auto const disposition = m_readRecovery.ObserveError(
-                        effectiveReadResult,
-                        effectiveReadResult == AVERROR_EOF,
-                        transientReadError,
-                        m_isHttpSource,
-                        m_interruptRequested.load(std::memory_order_acquire),
-                        m_readRecoveryEnabled && effectiveReadResult != AVERROR(ETIMEDOUT) &&
-                            SteadyClockNanoseconds() < deadline);
-                    m_readTiming.Recovery = m_readRecovery.Snapshot();
+                    auto const handled = m_httpMediaInput && m_httpMediaInput->HandlesReadRetry();
+                    auto const disposition = ObserveReadError(effectiveReadResult,
+                        (!handled || transientReadError) && SteadyClockNanoseconds() < deadline);
                     if (disposition == FfmpegReadDisposition::Retry)
                     {
                         AppendNativePlaybackDiagnostic(
@@ -1350,6 +1382,11 @@ namespace winrt::NoiraPlayer::Native::implementation
 
                 if (auto packetPosition = PacketPositionTicks(scratchPacket))
                 {
+                    if (m_pendingLanding && scratchPacket->stream_index == m_pendingLanding->VideoStream &&
+                        packetPosition.value() >= m_pendingLanding->TargetTicks)
+                    {
+                        m_pendingLanding.reset();
+                    }
                     m_seekReplayCache.ObservePacket(scratchPacket, packetPosition.value());
                 }
 
@@ -1427,18 +1464,35 @@ namespace winrt::NoiraPlayer::Native::implementation
             throw winrt::hresult_invalid_argument(L"Seek stream index is invalid.");
         }
 
-        m_lastSeekDemuxTargetTicks = m_timeline.ToDemuxTicks(positionTicks);
+        m_pendingLanding.reset();
+        auto const demuxTarget = m_timeline.ToDemuxTicks(positionTicks);
         auto timestamp = av_rescale_q(
-            m_lastSeekDemuxTargetTicks,
+            demuxTarget,
             HundredNanosecondTimeBase,
             stream->time_base);
-        BeginBlockingIo(ReadTimeoutMilliseconds);
+        // Some demuxers accept a seek even when the underlying Range failed.
+        // Never commit that position or start preroll against the old response.
+        auto const started = SteadyClockNanoseconds();
+        BeginBlockingIo(m_isHttpSource ? SeekTimeoutMilliseconds : ReadTimeoutMilliseconds);
+        if (m_httpMediaInput) m_httpMediaInput->BeginSeek();
         auto result = av_seek_frame(m_formatContext, streamIndex, timestamp, AVSEEK_FLAG_BACKWARD);
+        auto const transportError = m_httpMediaInput ? m_httpMediaInput->EndSeek() : 0;
+        if (m_interruptRequested.load(std::memory_order_acquire) || m_seekInterruptedRead)
+            throw winrt::hresult_canceled();
+        if (m_isHttpSource && (transportError == AVERROR(ETIMEDOUT) ||
+            SteadyClockNanoseconds() >= m_ioDeadlineNanoseconds.load(std::memory_order_acquire)))
+        {
+            throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_TIMEOUT), L"Network media seek timed out.");
+        }
+        if (transportError < 0) throw CreateFfmpegError("media range seek", transportError);
         if (result < 0)
         {
             throw CreateFfmpegError("av_seek_frame", result);
         }
 
+        m_lastSeekDemuxTargetTicks = demuxTarget;
+        if (m_isHttpSource && positionTicks > 0)
+            m_pendingLanding = PendingLanding{streamIndex, positionTicks, started + LandingTimeoutMilliseconds * 1'000'000};
         ClearPacketQueues();
         m_seekReplayCache.Clear();
     }

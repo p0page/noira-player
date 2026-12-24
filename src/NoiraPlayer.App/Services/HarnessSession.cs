@@ -27,12 +27,39 @@ namespace NoiraPlayer.App.Services
         public static bool Controls { get; private set; }
         public static string Item { get; private set; } = "";
         public static string Source { get; private set; } = "";
+        public static long[] SeekTargets { get; private set; } = Array.Empty<long>();
         public static long LastTestTicks { get; private set; }
         private static string _title = "";
         private static int _offset = -1;
 
+        // Dev Portal supplies a one-shot login to a separate Xbox test identity.
+        // Never add the launch file to the app package or the remote selection.
+        public static string? ConsoleSearch => Remote && _consoleAddress != null ? _title : null;
+        private static string? _consoleAddress;
+        private static string? _consolePassword;
+
         public static void Initialize(string arguments)
         {
+            if (Windows.ApplicationModel.Package.Current.Id.Name == "Noira.DV5.XboxIntegration")
+            {
+                var path = Path.Combine(ApplicationData.Current.LocalFolder.Path, "integration.json");
+                if (!File.Exists(path)) return;
+                var bytes = File.ReadAllBytes(path);
+                File.Delete(path);
+                using var doc = JsonDocument.Parse(bytes);
+                var data = doc.RootElement;
+                if (!Guid.TryParseExact(Field(data, "run"), "N", out var id) ||
+                    !System.Net.IPAddress.TryParse(Field(data, "address"), out var ip) ||
+                    !data.GetProperty("port").TryGetUInt16(out var serverPort) || serverPort < 1024) return;
+                var octets = ip.GetAddressBytes();
+                if (octets.Length != 4 || !(octets[0] == 10 || octets[0] == 172 && octets[1] >= 16 && octets[1] <= 31 ||
+                    octets[0] == 192 && octets[1] == 168)) return;
+                _consoleAddress = ip.ToString();
+                _consolePassword = Field(data, "password");
+                var targetPath = Path.Combine(ApplicationData.Current.LocalFolder.Path, $"fixture-{id:N}.target.json");
+                File.WriteAllText(targetPath, data.GetProperty("selection").GetRawText());
+                arguments = $"noira-fixture:{id:N}:{serverPort}:remote";
+            }
             var parts = (arguments ?? "").Split(':');
             if (parts.Length != 4 || parts[0] != "noira-fixture" ||
                 !Guid.TryParseExact(parts[1], "N", out var run) ||
@@ -56,12 +83,28 @@ namespace NoiraPlayer.App.Services
                     Source = Field(target, "sourceId");
                     if (target.TryGetProperty("lastTestTicks", out var ticks) && ticks.TryGetInt64(out var last) &&
                         last > 0 && last < TimeSpan.FromSeconds(90).Ticks) LastTestTicks = last;
+                    if ((_consoleAddress != null || Windows.ApplicationModel.Package.Current.Id.Name == "Noira.DV5.Integration")
+                        && target.TryGetProperty("seekTargets", out var plan))
+                    {
+                        if (plan.GetArrayLength() is < 2 or > 24) throw new InvalidDataException();
+                        var targets = new long[plan.GetArrayLength()];
+                        var index = 0;
+                        foreach (var entry in plan.EnumerateArray())
+                        {
+                            var tick = entry.GetInt64();
+                            if (tick <= 0 || tick > TimeSpan.FromMinutes(10).Ticks) throw new InvalidDataException();
+                            targets[index++] = tick;
+                        }
+                        SeekTargets = targets;
+                    }
                     _title = Field(target, "name");
                     Remote = System.Text.RegularExpressions.Regex.IsMatch(Item, @"\A[a-zA-Z0-9_-]{1,128}\z")
                         && Source.Length > 0 && _title.Length > 0 && _title.Length <= 250;
                 }
                 catch (Exception) { Remote = false; }
                 if (!Remote) Mark("target-failed");
+                else if (_consoleAddress != null || Windows.ApplicationModel.Package.Current.Id.Name == "Noira.DV5.Integration")
+                    _labPort = port;
                 return;
             }
             Session = new EmbySession {
@@ -69,6 +112,48 @@ namespace NoiraPlayer.App.Services
                 UserName = "Fixture", AccessToken = "local-fixture"
             };
             Mark("cold-start");
+        }
+
+        // Local Emby uses the packaged app's real HTTP and auth client. Only the
+        // dedicated debug identity may consume the one-shot user-protected login.
+        private static ushort _labPort;
+
+        public static async Task ConnectLabAsync()
+        {
+            if (!Remote || _labPort == 0 || Session != null || _trace == null) return;
+            var file = Path.ChangeExtension(_trace, "login");
+            try
+            {
+                if (_consoleAddress != null)
+                {
+                    var secret = _consolePassword;
+                    _consolePassword = null;
+                    if (string.IsNullOrEmpty(secret)) throw new InvalidDataException();
+                    await AuthenticateLabAsync(_consoleAddress, "NoiraXbox", secret);
+                    return;
+                }
+                var bytes = File.ReadAllBytes(file);
+                File.Delete(file);
+                var protector = new Windows.Security.Cryptography.DataProtection.DataProtectionProvider();
+                var input = Windows.Security.Cryptography.CryptographicBuffer.CreateFromByteArray(bytes);
+                var clear = await protector.UnprotectAsync(input);
+                var password = Windows.Security.Cryptography.CryptographicBuffer.ConvertBinaryToString(
+                    Windows.Security.Cryptography.BinaryStringEncoding.Utf8, clear);
+                await AuthenticateLabAsync("127.0.0.1", "NoiraLab", password);
+            }
+            catch (Exception e)
+            {
+                Mark($"lab-login-failed {e.GetType().Name} 0x{e.HResult:X8}");
+                throw;
+            }
+        }
+
+        private static async Task AuthenticateLabAsync(string address, string user, string password)
+        {
+            var endpoint = new EmbySession { ServerUrl = $"http://{address}:{_labPort}/emby" };
+            using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
+            Session = await EmbyClientFactory.Create(client, endpoint).AuthenticateAsync(user, password);
+            Mark("lab-authenticated");
         }
 
         // Read only catalog metadata, never PlaybackInfo, streams, or watch-state endpoints.
@@ -222,15 +307,24 @@ namespace NoiraPlayer.App.Services
                     if (!await WaitForScriptAsync(core, input +
                         "if(!b||!b.getClientRects().length)return false;b.focus();b.click();return true;"))
                     { Mark("search-field-failed"); return; }
-                    if (!await WaitForScriptAsync(core, input +
-                        "if(!b||b.readOnly||b.dataset.focused!=='true')return false;" +
-                        "Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(b,\"" +
-                        JsonEncodedText.Encode(_title) + "\");b.dispatchEvent(new Event('input',{bubbles:true}));return true;"))
-                    { Mark("search-edit-failed"); return; }
-                    if (!await WaitForScriptAsync(core, input +
-                        "if(!b||b.readOnly||b.dataset.focused!=='true'||!b.value)return false;" +
-                        "for(const type of ['keydown','keyup'])b.dispatchEvent(new KeyboardEvent(type,{key:'Enter',bubbles:true,cancelable:true}));return true;"))
-                    { Mark("search-submit-failed"); return; }
+                    if (ConsoleSearch != null)
+                    {
+                        // Xbox search is a read-only DOM field. The host supplies the edit result.
+                        if (!await WaitForScriptAsync(core, input + "return !!b && b.readOnly && !!b.value;"))
+                        { Mark("search-edit-failed"); return; }
+                    }
+                    else
+                    {
+                        if (!await WaitForScriptAsync(core, input +
+                            "if(!b||b.readOnly||b.dataset.focused!=='true')return false;" +
+                            "Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(b,\"" +
+                            JsonEncodedText.Encode(_title) + "\");b.dispatchEvent(new Event('input',{bubbles:true}));return true;"))
+                        { Mark("search-edit-failed"); return; }
+                        if (!await WaitForScriptAsync(core, input +
+                            "if(!b||b.readOnly||b.dataset.focused!=='true'||!b.value)return false;" +
+                            "for(const type of ['keydown','keyup'])b.dispatchEvent(new KeyboardEvent(type,{key:'Enter',bubbles:true,cancelable:true}));return true;"))
+                        { Mark("search-submit-failed"); return; }
+                    }
                     Mark("search");
                 }
                 var card = Remote ? ".media-card[data-item-id=\"" + Item + "\"]" : ".media-card[data-item-id=fixture]";
@@ -303,7 +397,7 @@ namespace NoiraPlayer.App.Services
                             "a.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));})()");
                         if (ok != "true") { Mark("return-key-failed"); return; }
                         Mark("return-key " + expected);
-                        if (!Replaying && (Controls || Remote))
+                        if (!Replaying && (Controls || Remote) && SeekTargets.Length == 0)
                         {
                             // Allow the real details read-back to run before the second launch.
                             await Task.Delay(5200);

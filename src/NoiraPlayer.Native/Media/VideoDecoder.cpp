@@ -1,4 +1,7 @@
 ﻿#include "pch.h"
+#ifdef NOIRA_SEEK_PROBE
+#include "../../../tools/experiments/dv5/SeekProbe.h"
+#endif
 #include "VideoDecoder.h"
 #include "DecoderEagainRecovery.h"
 #include "DolbyVisionConfiguration.h"
@@ -31,6 +34,10 @@ extern "C"
 #include <libswscale/swscale.h>
 }
 #pragma warning(pop)
+
+#ifdef NOIRA_ENABLE_DV5
+#include "DolbyVision/Frame.h"
+#endif
 
 namespace
 {
@@ -580,6 +587,9 @@ namespace
             decodedFrame.Hdr10Metadata = TryCreateHdr10Metadata(frame);
         }
 
+#ifdef NOIRA_ENABLE_DV5
+        winrt::NoiraPlayer::Native::implementation::dv5::Attach(decodedFrame, frame, stream, doviConfiguration);
+#endif
         AttachD3D11Texture(decodedFrame, frame);
         AttachBgraFallback(decodedFrame, frame);
         return decodedFrame;
@@ -787,7 +797,12 @@ namespace winrt::NoiraPlayer::Native::implementation
         return !frame.UsesIndependentDecodeDevice || m_sharedDecodeBridge.FinishReadingFrame();
     }
 
-    std::optional<DecodedVideoFrame> VideoDecoder::TryReadFrame()
+    bool VideoDecoder::UsesHardwareHevc() const noexcept
+    {
+        return UsesHardwareDecode() && m_codecContext && m_codecContext->codec_id == AV_CODEC_ID_HEVC;
+    }
+
+    std::optional<DecodedVideoFrame> VideoDecoder::TryReadFrame(int64_t discardBeforeTicks)
     {
         if (!m_open || m_mediaSource == nullptr || m_codecContext == nullptr || m_videoStreamIndex < 0)
         {
@@ -812,6 +827,9 @@ namespace winrt::NoiraPlayer::Native::implementation
                 {
                     Microsoft::WRL::ComPtr<ID3D11Texture2D> renderTexture;
                     uint64_t fenceValue = 0;
+#ifdef NOIRA_SEEK_PROBE
+                    auto const exportStart = noira::seekprobe::Clock::now();
+#endif
                     if (!m_sharedDecodeBridge.ExportFrame(
                         decodedFrame->Texture.Get(),
                         renderTexture,
@@ -822,6 +840,10 @@ namespace winrt::NoiraPlayer::Native::implementation
                             L"Could not export an independent D3D11VA frame to the render device.");
                     }
 
+#ifdef NOIRA_SEEK_PROBE
+                    if (auto* probe = noira::seekprobe::current)
+                        probe->exportMs += noira::seekprobe::Ms(exportStart);
+#endif
                     decodedFrame->Texture = std::move(renderTexture);
                     decodedFrame->SharedDecodeFenceValue = fenceValue;
                     decodedFrame->UsesIndependentDecodeDevice = true;
@@ -862,11 +884,20 @@ namespace winrt::NoiraPlayer::Native::implementation
 
             InspectDolbyVisionPacketSideData(packet.get());
 
+            // PTS can move backwards in decode order. Re-evaluate every packet,
+            // and let the HEVC decoder decide which pictures are non-reference.
+            auto const allowDiscard = discardBeforeTicks > 0 && packet->pts != AV_NOPTS_VALUE &&
+                !(packet->flags & (AV_PKT_FLAG_KEY | AV_PKT_FLAG_CORRUPT)) &&
+                m_mediaSource->NormalizeTimestampTicks(av_rescale_q(
+                    packet->pts, videoStream->time_base, HundredNanosecondTimeBase)) < discardBeforeTicks;
             std::optional<DecodedVideoFrame> pendingFrame;
             while (true)
             {
                 auto sendStartedAt = std::chrono::steady_clock::now();
+                auto const savedDiscard = m_codecContext->skip_frame;
+                if (allowDiscard) m_codecContext->skip_frame = AVDISCARD_NONREF;
                 auto sendResult = avcodec_send_packet(m_codecContext, packet.get());
+                if (allowDiscard) m_codecContext->skip_frame = savedDiscard;
                 stageDurations.SendPacketMs += std::chrono::duration<double, std::milli>(
                     std::chrono::steady_clock::now() - sendStartedAt).count();
                 if (sendResult == 0)
@@ -1006,12 +1037,18 @@ namespace winrt::NoiraPlayer::Native::implementation
         }
 
         m_dolbyVisionConfiguration = configuration;
+#ifdef NOIRA_ENABLE_DV5
+        if (IsUnsupportedPureDolbyVision(*configuration) &&
+            (!configuration->BaseLayerPresent || configuration->EnhancementLayerPresent || !configuration->RpuPresent))
+            throw winrt::hresult_error(E_FAIL, L"Unsupported Dolby Vision Profile 5 layer configuration.");
+#else
         if (IsUnsupportedPureDolbyVision(*configuration))
         {
             throw winrt::hresult_error(
                 E_FAIL,
                 L"Dolby Vision Profile 5 without HDR10 or HLG fallback is not supported by the native renderer.");
         }
+#endif
     }
 
     void VideoDecoder::InspectDolbyVisionStreamSideData(::AVStream const* stream)
@@ -1061,7 +1098,6 @@ namespace winrt::NoiraPlayer::Native::implementation
             throw winrt::hresult_invalid_argument(L"Seek position cannot be negative.");
         }
 
-        m_positionTicks = positionTicks;
         if (m_mediaSource != nullptr && m_codecContext != nullptr && m_videoStreamIndex >= 0)
         {
             m_mediaSource->Seek(m_videoStreamIndex, positionTicks);

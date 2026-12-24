@@ -12,6 +12,45 @@ public sealed class PlaybackSeekGestureTests
     private void Send(int direction, InputPhase phase, long ms) =>
         _gesture.Handle(direction, phase, ms, 100 * Second, 200 * Second);
 
+    [Fact]
+    public void Wake_Follows_Last_Release_And_Stale_Ticks_Cannot_Commit()
+    {
+        Assert.Null(_gesture.NextWakeDelayMs(0));
+        _gesture.Tap(1, 10, 100 * Second, 200 * Second);
+        Assert.Equal(500L, _gesture.NextWakeDelayMs(10));
+        Send(1, InputPhase.Pressed, 500);
+        Assert.Equal(32L, _gesture.NextWakeDelayMs(510));
+        Assert.Equal(default, _gesture.TakeDue(510, false));
+        Send(1, InputPhase.Released, 540);
+        Assert.Equal(490L, _gesture.NextWakeDelayMs(550));
+        Assert.Equal(1L, _gesture.NextWakeDelayMs(1039));
+        Assert.Equal(default, _gesture.TakeDue(1040, true));
+        Assert.Equal(32L, _gesture.NextWakeDelayMs(1100));
+        Assert.Equal(120 * Second, _gesture.TakeDue(1101, false).PositionTicks);
+        Assert.Null(_gesture.NextWakeDelayMs(1101));
+    }
+
+    [Fact]
+    public void Wake_Stops_On_Reversal_Hold_Release_Cancel_And_Confirmation()
+    {
+        _gesture.Tap(1, 0, 100 * Second, 200 * Second);
+        _gesture.Tap(-1, 490, 100 * Second, 200 * Second);
+        Assert.Null(_gesture.NextWakeDelayMs(500));
+        Send(1, InputPhase.Pressed, 600);
+        Send(1, InputPhase.Released, 1000);
+        Assert.Null(_gesture.NextWakeDelayMs(1000));
+        _gesture.Cancel();
+        _gesture.MoveTo(50 * Second, 100 * Second, 200 * Second, 1100);
+        Assert.Equal(400L, _gesture.NextWakeDelayMs(1200));
+        _gesture.Cancel();
+        Assert.Null(_gesture.NextWakeDelayMs(1600));
+        _gesture.Tap(1, 1700, 100 * Second, 200 * Second);
+        _gesture.Confirm(_gesture.TargetTicks);
+        Assert.Equal(110 * Second, _gesture.TakeDue(1701, false).PositionTicks);
+        Assert.Null(_gesture.NextWakeDelayMs(1701));
+        Assert.Equal(default, _gesture.TakeDue(2200, false));
+    }
+
     [Theory]
     [InlineData(1)]
     [InlineData(-1)]

@@ -16,14 +16,14 @@ namespace NoiraPlayer.Core.Playback
         private int _subtitleLoadGeneration;
         private bool _subtitlesDisabled;
         private string _subtitleLanguage = SubtitleSelection.UiLanguage;
-        private readonly Func<string, string, int, Task<string>>? _loadSubtitle;
+        private readonly Func<string, string, EmbyMediaStream, int?, Task<string>>? _loadSubtitle;
         private bool _backendStartInProgress;
         private bool _terminalStateDuringBackendStart;
         private bool _backendCommandInProgress;
         private bool _terminalStateDuringBackendCommand;
 
         public PlaybackOrchestrator(IPlaybackBackend backend,
-            Func<string, string, int, Task<string>>? loadSubtitle = null)
+            Func<string, string, EmbyMediaStream, int?, Task<string>>? loadSubtitle = null)
         {
             _loadSubtitle = loadSubtitle;
             _backend = backend ?? throw new ArgumentNullException(nameof(backend));
@@ -163,6 +163,16 @@ namespace NoiraPlayer.Core.Playback
                 restoreOnFailure: true).ConfigureAwait(false);
         }
 
+        public async Task<bool> ReloadSubtitleEncodingAsync(int codePage)
+        {
+            EnsureStarted();
+            if (_backend is not IPlaybackStreamSwitchingBackend backend ||
+                _subtitleStreamIndex is not int index ||
+                !CurrentMediaSource!.SubtitleStreams.Any(t => t.Index == index && t.IsExternal))
+                throw new InvalidOperationException("No external subtitle is selected.");
+            return await SwitchSubtitleStreamInPlaceAsync(backend, index, codePage).ConfigureAwait(false);
+        }
+
         public async Task SwitchSubtitleStreamAsync(int? subtitleStreamIndex)
         {
             EnsureStarted();
@@ -271,21 +281,22 @@ namespace NoiraPlayer.Core.Playback
                 return;
             }
 
-            UpdateCurrentDescriptor(audioStreamIndex, _subtitleStreamIndex);
+            UpdateCurrentDescriptor(audioStreamIndex, _subtitleStreamIndex, CurrentDescriptor?.ExternalSubtitleText);
         }
 
-        private async Task SwitchSubtitleStreamInPlaceAsync(
+        private async Task<bool> SwitchSubtitleStreamInPlaceAsync(
             IPlaybackStreamSwitchingBackend streamSwitchingBackend,
-            int? subtitleStreamIndex)
+            int? subtitleStreamIndex, int? codePage = null)
         {
+            string? text;
+            var generation = System.Threading.Interlocked.Increment(ref _subtitleLoadGeneration);
             _backendCommandInProgress = true;
             _terminalStateDuringBackendCommand = false;
             try
             {
-                var generation = System.Threading.Interlocked.Increment(ref _subtitleLoadGeneration);
-                var text = await LoadExternalAsync(_currentItemId, CurrentMediaSource!, subtitleStreamIndex).ConfigureAwait(false);
+                text = await LoadExternalAsync(_currentItemId, CurrentMediaSource!, subtitleStreamIndex, codePage).ConfigureAwait(false);
                 if (generation != System.Threading.Volatile.Read(ref _subtitleLoadGeneration) || _terminalStateDuringBackendCommand)
-                    return;
+                    return false;
                 if (text != null)
                     await ((IExternalSubtitlePlayback)_backend).SwitchExternalSubtitleAsync(subtitleStreamIndex!.Value, text).ConfigureAwait(false);
                 else
@@ -299,20 +310,22 @@ namespace NoiraPlayer.Core.Playback
             if (_terminalStateDuringBackendCommand)
             {
                 _terminalStateDuringBackendCommand = false;
-                return;
+                return false;
             }
 
-            UpdateCurrentDescriptor(_audioStreamIndex, subtitleStreamIndex);
+            if (generation != System.Threading.Volatile.Read(ref _subtitleLoadGeneration)) return false;
+            UpdateCurrentDescriptor(_audioStreamIndex, subtitleStreamIndex, text);
+            return true;
         }
 
-        private async Task<string?> LoadExternalAsync(string item, EmbyMediaSource source, int? index)
+        private async Task<string?> LoadExternalAsync(string item, EmbyMediaSource source, int? index, int? codePage = null)
         {
             if (index == null) return null;
             var track = source.SubtitleStreams.First(s => s.Index == index);
             if (!track.IsExternal) return null;
             if (_loadSubtitle == null || _backend is not IExternalSubtitlePlayback || !SubtitleSelection.IsSupported(track))
                 throw new NotSupportedException("不支持此外挂字幕格式。");
-            return await _loadSubtitle(item, source.Id, index.Value).ConfigureAwait(false);
+            return await _loadSubtitle(item, source.Id, track, codePage).ConfigureAwait(false);
         }
 
         private async Task StartBackendAsync(
@@ -403,7 +416,7 @@ namespace NoiraPlayer.Core.Playback
             SetState(PlaybackState.Playing);
         }
 
-        private void UpdateCurrentDescriptor(int? audioStreamIndex, int? subtitleStreamIndex)
+        private void UpdateCurrentDescriptor(int? audioStreamIndex, int? subtitleStreamIndex, string? text)
         {
             _audioStreamIndex = audioStreamIndex;
             _subtitleStreamIndex = subtitleStreamIndex;
@@ -413,7 +426,7 @@ namespace NoiraPlayer.Core.Playback
                 _availableSources,
                 CurrentDescriptor?.StartPositionTicks ?? 0,
                 audioStreamIndex,
-                subtitleStreamIndex);
+                subtitleStreamIndex) { ExternalSubtitleText = text };
         }
 
         private void EnsureStarted()

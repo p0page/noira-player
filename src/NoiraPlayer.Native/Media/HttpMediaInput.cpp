@@ -158,49 +158,71 @@ namespace winrt::NoiraPlayer::Native::implementation
         int& errorCode) noexcept
     {
         errorCode = AVERROR(EIO);
-        if (byteOffset < 0 || m_source.empty() || m_outerContext == nullptr)
+        if (m_secure || m_seekError < 0 || byteOffset < 0 || m_source.empty() || m_outerContext == nullptr)
         {
             return false;
         }
 
-        if (m_secure)
+        if (m_innerContext != nullptr)
         {
-            if (!m_secure->CanResume()) return false;
-            try { m_secure->Open(byteOffset); }
-            catch (...) { m_open = false; return false; }
+            avio_closep(&m_innerContext);
         }
-        else
-        {
-            if (m_innerContext != nullptr)
-            {
-                avio_closep(&m_innerContext);
-            }
 
-            auto result = avio_open2(
-                &m_innerContext,
-                m_source.c_str(),
-                AVIO_FLAG_READ,
-                &interruptCallback,
-                options);
-            if (result < 0)
-            {
-                m_snapshot.LastError = result;
-                m_open = false;
-                errorCode = result;
-                return false;
-            }
+        auto result = avio_open2(
+            &m_innerContext, m_source.c_str(), AVIO_FLAG_READ, &interruptCallback, options);
+        if (result < 0)
+        {
+            m_snapshot.LastError = result;
+            m_open = false;
+            errorCode = result;
+            return false;
         }
         m_outerContext->buf_ptr = m_outerContext->buffer;
         m_outerContext->buf_end = m_outerContext->buffer;
         m_outerContext->pos = byteOffset;
         m_outerContext->error = 0;
         m_outerContext->eof_reached = 0;
-        m_outerContext->seekable = m_secure ? (m_secure->Seekable() ? AVIO_SEEKABLE_NORMAL : 0) : m_innerContext->seekable;
-        m_outerContext->max_packet_size = m_secure ? 0 : m_innerContext->max_packet_size;
+        m_outerContext->seekable = m_innerContext->seekable;
+        m_outerContext->max_packet_size = m_innerContext->max_packet_size;
         m_pendingReadError = 0;
         m_open = true;
         errorCode = 0;
         return true;
+    }
+
+    // After reading the index at EOF, the demuxer can restore its old
+    // cursor and immediately replace it with the keyframe position. Only
+    // defer that absolute restore within av_seek_frame. The next read or
+    // EndSeek must validate a still-pending Range before reporting success.
+    int HttpMediaInput::ResolveRange() noexcept
+    {
+        if (m_pendingRange < 0) return m_seekError;
+        auto const position = m_pendingRange;
+        m_pendingRange = -1;
+        if (m_seekError < 0) return m_seekError;
+        auto const startedAt = std::chrono::steady_clock::now();
+        auto const result = m_secure->Seek(position, SEEK_SET, true);
+        auto const waitMs = ElapsedMilliseconds(startedAt);
+        m_snapshot.SeekWaitMs += waitMs;
+        m_snapshot.DataSeekWaitMs += waitMs;
+        if (position > m_pendingFrom) m_snapshot.ForwardDataSeekWaitMs += waitMs;
+        else if (position < m_pendingFrom) m_snapshot.BackwardDataSeekWaitMs += waitMs;
+        else m_snapshot.NoOpDataSeekWaitMs += waitMs;
+        if (result < 0) m_snapshot.LastError = m_seekError = static_cast<int>(result);
+        return m_seekError;
+    }
+
+    void HttpMediaInput::PrimeForSeek(std::atomic<bool> const& cancelled)
+    {
+        if (m_secure && m_seekError >= 0 && !m_seeking) m_secure->PrimeForSeek(cancelled);
+    }
+
+    int HttpMediaInput::EndSeek() noexcept
+    {
+        ResolveRange();
+        if (m_secure) m_secure->FinishProbe();
+        m_seeking = false;
+        return m_seekError;
     }
 
     int HttpMediaInput::ReadCallback(void* opaque, uint8_t* buffer, int bufferLength) noexcept
@@ -211,9 +233,34 @@ namespace winrt::NoiraPlayer::Native::implementation
             return AVERROR(EINVAL);
         }
 
+        if (self->ResolveRange() < 0) return self->m_seekError;
         auto startedAt = std::chrono::steady_clock::now();
         auto result = self->m_secure ? self->m_secure->Read(buffer, bufferLength)
             : avio_read(self->m_innerContext, buffer, bufferLength);
+        // An interrupted body is a byte-stream failure. Once a short packet
+        // escapes this callback, a demuxer may already have consumed its
+        // header or latched EOF. Refill the exact missing bytes in place.
+        while (result == AVERROR(EIO) && self->HandlesReadRetry() && self->m_secure->CanRetryBody())
+        {
+            try
+            {
+                if (!self->m_retryRead(result)) break;
+                self->m_secure->Open(self->m_secure->Position());
+                result = self->m_secure->Read(buffer, bufferLength);
+            }
+            catch (winrt::hresult_canceled const&) { result = AVERROR(ETIMEDOUT); break; }
+            catch (...) { break; }
+        }
+        // A denied/exhausted byte retry or rejected validator is final for
+        // this demux operation. Matroska resync must not issue an overlapping
+        // Range after EIO. The next explicit BeginSeek can start afresh.
+        if (result == AVERROR(EIO) && self->HandlesReadRetry() && self->m_secure->CanRetryBody())
+            self->m_seekError = result;
+        if (result > 0 && !self->m_seeking && self->m_secure && self->m_canPrepare)
+        {
+            auto const missing = self->m_secure->MissingOffset();
+            if (missing >= 0 && self->m_canPrepare()) self->m_secure->PrepareRetry(missing);
+        }
         self->m_snapshot.ReadWaitMs += ElapsedMilliseconds(startedAt);
         ++self->m_snapshot.ReadCalls;
         if (result > 0)
@@ -237,6 +284,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             self->m_pendingReadError = result;
         }
 
+        if (self->m_seeking && result < 0 && result != AVERROR_EOF) self->m_seekError = result;
         return result;
     }
 
@@ -249,11 +297,33 @@ namespace winrt::NoiraPlayer::Native::implementation
         }
 
         auto startedAt = std::chrono::steady_clock::now();
-        auto before = self->m_secure ? self->m_secure->Position() : avio_tell(self->m_innerContext);
+        auto before = self->m_pendingRange >= 0 ? self->m_pendingRange :
+            self->m_secure ? self->m_secure->Position() : avio_tell(self->m_innerContext);
         auto const isSizeQuery = (whence & AVSEEK_SIZE) != 0;
-        auto result = self->m_secure ? self->m_secure->Seek(offset, whence) : isSizeQuery
-            ? avio_size(self->m_innerContext)
-            : avio_seek(self->m_innerContext, offset, whence);
+        if (!isSizeQuery && self->m_seekError < 0) return self->m_seekError;
+        auto const absolute = (whence & ~AVSEEK_FORCE) == SEEK_SET;
+        int64_t result;
+        if (!self->m_secure)
+            result = isSizeQuery ? avio_size(self->m_innerContext)
+                : avio_seek(self->m_innerContext, offset, whence);
+        else if (isSizeQuery)
+            result = self->m_secure->Size();
+        else if (self->m_seeking && absolute && self->m_secure->CanResume() &&
+            self->m_secure->Position() == self->m_secure->Size() &&
+            offset >= 0 && offset < self->m_secure->Size())
+        {
+            self->m_pendingFrom = before;
+            result = self->m_pendingRange = offset;
+        }
+        else
+        {
+            if (self->m_pendingRange >= 0)
+            {
+                if (self->ResolveRange() < 0) return self->m_seekError;
+                startedAt = std::chrono::steady_clock::now();
+            }
+            result = self->m_secure->Seek(offset, whence, self->m_seeking);
+        }
         auto const waitMs = ElapsedMilliseconds(startedAt);
         self->m_snapshot.SeekWaitMs += waitMs;
         ++self->m_snapshot.SeekCalls;
@@ -295,6 +365,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         else if (result < 0)
         {
             self->m_snapshot.LastError = static_cast<int32_t>(result);
+            if (!isSizeQuery && self->m_seeking) self->m_seekError = static_cast<int>(result);
         }
 
         return result;
@@ -314,6 +385,11 @@ namespace winrt::NoiraPlayer::Native::implementation
         }
 
         m_secure.reset();
+        m_retryRead = {};
+        m_canPrepare = {};
+        m_pendingRange = -1;
+        m_seeking = false;
+        m_seekError = 0;
         m_source.clear();
         m_expectedSize = -1;
         m_pendingReadError = 0;

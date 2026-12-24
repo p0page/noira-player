@@ -505,9 +505,31 @@ namespace NoiraPlayer.Core.Emby
             return mediaSources.Select(source => MapMediaSource(session, itemId, dto.PlaySessionId, source)).ToList();
         }
 
-        public async Task<string> GetSubtitleTextAsync(EmbySession session, string itemId, string sourceId, int index)
+        // A playback page owns its client. Keep only its last bounded response
+        // for trying another encoding without a second network round trip.
+        private readonly record struct SubtitleKey(string Server, string User, string Item, string Source, int Track);
+        private sealed record SubtitleBuffer(SubtitleKey Key, byte[] Bytes, string? Charset);
+        private volatile SubtitleBuffer? _lastSubtitle;
+
+        public async Task<string> GetSubtitleTextAsync(EmbySession session, string itemId, string sourceId, int index,
+            string language = "", string displayTitle = "", int codePage = SubtitleEncoding.Auto, bool reuseCurrent = false)
         {
             if (index < 0) throw new ArgumentOutOfRangeException(nameof(index));
+            var key = new SubtitleKey(session.ServerUrl, session.UserId, itemId, sourceId, index);
+            var buffer = _lastSubtitle;
+            if (!reuseCurrent || buffer?.Key != key)
+            {
+                buffer = await DownloadSubtitleAsync(session, itemId, sourceId, index, key).ConfigureAwait(false);
+                _lastSubtitle = buffer;
+            }
+            return codePage == SubtitleEncoding.Auto
+                ? EmbySubtitleDecoder.Decode(buffer.Bytes, buffer.Charset, language, displayTitle)
+                : EmbySubtitleDecoder.DecodeAs(buffer.Bytes, codePage);
+        }
+
+        private async Task<SubtitleBuffer> DownloadSubtitleAsync(
+            EmbySession session, string itemId, string sourceId, int index, SubtitleKey key)
+        {
             using var timeout = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(5));
             using var request = new HttpRequestMessage(HttpMethod.Get,
                 $"Videos/{EscapeUriComponent(itemId)}/{EscapeUriComponent(sourceId)}/Subtitles/{index}/Stream.srt");
@@ -516,10 +538,8 @@ namespace NoiraPlayer.Core.Emby
                 .ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
             await response.Content.LoadIntoBufferAsync(4 * 1024 * 1024, timeout.Token).ConfigureAwait(false);
-            var text = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
-            if (!text.Contains("-->", StringComparison.Ordinal))
-                throw new System.IO.InvalidDataException("未获取到有效字幕。");
-            return text;
+            var bytes = await response.Content.ReadAsByteArrayAsync(timeout.Token).ConfigureAwait(false);
+            return new SubtitleBuffer(key, bytes, response.Content.Headers.ContentType?.CharSet);
         }
 
         public async Task ReportProgressAsync(EmbySession session, PlaybackProgressRequest progress)

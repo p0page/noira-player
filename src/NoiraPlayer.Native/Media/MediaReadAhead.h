@@ -53,6 +53,9 @@ namespace winrt::NoiraPlayer::Native::implementation
             uint32_t Target{};
             uint32_t Peak{};
             uint64_t Downloaded{};
+            uint64_t ReadUs{}, LongestReadUs{}, NextRefill{};
+            uint32_t RefillTarget{};
+            bool SlowLanding{};
             uint64_t DelayedMs{};
 #if defined(_DEBUG)
             std::chrono::steady_clock::time_point NextSample{};
@@ -64,7 +67,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             bool Direct{};
             bool Running{false};
             bool Stopped{false};
-            bool Failed{false};
+            std::atomic_bool Failed{false};
             Windows::Foundation::IAsyncInfo Pending{nullptr};
         };
 
@@ -130,6 +133,16 @@ namespace winrt::NoiraPlayer::Native::implementation
                         state->Blocks.Commit(part.data(), n);
                         state->Left -= n;
                         state->Downloaded += n;
+                        auto readUs = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+                            std::chrono::steady_clock::now() - started).count());
+                        state->ReadUs += readUs;
+                        state->LongestReadUs = (std::max)(state->LongestReadUs, readUs);
+                        if (state->RefillTarget && (!state->Left ||
+                            state->Blocks.Used() >= state->RefillTarget))
+                        {
+                            state->Signals->Refill = false;
+                            state->RefillTarget = 0;
+                        }
                         state->Peak = (std::max)(state->Peak, state->Blocks.Allocated());
                         auto pace = state->Flow.Pace(state->Blocks.Used(), target);
 #ifdef NOIRA_HEADLESS_MEDIA_TEST
@@ -172,6 +185,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             {
                 std::lock_guard lock(state->Mutex);
                 state->Pending = nullptr;
+                if (!state->Stopped) state->Signals->Refill = false;
                 state->Failed = true;
                 state->Ready.notify_one();
             }
@@ -188,21 +202,77 @@ namespace winrt::NoiraPlayer::Native::implementation
             uint32_t Target, Allocated, Peak, Available;
             uint64_t Downloaded, DelayedMs;
         };
+        uint32_t FailedTail() const noexcept
+        {
+            if (!m_state->Failed) return 0;
+            std::lock_guard lock(m_state->Mutex);
+            return !m_state->Stopped && m_state->Left > 0 ? m_state->Blocks.Used() : 0;
+        }
         Metrics Snapshot() const
         {
             std::lock_guard lock(m_state->Mutex);
             return {m_state->Target, m_state->Blocks.Allocated(), m_state->Peak,
                 m_state->Blocks.Used(), m_state->Downloaded, m_state->DelayedMs};
         }
-        ~MediaReadAhead()
+        ~MediaReadAhead() { Stop(); }
+
+        // Only bytes committed under Mutex before Stop may cross the probe.
+        // The cancelled read still owns its own buffer and cannot publish.
+        uint32_t ConsumeStopped(uint8_t* data, uint32_t count)
+        {
+            std::lock_guard lock(m_state->Mutex);
+            if (!m_state->Stopped) throw winrt::hresult_error(E_FAIL);
+            return m_state->Blocks.Consume(data, count);
+        }
+
+        void Stop() noexcept
         {
             Windows::Foundation::IAsyncInfo pending{nullptr};
             {
                 std::lock_guard lock(m_state->Mutex);
                 m_state->Stopped = true;
+                m_state->Signals->Refill = false;
                 pending = std::move(m_state->Pending);
             }
             if (pending) try { pending.Cancel(); } catch (...) {}
+        }
+
+        // Called only with the seek clock still frozen, immediately before
+        // the landing frame. Never turn a failed producer into a buffering wait.
+        void PrimeForSeek(AVIOInterruptCB interrupt, std::atomic<bool> const& cancelled, bool browsing)
+        {
+            using namespace std::chrono;
+            auto& s = *m_state;
+            std::unique_lock lock(s.Mutex);
+            // A single late body read is jitter, not evidence of a slow link.
+            auto target = ReadAheadPolicy::SeekReserve(s.Signals->BitRate.load(),
+                s.Downloaded, s.ReadUs - s.LongestReadUs, s.Target, s.Blocks.Used(), browsing);
+            s.SlowLanding = target != 0;
+            if (!target) return;
+            auto deadline = steady_clock::now() + milliseconds(browsing ? 1050 : 4100);
+            auto lastProgress = steady_clock::now();
+            auto lastBytes = s.Downloaded;
+            while (s.Blocks.Used() < target && s.Target >= target && s.Running &&
+                !s.Stopped && !s.Failed && s.Left && !s.Signals->Paused && !cancelled &&
+                steady_clock::now() < deadline)
+            {
+                if (interrupt.callback && interrupt.callback(interrupt.opaque)) break;
+                // Let the existing read timeout / retry logic own a real outage.
+                if (s.Downloaded != lastBytes)
+                {
+                    lastBytes = s.Downloaded;
+                    lastProgress = steady_clock::now();
+                }
+                if (steady_clock::now() - lastProgress >= milliseconds(250)) break;
+                s.Ready.wait_for(lock, milliseconds(20));
+            }
+        }
+
+        void Start(Stream const& stream)
+        {
+            // Only on a new response, before handing it to the consumer.
+            m_state->Running = true;
+            Fill(m_state, stream);
         }
 
         uint32_t Read(Stream const& stream, uint8_t* data, uint32_t length,
@@ -230,6 +300,31 @@ namespace winrt::NoiraPlayer::Native::implementation
             }
             auto before = state.Blocks.Allocated();
             auto n = state.Blocks.Consume(data, length);
+            // Request one bounded hold per drained window. Exclude the longest
+            // individual read so a single pause never arms sustained recovery.
+            // Only the current seek response can opt in. Never introduce a
+            // clock hold during ordinary startup, a retry, or a fast seek.
+            if (state.RefillTarget && !state.Signals->Refill) state.RefillTarget = 0;
+            if (state.SlowLanding && state.Target >= 8 * ReadAheadBlocks::MiB &&
+                state.Blocks.Used() < ReadAheadBlocks::MiB / 2 &&
+                state.Downloaded >= (std::max<uint64_t>)(state.NextRefill, 8 * ReadAheadBlocks::MiB) &&
+                !state.Failed && state.Left > 4 * ReadAheadBlocks::MiB &&
+                state.Signals->Presented && !state.Signals->Paused && !state.RefillTarget)
+            {
+                auto rate = state.Signals->BitRate.load();
+                auto supplyUs = state.ReadUs - state.LongestReadUs;
+                auto supply = supplyUs ? static_cast<double>(state.Downloaded) * 8000000.0 / supplyUs : 0;
+                if (supplyUs > 1000000 && rate >= 1000000 && supply < 0.94 * rate)
+                {
+                    state.RefillTarget = static_cast<uint32_t>((std::min<uint64_t>)(
+                        state.Target / 2, static_cast<uint64_t>(supply / 30)));
+                    if (state.RefillTarget > state.Blocks.Used())
+                    {
+                        state.NextRefill = state.Downloaded + state.RefillTarget;
+                        state.Signals->Refill = true;
+                    }
+                }
+            }
             if (!state.Running && !state.Failed && state.Left && !state.Signals->Paused &&
                 (before != state.Blocks.Allocated() || !state.Blocks.Used()))
             {

@@ -12,6 +12,8 @@ param(
     [string]$NativeProjectPath = '',
     [string]$MsBuildPath = '',
     [switch]$SkipNativeRestore,
+    [switch]$EnableDv5,
+    [switch]$Dv5Lab,
     [switch]$DisableAot
 )
 
@@ -88,6 +90,8 @@ if (-not $SkipNativeRestore) {
 $buildProperties = @(
     "/p:Configuration=$Configuration",
     "/p:Platform=$Platform",
+    "/p:NoiraEnableDv5=$($EnableDv5.IsPresent)",
+    "/p:NoiraDv5Lab=$($Dv5Lab.IsPresent)",
     '/p:AppxBundle=Never',
     '/p:AppxPackageSigningEnabled=false'
 )

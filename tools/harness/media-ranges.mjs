@@ -11,6 +11,15 @@ const validators=[];
 const server=createServer((req,res)=>{
   const offset=Number(/^bytes=(\d+)-$/.exec(req.headers.range??'')?.[1]);
   received.push(offset);
+  if(req.url.startsWith('/history')){
+    validators.push(req.headers['if-range']);
+    const replay=offset===100+2*1024*1024;
+    const start=replay&&req.url==='/history-offset'?offset-1:offset;
+    const tag=replay&&req.url==='/history-changed'?'"different"':'"stable"';
+    res.writeHead(206,{'Content-Range':'bytes '+start+'-'+(large.length-1)+'/'+large.length,
+      'Content-Length':large.length-start,ETag:tag});
+    return res.end(large.subarray(start));
+  }
   if(req.url==='/ahead'){
     validators.push(req.headers['if-range']);
     res.writeHead(206,{'Content-Range':'bytes '+offset+'-'+(large.length-1)+'/'+large.length,
@@ -64,6 +73,13 @@ try {
     assert.deepEqual(validators,offsets.map(offset=>offset?'"stable"':undefined));
   }
   received.length=validators.length=0;
+  for(const scenario of ['history','history-changed','history-offset','history-pressure']){
+    const url='http://127.0.0.1:'+server.address().port+'/'+scenario;
+    await promisify(execFile)(process.argv[2],[scenario,url],{timeout:15000});
+    assert.deepEqual(received,[0,100,24*1024*1024,scenario==='history-pressure'?100:100+2*1024*1024]);
+    assert.deepEqual(validators,[undefined,'"stable"','"stable"','"stable"']);
+    received.length=validators.length=0;
+  }
   const ahead=await promisify(execFile)(process.argv[2],['ahead','http://127.0.0.1:'+server.address().port+'/ahead'],{timeout:15000});
   assert.deepEqual(received,[0,70137,large.length-7]);
   assert.deepEqual(validators,[undefined,'"stable"','"stable"']);

@@ -5,6 +5,7 @@
 #include <winrt/Windows.Web.Http.Filters.h>
 #include <winrt/Windows.Storage.Streams.h>
 #include "MediaReadAhead.h"
+#include "SeekHistory.h"
 #include <algorithm>
 #include <chrono>
 #include <memory>
@@ -25,6 +26,12 @@ namespace winrt::NoiraPlayer::Native::implementation
         std::shared_ptr<ReadAheadSignals> m_signals;
         std::shared_ptr<ReadAheadMemory> m_memory{std::make_shared<ReadAheadMemory>()};
         std::unique_ptr<MediaReadAhead> m_ahead;
+        std::unique_ptr<MediaReadAhead> m_saved, m_prefix;
+        int64_t m_savedStart{}, m_savedEnd{};
+        SeekHistory m_history;
+        std::chrono::steady_clock::time_point m_lastLanding{};
+        bool m_browsing{};
+        uint32_t m_historyRemaining{};
         std::chrono::steady_clock::time_point m_retry{};
         AVIOInterruptCB m_interrupt;
         int64_t m_size{-1};
@@ -32,6 +39,33 @@ namespace winrt::NoiraPlayer::Native::implementation
         int64_t m_responseEnd{-1}; // exclusive; a server may cap an open-ended Range
         winrt::hstring m_strongTag;
         bool m_seekable{false};
+
+        using Send = Windows::Foundation::IAsyncOperationWithProgress<
+            Windows::Web::Http::HttpResponseMessage, Windows::Web::Http::HttpProgress>;
+        Send m_prepared{nullptr};
+        int64_t m_preparedOffset{-1};
+
+        void CancelPrepared() noexcept
+        {
+            if (!m_prepared) return;
+            try { m_prepared.Cancel(); } catch (...) {}
+            m_prepared = nullptr;
+        }
+
+        void DiscardResponse() noexcept
+        {
+            CancelPrepared();
+            m_historyRemaining = 0;
+            m_prefix.reset();
+            m_ahead.reset();
+            m_stream = nullptr;
+            if (m_response)
+            {
+                try { m_response.Close(); }
+                catch (...) { /* The abandoned response may already be cancelled. */ }
+                m_response = nullptr;
+            }
+        }
 
         template<typename Operation> auto Await(Operation operation, std::chrono::seconds timeout = std::chrono::seconds(20))
         {
@@ -67,7 +101,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             return Windows::Web::Http::HttpClient(filter);
         }
 
-        Windows::Web::Http::HttpResponseMessage Request(Windows::Web::Http::HttpClient const& client, int64_t offset)
+        Send StartRange(Windows::Web::Http::HttpClient const& client, int64_t offset)
         {
             using namespace Windows::Web::Http;
             HttpRequestMessage request(HttpMethod::Get(), m_uri);
@@ -75,7 +109,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                 throw winrt::hresult_invalid_argument();
             if (!m_strongTag.empty() && !request.Headers().TryAppendWithoutValidation(L"If-Range", m_strongTag))
                 throw winrt::hresult_invalid_argument();
-            return Await(client.SendRequestAsync(request, HttpCompletionOption::ResponseHeadersRead));
+            return client.SendRequestAsync(request, HttpCompletionOption::ResponseHeadersRead);
         }
 
     public:
@@ -88,24 +122,53 @@ namespace winrt::NoiraPlayer::Native::implementation
             Open(0);
         }
 
-        void Open(int64_t offset)
+        ~SecureMediaStream() { CancelPrepared(); }
+
+        // Only the demux thread may initiate a request. The failed producer
+        // will never commit more bytes, so position + unread is stable.
+        int64_t MissingOffset() const noexcept
+        {
+            if (m_historyRemaining || !m_ahead || m_prepared || m_responseEnd != m_size || !CanResume() ||
+                !m_signals->Presented || m_signals->Paused) return -1;
+            auto const left = m_ahead->FailedTail();
+            return left >= 128 * 1024 && left < m_size - m_position ? m_position + left : -1;
+        }
+        void PrepareRetry(int64_t offset) noexcept
+        {
+            // At most one send for this failed response. A synchronous send
+            // failure is not permission to repeat on every buffered read.
+            if (offset == m_preparedOffset) return;
+            m_preparedOffset = offset;
+            try { m_prepared = StartRange(m_client, offset); } catch (...) {}
+        }
+
+        void Open(int64_t offset, bool reposition = false)
         {
             using namespace Windows::Web::Http;
             if (offset < 0 || (m_size >= 0 && offset >= m_size)) throw winrt::hresult_invalid_argument();
             if (m_interrupt.callback && m_interrupt.callback(m_interrupt.opaque)) throw winrt::hresult_canceled();
             Windows::Web::Http::HttpResponseMessage response{nullptr};
-            try { response = Request(m_client, offset); }
+            // Reserve time for one identical, validated Range before the demux
+            // deadline. Initial opens and sequential read recovery have their own budgets.
+            auto const timedRange = reposition && m_seekable && !m_strongTag.empty();
+            auto const timeout = std::chrono::seconds(timedRange ? 3 : 20);
+            Send pending{nullptr};
+            if (!reposition && offset == m_preparedOffset) pending = std::move(m_prepared);
+            CancelPrepared();
+            m_preparedOffset = -1;
+            try { response = Await(pending ? pending : StartRange(m_client, offset), timeout); }
             catch (winrt::hresult_error const& error)
             {
                 // WinHTTP may abort the next send during rapid seeks while the
                 // previous body is being cancelled. Retry a validated GET once
-                // on a fresh filter. Explicit timeouts and interrupts always win.
-                if (error.code() != E_ABORT || m_strongTag.empty() || !m_seekable ||
+                // on a fresh filter. Stop, superseding seeks and the outer deadline win.
+                auto const rangeTimeout = timedRange && error.code() == HRESULT_FROM_WIN32(ERROR_CANCELLED);
+                if ((!rangeTimeout && error.code() != E_ABORT) || m_strongTag.empty() || !m_seekable ||
                     (m_interrupt.callback && m_interrupt.callback(m_interrupt.opaque))) throw;
                 std::this_thread::sleep_for(std::chrono::milliseconds(25));
                 if (m_interrupt.callback && m_interrupt.callback(m_interrupt.opaque)) throw winrt::hresult_canceled();
                 auto fresh = CreateClient();
-                response = Request(fresh, offset);
+                response = Await(StartRange(fresh, offset), timeout);
                 m_client = fresh;
             }
             auto status = response.StatusCode();
@@ -144,14 +207,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                 throw winrt::hresult_error(E_FAIL, L"Segmented response needs a strong media validator.");
             if (m_size >= 0 && size != m_size) throw winrt::hresult_error(E_FAIL, L"Media size changed.");
             auto stream = Await(response.Content().ReadAsInputStreamAsync());
-            // Drop unread bytes with the old response. Cancellation may have
-            // invalidated its underlying handle; never close the new stream.
-            m_ahead.reset();
-            if (m_response)
-            {
-                try { m_response.Close(); }
-                catch (winrt::hresult_error const& ex) { if (ex.code() != E_HANDLE) throw; }
-            }
+            DiscardResponse();
             m_response = response;
             m_stream = stream;
             m_size = size;
@@ -163,10 +219,11 @@ namespace winrt::NoiraPlayer::Native::implementation
 
         // A reconnect must not splice a different representation into the demuxer.
         bool CanResume() const noexcept { return m_stream && m_seekable && !m_strongTag.empty(); }
+        bool CanRetryBody() const noexcept { return CanResume() && m_position < m_responseEnd; }
         bool Seekable() const noexcept { return m_seekable; }
         int64_t Size() const noexcept { return m_size; }
 #ifdef NOIRA_BUFFER_TEST
-        void SimulateBudget(ReadAheadBudget budget) { m_memory->TestBudget = budget; }
+        void SimulateBudget(ReadAheadBudget budget) { m_memory->SetTestBudget(budget); }
 #endif
         MediaReadAhead::Metrics BufferSnapshot() const
         {
@@ -179,6 +236,26 @@ namespace winrt::NoiraPlayer::Native::implementation
             try
             {
                 if (m_position == m_size) return AVERROR_EOF;
+                if (m_historyRemaining)
+                {
+                    if (m_interrupt.callback && m_interrupt.callback(m_interrupt.opaque)) return AVERROR(ETIMEDOUT);
+                    auto n = m_history.Copy(m_position, data,
+                        (std::min)(m_historyRemaining, static_cast<uint32_t>(length)));
+                    if (!n) return AVERROR(EIO);
+                    m_position += n;
+                    m_historyRemaining -= n;
+                    return static_cast<int>(n);
+                }
+                if (!m_memory->HistoryAllowed()) m_history.Reset();
+                if (m_prefix)
+                {
+                    auto const n = m_prefix->ConsumeStopped(data, static_cast<uint32_t>(length));
+                    if (!n) return AVERROR(EIO);
+                    m_history.Record(m_position, data, n);
+                    m_position += n;
+                    if (m_position == m_savedEnd) m_prefix.reset();
+                    return static_cast<int>(n);
+                }
                 // A second timeout is terminal at this offset. FFmpeg may
                 // call Read again for another stream before surfacing the error.
                 if (!m_stream) return AVERROR(ETIMEDOUT);
@@ -218,28 +295,34 @@ namespace winrt::NoiraPlayer::Native::implementation
                     m_buffer = Windows::Storage::Streams::Buffer(256 * 1024);
                     if (!CanResume() || (m_interrupt.callback && m_interrupt.callback(m_interrupt.opaque))) throw;
                     // Cancel may have already invalidated the WinHTTP handle.
-                    m_ahead.reset();
-                    m_stream = nullptr;
-                    m_response = nullptr;
+                    DiscardResponse();
                     Open(m_position);
                     bytes = read(true);
                 }
                 if (!bytes) return m_size > m_position ? AVERROR(EIO) : AVERROR_EOF;
+                m_history.Record(m_position, data, bytes);
                 m_position += bytes;
                 return static_cast<int>(bytes);
             }
             catch (winrt::hresult_canceled const&)
             {
-                m_ahead.reset();
+                DiscardResponse();
                 m_buffer = nullptr;
-                m_stream = nullptr;
-                m_response = nullptr;
                 return AVERROR(ETIMEDOUT);
             }
             catch (...) { return AVERROR(EIO); }
         }
 
-        int64_t Seek(int64_t offset, int whence) noexcept
+        void PrimeForSeek(std::atomic<bool> const& cancelled)
+        {
+            if (m_ahead && !m_historyRemaining && !m_prefix && m_responseEnd == m_size)
+                m_ahead->PrimeForSeek(m_interrupt, cancelled, m_browsing);
+            m_lastLanding = std::chrono::steady_clock::now();
+        }
+
+        void FinishProbe() noexcept { m_saved.reset(); }
+
+        int64_t Seek(int64_t offset, int whence, bool demuxSeek = false) noexcept
         {
             whence &= ~AVSEEK_FORCE;
             if (whence == AVSEEK_SIZE) return m_size;
@@ -248,11 +331,73 @@ namespace winrt::NoiraPlayer::Native::implementation
             auto base = whence == SEEK_CUR ? m_position : whence == SEEK_END ? m_size : 0;
             if (offset < -base || offset > m_size - base) return AVERROR(EINVAL);
             auto position = base + offset;
+            if (position == m_position && m_stream) return position;
+            if (demuxSeek)
+                m_browsing = m_lastLanding != std::chrono::steady_clock::time_point{} &&
+                    std::chrono::steady_clock::now() - m_lastLanding < std::chrono::milliseconds(2500);
+            // Freeze the old queue on the first tiny index probe.
+            // Never keep two live producers or reuse bytes from a weak tag.
+            auto saved = std::move(m_saved);
+            if (demuxSeek && !saved && CanResume() && m_ahead &&
+                m_responseEnd == m_size && position > m_position &&
+                position < m_size && m_size - position <= 65536)
+            {
+                m_ahead->Stop();
+                m_savedStart = m_position;
+                m_savedEnd = m_position + m_ahead->Snapshot().Available;
+                m_saved = std::move(m_ahead);
+            }
+            // Pin only previously validated, full-tail responses. Do not
+            // change the offset of ordinary reads, probes or recovery GETs.
+            uint32_t history = 0;
+            if (demuxSeek && CanResume() && m_signals->Presented && !m_signals->Paused &&
+                m_responseEnd == m_size && position < m_size - 65536)
+                history = m_history.Select(position, m_size, m_memory->HistoryAllowed());
+            DiscardResponse();
             if (position == m_size) return m_position = position;
             try
             {
-                if (position != m_position || !m_stream) Open(position);
+                if (demuxSeek && saved && position >= m_savedStart && position < m_savedEnd &&
+                    m_savedEnd < m_size && m_savedEnd - position >= 1024 * 1024 &&
+                    m_savedEnd - position >= history)
+                {
+                    saved->ConsumeStopped(nullptr, static_cast<uint32_t>(position - m_savedStart));
+                    // Revalidate before publishing even the first cached byte.
+                    Open(m_savedEnd, true);
+                    m_prefix = std::move(saved);
+                    m_position = position;
+                }
+                else
+                {
+                    saved.reset();
+                    Open(position + history, true);
+                    if (history)
+                    {
+                        m_historyRemaining = history;
+                        m_position = position;
+                        // Decode the old prefix while the next validated body fills.
+                        if (m_responseEnd - position - history >= 512 * 1024)
+                        {
+                            m_ahead = std::make_unique<MediaReadAhead>(
+                                m_responseEnd - position - history, m_signals, m_memory);
+                            m_ahead->Start(m_stream);
+                        }
+                    }
+                }
                 return position;
+            }
+            catch (winrt::hresult_canceled const&) { return AVERROR(ETIMEDOUT); }
+            catch (winrt::hresult_error const& error)
+            {
+#ifdef NOIRA_HEADLESS_MEDIA_TEST
+                std::fprintf(stderr, "rangeSeekError=%08x\n", static_cast<unsigned>(error.code().value));
+#elif defined(_DEBUG)
+                AppendNativePlaybackDiagnostic(L"SecureMediaStream range seek failed hresult=" +
+                    std::to_wstring(error.code().value));
+#else
+                (void)error;
+#endif
+                return AVERROR(EIO);
             }
             catch (...) { return AVERROR(EIO); }
         }

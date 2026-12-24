@@ -35,7 +35,7 @@ namespace NoiraPlayer.App.Views
         private static readonly bool UseNativePlaybackBackend = true;
         private readonly PlaybackSeekGesture _seekGesture = new();
         private long? _seekingTo;
-        private readonly DispatcherTimer _seekTimer = new() { Interval = TimeSpan.FromMilliseconds(32) };
+        private readonly DispatcherTimer _seekTimer = new();
         private readonly DispatcherTimer _pauseFlashTimer = new() { Interval = TimeSpan.FromMilliseconds(750) };
         private bool _showingPause;
         private readonly PlaybackTransportNavigation _transportNavigation = new();
@@ -108,6 +108,17 @@ namespace NoiraPlayer.App.Views
 #endif
             InitializeComponent();
             LocalizeControls();
+            foreach (int page in SubtitleEncoding.Choices)
+            {
+                SubtitleEncodingBox.Items.Add(page switch
+                {
+                    SubtitleEncoding.Auto => AppLanguage.Text("自动", "Auto"),
+                    54936 => AppLanguage.Text("简体中文 · GB18030", "Chinese · GB18030"),
+                    936 => AppLanguage.Text("简体中文 · GBK / GB2312", "Chinese · GBK / GB2312"),
+                    950 => AppLanguage.Text("繁体中文 · Big5", "Traditional Chinese · Big5"),
+                    _ => SubtitleEncoding.Name(page)
+                });
+            }
             PreviewKeyDown += (_, args) =>
             {
                 var key = args.OriginalKey;
@@ -120,7 +131,7 @@ namespace NoiraPlayer.App.Views
                     args.Handled = true;
                 }
             };
-            foreach (var picker in new[] { SourceBox, AudioStreamBox, SubtitleStreamBox })
+            foreach (var picker in new[] { SourceBox, AudioStreamBox, SubtitleStreamBox, SubtitleEncodingBox })
             {
                 picker.DropDownOpened += (_, _) => UpdateMoreDrawerFocusVisuals(null);
                 picker.DropDownClosed += (_, _) =>
@@ -179,10 +190,7 @@ namespace NoiraPlayer.App.Views
                 PlayerElement.Visibility = Visibility.Visible;
             }
 
-            _orchestrator = new PlaybackOrchestrator(_backend, (item, source, index) =>
-                _embyClient != null && _session != null
-                    ? _embyClient.GetSubtitleTextAsync(_session, item, source, index)
-                    : throw new InvalidOperationException("Emby session is unavailable."));
+            _orchestrator = new PlaybackOrchestrator(_backend, LoadPlaybackSubtitleAsync);
             _reports = new PlaybackReportQueue(message => PlaybackDiagnosticsLog.WriteLine(message), _previousReports);
             _playback = new PlaybackSessionCoordinator(_orchestrator, () => _backend.CurrentPositionTicks, _reports);
             _orchestrator.StateChanged += Orchestrator_OnStateChanged;
@@ -238,6 +246,8 @@ namespace NoiraPlayer.App.Views
             Label(SourceBox, "Source");
             Label(AudioStreamBox, "Audio");
             Label(SubtitleStreamBox, "Subtitles");
+            Label(SubtitleEncodingBox, "Subtitle encoding");
+            SubtitleEncodingBoxLabel.Text = "Subtitle encoding";
             SourceBoxLabel.Text = "Source";
             AudioStreamBoxLabel.Text = "Audio";
             SubtitleStreamBoxLabel.Text = "Subtitles";
@@ -777,10 +787,21 @@ namespace NoiraPlayer.App.Views
             RefreshScrub();
         }
 
+        private void ScheduleSeekTick()
+        {
+            // Never let input repeats restart a running hold preview.
+            var delay = _seekGesture.NextWakeDelayMs(Environment.TickCount64);
+            if (_seekGesture.IsHeld && _seekTimer.IsEnabled &&
+                _seekTimer.Interval.TotalMilliseconds == delay) return;
+            _seekTimer.Stop();
+            if (delay == null) return;
+            _seekTimer.Interval = TimeSpan.FromMilliseconds(delay.Value);
+            _seekTimer.Start();
+        }
+
         private void RefreshScrub()
         {
-            if (_seekGesture.HasDeadline || _seekGesture.IsHeld) _seekTimer.Start();
-            else _seekTimer.Stop();
+            ScheduleSeekTick();
             if (_overlayVisible && _seekGesture.IsPreviewing) UpdateSeekPreviewBlock();
             else SeekPreviewBlock.Visibility = Visibility.Collapsed;
             if (_overlayVisible)
@@ -798,7 +819,12 @@ namespace NoiraPlayer.App.Views
 
         private async void SeekTimer_OnTick(object? sender, object e)
         {
-            if (_progressPointer.HasValue) return;
+            if (!_seekGesture.IsHeld) _seekTimer.Stop();
+            if (_progressPointer.HasValue)
+            {
+                ScheduleSeekTick();
+                return;
+            }
             if (_seekGesture.IsHeld)
             {
                 _seekGesture.Advance(Environment.TickCount64, _durationTicks);
@@ -815,14 +841,19 @@ namespace NoiraPlayer.App.Views
                 CancelScrub();
                 return;
             }
-            var decision = _seekGesture.TakeDue(Environment.TickCount64, _playback.Busy);
-            if (decision.Kind != SeekPreviewDecisionKind.Commit) return;
+            var now = Environment.TickCount64;
+            var decision = _seekGesture.TakeDue(now, _playback.Busy);
+            if (decision.Kind != SeekPreviewDecisionKind.Commit)
+            {
+                ScheduleSeekTick();
+                return;
+            }
             _seekTimer.Stop();
             _seekingTo = decision.PositionTicks;
             UpdatePlaybackBadge();
             try
             {
-                await RunPlaybackCommandAsync(() => CommitSeekPreviewAsync(decision.PositionTicks));
+                await RunPlaybackCommandAsync(() => CommitSeekPreviewAsync(decision.PositionTicks, now));
             }
             finally
             {
@@ -1067,7 +1098,8 @@ namespace NoiraPlayer.App.Views
                     direction.Value,
                     SourceBox.IsEnabled,
                     AudioStreamBox.IsEnabled,
-                    SubtitleStreamBox.IsEnabled)
+                    SubtitleStreamBox.IsEnabled,
+                    SubtitleEncodingBox.IsEnabled)
                 : PlaybackMoreDrawerFocusPolicy.GetDefaultTarget(
                     SourceBox.IsEnabled,
                     AudioStreamBox.IsEnabled,
@@ -1354,6 +1386,12 @@ namespace NoiraPlayer.App.Views
                 return true;
             }
 
+            if (focusedTarget == PlaybackMoreDrawerFocusTarget.SubtitleEncoding)
+            {
+                SubtitleEncodingBox.IsDropDownOpen = true;
+                return true;
+            }
+
             if (focusedTarget == PlaybackMoreDrawerFocusTarget.Info)
             {
                 ToggleInfoPanel();
@@ -1512,6 +1550,81 @@ namespace NoiraPlayer.App.Views
                 await _orchestrator.SwitchAudioStreamAsync(option.StreamIndex);
                 _playback.ReportProgress(PlaybackProgressEvent.AudioTrackChange);
                 UpdateStreamControls();
+            });
+        }
+
+        private async Task<string> LoadPlaybackSubtitleAsync(string item, string source, EmbyMediaStream track, int? requested)
+        {
+            var session = _session ?? throw new InvalidOperationException("Emby session is unavailable.");
+            var client = _embyClient ?? throw new InvalidOperationException("Emby client is unavailable.");
+            var key = SubtitleEncoding.PreferenceKey(session, item, source, track.Index);
+            int page = requested ?? _playbackPreferences.ReadSubtitleEncoding(key);
+            try
+            {
+                return await client.GetSubtitleTextAsync(session, item, source, track.Index, track.Language,
+                    track.DisplayTitle, page, reuseCurrent: requested.HasValue);
+            }
+            catch (System.IO.InvalidDataException) when (!requested.HasValue && page != SubtitleEncoding.Auto)
+            {
+                // The server may have replaced the file with a different encoding.
+                var text = await client.GetSubtitleTextAsync(session, item, source, track.Index,
+                    track.Language, track.DisplayTitle, reuseCurrent: true);
+                _playbackPreferences.SaveSubtitleEncoding(key, SubtitleEncoding.Auto);
+                return text;
+            }
+        }
+
+        private string? ActiveSubtitleKey()
+        {
+            if (_opening != null || _session == null || _orchestrator.CurrentDescriptor is not { } current ||
+                current.SubtitleStreamIndex is not int index || _backend is not IExternalSubtitlePlayback ||
+                !current.MediaSource.SubtitleStreams.Any(t => t.Index == index && t.IsExternal && SubtitleSelection.IsSupported(t)))
+                return null;
+            return SubtitleEncoding.PreferenceKey(_session, current.ItemId, current.MediaSource.Id, index);
+        }
+
+        private void UpdateSubtitleEncoding()
+        {
+            var key = ActiveSubtitleKey();
+            var visible = key != null && SubtitleStreamBox.IsEnabled;
+            SubtitleEncodingRow.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            SubtitleEncodingBox.IsEnabled = visible;
+            if (!visible) return;
+            var page = _playbackPreferences.ReadSubtitleEncoding(key!);
+            SubtitleEncodingBox.SelectedIndex = SubtitleEncoding.Choices.TakeWhile(p => p != page).Count();
+        }
+
+        private async void SubtitleEncodingBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            int selection = SubtitleEncodingBox.SelectedIndex;
+            if (_updatingStreamControls || _leaving || selection < 0 ||
+                ActiveSubtitleKey() is not string key) return;
+            var page = SubtitleEncoding.Choices[selection];
+            if (_playbackPreferences.ReadSubtitleEncoding(key) == page) return;
+            if (_playback.Busy)
+            {
+                UpdateStreamControls();
+                return;
+            }
+            await RunPlaybackCommandAsync(async () =>
+            {
+                try
+                {
+                    if (!await _orchestrator.ReloadSubtitleEncodingAsync(page) || _leaving ||
+                        ActiveSubtitleKey() != key) return;
+                    _playbackPreferences.SaveSubtitleEncoding(key, page);
+                    UpdateStatus(_orchestrator.State);
+                }
+                catch (Exception ex)
+                {
+                    PlaybackDiagnosticsLog.WriteLine("Subtitle encoding failed " + ex.GetType().Name);
+                    if (!_leaving) UpdateStatus(_orchestrator.State,
+                        AppLanguage.Text("无法使用此编码，请尝试其他编码", "Couldn’t use this encoding. Try another."));
+                }
+                finally
+                {
+                    if (!_leaving) UpdateStreamControls();
+                }
             });
         }
 
@@ -2417,10 +2530,40 @@ namespace NoiraPlayer.App.Views
             }
         }
 
+        private async Task ObserveSeekComparisonAsync()
+        {
+            await Task.Delay(3000);
+            if (!IsPlaybackSeekable() || !TryReadQualityRunMetrics(out var initial) || initial.RenderedVideoFrames < 10)
+                throw new InvalidOperationException("Seek comparison needs active playback");
+            HarnessSession.Mark(FormattableString.Invariant($"seek-source codec={initial.ObservedVideoCodec} width={initial.ObservedVideoWidth} height={initial.ObservedVideoHeight} rate={initial.ObservedVideoFrameRate:F3} range={initial.ObservedHdrKind} profile={initial.ObservedDolbyVisionProfile} transfer={initial.ObservedColorTransfer}"));
+            foreach (var target in HarnessSession.SeekTargets)
+            {
+                if (!TryReadQualityRunMetrics(out var before) || !ReferenceEquals(Frame?.Content, this))
+                    throw new InvalidOperationException();
+                HarnessSession.Mark($"seek-probe request={target} from={before.VideoPositionTicks}");
+                await ConfirmSeekAsync(target);
+                if (!await WaitForQualityRunSeekPresentationAsync(target, TimeSpan.FromSeconds(8)) ||
+                    !TryReadQualityRunMetrics(out var landed))
+                    throw new InvalidOperationException();
+                await Task.Delay(1000);
+                if (!TryReadQualityRunMetrics(out var m) || m.FirstPresentedPositionTicks != landed.FirstPresentedPositionTicks ||
+                    m.VideoPositionTicks <= landed.VideoPositionTicks || m.AudioClockTicks <= landed.AudioClockTicks ||
+                    m.RenderedVideoFrames <= landed.RenderedVideoFrames || _orchestrator.State != CorePlaybackState.Playing)
+                    throw new InvalidOperationException();
+                HarnessSession.Mark(FormattableString.Invariant($"seek-result target={target} first={m.FirstPresentedPositionTicks} recovery={m.SeekRecoveryDurationMs:F2} execution={m.SeekExecutionDurationMs:F2} reposition={m.SeekMediaRepositionDurationMs:F2} preroll={m.SeekPrerollRenderDurationMs:F2} skipped={m.SeekPrerollDroppedFrames} drops={m.DroppedVideoFrames} hit={m.SeekPacketCacheHit} hw={m.HardwareDecodedVideoFrames} sw={m.SoftwareDecodedVideoFrames} decode50={landed.VideoDecodeDurationMsP50:F2} read50={landed.VideoDecodePacketReadDurationMsP50:F2} read95={landed.VideoDecodePacketReadDurationMsP95:F2} errors={m.ReadErrorCount} retries={m.ReadRetryCount} video={m.VideoPositionTicks} audio={m.AudioClockTicks}"));
+            }
+            if (Frame != null && ReferenceEquals(Frame.Content, this) && Frame.CanGoBack) Frame.GoBack();
+        }
+
         private async Task ObserveHarnessPlaybackAsync()
         {
             try
             {
+                if (HarnessSession.SeekTargets.Length > 0)
+                {
+                    await ObserveSeekComparisonAsync();
+                    return;
+                }
                 var remote = HarnessSession.Remote;
                 var controls = HarnessSession.Controls;
                 if (HarnessSession.Replaying)
@@ -2455,6 +2598,8 @@ namespace NoiraPlayer.App.Views
                             var d = diagnostics.DisplayStatus;
                             HarnessSession.Mark(FormattableString.Invariant($"stream {metrics.ObservedVideoCodec} {metrics.ObservedVideoWidth}x{metrics.ObservedVideoHeight} {metrics.ObservedVideoFrameRate:F3} range={metrics.ObservedHdrKind} primaries={metrics.ObservedColorPrimaries} transfer={metrics.ObservedColorTransfer} dv={metrics.ObservedIsDolbyVision} profile={metrics.ObservedDolbyVisionProfile} compatibility={metrics.ObservedDolbyVisionCompatibilityId} hdr10base={metrics.ObservedHasHdr10BaseLayer}"));
                             HarnessSession.Mark($"display status={d.HdrStatus} available={d.IsHdrDisplayAvailable} active={d.IsHdrOutputActive} tenBit={d.IsTenBitSwapChain} format={d.SwapChainFormat} swap={d.SwapChainColorSpace} input={d.VideoProcessorInputColorSpace} output={d.VideoProcessorOutputColorSpace} validated={d.IsVideoProcessorColorSpaceValidated}");
+                            if (d.VideoProcessorConversionStatus == "rgb-shader-scale")
+                                HarnessSession.Mark("rgb-shader-scale");
                         }
                         if (i == pauseAt)
                         {
@@ -3555,7 +3700,7 @@ namespace NoiraPlayer.App.Views
             _overlayIdle.Reset();
             try
             {
-                await PlaybackDiagnosticsLog.WriteLineAsync("Playback command begin");
+                PlaybackDiagnosticsLog.WriteLine("Playback command begin");
                 if (!_leaving) await command();
                 PlaybackDiagnosticsLog.WriteLine("Playback command end");
             }
@@ -3810,6 +3955,10 @@ namespace NoiraPlayer.App.Views
             SourceButton.IsEnabled = SourceBox.IsEnabled = hasActivePlayback && SourceBox.Items.Count > 1;
             AudioButton.IsEnabled = AudioStreamBox.IsEnabled = hasActivePlayback && AudioStreamBox.Items.Count > 1;
             SubtitleButton.IsEnabled = SubtitleStreamBox.IsEnabled = hasActivePlayback && SubtitleStreamBox.Items.Count > 1;
+            var updating = _updatingStreamControls;
+            _updatingStreamControls = true;
+            try { UpdateSubtitleEncoding(); }
+            finally { _updatingStreamControls = updating; }
             UpdateOverlayPlacement();
         }
 
@@ -4227,6 +4376,7 @@ namespace NoiraPlayer.App.Views
                 PlaybackMoreDrawerFocusTarget.Source => SourceBox,
                 PlaybackMoreDrawerFocusTarget.Audio => AudioStreamBox,
                 PlaybackMoreDrawerFocusTarget.Subtitles => SubtitleStreamBox,
+                PlaybackMoreDrawerFocusTarget.SubtitleEncoding => SubtitleEncodingBox,
                 _ => InfoButton
             };
             if (!TryFocusMoreDrawerControl(control)) TryFocusMoreDrawerControl(InfoButton);
@@ -4258,6 +4408,7 @@ namespace NoiraPlayer.App.Views
             SetMoreDrawerControlVisual(SourceBox, SourceBoxFocus, target == PlaybackMoreDrawerFocusTarget.Source);
             SetMoreDrawerControlVisual(AudioStreamBox, AudioStreamBoxFocus, target == PlaybackMoreDrawerFocusTarget.Audio);
             SetMoreDrawerControlVisual(SubtitleStreamBox, SubtitleStreamBoxFocus, target == PlaybackMoreDrawerFocusTarget.Subtitles);
+            SetMoreDrawerControlVisual(SubtitleEncodingBox, SubtitleEncodingBoxFocus, target == PlaybackMoreDrawerFocusTarget.SubtitleEncoding);
             SetMoreDrawerControlVisual(InfoButton, InfoButtonFocus, target == PlaybackMoreDrawerFocusTarget.Info);
         }
 
@@ -4302,6 +4453,7 @@ namespace NoiraPlayer.App.Views
             if (ReferenceEquals(focused, SourceBox)) return PlaybackMoreDrawerFocusTarget.Source;
             if (ReferenceEquals(focused, AudioStreamBox)) return PlaybackMoreDrawerFocusTarget.Audio;
             if (ReferenceEquals(focused, SubtitleStreamBox)) return PlaybackMoreDrawerFocusTarget.Subtitles;
+            if (ReferenceEquals(focused, SubtitleEncodingBox)) return PlaybackMoreDrawerFocusTarget.SubtitleEncoding;
             if (ReferenceEquals(focused, InfoButton)) return PlaybackMoreDrawerFocusTarget.Info;
             return null;
         }
@@ -4310,7 +4462,7 @@ namespace NoiraPlayer.App.Views
         {
             return SourceBox.IsDropDownOpen ||
                 AudioStreamBox.IsDropDownOpen ||
-                SubtitleStreamBox.IsDropDownOpen;
+                SubtitleStreamBox.IsDropDownOpen || SubtitleEncodingBox.IsDropDownOpen;
         }
 
         private void HideOverlay()
@@ -4334,17 +4486,19 @@ namespace NoiraPlayer.App.Views
             Focus(FocusState.Programmatic);
         }
 
-        private async Task CommitSeekPreviewAsync(long positionTicks)
+        private async Task CommitSeekPreviewAsync(long positionTicks, long acceptedMs)
         {
             if (!_keyHandlerAttached || !IsPlaybackSeekable()) return;
             if (!_seekGesture.HasPendingTarget) ShowScrubFeedback(positionTicks, pending: true);
 #if DEBUG
+            var dispatchMs = Environment.TickCount64 - acceptedMs;
             HarnessSession.Mark("seek-start " + positionTicks);
 #endif
             await _playback.SeekAsync(positionTicks);
             if (!_keyHandlerAttached || !IsPlaybackSeekable()) return;
 #if DEBUG
             HarnessSession.Mark("seek-complete");
+            HarnessSession.Mark("seek-dispatch-ms " + dispatchMs);
 #endif
             UpdateStatus(_orchestrator.State);
             UpdateProgressSlider();
@@ -4603,6 +4757,9 @@ namespace NoiraPlayer.App.Views
                 {
                     HdrPlaybackKind.DolbyVisionWithHdr10Fallback => AppLanguage.Text("杜比视界 · 使用 HDR10 兼容层", strategy),
                     HdrPlaybackKind.DolbyVisionWithHlgFallback => AppLanguage.Text("杜比视界 · 使用 HLG 兼容层", strategy),
+#if NOIRA_ENABLE_DV5
+                    HdrPlaybackKind.DolbyVisionUnsupported when DolbyVisionLabel.IsProfile5(source.HdrProfile) => DolbyVisionLabel.Requirement,
+#endif
                     HdrPlaybackKind.DolbyVisionUnsupported => AppLanguage.Text("不支持此杜比视界片源", strategy),
                     HdrPlaybackKind.UnknownHdr => AppLanguage.Text("未知 HDR 格式", strategy),
                     _ => strategy

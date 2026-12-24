@@ -12,7 +12,10 @@ const local = path => fileURLToPath(new URL(path,import.meta.url));
 const script = (name,...args) => execFileSync('pwsh.exe',['-NoProfile','-File',local(name),'-Run',run,...args],{encoding:'utf8'});
 const category = process.argv[2];
 if (!['hdr','sdr','dv'].includes(category)) throw Error('Expected fixed slot hdr, sdr or dv');
-const fixed = local('../../.private/harness/'+category+'-fixed.json');
+const integration = process.env.NOIRA_DV5_INTEGRATION === '1';
+const sample = process.env.NOIRA_INTEGRATION_SAMPLE;
+if (integration && (!/^[A-F0-9]{64}$/.test(sample) || category!=='dv')) throw Error('Expected a dedicated integration pin');
+const fixed = local('../../.private/harness/'+(integration?'integration-'+sample+'-':'')+category+'-fixed.json');
 if (!existsSync(fixed)) {
   const [file,index] = process.argv.slice(3);
   if (!/^(pending|hdr-\d+)$/.test(file) || !/^\d+$/.test(index)) throw Error('Select an eligible candidate first');
@@ -59,6 +62,7 @@ try {
   }
 } finally {
   rmSync(trace.replace(/\.log$/,'.target.json'),{force:true});
+  if (integration) rmSync(trace.replace(/\.log$/,'.login'),{force:true});
   if (lines[0]?.endsWith(' cold-start')) script('StopFixture.ps1','-ProcessId',String(app.pid),'-Started',app.started);
 }
 const evidence = {run,category,selection,interrupted,...app,lines,observation:await capture};

@@ -475,6 +475,27 @@ public sealed class PlaybackQualityReportMapperTests
         Assert.False(report.Source.HasHlgBaseLayer);
     }
 
+    [Theory]
+    [InlineData("DolbyVisionProfile5", "Dolby Vision Profile 5 via system extension")]
+    [InlineData("DolbyVisionUnsupported", "Dolby Vision unsupported")]
+    public void ApplyMetrics_Preserves_Observed_Profile5_Strategy(string kind, string strategy)
+    {
+        var report = new PlaybackQualityReport();
+        PlaybackQualityReportMapper.ApplyMetrics(report, new PlaybackQualityMetricsSnapshot
+        {
+            ObservedVideoSourceAvailable = true,
+            ObservedHdrKind = kind,
+            ObservedIsDolbyVision = true,
+            ObservedDolbyVisionProfile = 5,
+            ObservedDolbyVisionCompatibilityId = 0
+        });
+
+        Assert.Equal(kind, report.Source.HdrKind);
+        Assert.Equal(strategy, report.Source.HdrPlaybackStrategy);
+        Assert.False(report.Source.HasHdr10BaseLayer);
+        Assert.False(report.Source.HasHlgBaseLayer);
+    }
+
     [Fact]
     public void ApplyMetrics_Does_Not_Replace_Descriptor_Source_Without_Native_Observation()
     {

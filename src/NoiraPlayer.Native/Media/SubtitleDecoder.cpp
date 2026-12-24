@@ -387,7 +387,8 @@ namespace winrt::NoiraPlayer::Native::implementation
 
     void SubtitleDecoder::OpenExternal(int32_t index, winrt::hstring const& text)
     {
-        Close();
+        // Validate in isolation so a failed encoding change preserves the current cues.
+        std::deque<DecodedSubtitleCue> cues;
         // Emby converts supported sidecars to SRT. Times are relative to the media item.
         auto parseTime = [](std::wstring const& value) -> int64_t
         {
@@ -419,13 +420,15 @@ namespace winrt::NoiraPlayer::Native::implementation
                     if (ch == L'>') tag = false;
                 }
             }
-            if (!cue.Text.empty()) m_cues.push_back(std::move(cue));
+            if (!cue.Text.empty()) cues.push_back(std::move(cue));
         }
-        if (m_cues.empty()) throw winrt::hresult_invalid_argument(L"Empty subtitle track.");
-        std::stable_sort(m_cues.begin(), m_cues.end(), [](auto const& a, auto const& b)
+        if (cues.empty()) throw winrt::hresult_invalid_argument(L"Empty subtitle track.");
+        std::stable_sort(cues.begin(), cues.end(), [](auto const& a, auto const& b)
         {
             return a.StartTicks < b.StartTicks;
         });
+        Close();
+        m_cues.swap(cues);
         m_subtitleStreamIndex = index;
         m_decodedCueCount = m_cues.size();
         m_open = true;

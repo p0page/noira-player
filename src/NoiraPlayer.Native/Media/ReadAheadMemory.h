@@ -28,6 +28,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         Clock::time_point m_next{};
         ReadAheadPolicy m_policy;
         uint32_t m_credited{};
+        std::atomic<bool> m_historyAllowed{};
 
         static uint32_t Device() noexcept
         {
@@ -73,7 +74,22 @@ namespace winrt::NoiraPlayer::Native::implementation
 
 #ifdef NOIRA_BUFFER_TEST
         ReadAheadBudget TestBudget{};
+        void SetTestBudget(ReadAheadBudget budget)
+        {
+            std::lock_guard guard(m_mutex);
+            TestBudget = budget;
+        }
 #endif
+        // Leave room for a full history and the ordinary playback reserve.
+        // Sample WinRT on the producer only. A pending notification vetoes reuse.
+        bool HistoryAllowed() const noexcept
+        {
+#ifdef NOIRA_BUFFER_TEST
+            if (TestBudget.Limit) return !TestBudget.High && !TestBudget.Over;
+#endif
+            return m_historyAllowed.load() && !m_event->Dirty.load();
+        }
+
         uint32_t Sample(uint32_t owned, ReadAheadSignals const& signals)
         {
             std::lock_guard guard(m_mutex);
@@ -102,6 +118,9 @@ namespace winrt::NoiraPlayer::Native::implementation
                     m_lastOwned = owned;
                 }
                 catch (...) { m_sample.Limit = 0; m_credited = 0; }
+                m_historyAllowed = !m_sample.High && !m_sample.Over &&
+                    m_sample.Used && m_sample.Limit != UINT64_MAX && m_sample.Limit > m_sample.Used &&
+                    m_sample.Limit - m_sample.Used >= (std::max<uint64_t>)(384ull * ReadAheadPolicy::MB, m_sample.Limit / 4);
             }
 #ifdef NOIRA_HEADLESS_MEDIA_TEST
             if (!m_reported)

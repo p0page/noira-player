@@ -1,5 +1,8 @@
 ﻿#include "pch.h"
 #include "VideoRenderer.h"
+#ifdef NOIRA_ENABLE_DV5
+#include "DolbyVision/Renderer.h"
+#endif
 
 namespace winrt::NoiraPlayer::Native::implementation
 {
@@ -7,6 +10,25 @@ namespace winrt::NoiraPlayer::Native::implementation
         : m_deviceResources(deviceResources)
     {
     }
+
+#ifdef NOIRA_ENABLE_DV5
+    void VideoRenderer::PrimeDolbyVision(DecodedVideoFrame const& frame, bool hdr)
+    {
+        PrepareDolbyVision(frame, hdr);
+        m_dv->Prime(frame);
+    }
+
+    void VideoRenderer::ResetDolbyVisionAfterSeek() noexcept
+    {
+        if (m_dv) m_dv->ResetAfterSeek();
+    }
+
+    void VideoRenderer::PrepareDolbyVision(DecodedVideoFrame const& frame, bool hdr)
+    {
+        if (!m_dv || !m_dv->Matches(frame, hdr))
+            m_dv = std::make_shared<dv5::Pipeline>(m_deviceResources.Device(), frame, hdr);
+    }
+#endif
 
     VideoRenderPhaseSample VideoRenderer::Render(
         DecodedVideoFrame const& frame,
@@ -36,6 +58,15 @@ namespace winrt::NoiraPlayer::Native::implementation
         m_currentHdrKind = outputHdr10 ? VideoHdrKind::Hdr10 : VideoHdrKind::None;
 
         VideoRenderPhaseSample sample{};
+#ifdef NOIRA_ENABLE_DV5
+        if (!frame.DolbyRpu.empty())
+        {
+            if (hdrDisplayActive && !outputHdr10)
+                throw winrt::hresult_error(E_FAIL, L"DV5 HDR display requires a PQ swap chain.");
+            PrepareDolbyVision(frame, outputHdr10);
+            return m_dv->Render(frame, m_deviceResources);
+        }
+#endif
         if (frame.Texture)
         {
             if (m_deviceResources.TryCopyToBackBuffer(frame.Texture.Get()))
@@ -81,6 +112,9 @@ namespace winrt::NoiraPlayer::Native::implementation
 
     void VideoRenderer::ClearToBlack()
     {
+#ifdef NOIRA_ENABLE_DV5
+        m_dv.reset();
+#endif
         m_currentHdrKind = VideoHdrKind::None;
         m_deviceResources.SetSdrColorSpace();
         m_deviceResources.ClearToBlack();
