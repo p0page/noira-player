@@ -14,8 +14,10 @@ $root = (Resolve-Path "$lab/../../..").Path
 if ($PWD.Path -ne $root) { throw 'Run from the root of the DV worktree.' }
 $folder = "$root/.private/dv5/integration"
 $layout = "$folder/console-$BaseRevision"
-& "$lab/Test-BuildIsolation.ps1" -LayoutDirectory $layout -XboxIntegration -Mode Dv5
-if ((Get-Item "$layout/NoiraPlayer.Native.dll").Length -le 0) { throw 'Missing base DLL.' }
+if (!$StageOnly) {
+    & "$lab/Test-BuildIsolation.ps1" -LayoutDirectory $layout -XboxIntegration -Mode Dv5
+    if ((Get-Item "$layout/NoiraPlayer.Native.dll").Length -le 0) { throw 'Missing base DLL.' }
+}
 $stages = if ($Current) { @('reference','candidate') } else { @('reference','defer','window','candidate') }
 foreach ($offset in 0..($stages.Count-1)) {
     $name = "$folder/console-$($Revision+$offset)"
@@ -41,13 +43,18 @@ function Apply-TrialPatch([string]$Subtree,[string]$Patch,[switch]$Reverse) {
     $dest = [IO.Path]::GetRelativePath($root,$Subtree).Replace('\','/')
     $flags = @()
     if ($Reverse) { $flags += '-R' }
-    git apply @flags --directory=$dest $Patch
+    git -c core.autocrlf=false apply @flags --directory=$dest $Patch
     if ($LASTEXITCODE) { throw 'Checkout drifted. Inspect the patch before continuing.' }
 }
-Apply-TrialPatch $tree "$PSScriptRoot/Trial.patch"
+# The checked-out host can be CRLF. Only normalize the disposable patch inputs.
+foreach ($file in 'tools/experiments/dv5/Test-XboxIntegration.ps1','src/NoiraPlayer.App/Views/PlaybackPage.xaml.cs','src/NoiraPlayer.App/Services/HarnessSession.cs') {
+    $copy = Join-Path $tree $file
+    [IO.File]::WriteAllText($copy, [IO.File]::ReadAllText($copy).Replace("`r`n","`n"))
+}
+Apply-TrialPatch $tree "$lab/archive/Trial.patch"
 if (!$Current) {
 Copy-Item -LiteralPath $trial.cand -Destination "$dir/window" -Recurse
-Apply-TrialPatch "$dir/window" "$lab/SeekPreparedRetry.patch" -Reverse
+Apply-TrialPatch "$dir/window" "$lab/archive/SeekPreparedRetry.patch" -Reverse
 Copy-Item -LiteralPath "$dir/window" -Destination "$dir/defer" -Recurse
 $secure = "$dir/defer/$n/Media/SecureMediaStream.h"
 $before = [IO.File]::ReadAllText($secure)

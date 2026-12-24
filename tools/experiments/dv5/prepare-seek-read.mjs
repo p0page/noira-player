@@ -10,6 +10,9 @@ const here=dirname(fileURLToPath(import.meta.url)),root=resolve(here,'../../..')
 const [source,mode='both']=process.argv.slice(2);
 assert(source && ['both','window','retry','current'].includes(mode),'Expected lab checkout and both|window|retry|current');
 const lab=resolve(source);
+// Both optimizations are already in main. Rebuild the original reader
+// independently of today's working copy, including its recovery-only delta.
+const baseline='3031f508c32ce6785fa2e270ec129737af3d99fe';
 const git=(cwd,...args)=>execFileSync('git',args,{cwd,encoding:'utf8',windowsHide:true});
 const head=git(root,'rev-parse','HEAD').trim();
 assert.equal(git(lab,'rev-parse','HEAD').trim(),head,'Use checkouts with a common HEAD');
@@ -18,6 +21,7 @@ const builder='tools/quality-run/run-native-headless-harness-smoke-test.ps1';
 const read=f=>readFileSync(f,'utf8').replaceAll('\r','');
 assert(read(join(lab,builder)).includes('BuildHelperOnly'));
 assert(read(join(lab,native,'Media/HttpMediaInput.h')).includes('SetReadRetryPolicy'));
+assert.equal(git(root,'cat-file','-t',baseline).trim(),'commit','Full history required for the reader baseline');
 const temp=join(root,'.private/seek-net');
 mkdirSync(temp,{recursive:true});
 const dir=mkdtempSync(join(temp,'ab-')),ref=join(dir,'reference'),cand=join(dir,'candidate');
@@ -41,9 +45,10 @@ for(const sub of [native,native+'/Media']){
     const file=sub+'/'+name.name;
     // The headless helper uses the lab's offscreen device resources.
     // Historical variants start with the recovery reader before either patch.
-    // The production graph has one additional call into the new reader.
+    // Remove the two post-trial call sites from the reference graph.
     const reader=/^(FfmpegMediaSource|HttpMediaInput|MediaReadAhead|ReadAheadBlocks|SecureMediaStream|ReadAheadMemory|ReadAheadPolicy)\./.test(name.name);
-    let text=sub===native||reader?read(join(lab,file)):combine(file);
+    let text=reader ? git(root,'show',baseline+':'+file).replaceAll('\r','')
+      : sub===native ? read(join(lab,file)) : combine(file);
     if(name.name==='PlaybackGraph.cpp') text=text.replace(
       / +if \(synchronousPreroll && !m_paused && !m_lastSeekReplaySnapshot.Hit\)\n +m_mediaSource.PrimeForSeek\(m_pauseWaiting\);\n/,'');
     if(name.name==='PlaybackGraph.cpp'){
@@ -59,8 +64,9 @@ save(join(ref,test),combine(test));
 save(join(ref,builder),read(join(lab,builder)));
 function patch(folder,name){
   const dest=relative(root,folder).replaceAll('\\','/');
-  git(root,'apply','--directory='+dest,join(here,name+'.patch'));
+  git(root,'-c','core.autocrlf=false','apply','--directory='+dest,join(here,'archive',name+'.patch'));
 }
+patch(ref,'RecoveryReader');
 if(mode==='retry') patch(ref,'SeekReadAhead');
 cpSync(ref,cand,{recursive:true});
 if(mode!=='retry') patch(cand,'SeekReadAhead');
@@ -75,4 +81,4 @@ if(mode==='current'){
     }
   }
 }
-console.log(JSON.stringify({dir,ref,cand,head,mode}));
+console.log(JSON.stringify({dir,ref,cand,head,mode,baseline}));

@@ -58,6 +58,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\Build-Noira.ps1 -Targe
 
 ## 定位播放回归
 
+换机时按[本地 Emby 实验](qa/local-emby-lab.md)初始化。每位维护者单独指定片源，服务器数据、账号、样片与网络配置留在本机。
+
 先区分宿主与工具链、评测工具、原生诊断、播放策略四类问题。先复现并分类，再决定修复位置。
 
 | 对照条件 | 优先排查 |

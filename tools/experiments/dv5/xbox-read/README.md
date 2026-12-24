@@ -64,7 +64,7 @@ C 的应用峰值增加 93.6 MiB，私有工作集反而小 8.8 MiB。DV5 真正
 
 ### 证据和边界
 
-[逐轮结果](results.csv)仅含脱敏指标。原始日志和计划留在本地 .private 下，临时构建目录、安装包和两次 Emby 会话副本已移入回收站。首帧偏差、硬解、时钟、指令次数、合并时机、强校验、错误与重试计数、进程和应用采样、结束上报与返回焦点由[检查器](../check-xbox-read.mjs)核对。同一命令计划跨版本要求每个首帧 PTS 一致。CSV 中 median_ms 和 p95_ms 采用最近秩，首帧恢复不包含手柄合并。no-fault 仅表示未注入单次中断或暂停，仍可限速。空白表示不适用。
+[逐轮结果](../archive/results.csv)仅含脱敏指标。原始日志和计划留在本地 .private 下，临时构建目录、安装包和两次 Emby 会话副本已移入回收站。首帧偏差、硬解、时钟、指令次数、合并时机、强校验、错误与重试计数、进程和应用采样、结束上报与返回焦点由[检查器](../check-xbox-read.mjs)核对。同一命令计划跨版本要求每个首帧 PTS 一致。CSV 中 median_ms 和 p95_ms 采用最近秩，首帧恢复不包含手柄合并。no-fault 仅表示未注入单次中断或暂停，仍可限速。空白表示不适用。
 
 参考[历史突发中断验收](../../../../docs/qa/surround-people-network.md)，本轮用最大间隔 ≤160 ms 且扣除预滚后累计掉帧 ≤2 作为连续性观察线。样本和观察窗长度与历史用例不同。检查器默认保留完整但不流畅的报告，使用 --require-continuity 可将超线变为非零退出。该开关独立于落点、时钟和恢复校验。共 25 个冷启动流程，416 次显式定位，25 次合并定位。所有流程完成。显式定位首帧距目标最多 44 ms。16 轮在观察线内，9 轮超线，C 为 9/10，唯一超线场景是 48 Mbit/s 持续供给不足。各组场景分布不同，不按总通过率判断优劣。
 
@@ -74,7 +74,7 @@ C 的应用峰值增加 93.6 MiB，私有工作集反而小 8.8 MiB。DV5 真正
 
 ## 复现
 
-先按 [Xbox 集成说明](../XboxIntegration.md)还原本地依赖、准备独立的 DV5 版集成布局与两份已固定的本地样本。使用同一 HEAD 的弱网工作树。命令在 DV 工作树根目录用 PowerShell 7 执行。基准布局选无探针的已启用版，使用与当前接口兼容的资产。服务器和试验包共用专用端口，运行前确认空闲。
+先按 [Xbox 集成说明](../XboxIntegration.md)还原本地依赖、准备独立的 DV5 版集成布局与两份已固定的本地样本。合并后的仓库可设 `$recoveryRoot = $PWD.Path`。另用工作树时需同一 HEAD。仅用 `-StageOnly` 检查补丁时无需设备、应用布局或登录。命令在 DV 工作树根目录用 PowerShell 7 执行。基准布局选无探针的已启用版，使用与当前接口兼容的资产。服务器和试验包共用专用端口，运行前确认空闲。
 
 ```powershell
 $lab = 'tools/experiments/dv5'
@@ -83,7 +83,7 @@ $lab = 'tools/experiments/dv5'
 & "$lab/Start-XboxEmby.ps1" -Console $consoleIp -Address $hostIp -Port 18943 -Comparison $comparison
 ```
 
-构建器生成四个连续版本，依次为基线、仅延迟空回跳、加库存复用、再加提前续读。只在新建的 .private/seek-net/ab-* 下叠加 [试验补丁](Trial.patch) 和网络注入，再向原有独立集成目录写入新版本。不会修改源工作树或覆盖已有包。可传 -StageOnly 只检查输入、补丁和脚本。构建耗时不计入 Emby 的 25 分钟服务时限。服务输出 SessionFolder 并就绪后再启动测试。
+构建器生成四个连续版本，依次为基线、仅延迟空回跳、加库存复用、再加提前续读。只在新建的 .private/seek-net/ab-* 下叠加 [试验补丁](../archive/Trial.patch) 和网络注入，再向原有独立集成目录写入新版本。不会修改源工作树或覆盖已有包。可传 -StageOnly 只检查输入、补丁和脚本。构建耗时不计入 Emby 的 25 分钟服务时限。服务输出 SessionFolder 并就绪后再启动测试。
 
 ```powershell
 # $trial 是构建输出的 Trial directory。$credential 是开发门户的 PSCredential。

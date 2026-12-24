@@ -1,0 +1,516 @@
+diff --git a/src/NoiraPlayer.Native/Media/FfmpegMediaSource.cpp b/src/NoiraPlayer.Native/Media/FfmpegMediaSource.cpp
+index 771c041..c79218c 100644
+--- a/src/NoiraPlayer.Native/Media/FfmpegMediaSource.cpp
++++ b/src/NoiraPlayer.Native/Media/FfmpegMediaSource.cpp
+@@ -29,6 +29,8 @@ namespace
+     using SteadyClock = std::chrono::steady_clock;
+     constexpr int64_t OpenTimeoutMilliseconds = 30'000;
+     constexpr int64_t ReadTimeoutMilliseconds = 20'000;
++    constexpr int64_t SeekTimeoutMilliseconds = 8'000;
++    constexpr int64_t LandingTimeoutMilliseconds = 12'000;
+     constexpr int64_t PacketRecoveryBudgetNs = 24'000'000'000;
+     constexpr uint64_t MaxSwitchPacketCacheBytesPerStream = 8ULL * 1024ULL * 1024ULL;
+     constexpr size_t MaxSwitchPacketCachePacketsPerStream = 4096;
+@@ -692,6 +694,16 @@ namespace winrt::NoiraPlayer::Native::implementation
+
+         m_url = url;
+         m_avformatVersion = static_cast<uint32_t>(avformat_version());
++        if (m_httpMediaInput)
++        {
++            // Share the packet recovery budget and counters. Only a complete
++            // demux packet (not a successful HTTP response) proves recovery.
++            m_httpMediaInput->SetReadRetryPolicy([this](int error)
++            {
++                if (!m_readRecoveryEnabled || InterruptCallback(this)) return false;
++                return ObserveReadError(error, true) == FfmpegReadDisposition::Retry;
++            });
++        }
+         m_open = true;
+     }
+
+@@ -773,6 +785,8 @@ namespace winrt::NoiraPlayer::Native::implementation
+         m_url.clear();
+         m_avformatVersion = 0;
+         m_ioDeadlineNanoseconds.store(0, std::memory_order_release);
++        m_pendingLanding.reset();
++        m_bufferSignals.reset();
+         m_timeline.Reset();
+         m_lastSeekDemuxTargetTicks = -1;
+         m_readTiming = {};
+@@ -1114,6 +1128,9 @@ namespace winrt::NoiraPlayer::Native::implementation
+         int64_t targetPositionTicks,
+         int64_t currentPositionTicks)
+     {
++        // The previous worker has been joined. A cache hit supersedes any
++        // pending network landing just as a new physical seek would.
++        m_pendingLanding.reset();
+         if (m_seekInterruptedRead)
+         {
+             // A partial packet cannot be resumed via the replay cache.
+@@ -1205,6 +1222,18 @@ namespace winrt::NoiraPlayer::Native::implementation
+         return snapshot;
+     }
+
++    FfmpegReadDisposition FfmpegMediaSource::ObserveReadError(int error, bool allowRetry) noexcept
++    {
++        if (!m_readRecovery.Snapshot().ConsecutiveReadErrors)
++            m_readRecoveryStartedNanoseconds = SteadyClockNanoseconds();
++        auto const disposition = m_readRecovery.ObserveError(
++            error, error == AVERROR_EOF, error == AVERROR(EAGAIN) || error == AVERROR(EINTR),
++            m_isHttpSource, m_interruptRequested.load(std::memory_order_acquire),
++            m_readRecoveryEnabled && allowRetry && error != AVERROR(ETIMEDOUT));
++        m_readTiming.Recovery = m_readRecovery.Snapshot();
++        return disposition;
++    }
++
+     bool FfmpegMediaSource::TryReadPacket(int32_t streamIndex, AVPacket* packet)
+     {
+         std::lock_guard lock(m_demuxMutex);
+@@ -1233,6 +1262,15 @@ namespace winrt::NoiraPlayer::Native::implementation
+             while (true)
+             {
+                 if (!deadline) deadline = SteadyClockNanoseconds() + PacketRecoveryBudgetNs;
++                if (m_pendingLanding)
++                {
++                    deadline = (std::min)(deadline, m_pendingLanding->DeadlineNs);
++                    if (SteadyClockNanoseconds() >= deadline)
++                    {
++                        readResult = AVERROR(ETIMEDOUT);
++                        break;
++                    }
++                }
+                 auto const attemptDeadline = SteadyClockNanoseconds() + ReadTimeoutMilliseconds * 1000000;
+                 m_ioDeadlineNanoseconds.store((std::min)(deadline, attemptDeadline), std::memory_order_release);
+                 auto const readStartedAt = SteadyClock::now();
+@@ -1262,23 +1300,11 @@ namespace winrt::NoiraPlayer::Native::implementation
+                         effectiveReadResult = AVERROR(ETIMEDOUT);
+                     }
+
+-                    auto const recoveryBefore = m_readRecovery.Snapshot();
+-                    if (recoveryBefore.ConsecutiveReadErrors == 0)
+-                    {
+-                        m_readRecoveryStartedNanoseconds = SteadyClockNanoseconds();
+-                    }
+-
+                     auto const transientReadError =
+                         effectiveReadResult == AVERROR(EAGAIN) || effectiveReadResult == AVERROR(EINTR);
+-                    auto const disposition = m_readRecovery.ObserveError(
+-                        effectiveReadResult,
+-                        effectiveReadResult == AVERROR_EOF,
+-                        transientReadError,
+-                        m_isHttpSource,
+-                        m_interruptRequested.load(std::memory_order_acquire),
+-                        m_readRecoveryEnabled && effectiveReadResult != AVERROR(ETIMEDOUT) &&
+-                            SteadyClockNanoseconds() < deadline);
+-                    m_readTiming.Recovery = m_readRecovery.Snapshot();
++                    auto const handled = m_httpMediaInput && m_httpMediaInput->HandlesReadRetry();
++                    auto const disposition = ObserveReadError(effectiveReadResult,
++                        (!handled || transientReadError) && SteadyClockNanoseconds() < deadline);
+                     if (disposition == FfmpegReadDisposition::Retry)
+                     {
+                         AppendNativePlaybackDiagnostic(
+@@ -1350,6 +1376,11 @@ namespace winrt::NoiraPlayer::Native::implementation
+
+                 if (auto packetPosition = PacketPositionTicks(scratchPacket))
+                 {
++                    if (m_pendingLanding && scratchPacket->stream_index == m_pendingLanding->VideoStream &&
++                        packetPosition.value() >= m_pendingLanding->TargetTicks)
++                    {
++                        m_pendingLanding.reset();
++                    }
+                     m_seekReplayCache.ObservePacket(scratchPacket, packetPosition.value());
+                 }
+
+@@ -1427,18 +1458,35 @@ namespace winrt::NoiraPlayer::Native::implementation
+             throw winrt::hresult_invalid_argument(L"Seek stream index is invalid.");
+         }
+
+-        m_lastSeekDemuxTargetTicks = m_timeline.ToDemuxTicks(positionTicks);
++        m_pendingLanding.reset();
++        auto const demuxTarget = m_timeline.ToDemuxTicks(positionTicks);
+         auto timestamp = av_rescale_q(
+-            m_lastSeekDemuxTargetTicks,
++            demuxTarget,
+             HundredNanosecondTimeBase,
+             stream->time_base);
+-        BeginBlockingIo(ReadTimeoutMilliseconds);
++        // Some demuxers accept a seek even when the underlying Range failed.
++        // Never commit that position or start preroll against the old response.
++        auto const started = SteadyClockNanoseconds();
++        BeginBlockingIo(m_isHttpSource ? SeekTimeoutMilliseconds : ReadTimeoutMilliseconds);
++        if (m_httpMediaInput) m_httpMediaInput->BeginSeek();
+         auto result = av_seek_frame(m_formatContext, streamIndex, timestamp, AVSEEK_FLAG_BACKWARD);
++        auto const transportError = m_httpMediaInput ? m_httpMediaInput->EndSeek() : 0;
++        if (m_interruptRequested.load(std::memory_order_acquire) || m_seekInterruptedRead)
++            throw winrt::hresult_canceled();
++        if (m_isHttpSource && (transportError == AVERROR(ETIMEDOUT) ||
++            SteadyClockNanoseconds() >= m_ioDeadlineNanoseconds.load(std::memory_order_acquire)))
++        {
++            throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_TIMEOUT), L"Network media seek timed out.");
++        }
++        if (transportError < 0) throw CreateFfmpegError("media range seek", transportError);
+         if (result < 0)
+         {
+             throw CreateFfmpegError("av_seek_frame", result);
+         }
+
++        m_lastSeekDemuxTargetTicks = demuxTarget;
++        if (m_isHttpSource && positionTicks > 0)
++            m_pendingLanding = PendingLanding{streamIndex, positionTicks, started + LandingTimeoutMilliseconds * 1'000'000};
+         ClearPacketQueues();
+         m_seekReplayCache.Clear();
+     }
+diff --git a/src/NoiraPlayer.Native/Media/FfmpegMediaSource.h b/src/NoiraPlayer.Native/Media/FfmpegMediaSource.h
+index f9b3933..19c396a 100644
+--- a/src/NoiraPlayer.Native/Media/FfmpegMediaSource.h
++++ b/src/NoiraPlayer.Native/Media/FfmpegMediaSource.h
+@@ -174,6 +174,7 @@ namespace winrt::NoiraPlayer::Native::implementation
+         static int InterruptCallback(void* opaque) noexcept;
+         void BeginBlockingIo(int64_t timeoutMilliseconds) noexcept;
+         bool TryReopenHttpTransport(int& errorCode, int64_t deadline);
++        FfmpegReadDisposition ObserveReadError(int error, bool allowRetry) noexcept;
+         void ClearPacketQueues() noexcept;
+         bool TryTakeQueuedPacket(int32_t streamIndex, AVPacket* packet);
+         bool ShouldQueueStream(int32_t streamIndex) const;
+@@ -197,6 +198,15 @@ namespace winrt::NoiraPlayer::Native::implementation
+         std::atomic<bool> m_interruptRequested{false};
+         std::atomic<bool> m_seekWaiting{false};
+         bool m_seekInterruptedRead{false};
++        // Demux worker only. A successful av_seek_frame is not a landing:
++        // audio preroll can keep requesting packets from a stale timeline.
++        struct PendingLanding
++        {
++            int32_t VideoStream;
++            int64_t TargetTicks;
++            int64_t DeadlineNs;
++        };
++        std::optional<PendingLanding> m_pendingLanding;
+         std::atomic<int64_t> m_ioDeadlineNanoseconds{0};
+         mutable std::mutex m_demuxMutex;
+         MediaTimeline m_timeline;
+diff --git a/src/NoiraPlayer.Native/Media/HttpMediaInput.cpp b/src/NoiraPlayer.Native/Media/HttpMediaInput.cpp
+index e34e3a6..ae92946 100644
+--- a/src/NoiraPlayer.Native/Media/HttpMediaInput.cpp
++++ b/src/NoiraPlayer.Native/Media/HttpMediaInput.cpp
+@@ -158,45 +158,32 @@ namespace winrt::NoiraPlayer::Native::implementation
+         int& errorCode) noexcept
+     {
+         errorCode = AVERROR(EIO);
+-        if (byteOffset < 0 || m_source.empty() || m_outerContext == nullptr)
++        if (m_secure || m_seekError < 0 || byteOffset < 0 || m_source.empty() || m_outerContext == nullptr)
+         {
+             return false;
+         }
+
+-        if (m_secure)
++        if (m_innerContext != nullptr)
+         {
+-            if (!m_secure->CanResume()) return false;
+-            try { m_secure->Open(byteOffset); }
+-            catch (...) { m_open = false; return false; }
++            avio_closep(&m_innerContext);
+         }
+-        else
+-        {
+-            if (m_innerContext != nullptr)
+-            {
+-                avio_closep(&m_innerContext);
+-            }
+
+-            auto result = avio_open2(
+-                &m_innerContext,
+-                m_source.c_str(),
+-                AVIO_FLAG_READ,
+-                &interruptCallback,
+-                options);
+-            if (result < 0)
+-            {
+-                m_snapshot.LastError = result;
+-                m_open = false;
+-                errorCode = result;
+-                return false;
+-            }
++        auto result = avio_open2(
++            &m_innerContext, m_source.c_str(), AVIO_FLAG_READ, &interruptCallback, options);
++        if (result < 0)
++        {
++            m_snapshot.LastError = result;
++            m_open = false;
++            errorCode = result;
++            return false;
+         }
+         m_outerContext->buf_ptr = m_outerContext->buffer;
+         m_outerContext->buf_end = m_outerContext->buffer;
+         m_outerContext->pos = byteOffset;
+         m_outerContext->error = 0;
+         m_outerContext->eof_reached = 0;
+-        m_outerContext->seekable = m_secure ? (m_secure->Seekable() ? AVIO_SEEKABLE_NORMAL : 0) : m_innerContext->seekable;
+-        m_outerContext->max_packet_size = m_secure ? 0 : m_innerContext->max_packet_size;
++        m_outerContext->seekable = m_innerContext->seekable;
++        m_outerContext->max_packet_size = m_innerContext->max_packet_size;
+         m_pendingReadError = 0;
+         m_open = true;
+         errorCode = 0;
+@@ -212,8 +199,23 @@ namespace winrt::NoiraPlayer::Native::implementation
+         }
+
+         auto startedAt = std::chrono::steady_clock::now();
++        if (self->m_seekError < 0) return self->m_seekError;
+         auto result = self->m_secure ? self->m_secure->Read(buffer, bufferLength)
+             : avio_read(self->m_innerContext, buffer, bufferLength);
++        // An interrupted body is a byte-stream failure. Once a short packet
++        // escapes this callback, a demuxer may already have consumed its
++        // header or latched EOF. Refill the exact missing bytes in place.
++        while (result == AVERROR(EIO) && self->HandlesReadRetry() && self->m_secure->CanRetryBody())
++        {
++            try
++            {
++                if (!self->m_retryRead(result)) break;
++                self->m_secure->Open(self->m_secure->Position());
++                result = self->m_secure->Read(buffer, bufferLength);
++            }
++            catch (winrt::hresult_canceled const&) { result = AVERROR(ETIMEDOUT); break; }
++            catch (...) { break; }
++        }
+         self->m_snapshot.ReadWaitMs += ElapsedMilliseconds(startedAt);
+         ++self->m_snapshot.ReadCalls;
+         if (result > 0)
+@@ -237,6 +239,7 @@ namespace winrt::NoiraPlayer::Native::implementation
+             self->m_pendingReadError = result;
+         }
+
++        if (self->m_seeking && result < 0 && result != AVERROR_EOF) self->m_seekError = result;
+         return result;
+     }
+
+@@ -251,6 +254,7 @@ namespace winrt::NoiraPlayer::Native::implementation
+         auto startedAt = std::chrono::steady_clock::now();
+         auto before = self->m_secure ? self->m_secure->Position() : avio_tell(self->m_innerContext);
+         auto const isSizeQuery = (whence & AVSEEK_SIZE) != 0;
++        if (!isSizeQuery && self->m_seekError < 0) return self->m_seekError;
+         auto result = self->m_secure ? self->m_secure->Seek(offset, whence) : isSizeQuery
+             ? avio_size(self->m_innerContext)
+             : avio_seek(self->m_innerContext, offset, whence);
+@@ -295,6 +299,7 @@ namespace winrt::NoiraPlayer::Native::implementation
+         else if (result < 0)
+         {
+             self->m_snapshot.LastError = static_cast<int32_t>(result);
++            if (!isSizeQuery && self->m_seeking) self->m_seekError = static_cast<int>(result);
+         }
+
+         return result;
+@@ -314,6 +319,9 @@ namespace winrt::NoiraPlayer::Native::implementation
+         }
+
+         m_secure.reset();
++        m_retryRead = {};
++        m_seeking = false;
++        m_seekError = 0;
+         m_source.clear();
+         m_expectedSize = -1;
+         m_pendingReadError = 0;
+diff --git a/src/NoiraPlayer.Native/Media/HttpMediaInput.h b/src/NoiraPlayer.Native/Media/HttpMediaInput.h
+index de40770..cb98e82 100644
+--- a/src/NoiraPlayer.Native/Media/HttpMediaInput.h
++++ b/src/NoiraPlayer.Native/Media/HttpMediaInput.h
+@@ -1,9 +1,11 @@
+ #pragma once
+
+ #include <cstdint>
++#include <functional>
+ #include "ReadAheadPolicy.h"
+ #include <memory>
+ #include <string>
++#include <utility>
+ #include <winrt/Windows.Foundation.h>
+
+ struct AVDictionary;
+@@ -53,6 +55,8 @@ namespace winrt::NoiraPlayer::Native::implementation
+             AVIOInterruptCB const& interruptCallback,
+             std::shared_ptr<ReadAheadSignals> signals = {});
+         void Attach(AVFormatContext* formatContext);
++        void SetReadRetryPolicy(std::function<bool(int)> policy) { m_retryRead = std::move(policy); }
++        bool HandlesReadRetry() const noexcept { return m_secure && bool(m_retryRead); }
+         bool ReopenAt(
+             int64_t byteOffset,
+             AVDictionary** options,
+@@ -62,6 +66,12 @@ namespace winrt::NoiraPlayer::Native::implementation
+
+         bool IsOpen() const noexcept;
+         int PendingReadError() const noexcept;
++        void BeginSeek() noexcept { m_seeking = true; m_seekError = 0; }
++        int EndSeek() noexcept
++        {
++            m_seeking = false;
++            return m_seekError;
++        }
+         HttpMediaInputSnapshot Snapshot() const noexcept;
+
+     private:
+@@ -75,6 +85,11 @@ namespace winrt::NoiraPlayer::Native::implementation
+         HttpMediaInputSnapshot m_snapshot;
+         int64_t m_expectedSize{-1};
+         int m_pendingReadError{0};
++        std::function<bool(int)> m_retryRead;
++        // Only latch errors during explicit seeks. After a failure, the old
++        // response is not readable again until a new seek or fresh open.
++        bool m_seeking{false};
++        int m_seekError{0};
+         bool m_open{false};
+     };
+ }
+diff --git a/src/NoiraPlayer.Native/Media/SecureMediaStream.h b/src/NoiraPlayer.Native/Media/SecureMediaStream.h
+index 487fcf6..97cb5d2 100644
+--- a/src/NoiraPlayer.Native/Media/SecureMediaStream.h
++++ b/src/NoiraPlayer.Native/Media/SecureMediaStream.h
+@@ -33,6 +33,18 @@ namespace winrt::NoiraPlayer::Native::implementation
+         winrt::hstring m_strongTag;
+         bool m_seekable{false};
+
++        void DiscardResponse() noexcept
++        {
++            m_ahead.reset();
++            m_stream = nullptr;
++            if (m_response)
++            {
++                try { m_response.Close(); }
++                catch (...) { /* The abandoned response may already be cancelled. */ }
++                m_response = nullptr;
++            }
++        }
++
+         template<typename Operation> auto Await(Operation operation, std::chrono::seconds timeout = std::chrono::seconds(20))
+         {
+             if (operation.Status() == Windows::Foundation::AsyncStatus::Started)
+@@ -67,7 +79,8 @@ namespace winrt::NoiraPlayer::Native::implementation
+             return Windows::Web::Http::HttpClient(filter);
+         }
+
+-        Windows::Web::Http::HttpResponseMessage Request(Windows::Web::Http::HttpClient const& client, int64_t offset)
++        Windows::Web::Http::HttpResponseMessage Request(Windows::Web::Http::HttpClient const& client,
++            int64_t offset, std::chrono::seconds timeout)
+         {
+             using namespace Windows::Web::Http;
+             HttpRequestMessage request(HttpMethod::Get(), m_uri);
+@@ -75,7 +88,7 @@ namespace winrt::NoiraPlayer::Native::implementation
+                 throw winrt::hresult_invalid_argument();
+             if (!m_strongTag.empty() && !request.Headers().TryAppendWithoutValidation(L"If-Range", m_strongTag))
+                 throw winrt::hresult_invalid_argument();
+-            return Await(client.SendRequestAsync(request, HttpCompletionOption::ResponseHeadersRead));
++            return Await(client.SendRequestAsync(request, HttpCompletionOption::ResponseHeadersRead), timeout);
+         }
+
+     public:
+@@ -88,24 +101,29 @@ namespace winrt::NoiraPlayer::Native::implementation
+             Open(0);
+         }
+
+-        void Open(int64_t offset)
++        void Open(int64_t offset, bool reposition = false)
+         {
+             using namespace Windows::Web::Http;
+             if (offset < 0 || (m_size >= 0 && offset >= m_size)) throw winrt::hresult_invalid_argument();
+             if (m_interrupt.callback && m_interrupt.callback(m_interrupt.opaque)) throw winrt::hresult_canceled();
+             Windows::Web::Http::HttpResponseMessage response{nullptr};
+-            try { response = Request(m_client, offset); }
++            // Reserve time for one identical, validated Range before the demux
++            // deadline. Initial opens and sequential read recovery have their own budgets.
++            auto const timedRange = reposition && m_seekable && !m_strongTag.empty();
++            auto const timeout = std::chrono::seconds(timedRange ? 3 : 20);
++            try { response = Request(m_client, offset, timeout); }
+             catch (winrt::hresult_error const& error)
+             {
+                 // WinHTTP may abort the next send during rapid seeks while the
+                 // previous body is being cancelled. Retry a validated GET once
+-                // on a fresh filter. Explicit timeouts and interrupts always win.
+-                if (error.code() != E_ABORT || m_strongTag.empty() || !m_seekable ||
++                // on a fresh filter. Stop, superseding seeks and the outer deadline win.
++                auto const rangeTimeout = timedRange && error.code() == HRESULT_FROM_WIN32(ERROR_CANCELLED);
++                if ((!rangeTimeout && error.code() != E_ABORT) || m_strongTag.empty() || !m_seekable ||
+                     (m_interrupt.callback && m_interrupt.callback(m_interrupt.opaque))) throw;
+                 std::this_thread::sleep_for(std::chrono::milliseconds(25));
+                 if (m_interrupt.callback && m_interrupt.callback(m_interrupt.opaque)) throw winrt::hresult_canceled();
+                 auto fresh = CreateClient();
+-                response = Request(fresh, offset);
++                response = Request(fresh, offset, timeout);
+                 m_client = fresh;
+             }
+             auto status = response.StatusCode();
+@@ -144,14 +162,7 @@ namespace winrt::NoiraPlayer::Native::implementation
+                 throw winrt::hresult_error(E_FAIL, L"Segmented response needs a strong media validator.");
+             if (m_size >= 0 && size != m_size) throw winrt::hresult_error(E_FAIL, L"Media size changed.");
+             auto stream = Await(response.Content().ReadAsInputStreamAsync());
+-            // Drop unread bytes with the old response. Cancellation may have
+-            // invalidated its underlying handle; never close the new stream.
+-            m_ahead.reset();
+-            if (m_response)
+-            {
+-                try { m_response.Close(); }
+-                catch (winrt::hresult_error const& ex) { if (ex.code() != E_HANDLE) throw; }
+-            }
++            DiscardResponse();
+             m_response = response;
+             m_stream = stream;
+             m_size = size;
+@@ -163,6 +174,7 @@ namespace winrt::NoiraPlayer::Native::implementation
+
+         // A reconnect must not splice a different representation into the demuxer.
+         bool CanResume() const noexcept { return m_stream && m_seekable && !m_strongTag.empty(); }
++        bool CanRetryBody() const noexcept { return CanResume() && m_position < m_responseEnd; }
+         bool Seekable() const noexcept { return m_seekable; }
+         int64_t Size() const noexcept { return m_size; }
+ #ifdef NOIRA_BUFFER_TEST
+@@ -218,9 +230,7 @@ namespace winrt::NoiraPlayer::Native::implementation
+                     m_buffer = Windows::Storage::Streams::Buffer(256 * 1024);
+                     if (!CanResume() || (m_interrupt.callback && m_interrupt.callback(m_interrupt.opaque))) throw;
+                     // Cancel may have already invalidated the WinHTTP handle.
+-                    m_ahead.reset();
+-                    m_stream = nullptr;
+-                    m_response = nullptr;
++                    DiscardResponse();
+                     Open(m_position);
+                     bytes = read(true);
+                 }
+@@ -230,10 +240,8 @@ namespace winrt::NoiraPlayer::Native::implementation
+             }
+             catch (winrt::hresult_canceled const&)
+             {
+-                m_ahead.reset();
++                DiscardResponse();
+                 m_buffer = nullptr;
+-                m_stream = nullptr;
+-                m_response = nullptr;
+                 return AVERROR(ETIMEDOUT);
+             }
+             catch (...) { return AVERROR(EIO); }
+@@ -248,12 +256,29 @@ namespace winrt::NoiraPlayer::Native::implementation
+             auto base = whence == SEEK_CUR ? m_position : whence == SEEK_END ? m_size : 0;
+             if (offset < -base || offset > m_size - base) return AVERROR(EINVAL);
+             auto position = base + offset;
++            if (position == m_position && m_stream) return position;
++            // Do not keep a producer filling the old range while waiting for
++            // a new one. Keep its size and validator, never its unread bytes.
++            DiscardResponse();
+             if (position == m_size) return m_position = position;
+             try
+             {
+-                if (position != m_position || !m_stream) Open(position);
++                Open(position, true);
+                 return position;
+             }
++            catch (winrt::hresult_canceled const&) { return AVERROR(ETIMEDOUT); }
++            catch (winrt::hresult_error const& error)
++            {
++#ifdef NOIRA_HEADLESS_MEDIA_TEST
++                std::fprintf(stderr, "rangeSeekError=%08x\n", static_cast<unsigned>(error.code().value));
++#elif defined(_DEBUG)
++                AppendNativePlaybackDiagnostic(L"SecureMediaStream range seek failed hresult=" +
++                    std::to_wstring(error.code().value));
++#else
++                (void)error;
++#endif
++                return AVERROR(EIO);
++            }
+             catch (...) { return AVERROR(EIO); }
+         }
+     };
