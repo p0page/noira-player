@@ -260,6 +260,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         {
             auto const missing = self->m_secure->MissingOffset();
             if (missing >= 0 && self->m_canPrepare()) self->m_secure->PrepareRetry(missing);
+            self->m_secure->PumpPrepared();
         }
         self->m_snapshot.ReadWaitMs += ElapsedMilliseconds(startedAt);
         ++self->m_snapshot.ReadCalls;

@@ -268,6 +268,22 @@ namespace winrt::NoiraPlayer::Native::implementation
             }
         }
 
+        void FillReleasedSpace(Stream const& stream)
+        {
+            auto& s = *m_state;
+            {
+                std::lock_guard lock(s.Mutex);
+                if (s.Stopped || s.Failed || s.Running || !s.Left || s.Signals->Paused) return;
+                // The old queue may still own the entire budget. Try again
+                // only when another block can be reserved for the new body.
+                if (s.Direct && !s.Target) return;
+                if (s.Target && ReadAheadBlocks::Total() >= s.Target) return;
+                s.Direct = false;
+                s.Running = true;
+            }
+            Fill(m_state, stream);
+        }
+
         void Start(Stream const& stream)
         {
             // Only on a new response, before handing it to the consumer.

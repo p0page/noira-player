@@ -178,6 +178,51 @@ int main(int argc, char** argv)
         AVIOInterruptCB interrupt{};
         const std::string scenario(argv[1]);
 #ifdef NOIRA_BUFFER_TEST
+        if (scenario.starts_with("continuation"))
+        {
+            using namespace std::chrono;
+            auto signals = std::make_shared<ReadAheadSignals>();
+            signals->Presented = true;
+            SecureMediaStream stream(argv[2], interrupt, signals);
+            stream.SimulateBudget({1024ull*mb,500ull*mb,0,8});
+            std::array<uint8_t,65536> out{};
+            auto check = [&] {
+                auto pos = stream.Position();
+                auto n = stream.Read(out.data(), static_cast<int>(out.size()));
+                assert(n > 0 && stream.Position() == pos + n);
+                for (int i=0; i<n; ++i) assert(out[i] == (pos+i)%251);
+                assert(ReadAheadBlocks::Total() <= 8*mb);
+            };
+            check();
+            auto until = steady_clock::now() + seconds(5);
+            while (stream.MissingOffset() < 0 && steady_clock::now() < until)
+                std::this_thread::sleep_for(milliseconds(5));
+            auto missing = stream.MissingOffset();
+            assert(missing > stream.Position());
+            stream.PrepareRetry(missing);
+            const bool reject = scenario == "continuation-changed" || scenario == "continuation-offset";
+            until = steady_clock::now() + (reject ? milliseconds(300) : milliseconds(5000));
+            while (!stream.StagedBytes() && steady_clock::now() < until)
+            {
+                stream.PumpPrepared();
+                std::this_thread::sleep_for(milliseconds(5));
+            }
+            assert((stream.StagedBytes() > 0) == !reject);
+            if (scenario == "continuation-seek")
+            {
+                assert(stream.Seek(8*mb, SEEK_SET) == 8*mb);
+                assert(!stream.StagedBytes());
+                check();
+                return 0;
+            }
+            while (stream.Position() < missing) check();
+            assert(stream.Position() == missing && stream.Read(out.data(), 1) == AVERROR(EIO));
+            try { stream.Open(missing); }
+            catch (winrt::hresult_error const&) { assert(reject); return 0; }
+            assert(!reject && stream.Position() == missing);
+            while (stream.Position() < missing + 10*mb) check();
+            return 0;
+        }
         if (scenario.starts_with("history"))
         {
             auto signals = std::make_shared<ReadAheadSignals>();

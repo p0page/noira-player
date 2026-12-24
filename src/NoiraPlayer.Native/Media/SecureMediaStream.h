@@ -45,8 +45,93 @@ namespace winrt::NoiraPlayer::Native::implementation
         Send m_prepared{nullptr};
         int64_t m_preparedOffset{-1};
 
+        using Response = Windows::Web::Http::HttpResponseMessage;
+        struct Body
+        {
+            Response Message{nullptr};
+            decltype(Message.Content().ReadAsInputStreamAsync()) Opening{nullptr};
+            Windows::Storage::Streams::IInputStream Stream{nullptr};
+            std::unique_ptr<MediaReadAhead> Ahead;
+            int64_t Size{}, End{};
+            winrt::hstring Tag;
+            bool Seekable{};
+        };
+        std::unique_ptr<Body> m_staged;
+        bool m_rejected{};
+
+        Body Validate(Response const& response, int64_t offset)
+        {
+            using namespace Windows::Web::Http;
+            auto status = response.StatusCode();
+            if (status != HttpStatusCode::PartialContent && (offset || m_seekable || status != HttpStatusCode::Ok))
+                throw winrt::hresult_error(E_FAIL, L"Invalid media response.");
+            auto tag = response.Headers().TryLookup(L"ETag").value_or(winrt::hstring{});
+            if (!m_strongTag.empty() && m_strongTag != tag)
+                throw winrt::hresult_error(E_FAIL, L"Media version changed.");
+            auto headers = response.Content().Headers();
+            int64_t size = -1;
+            int64_t end = -1;
+            if (status == HttpStatusCode::PartialContent)
+            {
+                auto range = headers.ContentRange();
+                if (!range || range.Unit() != L"bytes" || !range.FirstBytePosition() ||
+                    range.FirstBytePosition().Value() != static_cast<uint64_t>(offset) ||
+                    !range.LastBytePosition() || !range.Length() || range.Length().Value() > INT64_MAX ||
+                    range.LastBytePosition().Value() < static_cast<uint64_t>(offset) ||
+                    range.LastBytePosition().Value() >= range.Length().Value())
+                    throw winrt::hresult_error(E_FAIL, L"Invalid media byte range.");
+                size = static_cast<int64_t>(range.Length().Value());
+                end = static_cast<int64_t>(range.LastBytePosition().Value()) + 1;
+                if (auto length = headers.ContentLength(); length && length.Value() != static_cast<uint64_t>(end - offset))
+                    throw winrt::hresult_error(E_FAIL, L"Inconsistent media response length.");
+            }
+            else if (auto length = headers.ContentLength())
+            {
+                if (length.Value() > INT64_MAX) throw winrt::hresult_invalid_argument();
+                size = end = static_cast<int64_t>(length.Value());
+            }
+            const bool strong = tag.size() >= 2 && tag.front() == L'"' && tag.back() == L'"' &&
+                std::all_of(tag.begin() + 1, tag.end() - 1, [](wchar_t c) {
+                    return c == 0x21 || (c >= 0x23 && c <= 0x7e) || (c >= 0x80 && c <= 0xff);
+                });
+            if (end < size && !strong)
+                throw winrt::hresult_error(E_FAIL, L"Segmented response needs a strong media validator.");
+            if (m_size >= 0 && size != m_size) throw winrt::hresult_error(E_FAIL, L"Media size changed.");
+            Body body;
+            body.Message = response;
+            body.Size = size;
+            body.End = end;
+            if (strong) body.Tag = tag;
+            body.Seekable = status == HttpStatusCode::PartialContent;
+            body.Opening = response.Content().ReadAsInputStreamAsync();
+            return body;
+        }
+
+        void Adopt(Body body, int64_t offset)
+        {
+            if (!body.Stream) body.Stream = Await(body.Opening);
+            DiscardResponse();
+            m_response = std::move(body.Message);
+            m_stream = std::move(body.Stream);
+            m_ahead = std::move(body.Ahead);
+            m_size = body.Size;
+            m_responseEnd = body.End;
+            m_strongTag = std::move(body.Tag);
+            m_position = offset;
+            m_seekable = body.Seekable;
+        }
+
         void CancelPrepared() noexcept
         {
+            m_preparedOffset = -1;
+            m_rejected = false;
+            if (m_staged)
+            {
+                m_staged->Ahead.reset();
+                try { if (m_staged->Opening) m_staged->Opening.Cancel(); } catch (...) {}
+                try { m_staged->Message.Close(); } catch (...) {}
+                m_staged.reset();
+            }
             if (!m_prepared) return;
             try { m_prepared.Cancel(); } catch (...) {}
             m_prepared = nullptr;
@@ -128,7 +213,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         // will never commit more bytes, so position + unread is stable.
         int64_t MissingOffset() const noexcept
         {
-            if (m_historyRemaining || !m_ahead || m_prepared || m_responseEnd != m_size || !CanResume() ||
+            if (m_historyRemaining || !m_ahead || m_preparedOffset >= 0 || m_responseEnd != m_size || !CanResume() ||
                 !m_signals->Presented || m_signals->Paused) return -1;
             auto const left = m_ahead->FailedTail();
             return left >= 128 * 1024 && left < m_size - m_position ? m_position + left : -1;
@@ -137,9 +222,46 @@ namespace winrt::NoiraPlayer::Native::implementation
         {
             // At most one send for this failed response. A synchronous send
             // failure is not permission to repeat on every buffered read.
-            if (offset == m_preparedOffset) return;
+            if (m_preparedOffset >= 0 || offset < 0) return;
             m_preparedOffset = offset;
             try { m_prepared = StartRange(m_client, offset); } catch (...) {}
+        }
+
+        // Poll only from the demux thread. The failed producer can no longer
+        // commit. As it drains, fill the validated continuation under the same
+        // process cap. No byte crosses into AVIO until the normal retry at EIO.
+        void PumpPrepared() noexcept
+        {
+            if (m_preparedOffset < 0 || m_rejected || m_signals->Paused ||
+                (m_interrupt.callback && m_interrupt.callback(m_interrupt.opaque))) return;
+            try
+            {
+                using Windows::Foundation::AsyncStatus;
+                if (!m_staged)
+                {
+                    if (!m_prepared || m_prepared.Status() != AsyncStatus::Completed) return;
+                    auto response = m_prepared.GetResults();
+                    m_prepared = nullptr;
+                    m_staged = std::make_unique<Body>(Validate(response, m_preparedOffset));
+                }
+                auto& body = *m_staged;
+                if (!body.Stream)
+                {
+                    if (body.Opening.Status() != AsyncStatus::Completed) return;
+                    body.Stream = body.Opening.GetResults();
+                    body.Opening = nullptr;
+                }
+                if (body.End - m_preparedOffset < 512 * 1024) return;
+                if (!body.Ahead) body.Ahead = std::make_unique<MediaReadAhead>(
+                    body.End - m_preparedOffset, m_signals, m_memory);
+                body.Ahead->FillReleasedSpace(body.Stream);
+            }
+            catch (...)
+            {
+                // Never retry a rejected validator with a second request.
+                // Report the error at the boundary, after the valid prefix.
+                m_rejected = true;
+            }
         }
 
         void Open(int64_t offset, bool reposition = false)
@@ -153,9 +275,18 @@ namespace winrt::NoiraPlayer::Native::implementation
             auto const timedRange = reposition && m_seekable && !m_strongTag.empty();
             auto const timeout = std::chrono::seconds(timedRange ? 3 : 20);
             Send pending{nullptr};
-            if (!reposition && offset == m_preparedOffset) pending = std::move(m_prepared);
+            if (!reposition && offset == m_preparedOffset)
+            {
+                if (m_rejected) throw winrt::hresult_error(E_FAIL);
+                if (m_staged)
+                {
+                    auto staged = std::move(m_staged);
+                    Adopt(std::move(*staged), offset);
+                    return;
+                }
+                pending = std::move(m_prepared);
+            }
             CancelPrepared();
-            m_preparedOffset = -1;
             try { response = Await(pending ? pending : StartRange(m_client, offset), timeout); }
             catch (winrt::hresult_error const& error)
             {
@@ -171,50 +302,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                 response = Await(StartRange(fresh, offset), timeout);
                 m_client = fresh;
             }
-            auto status = response.StatusCode();
-            if (status != HttpStatusCode::PartialContent && (offset || m_seekable || status != HttpStatusCode::Ok))
-                throw winrt::hresult_error(E_FAIL, L"Invalid media response.");
-            auto tag = response.Headers().TryLookup(L"ETag").value_or(winrt::hstring{});
-            if (!m_strongTag.empty() && m_strongTag != tag)
-                throw winrt::hresult_error(E_FAIL, L"Media version changed.");
-            auto headers = response.Content().Headers();
-            int64_t size = -1;
-            int64_t end = -1;
-            if (status == HttpStatusCode::PartialContent)
-            {
-                auto range = headers.ContentRange();
-                if (!range || range.Unit() != L"bytes" || !range.FirstBytePosition() ||
-                    range.FirstBytePosition().Value() != static_cast<uint64_t>(offset) ||
-                    !range.LastBytePosition() || !range.Length() || range.Length().Value() > INT64_MAX ||
-                    range.LastBytePosition().Value() < static_cast<uint64_t>(offset) ||
-                    range.LastBytePosition().Value() >= range.Length().Value())
-                    throw winrt::hresult_error(E_FAIL, L"Invalid media byte range.");
-                size = static_cast<int64_t>(range.Length().Value());
-                end = static_cast<int64_t>(range.LastBytePosition().Value()) + 1;
-                if (auto length = headers.ContentLength(); length && length.Value() != static_cast<uint64_t>(end - offset))
-                    throw winrt::hresult_error(E_FAIL, L"Inconsistent media response length.");
-            }
-            else if (auto length = headers.ContentLength())
-            {
-                if (length.Value() > INT64_MAX) throw winrt::hresult_invalid_argument();
-                size = end = static_cast<int64_t>(length.Value());
-            }
-            const bool strong = tag.size() >= 2 && tag.front() == L'"' && tag.back() == L'"' &&
-                std::all_of(tag.begin() + 1, tag.end() - 1, [](wchar_t c) {
-                    return c == 0x21 || (c >= 0x23 && c <= 0x7e) || (c >= 0x80 && c <= 0xff);
-                });
-            if (end < size && !strong)
-                throw winrt::hresult_error(E_FAIL, L"Segmented response needs a strong media validator.");
-            if (m_size >= 0 && size != m_size) throw winrt::hresult_error(E_FAIL, L"Media size changed.");
-            auto stream = Await(response.Content().ReadAsInputStreamAsync());
-            DiscardResponse();
-            m_response = response;
-            m_stream = stream;
-            m_size = size;
-            m_responseEnd = end;
-            if (strong) m_strongTag = tag;
-            m_position = offset;
-            m_seekable = status == HttpStatusCode::PartialContent;
+            Adopt(Validate(response, offset), offset);
         }
 
         // A reconnect must not splice a different representation into the demuxer.
@@ -223,6 +311,10 @@ namespace winrt::NoiraPlayer::Native::implementation
         bool Seekable() const noexcept { return m_seekable; }
         int64_t Size() const noexcept { return m_size; }
 #ifdef NOIRA_BUFFER_TEST
+        uint32_t StagedBytes() const
+        {
+            return m_staged && m_staged->Ahead ? m_staged->Ahead->Snapshot().Available : 0;
+        }
         void SimulateBudget(ReadAheadBudget budget) { m_memory->SetTestBudget(budget); }
 #endif
         MediaReadAhead::Metrics BufferSnapshot() const

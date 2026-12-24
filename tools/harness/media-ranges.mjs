@@ -11,6 +11,15 @@ const validators=[];
 const server=createServer((req,res)=>{
   const offset=Number(/^bytes=(\d+)-$/.exec(req.headers.range??'')?.[1]);
   received.push(offset);
+  if(req.url.startsWith('/continuation')){
+    validators.push(req.headers['if-range']);
+    const start=offset && req.url==='/continuation-offset'?offset-1:offset;
+    const tag=offset && req.url==='/continuation-changed'?'"changed"':'"stable"';
+    res.writeHead(206,{'Content-Range':'bytes '+start+'-'+(large.length-1)+'/'+large.length,
+      'Content-Length':large.length-start,ETag:tag});
+    if(!offset) {res.write(large.subarray(0,4*1024*1024));return res.socket.end();}
+    return res.end(large.subarray(start));
+  }
   if(req.url.startsWith('/history')){
     validators.push(req.headers['if-range']);
     const replay=offset===100+2*1024*1024;
@@ -73,6 +82,16 @@ try {
     assert.deepEqual(validators,offsets.map(offset=>offset?'"stable"':undefined));
   }
   received.length=validators.length=0;
+  for(const scenario of ['continuation','continuation-changed','continuation-offset','continuation-seek']){
+    const url='http://127.0.0.1:'+server.address().port+'/'+scenario;
+    await promisify(execFile)(process.argv[2],[scenario,url],{timeout:15000});
+    assert.equal(received.length,scenario==='continuation-seek'?3:2);
+    assert.equal(received[0],0);
+    assert.ok(received[1]>=1024*1024 && received[1]<=4*1024*1024);
+    if(scenario==='continuation-seek') assert.equal(received[2],8*1024*1024);
+    assert.deepEqual(validators,[undefined,...received.slice(1).map(()=>'"stable"')]);
+    received.length=validators.length=0;
+  }
   for(const scenario of ['history','history-changed','history-offset','history-pressure']){
     const url='http://127.0.0.1:'+server.address().port+'/'+scenario;
     await promisify(execFile)(process.argv[2],[scenario,url],{timeout:15000});
