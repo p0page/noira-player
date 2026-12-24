@@ -483,6 +483,15 @@
         "type"
       ]
     },
+    "HostMemoryPressureEvent": {
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "const": "host.lifecycle" },
+        "event": { "type": "string", "const": "memory-pressure" }
+      },
+      "required": ["type", "event"],
+      "additionalProperties": false
+    },
     "HostActivatedHomeEvent": {
       "type": "object",
       "properties": {

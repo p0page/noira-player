@@ -20,6 +20,11 @@ export class ArtworkCache {
   dispose() {
     this.controller.abort();
     this.pending.clear();
+    this.trim();
+  }
+
+  // Drop reusable images, not the current page's nodes or pending loads.
+  trim() {
     this.ready.clear();
     this.returns.clear();
     this.bytes = 0;

@@ -1355,13 +1355,14 @@ describe('App browse route integration', () => {
       name: '打开 Route library item anonymous',
     });
     await waitFor(() => expect(document.activeElement).toBe(restoredGridItem));
+    expect(restoredGridItem).toBe(gridItem);
     fireEvent.keyDown(restoredGridItem, { key: 'Escape' });
 
     const restoredHomeLibrary = await screen.findByRole('button', {
       name: '打开 Route library anonymous',
     });
     await waitFor(() => expect(document.activeElement).toBe(restoredHomeLibrary));
-    expect(restoredHomeLibrary).not.toBe(homeLibrary);
+    expect(restoredHomeLibrary).toBe(homeLibrary);
 
     const pageRequests = transport.mock.calls
       .map(([input]) =>
@@ -1504,7 +1505,7 @@ describe('App browse route integration', () => {
       name: '打开 Direct details item anonymous',
     });
     await waitFor(() => expect(document.activeElement).toBe(restored));
-    expect(restored).not.toBe(source);
+    expect(restored).toBe(source);
   });
 
   it('clears superseded Home busy state when a library route wins', async () => {

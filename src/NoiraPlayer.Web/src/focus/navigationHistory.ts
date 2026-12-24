@@ -10,7 +10,7 @@ type Stack = readonly BrowseRoute[];
 type Snapshot = ReturnType<typeof captureViewport>;
 interface Navigation {
   stack: Stack;
-  parents: readonly (Snapshot | undefined)[];
+  parents: readonly Snapshot[];
   viewport?: Snapshot;
 }
 

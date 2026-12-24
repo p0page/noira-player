@@ -26,6 +26,15 @@ it('hands off each detached node once, without renewing freshness or crossing lo
   expect(cache.take('late')).toBeUndefined();
 });
 
+it('discards detached images under pressure while the session remains usable', () => {
+  const cache = new ArtworkCache();
+  cache.retain('old', detached());
+  cache.trim();
+  expect(cache.take('old')).toBeUndefined();
+  cache.retain('new', detached());
+  expect(cache.take('new')).toBeDefined();
+});
+
 it('bounds detached artwork by both pixel cost and slot count', () => {
   const cache = new ArtworkCache();
   for (let i = 0; i < 37; i++) cache.retain(String(i), detached(1, 1));

@@ -224,10 +224,19 @@ h2 {
   --space-sm: calc(12 * var(--unit));
 }
 
-html:has(.tv-shell .guide:not([hidden])) {
+.tv-shell main {
+  height: 100vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  scrollbar-width: none;
+  scroll-padding-block: var(--tv-safe);
+}
+.tv-shell main::-webkit-scrollbar { display: none; }
+.tv-shell:has(.guide:not([hidden])) main {
   scroll-padding-block: clamp(66px, 8.1vw, 111px) 5vh;
 }
-html:has([data-device="xbox"] .guide:not([hidden])) {
+[data-device="xbox"] .tv-shell:has(.guide:not([hidden])) main {
   scroll-padding-block: 8.1vw 5vh;
 }
 
@@ -1127,10 +1136,6 @@ input[data-native-editing]::placeholder { opacity: 0; }
   text-align: left;
   /* The viewport already reserves the guide and 5% safe inset. */
   scroll-margin-block: .48em;
-}
-
-html:has([data-restoring-viewport]) {
-  overflow-anchor: none;
 }
 
 [data-restoring-viewport="true"] .media-card,

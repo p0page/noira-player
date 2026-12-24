@@ -366,7 +366,7 @@ describe('bridge', () => {
     });
   });
 
-  it('accepts activated-home as a typed lifecycle event', () => {
+  it.each(['activated-home', 'memory-pressure'])('accepts %s as a typed lifecycle event', event => {
     let messageHandler: ((event: { data: unknown }) => void) | undefined;
     (globalThis as { window?: unknown }).window = {
       chrome: {
@@ -385,12 +385,12 @@ describe('bridge', () => {
     subscribeHostLifecycle(lifecycleListener);
 
     messageHandler?.({
-      data: { type: 'host.lifecycle', event: 'activated-home' },
+      data: { type: 'host.lifecycle', event },
     });
 
     expect(lifecycleListener).toHaveBeenCalledWith({
       type: 'host.lifecycle',
-      event: 'activated-home',
+      event,
     });
   });
 

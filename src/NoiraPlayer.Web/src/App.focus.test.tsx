@@ -3,6 +3,7 @@
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
+import { keepAlive } from './navigation/browseTabs';
 import { FocusProvider } from './focus/FocusProvider';
 import { requestBridge } from './bridge';
 import { loadHomeCatalog, loadLibraryLatestCatalog } from './catalog/homeCatalog';
@@ -149,6 +150,48 @@ describe('route handoff without measured layout', () => {
     press('Escape');
     await active('guide:logout');
     expect(loadHomeCatalog).toHaveBeenCalledTimes(1);
+  });
+
+  it('rebuilds a disabled tab at its saved item without evicting other tabs', async () => {
+    const original = keepAlive.favorites;
+    keepAlive.favorites = false;
+    try {
+      setup();
+      await active(resume(0));
+      const home = document.activeElement;
+      press('PageUp');
+      await active('favorite-card:id0');
+      await act(async () => target('favorite-card:id1')!.focus());
+      const favorite = document.activeElement;
+      press('PageDown');
+      await active(resume(0));
+      expect(document.activeElement).toBe(home);
+      press('PageUp');
+      await active('favorite-card:id1');
+      expect(document.activeElement).not.toBe(favorite);
+    } finally {
+      keepAlive.favorites = original;
+    }
+  });
+
+  it('parks the whole browse deck behind details, with just one connected page', async () => {
+    setup();
+    await active(resume(0));
+    const home = document.activeElement;
+    press('PageUp');
+    await active('favorite-card:id0');
+    const favorite = document.activeElement!;
+    press('Enter');
+    await active('details-action:play');
+    expect(document.querySelectorAll('main')).toHaveLength(1);
+    expect(favorite.isConnected).toBe(false);
+    expect(favorite.hasAttribute('data-focused')).toBe(false);
+    press('Escape');
+    await active('favorite-card:id0');
+    expect(document.activeElement === favorite).toBe(true);
+    press('PageDown');
+    await active(resume(0));
+    expect(document.activeElement).toBe(home);
   });
 
   it('restores independent shoulder destinations including the open library and its Back stack', async () => {
@@ -374,6 +417,7 @@ describe('route handoff without measured layout', () => {
   it.each(['favorites','search'])('%s', async tab => {
     setup();
     await active(resume(0));
+    const home = document.activeElement;
     await open('guide:' + tab);
     if (tab === 'search') {
       const input = await waitFor(() => {
@@ -389,11 +433,17 @@ describe('route handoff without measured layout', () => {
     await waitFor(() => expect(target(prefix + 1)).toBeTruthy());
     target(prefix + 1)!.focus();
     await active(prefix + 1);
+    const result = document.activeElement;
     await open(prefix + 1);
     await active('details-action:play');
     press('Escape');
     await active(prefix + 1);
-    if (tab === 'search') expect(target('search-input')).toHaveProperty('value', 'Title');
+    if (tab === 'search') {
+      expect(document.activeElement).not.toBe(result);
+      expect(target('search-input')).toHaveProperty('value', 'Title');
+      await open('guide:home');
+      await waitFor(() => expect(target(resume(0))).toBe(home));
+    } else expect(document.activeElement).toBe(result);
   });
 });
 

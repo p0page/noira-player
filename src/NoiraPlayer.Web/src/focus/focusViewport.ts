@@ -6,19 +6,22 @@ import type { FocusRuntime } from './focusRuntime';
 // Reading scrollLeft on every offscreen rail defeats content-visibility.
 const scrolled = new WeakSet<HTMLElement>();
 
-function tracks() {
-  return [...document.querySelectorAll<HTMLElement>('[data-focus-shell] main [data-focus-track]')];
+const pageSelector = '[data-focus-shell] main';
+function tracks(page: HTMLElement) {
+  return [...page.querySelectorAll<HTMLElement>('[data-focus-track]')];
 }
 
 export function captureViewport(runtime: FocusRuntime) {
+  const page = document.querySelector<HTMLElement>(pageSelector);
+  if (!page) return;
   const owner = runtime.ownerNode();
   const key = owner?.dataset.focusKey;
   const scope = owner?.closest<HTMLElement>('[data-focus-scope]')?.dataset.focusScope;
   return {
-    width: innerWidth, height: innerHeight, top: window.scrollY,
-    anchor: owner && key && scope && owner.closest('[data-focus-shell] main') && !owner.closest('[role=dialog]')
+    width: innerWidth, height: innerHeight, top: page.scrollTop,
+    anchor: owner && key && scope && page.contains(owner) && !owner.closest('[role=dialog]')
       ? { key, scope, top: owner.getBoundingClientRect().top } : undefined,
-    rails: new Map(tracks().filter(track => scrolled.has(track)).map(track => [
+    rails: new Map(tracks(page).filter(track => scrolled.has(track)).map(track => [
       track.closest<HTMLElement>('[data-focus-scope]')!.dataset.focusScope!, track.scrollLeft,
     ])),
   };
@@ -28,31 +31,31 @@ export function captureViewport(runtime: FocusRuntime) {
 // paint, then let the normal owner visibility check handle changed layouts.
 export function restoreViewport(saved: ReturnType<typeof captureViewport> | undefined, runtime: FocusRuntime) {
   if (!saved || typeof requestAnimationFrame === 'undefined') return;
-  const root = document.querySelector<HTMLElement>('[data-focus-shell] main');
+  const root = document.querySelector<HTMLElement>(pageSelector);
   if (!root) return;
   root.dataset.restoringViewport = 'true';
   let cancelled = false;
   let unsubscribe: (() => void) | undefined;
   const fits = () => saved.width === innerWidth && saved.height === innerHeight;
   const anchor = saved.anchor;
-  function place(node: HTMLElement) {
+  const place = (node: HTMLElement) => {
     if (!anchor || !fits() || node.dataset.focusKey !== anchor.key ||
         node.closest<HTMLElement>('[data-focus-scope]')?.dataset.focusScope !== anchor.scope) return;
     const delta = node.getBoundingClientRect().top - anchor.top;
-    if (Math.abs(delta) >= .5) window.scrollBy(0, delta);
-  }
+    if (Math.abs(delta) >= .5) root.scrollTop += delta;
+  };
   queueMicrotask(() => {
     if (cancelled || !fits() || !root.isConnected) return;
-    for (const track of tracks()) {
+    for (const track of tracks(root)) {
       const scope = track.closest<HTMLElement>('[data-focus-scope]')!.dataset.focusScope!;
       const left = saved.rails.get(scope);
-      if (left !== undefined) {
+      if (left !== undefined && track.scrollLeft !== left) {
         track.scrollLeft = left;
         scrolled.add(track);
       }
     }
     if (!anchor) {
-      if (window.scrollY !== saved.top) window.scrollTo(0, saved.top);
+      if (root.scrollTop !== saved.top) root.scrollTop = saved.top;
       return;
     }
     const node = runtime.available(anchor.key)?.node;
@@ -68,12 +71,9 @@ export function restoreViewport(saved: ReturnType<typeof captureViewport> | unde
   });
   // A return is not a directional move. Commit the final focus transform
   // before re-enabling transitions for the next user input.
-  // Keep browser anchoring off through the first paint: offscreen rails can
-  // swap intrinsic estimates for measured heights during that layout.
-  let frame = requestAnimationFrame(() => {
+  const frame = requestAnimationFrame(() => {
     root.getBoundingClientRect();
-    root.dataset.restoringViewport = 'painted';
-    frame = requestAnimationFrame(() => { delete root.dataset.restoringViewport; });
+    delete root.dataset.restoringViewport;
   });
   return () => {
     cancelled = true;
@@ -138,11 +138,12 @@ function ensureVisible(el: HTMLElement, policy: FocusNavigationPolicy) {
   }
   const guide = visibleGuide(el);
   const heading = inRail ? scope.querySelector('[data-focus-heading]') : null;
-  const style = getComputedStyle(document.documentElement);
+  const page = el.closest<HTMLElement>(pageSelector) ?? document.documentElement;
+  const style = getComputedStyle(page);
   const top = Math.max(guide?.getBoundingClientRect().bottom ?? 0, parseFloat(style.scrollPaddingTop) || 0);
-  const bottom = innerHeight - (parseFloat(style.scrollPaddingBottom) || 0);
+  const bottom = page.clientHeight - (parseFloat(style.scrollPaddingBottom) || 0);
   const delta = reveal(box.top, box.bottom, top, bottom, heading?.getBoundingClientRect().top);
-  if (Math.abs(delta) >= .5) window.scrollBy(0, delta);
+  if (Math.abs(delta) >= .5) page.scrollTop += delta;
 }
 
 export function installFocusViewport(policy: FocusNavigationPolicy, runtime: FocusRuntime) {

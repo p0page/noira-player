@@ -451,7 +451,7 @@ try {
       }
       await shot('scrolled');
       await key('ArrowDown');
-      assert.equal(await page.evaluate(() => scrollY), 0);
+      assert.deepEqual(await page.evaluate(() => [scrollY, document.querySelector('main').scrollTop]), [0, 0]);
       await page.reload();
       await page.locator('.media-card:focus-within').waitFor();
       await page.locator('.guide__button--logout').click();

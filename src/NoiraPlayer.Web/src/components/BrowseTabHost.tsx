@@ -1,14 +1,22 @@
-import { memo, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { BrowseShellContext, useBrowseFocusOwner } from '../focus/browseOwner';
 import { PageBoundary } from '../navigation/pageBoundary';
-import { browseTabs, type BrowseTab } from '../navigation/browseTabs';
+import { browseTabs, keepAlive, type BrowseTab } from '../navigation/browseTabs';
 
 // One lazy slot per root, not per route or library. A detached portal keeps
 // its DOM and decoded artwork, but cannot participate in layout or input.
-export function BrowseTabHost({ tab, children }: { tab: BrowseTab; children: ReactNode }) {
+export function BrowseTabHost({ tab, children, ref }: {
+  tab?: BrowseTab; children: ReactNode; ref?: Ref<{ releaseParked(): void }>;
+}) {
   const shell = useBrowseFocusOwner();
-  return browseTabs.map(key => (
+  const [resident, setResident] = useState<readonly BrowseTab[]>([]);
+  useImperativeHandle(ref, () => ({ releaseParked: () => setResident([]) }), []);
+  // The active page is unconditional, including during a pressure notification.
+  useLayoutEffect(() => {
+    if (tab && keepAlive[tab] && !resident.includes(tab)) setResident([...resident, tab]);
+  }, [tab, resident]);
+  return browseTabs.map(key => (key === tab || resident.includes(key)) && (
     <Slot key={key} name={key} active={key === tab}>
       <BrowseShellContext.Provider value={shell}>{children}</BrowseShellContext.Provider>
     </Slot>

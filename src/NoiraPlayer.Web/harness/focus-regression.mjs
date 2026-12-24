@@ -160,6 +160,7 @@ const paths={
 };
 async function mount(page,id){
   await page.addInitScript(id=>{
+    window.pageY=()=>document.querySelector('main')?.scrollTop??0;
     const host=new EventTarget();
     let booted=false;
     host.postMessage=({id:request,type,payload,returnId,inputVersion})=>{
@@ -402,6 +403,21 @@ async function exercise([id,steps,width=1920]){
       const expected=fixed??projected;
       if(!expected) throw Error('no independent target for '+action);
       const origin=trace.at(-1)?.active;
+      const deck=id==='viewport-return' || id==='viewport-deep';
+      const release=deck && action==='back' && trace.some(t=>t.action==='back');
+      if(deck && action==='accept') await page.evaluate(()=>{
+        window.browseRoot=document.querySelector('main');
+      });
+      // A second details visit evicts the deck. Also exercise pressure with
+      // a live tab, which must survive and still support a shoulder switch.
+      if(release || (id==='viewport-return' && action==='rightShoulder')) await page.evaluate(async()=>{
+        const active=document.activeElement;
+        const root=document.querySelector('main');
+        window.chrome.webview.dispatchEvent(new MessageEvent('message',
+          {data:{type:'host.lifecycle',event:'memory-pressure'}}));
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        if(document.activeElement!==active || !root.isConnected) throw Error('pressure-stole-focus');
+      });
       const checkArt=id==='library' || id==='details';
       if(checkArt && expected===play) await page.evaluate(rememberArt);
       // A modal dismissal keeps the same details page and its underlying artwork.
@@ -416,7 +432,7 @@ async function exercise([id,steps,width=1920]){
           const el=document.querySelector('main [data-focus-key="'+CSS.escape(key)+'"]');
           if(el){
             const box=el.getBoundingClientRect();
-            const point=[scrollY,box.top,box.left];
+            const point=[window.pageY(),box.top,box.left];
             if(point.some((n,i)=>n!==window.returnFrames.at(-1)?.[i])) window.returnFrames.push(point);
           }
           window.returnFrame=requestAnimationFrame(sample);
@@ -425,9 +441,9 @@ async function exercise([id,steps,width=1920]){
       },expected);
       const trackScroll=(id==='generated-rails' || id==='generated-grid') && /^Arrow(Up|Down)$/.test(action);
       if(trackScroll) await page.evaluate(()=>{
-        window.scrollSteps=[scrollY];
+        window.scrollSteps=[window.pageY()];
         const sample=()=>{
-          if(window.scrollSteps.at(-1)!==scrollY) window.scrollSteps.push(scrollY);
+          if(window.scrollSteps.at(-1)!==window.pageY()) window.scrollSteps.push(window.pageY());
           window.scrollFrame=requestAnimationFrame(sample);
         };
         sample();
@@ -438,8 +454,8 @@ async function exercise([id,steps,width=1920]){
         detailsId=id==='latest-series' ? 'id0' : id==='episodes' ? (from==='choice:1'?'id1':'id0') : from?.split(':').at(-1);
       }
       if(id==='viewport-offset' && action==='ArrowUp'){
-        await page.evaluate(()=>window.scrollTo(0,240));
-        if(await page.evaluate(()=>scrollY)!==240) errors.push('offset-not-exercised');
+        await page.evaluate(()=>document.querySelector('main').scrollTop=240);
+        if(await page.evaluate(()=>window.pageY())!==240) errors.push('offset-not-exercised');
       }
       if(action==='resize'){
         await page.setViewportSize({width:1280,height:640});
@@ -510,6 +526,17 @@ async function exercise([id,steps,width=1920]){
         snapshot=await page.evaluate(collectFocus);
       }
       const issues=inspect(snapshot,expected);
+      if(deck && action==='accept' && !await page.evaluate(()=>!window.browseRoot.isConnected &&
+          document.querySelectorAll('main').length===1 && window.pageY()===0))
+        issues.push('details-viewport-not-isolated');
+      if(deck && action==='back'){
+        const retained=await page.evaluate(()=>{
+          const same=window.browseRoot===document.querySelector('main');
+          delete window.browseRoot;
+          return same;
+        });
+        if(retained===release) issues.push(release?'pressure-did-not-release':'lost-retained-page');
+      }
       if(returning){
         const prior=id==='viewport-deep'?trace.find(step=>step.active===expected && step.action==='ArrowUp'):
           trace.findLast(step=>step.active===expected);
@@ -523,7 +550,7 @@ async function exercise([id,steps,width=1920]){
         if(id==='viewport-reflow'){
           if(snapshot.rows.some(r=>r.scope==='home-row:resume') ||
             snapshot.viewport.scrollY>=prior.viewport.scrollY) issues.push('return-reflow-not-exercised');
-          // A removed row must change document scroll, not the card's screen position.
+          // A removed row must change page scroll, not the card's screen position.
           before[0]=snapshot.viewport.scrollY;
         }
         if(!snapshot.returnFrames.length || [...snapshot.returnFrames,
@@ -543,7 +570,7 @@ async function exercise([id,steps,width=1920]){
       if(trackScroll){
         snapshot.scrollSteps=await page.evaluate(()=>{
           cancelAnimationFrame(window.scrollFrame);
-          if(window.scrollSteps.at(-1)!==scrollY) window.scrollSteps.push(scrollY);
+          if(window.scrollSteps.at(-1)!==window.pageY()) window.scrollSteps.push(window.pageY());
           return window.scrollSteps;
         });
         if(snapshot.scrollSteps.length>2) issues.push('multiple-scroll-steps');

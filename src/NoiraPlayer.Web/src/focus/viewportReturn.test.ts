@@ -17,6 +17,8 @@ function setup() {
   const runtime = new FocusRuntime(createFocusNavigationPolicy());
   document.body.innerHTML = '<div data-focus-shell><main aria-busy="true"><div data-focus-scope="grid"></div></main></div>';
   const root = document.querySelector<HTMLElement>('[data-focus-scope]')!;
+  const page = root.closest('main')!;
+  page.scrollTop = 100;
   const scope = new Scope('grid', ['film','neighbor'], runtime);
   runtime.registerScope(scope, root);
   function add(key: string, top: number) {
@@ -31,21 +33,22 @@ function setup() {
   runtime.requestMoveFocus('film');
   const saved = captureViewport(runtime);
   remove();
-  return { add, runtime, saved };
+  return { add, runtime, saved, page };
 }
 
 it('preserves the card position when a preceding row changes height', async () => {
-  const { add, runtime, saved } = setup();
+  const { add, runtime, saved, page } = setup();
   add('film', 525);
   const cancel = restoreViewport(saved, runtime);
   await Promise.resolve();
-  expect(window.scrollBy).toHaveBeenCalledExactlyOnceWith(0, 310);
+  expect(page.scrollTop).toBe(410);
+  expect(window.scrollBy).not.toHaveBeenCalled();
   expect(window.scrollTo).not.toHaveBeenCalled();
   cancel?.();
 });
 
 it.each(['film','neighbor'])('only the first async owner can consume the saved position: %s', async first => {
-  const { add, runtime, saved } = setup();
+  const { add, runtime, saved, page } = setup();
   await Promise.resolve();
   const cancel = restoreViewport(saved, runtime);
   await Promise.resolve();
@@ -54,18 +57,20 @@ it.each(['film','neighbor'])('only the first async owner can consume the saved p
   runtime.requestMoveFocus(first);
   runtime.requestMoveFocus('neighbor');
   runtime.requestMoveFocus('film');
-  expect(window.scrollBy).toHaveBeenCalledTimes(first === 'film' ? 1 : 0);
+  expect(page.scrollTop).toBe(first === 'film' ? 510 : 100);
+  expect(window.scrollBy).not.toHaveBeenCalled();
   expect(window.scrollTo).not.toHaveBeenCalled();
   cancel?.();
 });
 
 it.each(['resize','leave'])('discards obsolete geometry on %s', async reason => {
-  const { add, runtime, saved } = setup();
+  const { add, runtime, saved, page } = setup();
   add('film', 400);
   const cancel = restoreViewport(saved, runtime);
   if (reason === 'resize') vi.stubGlobal('innerWidth', innerWidth + 80);
   else cancel?.();
   await Promise.resolve();
+  expect(page.scrollTop).toBe(100);
   expect(window.scrollBy).not.toHaveBeenCalled();
   expect(window.scrollTo).not.toHaveBeenCalled();
   cancel?.();

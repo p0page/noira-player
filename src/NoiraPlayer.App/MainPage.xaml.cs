@@ -170,6 +170,12 @@ namespace NoiraPlayer.App
             catch (Exception error) { ShowRecovery(error.GetType().Name); }
         }
 
+        internal void NotifyMemoryPressure()
+        {
+            if (_webViewInitialized)
+                ShellWebView.CoreWebView2?.PostWebMessageAsJson(Wire.Serialize(new Wire.HostMemoryPressureEvent()));
+        }
+
         private void MainPage_OnUnloaded(object sender, RoutedEventArgs e)
         {
             MarkWebInputNotReady();

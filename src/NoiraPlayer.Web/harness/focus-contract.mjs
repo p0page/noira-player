@@ -5,7 +5,7 @@ export const regions = declarations.map(r=>[r.id,r.owner,r.journey,new RegExp(r.
 export const nativeRegions = {
   launch:['StreamUrlBox','ManualStartButton'], header:['StopButton'], timeline:['ProgressSlider'],
   transport:['SourceButton','AudioButton','SeekBackButton','PauseButton','ResumeButton','SeekForwardButton','SubtitleButton','MoreButton'],
-  drawer:['SourceBox','AudioStreamBox','SubtitleStreamBox','InfoButton'],
+  drawer:['SourceBox','AudioStreamBox','SubtitleStreamBox','SubtitleEncodingBox','InfoButton'],
 };
 export function auditXaml(xaml) {
   const required=new Set(Object.values(nativeRegions).flat()), issues=[];
@@ -51,6 +51,7 @@ export function coverage(cases) {
 
 export function inspect({scopes,controls,active,lit,visible,modal,rows=[],types=[],shortcuts=[],viewport},expected) {
   const issues=[];
+  if(viewport?.windowY) issues.push('document-scrolled');
   for(const id of scopes) if(!region(id)) issues.push('unknown-scope:'+id);
   for(const {id,type,policy} of types){
     if(!policy || declarations.find(d=>d.id===region(id)?.[0])?.viewport!==policy) issues.push('wrong-viewport:'+id);
@@ -130,7 +131,8 @@ export function collectFocus() {
     }
   }
   const heading=card.closest('.media-row')?.querySelector('h2')?.getBoundingClientRect().top;
-  const viewport={paint,clip,heading,cardOwner:card===el,scrollY,
+  const viewport={paint,clip,heading,cardOwner:card===el,windowY:window.scrollY,
+    scrollY:document.querySelector('main')?.scrollTop??0,
     front:front?.tagName,opaque:el.checkVisibility({opacityProperty:true})};
   const rows=mounted.filter(e=>e.dataset.focusScope.startsWith('home-row:')).map(row=>{
     const items=[...row.querySelectorAll('[data-focus-key]')].filter(enabled).map(control=>{

@@ -211,7 +211,7 @@ try {
         window.readCard = node => {
           const rect = node.getBoundingClientRect();
           const art = node.querySelector('.media-card__artwork').getBoundingClientRect();
-          return [scrollY, node.closest('[data-focus-track]')?.scrollLeft ?? 0,
+          return [node.closest('main').scrollTop, node.closest('[data-focus-track]')?.scrollLeft ?? 0,
             rect.x, rect.y, rect.width, rect.height, art.x, art.y, art.width, art.height];
         };
         return { key: el.dataset.focusKey, box: window.readCard(el) };

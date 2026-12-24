@@ -18,6 +18,7 @@ namespace NoiraPlayer.App
     {
         private readonly GamepadDeviceRegistry _gamepadDeviceRegistry = new();
         private CoreDispatcher? _dispatcher;
+        private WeakReference<MainPage>? _browser;
 #if DEBUG
         private UiThreadResponsivenessWatchdog? _uiResponsivenessWatchdog;
 #endif
@@ -53,6 +54,26 @@ namespace NoiraPlayer.App
             };
             Suspending += App_OnSuspending;
             Resuming += App_OnResuming;
+            Windows.System.MemoryManager.AppMemoryUsageIncreased += OnMemoryUsageIncreased;
+        }
+
+        private async void OnMemoryUsageIncreased(object? sender, object args)
+        {
+            if (_dispatcher == null || Windows.System.MemoryManager.AppMemoryUsageLevel
+                is not (Windows.System.AppMemoryUsageLevel.High or Windows.System.AppMemoryUsageLevel.OverLimit)) return;
+            try
+            {
+                // Playback can cover the cached browser. Do not require a live browse input session.
+                await _dispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
+                {
+                    if (_browser != null && _browser.TryGetTarget(out var browser))
+                        browser.NotifyMemoryPressure();
+                });
+            }
+            catch (Exception error)
+            {
+                WriteStartupDiagnostic("Memory pressure notification unavailable: " + error.GetType().Name);
+            }
         }
 
         internal GlobalInputRouter InputRouter { get; }
@@ -105,6 +126,7 @@ namespace NoiraPlayer.App
                     HarnessSession.Initialize(e.Arguments);
 #endif
                     rootFrame.Navigate(typeof(MainPage), e.Arguments);
+                    if (rootFrame.Content is MainPage browser) _browser = new WeakReference<MainPage>(browser);
                 }
                 else if (rootFrame.Content is MainPage mainPage)
                 {

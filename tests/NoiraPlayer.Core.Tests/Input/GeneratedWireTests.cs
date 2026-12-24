@@ -9,6 +9,12 @@ namespace NoiraPlayer.Core.Tests.Input;
 public class GeneratedWireTests
 {
     [Fact]
+    public void MemoryPressureCarriesNoSessionData()
+    {
+        Assert.Equal("""{"type":"host.lifecycle","event":"memory-pressure"}""", Wire.Serialize(new Wire.HostMemoryPressureEvent()));
+    }
+
+    [Fact]
     public void Launch_preview_is_optional_and_carries_no_playable_url()
     {
         using var fixture = JsonDocument.Parse("""

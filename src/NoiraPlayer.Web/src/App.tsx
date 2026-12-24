@@ -78,6 +78,7 @@ export function App() {
   const activeClient = useRef<EmbyWebClient | null>(null);
   const [homeRows, setHomeRows] = useState<HomeRow[]>([]);
   const navigation = useNavigationHistory();
+  const deck = useRef<React.ComponentRef<typeof BrowseTabHost>>(null);
   const routeStack = navigation.stack;
   const [activeLibrary, setActiveLibrary] = useState<LibraryView | null>(null);
   const [selectedItem, setSelectedItem] = useState<MediaItem | null>(null);
@@ -156,6 +157,11 @@ export function App() {
 
   useEffect(() => {
     return subscribeHostLifecycle((event) => {
+      if (event.event === 'memory-pressure') {
+        deck.current?.releaseParked();
+        activeClient.current?.artwork.trim();
+        return;
+      }
       if (event.event === 'activated-home') {
         // A second launch is navigation, not cancellation of session work.
         if (pickerOpen || authState !== 'browse' || !activeClient.current || logoutPendingRef.current ||
@@ -919,7 +925,7 @@ export function App() {
           routeStack={routeStack}
         >
           <ArtworkContext.Provider value={client?.artwork}>
-          {tab && <BrowseTabHost tab={tab}>
+          {client && <BrowseTabHost ref={deck} tab={tab}>
             {currentRoute.kind === 'home' || currentRoute.kind === 'libraries' ? (
               <HomePage
                 key={currentRoute.kind}
@@ -935,7 +941,7 @@ export function App() {
               />
             ) : null}
 
-            {currentRoute.kind === 'library' && client && activeLibrary ? (
+            {currentRoute.kind === 'library' && activeLibrary ? (
               <LibraryPage
                 busy={busy}
                 client={client}
@@ -946,7 +952,7 @@ export function App() {
               />
             ) : null}
 
-            {currentRoute.kind === 'favorites' && client ? (
+            {currentRoute.kind === 'favorites' ? (
               <FavoritesPage
                 client={client}
                 onOpenMedia={(item, origin) => void loadDetails(item.id, origin)}

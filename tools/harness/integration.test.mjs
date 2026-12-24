@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {assessNative} from './native.mjs';
 import {checkAttempt} from './identity.mjs';
@@ -157,6 +158,8 @@ test('new scopes, raw buttons, page navigation shortcuts and native controls req
     '<div onKeyDown={go}/>','<div data-focus-scope="local"/>'])
     assert.ok(scan('components/Example.tsx','const v='+jsx).issues.length);
   assert.ok(scan('components/Example.tsx',"if (e.key==='ArrowDown') node.focus()").issues.length);
+  const page=new URL('../../src/NoiraPlayer.App/Views/PlaybackPage.xaml',import.meta.url);
+  assert.deepEqual(auditXaml(readFileSync(page,'utf8')),[]);
   const xaml=Object.values(nativeRegions).flat().map(name=>'<Button x:Name="'+name+'"/>').join('');
   assert.deepEqual(auditXaml(xaml),[]);
   assert.ok(auditXaml(xaml+'<Button/>').length);
