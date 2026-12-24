@@ -1,4 +1,4 @@
-import {verifiedInputs,resumeEvidence,matchingFrames} from './remote-evidence.mjs';
+import {verifiedInputs,resumeEvidence,resumeStartup,matchingFrames} from './remote-evidence.mjs';
 
 // Diagnostic thresholds for the 30 fps numbered fixture only, not a calibrated L2 policy.
 const maxGap = rows => rows.slice(1).reduce((m, r, i) => Math.max(m, r[0] - rows[i][0]), 0);
@@ -159,7 +159,9 @@ export function assessDiagnostic({mode, lines, events, reports=[], observation, 
     mode==='normal' && !failure && stages.includes('navigated') && stages.includes('returned') &&
     events.includes('info') && events.includes('stream') && events.includes('session') &&
     progress && interaction && external.status==='pass');
-  return { diagnostic:ok?'pass':'fail', external, opening, resume, switched, failure:failure ?? null,
+  const startup=controls ? resumeStartup(lines,true) : undefined;
+  return { diagnostic:ok?'pass':'fail', external, opening, resume, switched, resumeToSampleMs:startup?.ms,
+    failure:failure ?? (startup && startup.ms>startup.limit?'resume-startup':null),
     acceptance:'unverified', reason:'Loopback fixture is not Emby Server', stages:[...new Set(stages)],
     first:metrics[0], last:metrics.at(-1) };
 }

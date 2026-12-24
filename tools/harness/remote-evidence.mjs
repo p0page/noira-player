@@ -59,6 +59,14 @@ export function matchingFrames(observation, startMs, endMs, videoTicks) {
   return matched.size;
 }
 
+// Includes opening and the first 500 ms sampling interval. This is an upper
+// bound to the first observed playback clock, not a precise presentation time.
+export function resumeStartup(lines,numbered=false) {
+  const time=name=>Number(lines.find(l=>l.split(' ')[1]===name)?.split(' ')[0]);
+  const ms=time('replay-clock')-time('replay-request');
+  return {ms,limit:numbered?3000:8000};
+}
+
 // A matching launch parameter alone is not evidence of actual nonzero playback.
 export function resumeClocks(lines) {
   const rows=lines.map(line=>line.split(' '));
@@ -76,6 +84,8 @@ export function resumeClocks(lines) {
 }
 
 export function resumeEvidence(lines, observation, numbered=false) {
+  const {ms,limit}=resumeStartup(lines,numbered);
+  if(!(ms>0 && ms<=limit)) return false;
   const clocks = resumeClocks(lines);
   if (!clocks || observation?.error) return false;
   const {first,last} = clocks;
@@ -90,6 +100,8 @@ export function summarize({run,category,lines,observation}) {
   const time = name => Number(stage(name)?.[0]);
   const quality = rows.filter(r=>r[1]==='quality');
   const issues=[], incomplete=[];
+  const {ms:resumeToSampleMs,limit}=resumeStartup(lines);
+  if(resumeToSampleMs>limit) issues.push('resume-startup');
   const resume=resumeEvidence(lines, observation);
   if(!resume) incomplete.push('actual-resume');
   if(!lines.some(l=>l.endsWith(' stop-report accepted'))) incomplete.push('stop-report');
@@ -148,7 +160,7 @@ export function summarize({run,category,lines,observation}) {
         Math.abs(q[0][2]-stage('seek')[2]-100000000)>20000000)) issues.push('seek-target');
     segments.push({name,advanceMs,frames,drops,maxGapMs,p99Ms:Number(q.at(-1)[8]),...ext});
   }
-  return {run,category,resume,status:issues.length?'fail':incomplete.length?'unverified':'pass',issues,incomplete,
+  return {run,category,resume,resumeToSampleMs,status:issues.length?'fail':incomplete.length?'unverified':'pass',issues,incomplete,
     stream:stage('stream')?.slice(2).join(' '),display:stage('display')?.slice(2).join(' '),
     startupToSampleMs:time('metrics')-time('play-click'),seekMs:time('seek-complete')-time('seek'),
     timing:stage('seek-timing')?.slice(2),landing,segments};

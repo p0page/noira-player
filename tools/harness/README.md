@@ -48,6 +48,13 @@ this synthetic clip (startup seek + first render pass), not a universal
 bitrate limit. The helper reports native graph timing and A/V progression,
 not a packaged app or an independent display capture.
 
+The controls and remote detectors measure `resumeToSampleMs` from
+`replay-request` to the first 500 ms playback clock sample. Limits are 3 s
+for the numbered local fixture and 8 s for the remote attempt, including the
+sample interval. A late sample fails even when subsequent clocks and captured
+frames match. Missing evidence cannot pass. This measurement is not the
+precise time at which a frame reached the display.
+
 The native extras also run `mkv-recovery` on a generated H.264/AAC Matroska
 clip with an independent local Range server. It checks both the start and
 middle of the same video packet. File, clean and paced controls must advance,

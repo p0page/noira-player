@@ -1,6 +1,32 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {hdrEvidence,interruptedPosition,summarize} from './remote-evidence.mjs';
+import {hdrEvidence,interruptedPosition,resumeEvidence,summarize} from './remote-evidence.mjs';
+
+test('a correct, moving replay after a long black screen is still a failed resume',()=>{
+  function replay(wait,numbered) {
+    const first=1000+wait;
+    const lines=['999 replay 100000000','1000 replay-request 100000000'];
+    const data=['t 0 0'];
+    for(let i=0;i<6;i++) {
+      const ticks=105000000+i*5000000;
+      lines.push([first+500*i,'replay-clock',ticks,ticks,15+i*15].join(' '));
+    }
+    for(let i=0;i<75;i++) {
+      const frame=315+i,stamp=Math.round((first+i*1000/30)*10000);
+      data.push('v '+stamp+' '+(2048+2*(frame^(frame>>1))),'a '+stamp+' 10 480 0');
+    }
+    return resumeEvidence(lines,{data},numbered);
+  }
+  for(const numbered of [true,false]){
+    assert.equal(replay(1100,numbered),true);
+    assert.equal(replay(30000,numbered),false);
+  }
+  assert.equal(replay(4000,true),false);
+  const report=summarize({lines:['999 replay 100000000','1000 replay-request 100000000',
+    '31000 replay-clock 105000000 105000000 15'],observation:{data:[]}});
+  assert.ok(report.issues.includes('resume-startup'));
+  assert.equal(report.resumeToSampleMs,30000);
+});
 
 const pq='1 stream hevc 3840x2160 23.976 range=DolbyVisionWithHdr10Fallback primaries=bt2020 transfer=smpte2084 dv=True profile=8 compatibility=1 hdr10base=True';
 const display='1 display status=On available=True active=True tenBit=True format=R10G10B10A2_UNORM swap=RGB_FULL_G2084_NONE_P2020 input=YCBCR_STUDIO_G2084_TOPLEFT_P2020 output=RGB_FULL_G2084_NONE_P2020 validated=True';
