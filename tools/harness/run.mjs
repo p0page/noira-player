@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { select, gate } from './policy.mjs';
 import { digest, packageFiles, matchesWeb } from './identity.mjs';
 import { runNative } from './native.mjs';
+import { runLab, labOptions } from './emby-lab.mjs';
+import { report as labReport } from './emby-report.mjs';
 import { reviewSources } from './ffmpeg-sources.mjs';
 import { runStoreEngine } from './store-engine.mjs';
 import { verifyStorePages } from './store-pages.mjs';
@@ -16,23 +18,28 @@ const dir=join(root,'artifacts','harness');
 const run=randomUUID(), folder=join(dir,run);
 const args=process.argv.slice(2);
 const versions=args.filter(x=>x.startsWith('--store-version='));
-const flags=args.filter(x=>!versions.includes(x));
+const options=args.filter(x=>x.startsWith('--lab-'));
+const flags=args.filter(x=>!versions.includes(x) && !options.includes(x));
 const version=versions[0]?.slice('--store-version='.length);
 if(versions.length && (versions.length!==1 || !flags.includes('--partner-identity') ||
     !/^\d+\.\d+\.\d+\.0$/.test(version))) throw Error('Invalid Store version argument');
-if(flags.some(x=>!['--focus-logic','--focus','--native','--full','--plan','--local-only','--store','--fetch-sources','--check-pages','--partner-identity'].includes(x)) ||
+const lab=flags.includes('--emby-lab');
+if(options.length && !lab) throw Error('Lab options require --emby-lab');
+const experiment=labOptions(options);
+if(flags.some(x=>!['--focus-logic','--focus','--native','--emby-lab','--full','--plan','--local-only','--store','--fetch-sources','--check-pages','--partner-identity'].includes(x)) ||
     (flags.includes('--partner-identity') && !flags.includes('--store')) ||
     ((flags.includes('--fetch-sources') || flags.includes('--check-pages')) && (!flags.includes('--store') || flags.includes('--local-only'))) ||
-    flags.filter(x=>['--focus-logic','--focus','--native','--full','--store'].includes(x)).length>1) throw Error('Invalid harness arguments');
+    flags.filter(x=>['--focus-logic','--focus','--native','--emby-lab','--full','--store'].includes(x)).length>1) throw Error('Invalid harness arguments');
 const store=flags.includes('--store');
-const logic=flags.includes('--focus-logic'),focus=flags.includes('--focus'),native=flags.includes('--native');
+const logic=flags.includes('--focus-logic'),focus=flags.includes('--focus'),native=flags.includes('--native') || lab;
 const git=(...args)=>command(root,'git',args);
 const head=git('rev-parse','HEAD');
 const paths=(verb,...args)=>git(verb,'-z',...args).split('\0').filter(Boolean);
 const dirty=[...paths('diff','--name-only','HEAD'),...paths('ls-files','--others','--exclude-standard')];
 const changed=dirty.length?dirty:paths('diff-tree','--root','--no-commit-id','--name-only','-r','HEAD');
 const plan=store?{level:'store',cases:['session-isolation','media-transport','store-package','store-listing','store-engine','store-upstream-inputs',...(flags.includes('--check-pages')?['store-pages']:[]),'store-submission'],uncertain:false}:
-  select(changed,{full:flags.includes('--full'),focus,logic,native});
+  select(changed,{full:flags.includes('--full'),focus,logic,native,lab});
+if(lab) plan.experiment=experiment;
 if(flags.includes('--plan')) {console.log(JSON.stringify(plan));process.exit(0);}
 command(root,process.execPath,['tools/contracts/run.mjs','check',...(!native && !store ? ['--web'] : [])]);
 mkdirSync(folder,{recursive:true});
@@ -140,6 +147,10 @@ record('detector-tests',()=>{
   command(root,process.execPath,['--test',...specs.map(f=>'tools/harness/'+f)]);
   return {status:'pass',specs};
 });
+if(lab) {
+  const result=await runLab(root,folder,{run,source},experiment);
+  record('emby-lab',()=>result);
+}
 if(plan.cases.includes('native-matrix')) record('native-matrix',()=>{
   const revision=source+'-'+run;
   const result=runNative(root,revision);
@@ -171,10 +182,12 @@ const verdict=gate(plan,evidence,build,run);
 const failed=checks.filter(x=>x.status==='fail').map(x=>x.case);
 const incomplete=checks.filter(x=>x.status==='unverified').map(x=>x.case);
 const status=failed.length?'fail':incomplete.length?'unverified':verdict.status;
-const scope=store?'store':logic?'focus-logic':focus?'focus':native?'native':'application';
+const scope=store?'store':logic?'focus-logic':focus?'focus':lab?'emby-lab':native?'native':'application';
 const result={run,scope,source,head,build,plan,checks,failed,incomplete,missing:verdict.missing,
   status,diagnostic:failed.length?'fail':incomplete.length?'unverified':'pass',
   acceptance:scope==='application'?status:'unverified',xbox:'unverified'};
 writeFileSync(join(dir,run+'.json'),JSON.stringify(result,null,2));
+if(lab && checks.find(c=>c.case==='emby-lab')?.validated &&
+    checks.every(c=>c.case==='emby-lab' || c.status==='pass')) console.error(labReport(run));
 console.log(JSON.stringify({...result,checks:undefined}));
 process.exitCode=status==='fail'?1:status==='pass'?0:2;
