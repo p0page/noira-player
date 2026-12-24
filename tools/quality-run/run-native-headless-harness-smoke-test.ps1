@@ -6,6 +6,7 @@ param(
     [switch]$SubtitleTimelineOnly,
     [switch]$ParserContractOnly,
     [switch]$IsolatedOutput,
+    [switch]$BuildHelperOnly,
     [switch]$DemuxReadRecoveryOnly,
     [switch]$ExpectDemuxReadRecoveryFailure
 )
@@ -284,7 +285,7 @@ function Get-AppRuntimePath {
     $candidates = @(
         $env:NOIRAPLAYER_VCRUNTIME140_APP_PATH,
         'C:\Program Files (x86)\Microsoft SDKs\UWPNuGetPackages\microsoft.net.native.compiler\1.7.6\tools\x64\ilc\lib\MSCRT\vcruntime140_app.dll',
-        'C:\Users\yqzzx\.nuget\packages\microsoft.web.webview2\1.0.2849.39\tools\wv2winrt\vcruntime140_app.dll',
+        (Join-Path $HOME '.nuget\packages\microsoft.web.webview2\1.0.2849.39\tools\wv2winrt\vcruntime140_app.dll'),
         'C:\Program Files\PowerToys\KeyboardManagerEditor\vcruntime140_app.dll',
         'C:\Program Files\Microsoft OneDrive\26.113.0614.0004\vcruntime140_app.dll'
     ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
@@ -2274,6 +2275,12 @@ function Assert-NativeHeadlessParserContracts {
     }
 
     Write-Host 'native-headless-parser contracts ok'
+}
+
+if ($BuildHelperOnly) {
+    if (-not $IsolatedOutput -or $SubtitleTimelineOnly) { throw 'Expected isolated playback helper output.' }
+    Build-NativePlaybackGraphHelper -OutputDirectory $nativeHelperRoot
+    exit 0
 }
 
 if ($SubtitleTimelineOnly) {

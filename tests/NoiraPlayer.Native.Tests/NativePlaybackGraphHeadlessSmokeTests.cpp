@@ -1,6 +1,8 @@
 ﻿#include <cassert>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cwchar>
 #include <filesystem>
@@ -434,6 +436,27 @@ int wmain(int argc, wchar_t** argv)
                 endOfStreamPositionTicks = graph.CurrentPositionTicks();
             }
             ReportStage(endOfStreamObserved ? "end-of-stream-observed" : "end-of-stream-failed");
+        }
+        else if (options.Scenario == L"playback" && std::getenv("NOIRA_LAB_SAMPLES"))
+        {
+            // Opt-in diagnostics only. Keep stdout and the normal smoke cadence unchanged.
+            auto const deadline = sampleStartedAt + sampleWindow;
+            while (std::chrono::steady_clock::now() < deadline && !playbackFailed.load())
+            {
+                auto const before = std::chrono::steady_clock::now();
+                auto const metrics = graph.QualityMetricsSnapshot();
+                auto const now = std::chrono::steady_clock::now();
+                // The graph lock can be held across a read. Keep that blind interval
+                // explicit, and emit one line atomically alongside read-ahead traces.
+                auto ms = [](auto elapsed) { return std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count(); };
+                std::fprintf(stderr, "labSample %lld %llu %llu %lld %lld %u %llu %llu %llu %llu %g %lld %llu %.3f\n",
+                    ms(now - sampleStartedAt), metrics.RenderedVideoFrames, metrics.DroppedVideoFrames,
+                    metrics.VideoPositionTicks, metrics.AudioClockTicks, static_cast<unsigned>(metrics.QueuedAudioBuffers),
+                    metrics.VideoStarvedPasses, metrics.AudioStarvedPasses, metrics.ReadRetryCount,
+                    metrics.ReadRecoveryCount, metrics.MaxFrameGapMs, ms(now - before),
+                    metrics.PlaybackDemuxBytes, metrics.PlaybackTransportCalls.ReadWaitMs);
+                std::this_thread::sleep_until((std::min)(deadline, now + 250ms));
+            }
         }
         else
         {

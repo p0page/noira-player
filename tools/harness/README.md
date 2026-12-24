@@ -18,6 +18,9 @@ active. Default and full runs **play pinned SDR and HDR media and update progres
 | `node tools/harness/run.mjs --focus-logic` | F0/F1: audit, all Web unit tests under src (including generated navigation graphs, session recovery and cache policy), and native input policy. No browser, package or playback. |
 | `node tools/harness/run.mjs --focus` | No registration. Audit Web scopes and playback XAML, run Web unit cases, real browser paths, layout, simulated gamepad and native policy checks. |
 | `node tools/harness/run.mjs --native` | Run loopback media transport tests and the isolated PlaybackQuality matrix, with strict report validation **and** per-case outcomes. No package activation. |
+| `node tools/harness/run.mjs --emby-lab` | [Initialize once per worktree](../../docs/qa/local-emby-lab.md). Compare file and real local Emby playback under controlled HTTP faults. Starts and stops a private server, without the installed app or its credentials. |
+| `node tools/harness/run.mjs --emby-lab --lab-reader=both --lab-repeat=3` | Rotate the launch order of matched Windows and FFmpeg trials. Inspect `timeline.html` and `statistics.json` in this run's folder. |
+| `node tools/harness/emby-compare.mjs <reference-run> <candidate-run>` | Revalidate both sets, then compare matched trials. Does not write application baselines. |
 | `node tools/harness/run.mjs --full` | L3 including both scopes, installed package, injected faults, SDR/HDR controls and pinned real attempts. Also used by CutoverCheck. |
 | `node tools/harness/fixture.mjs normal` | Rerun one synthetic scenario after building the observer. Alternatives: navigation, freeze, mute, late. |
 | `node tools/harness/fixture.mjs controls` | Verify pause, merged seeks, hold/cancel, actual session POST positions and detail re-entry on the numbered clip. Compare the second start against the stop, advancing audio/video clocks and independently decoded frame numbers. Requires a rebuilt observer. |
@@ -32,6 +35,28 @@ and render again. This is not a successful HTTPS connection or packaged playback
 The separate transport test rejects an untrusted certificate, checks capped 206
 responses and changes of representation, and compares the recovered bytes.
 Neither test installs a CA or disables certificate validation.
+
+`deep-resume` is a required native extra, not a separate acceptance path. A
+generated 20-minute H.264/E-AC-3 MKV is opened at zero and at 18:59 through
+Windows loopback AVIO. The server stalls a cue request, target headers or
+the target body, then checks the exact retried offset and If-Range. A playback
+seek is tested against the same fault. A permanent stall, changed version or
+missing strong validator during a stall must fail before graph-open completes.
+Trickling 1 KiB every 450 ms must not reset the landing deadline;
+process timeout never counts as rejection. The 4 MiB ceiling is specific to
+this synthetic clip (startup seek + first render pass), not a universal
+bitrate limit. The helper reports native graph timing and A/V progression,
+not a packaged app or an independent display capture.
+
+The native extras also run `mkv-recovery` on a generated H.264/AAC Matroska
+clip with an independent local Range server. It checks both the start and
+middle of the same video packet. File, clean and paced controls must advance,
+and both cuts must resume from the exact next byte in one validated reconnect.
+The eight-second 24 fps replay needs at least 188 frames, both clocks past
+7.8 s and a maximum gap of 160 ms. A final freeze fails even if the helper exits zero
+and the server has served a valid 206. Inspect the `mkv-<run>` directory in
+the isolated native output. This test needs no Emby installation or user media.
+For the same generator behind real Emby, see the lab's `-Synthetic` option.
 
 `store-upstream-inputs` reads the candidate MSIX and the pinned NuGet archive
 directly. It checks the FFmpeg revision, DLL bytes and configuration, submodule
@@ -138,7 +163,9 @@ after the native bridge because ExecuteScriptAsync returns asynchronously.
   better set can promote. Minor regressions warn; a major outlier requires a
   repeat and two confirm failure. Absolute failures cannot be promoted. These
   are diagnostic limits, not a calibration for all media or a release baseline.
-- Local Emby Server, packaged long-play, network faults, track changes, full
+- The opt-in Emby lab covers the headless Windows reader and static streams.
+  The local server, HTTP faults and native samples cannot prove packaged recovery.
+  Packaged long-play, network faults, track changes, full
   device navigation and Xbox remain uncovered. No substitute is accepted:
   the loopback fixture is not Emby Server, scripted methods cannot prove input,
   and headless scenarios cannot prove compositor output. See the

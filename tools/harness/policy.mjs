@@ -1,7 +1,9 @@
 import { validEngineEvidence } from './store-engine.mjs';
 import { validListing } from './store-listing.mjs';
+import { completeSchedule } from './emby-evidence.mjs';
 // Deterministic selection; never let the model decide whether a missing case counts.
-export function select(paths,{full=false,focus=false,logic=false,native=false}={}) {
+export function select(paths,{full=false,focus=false,logic=false,native=false,lab=false}={}) {
+  if(lab) return {level:'emby-lab',cases:['emby-lab'],uncertain:false};
   if(native) return {level:'native',cases:['native-matrix'],uncertain:false};
   const base=['focus-logic','focus-native'];
   if(logic) return {level:'focus-logic',cases:base,uncertain:false};
@@ -65,6 +67,10 @@ export function gate(plan, reports, build, run) {
     } else if(name==='media-transport') {
       if(r.environment!=='native-loopback' || r.untrustedCa!=='80072f0d' ||
          [r.ranges,r.boundedSegments,r.interruptedRead,r.versionChangeRejected].some(x=>x!==true)) missing.push(name);
+    } else if (name==='emby-lab') {
+      if(r.environment!=='local-emby-headless' || !r.validated || !completeSchedule(r) ||
+         r.manifest.run!==run || r.manifest.source!==build ||
+         r.attempts.some(a=>!a.attempt || a.status!=='pass' || !(a.frames>0))) missing.push(name);
     } else if (name==='native-matrix') {
       if (r.environment!=='native-headless' || !r.validated) missing.push(name);
     } else if (name==='focus-logic') {
