@@ -1,6 +1,6 @@
 # Dolby Vision Profile 5 独立验证
 
-在 Windows x64 上，Noira 的读取、FFmpeg 解封装、D3D11VA 硬解与双设备共享纹理能把纯 DV5 送到 Dolby Vision Extensions。扩展可以返回两类可读的 RGB 纹理。独立探针无需注册播放器包。默认播放器仍拒绝纯 DV5，可选构建见下文。
+在 Windows x64 上，Noira 的读取、FFmpeg 解封装、D3D11VA 硬解与双设备共享纹理能把纯 DV5 送到 Dolby Vision Extensions。扩展可以返回两类可读的 RGB 纹理。独立探针无需注册播放器包。常规构建默认启用 DV5，商店候选包与关闭对照仍拒绝纯 DV5。
 
 Xbox 上复用正式播放图的试验见 [Xbox 实测和复跑](Xbox.md)。下文所说的独立探针是 Windows 控制台进程。
 

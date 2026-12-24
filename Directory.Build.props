@@ -1,5 +1,6 @@
 <Project>
   <PropertyGroup>
+    <NoiraEnableDv5 Condition="'$(NoiraEnableDv5)' == '' and ('$(MSBuildProjectName)' == 'NoiraPlayer.App.Modern' or '$(MSBuildProjectName)' == 'NoiraPlayer.Native')">true</NoiraEnableDv5>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>

@@ -21,7 +21,7 @@ $dv = './tools/experiments/dv5'
 
 ## 对照与验收
 
-同一条目在默认关闭构建中必须被明确拒绝。再次注册启用版即可回到上面的正向测试。
+同一条目在显式关闭的对照构建中必须被明确拒绝。再次注册启用版即可回到上面的正向测试。
 
 ```powershell
 & "$dv/Register-Integration.ps1" -DisableDv5

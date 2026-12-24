@@ -28,8 +28,8 @@ if (!$MakeAppx) {
     $MakeAppx = (Get-ChildItem "$kits\bin\10.*\x64\makeappx.exe" | Sort-Object FullName | Select-Object -Last 1).FullName
 }
 if (!$MakeAppx) { throw 'Windows SDK MakeAppx missing' }
-& "$PSScriptRoot\Build-NoiraModernUwp.ps1" -Configuration Release -Target Publish 6>&1 | Out-Host
-$staged = & "$PSScriptRoot\Register-NoiraModernUwp.ps1" -Configuration Release -LayoutDirectory $layout -SkipBuild -Candidate -ValidateOnly
+& "$PSScriptRoot\Build-NoiraModernUwp.ps1" -Configuration Release -Target Publish -DisableDv5 6>&1 | Out-Host
+$staged = & "$PSScriptRoot\Register-NoiraModernUwp.ps1" -Configuration Release -LayoutDirectory $layout -SkipBuild -Candidate -ValidateOnly -DisableDv5
 $report = $staged | ConvertFrom-Json
 if ($report.registered -or $report.packageVersion -notmatch '^\d+\.\d+\.\d+\.0$') { throw 'Invalid candidate version or registration' }
 $stagedManifest = Join-Path $layout 'AppxManifest.xml'

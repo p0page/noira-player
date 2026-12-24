@@ -1,6 +1,6 @@
 # Xbox 原生播放链路 DV5 实验
 
-本分支在独立 worktree 中提供默认应用、显式启用版和开发机专用 Noira.DV5.Lab。Windows 独立探针的复跑方法见 [README](README.md)。
+提供默认启用 DV5 的应用、关闭对照和开发机专用 Noira.DV5.Lab。Windows 独立探针的复跑方法见 [README](README.md)。
 
 Windows 普通应用走本地 Emby 的集成回归见 [集成测试](Integration.md)。
 
@@ -28,12 +28,12 @@ pwsh -NoProfile -File tools/experiments/dv5/Test-Dv5.ps1 -BenchmarkClip .private
 
 ### 隔离方式
 
-默认构建使用原清单，保留纯 DV5 拒绝逻辑。Xbox 送审构建不传 `-EnableDv5`，不传 `-Dv5Lab`。这两个参数由构建与布局脚本明确传递给 MSBuild，省略时为 false。关闭无需修改代码。不要用开发包做商店提交。
+常规构建和注册默认开启 DV5，使用原清单。关闭对照与商店候选包在构建和布局两步均传 `-DisableDv5`。直接使用 MSBuild 时可传 `/p:NoiraEnableDv5=false`。验证脚本的 `Default` 名称仍表示关闭对照。不要用开发包做商店提交。
 
 | 用途 | 参数 | App 输出目录 | 包标识 | Dolby 扩展 | 实验入口与读回 |
 | --- | --- | --- | --- | --- | --- |
-| 默认 | 无 | bin/Modern | NoiraPlayer.App | 无 | 无 |
-| 可选播放 | -EnableDv5 | bin/Dv5 | NoiraPlayer.App | 有 | 无 |
+| 关闭对照与商店候选包 | -DisableDv5 | bin/Modern | NoiraPlayer.App | 无 | 无 |
+| 默认播放 | 无 | bin/Dv5 | NoiraPlayer.App | 有 | 无 |
 | 实机测试 | New-XboxLab.ps1 内部传 -Dv5Lab | bin/Dv5Lab | Noira.DV5.Lab | 有 | 有 |
 
 正常应用的两个版本共享包标识。请用独立目录做只读验证，以免覆盖已安装应用。下面按两种配置生成 Release x64 NativeAOT 布局，只验证，不注册。脚本检查布局里的包标识、原生 DLL 的扩展入口与拒绝信息、实验日志标记、可执行文件中的自动播放入口和残留媒体。此检查不能代替商店认证。

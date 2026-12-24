@@ -4,6 +4,8 @@
 
 ## Modern .NET / VS2026
 
+常规编译、发布与注册默认包含 Dolby Vision Profile 5 支持，输出至 `bin/Dv5`。运行关闭对照时，直接给 `Build-NoiraModernUwp.ps1` 和 `Register-NoiraModernUwp.ps1` 传 `-DisableDv5`。商店候选包保留关闭配置。详见 [DV5 构建隔离](../tools/experiments/dv5/Xbox.md#隔离方式)。
+
 使用 .NET SDK 10、Visual Studio 2026 和 `NoiraPlayer.sln`。在仓库根目录运行 PowerShell。只编译时用 `Build`，需要在本机调试时再发布并注册 Debug 包。
 
 ```powershell

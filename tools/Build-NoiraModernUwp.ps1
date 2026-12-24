@@ -12,12 +12,19 @@ param(
     [string]$NativeProjectPath = '',
     [string]$MsBuildPath = '',
     [switch]$SkipNativeRestore,
-    [switch]$EnableDv5,
+    [switch]$EnableDv5 = $true,
     [switch]$Dv5Lab,
-    [switch]$DisableAot
+    [switch]$DisableAot,
+    [switch]$DisableDv5
 )
 
 $ErrorActionPreference = 'Stop'
+if ($DisableDv5) {
+    if ($Dv5Lab -or ($PSBoundParameters.ContainsKey('EnableDv5') -and $EnableDv5)) {
+        throw 'DisableDv5 cannot be combined with EnableDv5 or Dv5Lab.'
+    }
+    $EnableDv5 = $false
+}
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $modernToolchainScriptPath = Join-Path $PSScriptRoot 'NoiraModernToolchain.ps1'

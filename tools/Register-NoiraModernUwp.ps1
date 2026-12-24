@@ -9,14 +9,21 @@ param(
     [string]$MsBuildPath = '',
     [string]$LayoutDirectory = '',
     [switch]$SkipBuild,
-    [switch]$EnableDv5,
+    [switch]$EnableDv5 = $true,
     [switch]$Dv5Lab,
     [switch]$Candidate,
     [switch]$ValidateOnly,
-    [switch]$Launch
+    [switch]$Launch,
+    [switch]$DisableDv5
 )
 
 $ErrorActionPreference = 'Stop'
+if ($DisableDv5) {
+    if ($Dv5Lab -or ($PSBoundParameters.ContainsKey('EnableDv5') -and $EnableDv5)) {
+        throw 'DisableDv5 cannot be combined with EnableDv5 or Dv5Lab.'
+    }
+    $EnableDv5 = $false
+}
 if ($Dv5Lab -and !$Candidate) {
     throw 'Use the isolated DV5 Lab layout only.'
 }
@@ -122,7 +129,7 @@ if (-not $SkipBuild) {
 
     $buildArguments += @('-MsBuildPath', $resolvedMsBuildPath)
 
-    if ($EnableDv5) { $buildArguments += '-EnableDv5' }
+    if (!$EnableDv5) { $buildArguments += '-DisableDv5' }
     if ($Dv5Lab) { $buildArguments += '-Dv5Lab' }
     Invoke-CheckedProcess 'powershell' $buildArguments
 }
