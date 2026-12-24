@@ -2743,7 +2743,11 @@ namespace NoiraPlayer.App.Views
 
             if (source.HdrProfile.Kind != HdrPlaybackKind.Sdr)
             {
+#if NOIRA_ENABLE_DV5
+                parts.Add(DolbyVisionLabel.IsProfile5(source.HdrProfile) ? DolbyVisionLabel.Requirement : source.HdrProfile.PlaybackStrategy);
+#else
                 parts.Add(source.HdrProfile.PlaybackStrategy);
+#endif
             }
 
             if (!string.IsNullOrWhiteSpace(source.Container))
@@ -2983,6 +2987,9 @@ namespace NoiraPlayer.App.Views
                 case HdrPlaybackKind.DolbyVisionWithHlgFallback:
                     return "DV/HLG";
                 case HdrPlaybackKind.DolbyVisionUnsupported:
+#if NOIRA_ENABLE_DV5
+                    if (DolbyVisionLabel.IsProfile5(profile)) return "DV5";
+#endif
                     return "DV unsupported";
                 case HdrPlaybackKind.UnknownHdr:
                     return "HDR";
@@ -3007,7 +3014,11 @@ namespace NoiraPlayer.App.Views
 
             if (source.HdrProfile.Kind == HdrPlaybackKind.DolbyVisionUnsupported)
             {
+#if NOIRA_ENABLE_DV5
+                details.Add(DolbyVisionLabel.IsProfile5(source.HdrProfile) ? DolbyVisionLabel.Requirement : "Dolby Vision unsupported");
+#else
                 details.Add("Dolby Vision unsupported");
+#endif
             }
 
             var audioCount = source.AudioStreams.Count();

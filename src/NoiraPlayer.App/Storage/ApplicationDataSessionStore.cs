@@ -300,7 +300,8 @@ namespace NoiraPlayer.App.Storage
         public Task<EmbySession?> LoadAsync()
         {
 #if DEBUG
-            if (Services.HarnessSession.Active && !Services.HarnessSession.Discover && !Services.HarnessSession.Remote)
+            if (Services.HarnessSession.Active && !Services.HarnessSession.Discover &&
+                (!Services.HarnessSession.Remote || Services.HarnessSession.Session != null))
                 return Task.FromResult(Services.HarnessSession.Session);
 #endif
             lock (Sync)

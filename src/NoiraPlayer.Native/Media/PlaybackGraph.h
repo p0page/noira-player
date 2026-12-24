@@ -182,6 +182,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         FfmpegSeekReplayAttemptSnapshot m_lastSeekReplaySnapshot;
         PlaybackGraphSeekTiming m_lastSeekTimingSnapshot;
         bool m_paused{false};
+        std::atomic<bool> m_pauseWaiting{false};
         bool m_stopRenderLoop{false};
         uint64_t m_renderPassCount{0};
         uint64_t m_renderedVideoFrameCount{0};

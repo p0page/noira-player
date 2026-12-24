@@ -698,6 +698,31 @@ float4 PSMain(VertexOutput input) : SV_TARGET
         return true;
     }
 
+#ifdef NOIRA_ENABLE_DV5
+    // A driver can reject an RGB10 PQ -> RGB10 PQ video-processor blit even though
+    // the effect already produced the exact swap-chain color space.
+    bool DxDeviceResources::TryScaleEncodedRgb(
+        ID3D11Texture2D* texture, uint32_t displayWidth, uint32_t displayHeight, bool hdr)
+    {
+        auto const space = hdr ? DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+        if (!m_swapChain || !texture || SwapChainColorSpace() != space) return false;
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> target;
+        if (FAILED(m_swapChain->GetBuffer(0, IID_PPV_ARGS(&target)))) return false;
+        D3D11_TEXTURE2D_DESC source{}, output{};
+        texture->GetDesc(&source);
+        target->GetDesc(&output);
+        if (source.ArraySize != 1 || source.Format != (hdr ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_B8G8R8A8_UNORM) ||
+            (hdr && output.Format != DXGI_FORMAT_R10G10B10A2_UNORM)) return false;
+        auto rect = CalculateContainRect(output.Width, output.Height, displayWidth ? displayWidth : source.Width,
+            displayHeight ? displayHeight : source.Height);
+        if (!ClearTextureToBlack(target.Get()) ||
+            !m_hdrToneMappingPass.Render(m_device.Get(), m_context.Get(), texture, target.Get(),
+                0.0f, HdrToneMappingMode::ScaleEncodedRgb, &rect)) return false;
+        SetVideoProcessorConversionStatus(space, space, L"rgb-shader-scale");
+        return true;
+    }
+#endif
+
     bool DxDeviceResources::DrawBgraFrameToBackBuffer(
         uint8_t const* pixels,
         uint32_t width,

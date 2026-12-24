@@ -51,6 +51,12 @@ namespace winrt::NoiraPlayer::Native::implementation
         double DecodeFrameMaterializeDurationMs{0.0};
         uint64_t SharedDecodeFenceValue{0};
         bool UsesIndependentDecodeDevice{false};
+#ifdef NOIRA_ENABLE_DV5
+        std::vector<uint8_t> DolbyRpu;
+        uint32_t DolbyRateNumerator{};
+        uint32_t DolbyRateDenominator{};
+        int64_t DolbyDurationTicks{};
+#endif
         std::vector<uint8_t> BgraPixels;
         uint32_t BgraStride{0};
     };
@@ -63,8 +69,9 @@ namespace winrt::NoiraPlayer::Native::implementation
             int32_t selectedVideoStreamIndex,
             ID3D11Device* d3dDevice,
             ID3D11DeviceContext* d3dContext);
-        std::optional<DecodedVideoFrame> TryReadFrame();
+        std::optional<DecodedVideoFrame> TryReadFrame(int64_t discardBeforeTicks = 0);
         std::optional<DolbyVisionConfiguration> DolbyVisionConfigurationSnapshot() const noexcept;
+        bool UsesHardwareHevc() const noexcept;
         bool UsesHardwareDecode() const noexcept { return m_hardwareDeviceContext != nullptr; }
         bool UsesIndependentDecodeDevice() const noexcept { return m_usesIndependentDecodeDevice; }
         uint64_t SendPacketEagainCount() const noexcept { return m_decoderEagainRecovery.SendPacketEagainCount(); }

@@ -13,6 +13,9 @@ namespace winrt::NoiraPlayer::Native::implementation
     {
         std::atomic<bool> Presented{}, Paused{};
         std::atomic<uint64_t> BitRate{};
+        // Set only when the consumer is about to run dry on sustained low
+        // supply. The current producer releases the hold on fill or failure.
+        std::atomic<bool> Refill{};
     };
 
     struct ReadAheadBudget
@@ -51,6 +54,25 @@ namespace winrt::NoiraPlayer::Native::implementation
             }
             for (auto tier : {128u,64u,32u,16u,8u}) if (tier * MB <= limit) return tier * MB;
             return 0;
+        }
+
+        // Byte rate measured only while a body read was pending, excluding
+        // idle time, admission waits and our own high-water pacing.
+        static uint32_t SeekReserve(uint64_t rate, uint64_t bytes, uint64_t readUs,
+            uint32_t target, uint32_t available, bool browsing = false) noexcept
+        {
+            if (rate < 1000000 || rate > 1000000000 || bytes < MB || readUs < 160000 ||
+                target < 8 * MB || available >= target / 4) return 0;
+            auto supply = static_cast<double>(bytes) * 8000000.0 / readUs;
+            // Leave normally supplied links and isolated brief jitter alone.
+            if (supply >= 0.95 * rate) return 0;
+            auto wanted = static_cast<uint32_t>((std::min)(24.0 * MB,
+                0.125 * ((rate - supply) * 10 + 1.5 * rate)));
+            // During repeated navigation favour a quick preview. Once the
+            // viewer settles, normal fills continue under the adaptive cap.
+            if (browsing)
+                wanted = (std::min)(wanted, static_cast<uint32_t>(supply / 8.0));
+            return (std::min)(wanted, target * 3 / 4);
         }
 
         uint32_t Update(uint32_t target, bool presented, Clock::time_point now) noexcept

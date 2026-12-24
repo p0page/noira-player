@@ -25,6 +25,16 @@ public sealed class PlaybackSeekGesture
     public bool HasDeadline => _commitAt.HasValue && !IsHeld;
     public long TargetTicks { get; private set; }
 
+    // A released tap needs just one wake. Held previews and overdue edits
+    // blocked by another command or pointer capture still need a short tick.
+    public long? NextWakeDelayMs(long nowMs)
+    {
+        const long tickMs = 32;
+        if (IsHeld) return tickMs;
+        if (_commitAt is not long deadline) return null;
+        return deadline > nowMs ? deadline - nowMs : tickMs;
+    }
+
     public void Handle(int direction, InputPhase phase, long nowMs,
         long positionTicks, long durationTicks, bool previewOnly = false, SeekProfile profile = SeekProfile.Standard)
     {

@@ -324,6 +324,11 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 return "HLG fallback from Dolby Vision";
             }
 
+            if (string.Equals(hdrKind, "DolbyVisionProfile5", StringComparison.Ordinal))
+            {
+                return "Dolby Vision Profile 5 via system extension";
+            }
+
             if (string.Equals(hdrKind, "DolbyVisionUnsupported", StringComparison.Ordinal))
             {
                 return "Dolby Vision unsupported";

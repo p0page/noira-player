@@ -187,6 +187,7 @@ namespace NoiraPlayer.App
 
             var owner = ShellWebView;
 #if DEBUG
+            await HarnessSession.ConnectLabAsync();
             if (!HarnessSession.Discover) HarnessSession.Mark("web-initializing");
 #endif
             await owner.EnsureCoreWebView2Async();
@@ -374,6 +375,13 @@ namespace NoiraPlayer.App
                 return null;
             }
 
+#if DEBUG
+            if (field == "search" && HarnessSession.ConsoleSearch is string query)
+            {
+                HarnessSession.Mark("console-search-input");
+                return query;
+            }
+#endif
             var title = field switch
             {
                 "serverUrl" => AppLanguage.Text("服务器地址", "Server address"),

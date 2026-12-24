@@ -66,6 +66,34 @@
   <PropertyGroup Label="UserMacros">
     <OutDir>$(MSBuildProjectDirectory)\$(Platform)\$(Configuration)\$(ProjectName)\</OutDir>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(NoiraEnableDv5)' == 'true' or '$(NoiraDv5Lab)' == 'true'">
+    <Dv5Flavor Condition="'$(NoiraDv5Lab)' != 'true'">Dv5</Dv5Flavor>
+    <Dv5Flavor Condition="'$(NoiraDv5Lab)' == 'true'">Dv5Lab</Dv5Flavor>
+    <OutDir>$(OutDir)$(Dv5Flavor)\</OutDir>
+    <IntDir>$(IntDir)$(Dv5Flavor)\</IntDir>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(NoiraSeekProbe)' == 'true' or '$(NoiraSeekProbe)' == 'Baseline'">
+    <SeekFlavor>SeekProbe</SeekFlavor>
+    <SeekFlavor Condition="'$(NoiraSeekProbe)' == 'Baseline'">SeekBaseline</SeekFlavor>
+    <OutDir>$(OutDir)$(SeekFlavor)\</OutDir>
+    <IntDir>$(IntDir)$(SeekFlavor)\</IntDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(NoiraSeekProbe)' == 'true' or '$(NoiraSeekProbe)' == 'Baseline'">
+    <ClCompile>
+      <PreprocessorDefinitions>NOIRA_SEEK_PROBE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions Condition="'$(NoiraSeekProbe)' == 'Baseline'">NOIRA_SEEK_PROBE;NOIRA_SEEK_BASELINE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(NoiraEnableDv5)' == 'true' or '$(NoiraDv5Lab)' == 'true'">
+    <ClCompile>
+      <PreprocessorDefinitions>NOIRA_ENABLE_DV5;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(NoiraDv5Lab)' == 'true'">
+    <ClCompile>
+      <PreprocessorDefinitions>NOIRA_DV5_LAB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
   <ItemDefinitionGroup>
     <ClCompile>
       <PrecompiledHeader>Use</PrecompiledHeader>
@@ -109,6 +137,7 @@
     <ClInclude Include="Media\AudioOutput.h" />
     <ClInclude Include="Media\MediaReadAhead.h" />
     <ClInclude Include="Media\ReadAheadBlocks.h" />
+    <ClInclude Include="Media\SeekHistory.h" />
     <ClInclude Include="Media\ReadAheadMemory.h" />
     <ClInclude Include="Media\ReadAheadPolicy.h" />
     <ClInclude Include="Media\AudioResampler.h" />

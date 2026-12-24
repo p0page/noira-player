@@ -9,7 +9,10 @@ namespace winrt::NoiraPlayer::Native::implementation
     enum class HdrToneMappingMode
     {
         PqToSdrHable = 0,
-        HlgToPq = 1
+        HlgToPq = 1,
+#ifdef NOIRA_ENABLE_DV5
+        ScaleEncodedRgb = 2,
+#endif
     };
 
     class HdrToneMappingPass
@@ -21,7 +24,8 @@ namespace winrt::NoiraPlayer::Native::implementation
             ID3D11Texture2D* sourceTexture,
             ID3D11Texture2D* targetTexture,
             float sourcePeakLuminance,
-            HdrToneMappingMode mode = HdrToneMappingMode::PqToSdrHable);
+            HdrToneMappingMode mode = HdrToneMappingMode::PqToSdrHable,
+            RECT const* destination = nullptr);
 
     private:
         bool EnsureResources(ID3D11Device* device);

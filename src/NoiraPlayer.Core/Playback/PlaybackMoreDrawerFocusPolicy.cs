@@ -9,6 +9,7 @@ namespace NoiraPlayer.Core.Playback
         Source,
         Audio,
         Subtitles,
+        SubtitleEncoding,
         Info
     }
 
@@ -45,9 +46,10 @@ namespace NoiraPlayer.Core.Playback
             PlaybackMoreDrawerFocusDirection direction,
             bool sourceEnabled,
             bool audioEnabled,
-            bool subtitlesEnabled)
+            bool subtitlesEnabled,
+            bool encodingEnabled = false)
         {
-            var targets = GetEnabledTargets(sourceEnabled, audioEnabled, subtitlesEnabled);
+            var targets = GetEnabledTargets(sourceEnabled, audioEnabled, subtitlesEnabled, encodingEnabled);
             var currentIndex = targets.IndexOf(current);
             if (currentIndex < 0)
             {
@@ -62,13 +64,15 @@ namespace NoiraPlayer.Core.Playback
         private static List<PlaybackMoreDrawerFocusTarget> GetEnabledTargets(
             bool sourceEnabled,
             bool audioEnabled,
-            bool subtitlesEnabled)
+            bool subtitlesEnabled,
+            bool encodingEnabled = false)
         {
             var targets = new[]
                 {
                     sourceEnabled ? PlaybackMoreDrawerFocusTarget.Source : (PlaybackMoreDrawerFocusTarget?)null,
                     audioEnabled ? PlaybackMoreDrawerFocusTarget.Audio : (PlaybackMoreDrawerFocusTarget?)null,
                     subtitlesEnabled ? PlaybackMoreDrawerFocusTarget.Subtitles : (PlaybackMoreDrawerFocusTarget?)null,
+                    subtitlesEnabled && encodingEnabled ? PlaybackMoreDrawerFocusTarget.SubtitleEncoding : (PlaybackMoreDrawerFocusTarget?)null,
                     PlaybackMoreDrawerFocusTarget.Info
                 }
                 .Where(target => target.HasValue)

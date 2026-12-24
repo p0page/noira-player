@@ -227,7 +227,7 @@ namespace
                 if (scenario == L"stall-seek" || scenario == L"stall-stop" || scenario == L"playback" ||
                     scenario == L"timeline" ||
                     scenario == L"audio-switch" ||
-                    scenario == L"subtitle-switch" ||
+                    scenario == L"subtitle-switch" || scenario == L"subtitle-reload" ||
                     scenario == L"pause-resume" ||
                     scenario == L"end-of-stream")
                 {
@@ -346,9 +346,38 @@ int wmain(int argc, wchar_t** argv)
 
     try
     {
+        if (options.Scenario == L"subtitle-reload")
+        {
+            request.HasSubtitleStreamIndex = true;
+            request.SubtitleStreamIndex = 90;
+            request.ExternalSubtitleText = L"1\n00:00:00,000 --> 00:00:12,000\nOriginal\n\n";
+        }
         ReportStage("graph-open-started");
         graph.Open(request);
         ReportStage("graph-open-completed");
+        if (options.Scenario == L"subtitle-reload")
+        {
+            std::this_thread::sleep_for(300ms);
+            graph.Pause();
+            auto const position = graph.CurrentPositionTicks();
+            auto const before = graph.SubtitleCueRenderCount();
+            auto const timing = graph.SwitchSubtitleStream(90,
+                L"1\n00:00:00,000 --> 00:00:12,000\n\u4e2d\u6587\n\n2\n00:00:13,000 --> 00:00:14,000\nEnd\n");
+            bool ok = timing.SeekDurationMs == 0 && graph.CurrentPositionTicks() == position &&
+                graph.SubtitleCueRenderCount() > before && graph.SubtitleDecodedCueCount() == 2;
+            bool rejected = false;
+            try { graph.SwitchSubtitleStream(90, L"bad data"); }
+            catch (winrt::hresult_error const&) { rejected = true; }
+            ok = ok && rejected && graph.SelectedSubtitleStreamIndex() == 90 &&
+                graph.SubtitleDecodedCueCount() == 2 && graph.CurrentPositionTicks() == position;
+            graph.Resume();
+            graph.SwitchSubtitleStream(90, request.ExternalSubtitleText);
+            std::this_thread::sleep_for(400ms);
+            ok = ok && graph.SubtitleDecodedCueCount() == 1 && graph.CurrentPositionTicks() > position;
+            graph.Stop();
+            std::cout << "subtitleReload=" << (ok && !playbackFailed ? "passed" : "failed") << std::endl;
+            return ok && !playbackFailed ? 0 : 2;
+        }
         if (options.Scenario == L"stall-seek" || options.Scenario == L"stall-stop")
         {
             // The loopback fixture stops sending at ~2s. Do not query metrics
@@ -1178,6 +1207,13 @@ int wmain(int argc, wchar_t** argv)
         }
 
         std::cout << std::endl;
+        // A rejected Range can legitimately leave the post-seek counters at
+        // zero. Preserve the failed evidence and exit before success asserts.
+        if (seek.Attempted && seek.Status != "completed")
+        {
+            ReportStage("seek-failed");
+            return 2;
+        }
         ReportStage("completed");
 
         assert(endOfStreamAttempted || playbackSnapshot.DecodedVideoFrames > 1);

@@ -1,9 +1,11 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include "ReadAheadPolicy.h"
 #include <memory>
 #include <string>
+#include <utility>
 #include <winrt/Windows.Foundation.h>
 
 struct AVDictionary;
@@ -53,6 +55,12 @@ namespace winrt::NoiraPlayer::Native::implementation
             AVIOInterruptCB const& interruptCallback,
             std::shared_ptr<ReadAheadSignals> signals = {});
         void Attach(AVFormatContext* formatContext);
+        void SetReadRetryPolicy(std::function<bool(int)> policy, std::function<bool()> canPrepare)
+        {
+            m_retryRead = std::move(policy);
+            m_canPrepare = std::move(canPrepare);
+        }
+        bool HandlesReadRetry() const noexcept { return m_secure && bool(m_retryRead); }
         bool ReopenAt(
             int64_t byteOffset,
             AVDictionary** options,
@@ -62,6 +70,9 @@ namespace winrt::NoiraPlayer::Native::implementation
 
         bool IsOpen() const noexcept;
         int PendingReadError() const noexcept;
+        void BeginSeek() noexcept { m_seeking = true; m_seekError = 0; }
+        int EndSeek() noexcept;
+        void PrimeForSeek(std::atomic<bool> const& cancelled);
         HttpMediaInputSnapshot Snapshot() const noexcept;
 
     private:
@@ -75,6 +86,14 @@ namespace winrt::NoiraPlayer::Native::implementation
         HttpMediaInputSnapshot m_snapshot;
         int64_t m_expectedSize{-1};
         int m_pendingReadError{0};
+        std::function<bool(int)> m_retryRead;
+        std::function<bool()> m_canPrepare;
+        // Latch explicit seek errors and terminal body retry failures. The old
+        // response is not readable again until a new seek or fresh open.
+        int ResolveRange() noexcept;
+        int64_t m_pendingRange{-1}, m_pendingFrom{};
+        bool m_seeking{false};
+        int m_seekError{0};
         bool m_open{false};
     };
 }

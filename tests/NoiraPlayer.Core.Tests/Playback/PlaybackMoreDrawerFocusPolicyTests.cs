@@ -22,7 +22,7 @@ public sealed class PlaybackMoreDrawerFocusPolicyTests
         XElement Named(string name) => page.Descendants().Single(e => e.Attribute(x + "Name")?.Value == name);
         XElement Resource(string key) => styles.Descendants().Single(e => e.Attribute(x + "Key")?.Value == key);
 
-        foreach (var id in new[] { "SourceBox", "AudioStreamBox", "SubtitleStreamBox" })
+        foreach (var id in new[] { "SourceBox", "AudioStreamBox", "SubtitleStreamBox", "SubtitleEncodingBox" })
         {
             var field = Named(id);
             var layer = Named(id + "Focus");
@@ -97,7 +97,20 @@ public sealed class PlaybackMoreDrawerFocusPolicyTests
     }
 
     [Fact]
-    public void Down_From_Subtitles_Moves_To_Info_When_All_Targets_Are_Enabled()
+    public void Encoding_Row_Is_Between_Subtitles_And_Info_Only_For_Active_Sidecars()
+    {
+        static PlaybackMoreDrawerFocusTarget Move(PlaybackMoreDrawerFocusTarget current, bool down) =>
+            PlaybackMoreDrawerFocusPolicy.Move(current, down ? PlaybackMoreDrawerFocusDirection.Down :
+                PlaybackMoreDrawerFocusDirection.Up, true, true, true, encodingEnabled: true);
+
+        Assert.Equal(PlaybackMoreDrawerFocusTarget.SubtitleEncoding, Move(PlaybackMoreDrawerFocusTarget.Subtitles, true));
+        Assert.Equal(PlaybackMoreDrawerFocusTarget.Info, Move(PlaybackMoreDrawerFocusTarget.SubtitleEncoding, true));
+        Assert.Equal(PlaybackMoreDrawerFocusTarget.SubtitleEncoding, Move(PlaybackMoreDrawerFocusTarget.Info, false));
+        Assert.Equal(PlaybackMoreDrawerFocusTarget.Subtitles, Move(PlaybackMoreDrawerFocusTarget.SubtitleEncoding, false));
+    }
+
+    [Fact]
+    public void Down_From_Subtitles_Moves_To_Info_Without_Encoding()
     {
         var target = PlaybackMoreDrawerFocusPolicy.Move(
             PlaybackMoreDrawerFocusTarget.Subtitles,

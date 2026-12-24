@@ -1,4 +1,6 @@
-﻿using Windows.Storage;
+﻿using System.Linq;
+using NoiraPlayer.Core.Emby;
+using Windows.Storage;
 
 namespace NoiraPlayer.App.Storage
 {
@@ -16,6 +18,19 @@ namespace NoiraPlayer.App.Storage
         public PlaybackPreferenceStore(ApplicationDataContainer settings)
         {
             _settings = settings;
+        }
+
+        public int ReadSubtitleEncoding(string key)
+        {
+            return _settings.Values.TryGetValue(key, out var value) &&
+                value is int page && SubtitleEncoding.Choices.Contains(page) ? page : SubtitleEncoding.Auto;
+        }
+
+        public void SaveSubtitleEncoding(string key, int page)
+        {
+            if (page == SubtitleEncoding.Auto) _settings.Values.Remove(key);
+            else if (SubtitleEncoding.Choices.Contains(page)) _settings.Values[key] = page;
+            else throw new System.ArgumentOutOfRangeException(nameof(page));
         }
 
         public bool IsThumbstickSeekPreviewEnabled()

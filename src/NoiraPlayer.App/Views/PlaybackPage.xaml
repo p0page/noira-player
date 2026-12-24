@@ -389,6 +389,21 @@
                                     Style="{StaticResource TvPlaybackOptionComboBoxStyle}"
                                     SelectionChanged="SubtitleStreamBox_OnSelectionChanged" />
                             </Grid>
+                            <Grid x:Name="SubtitleEncodingRow" Visibility="Collapsed" RowSpacing="8">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="{StaticResource TvPlaybackFieldRowHeight}" />
+                                </Grid.RowDefinitions>
+                                <TextBlock x:Name="SubtitleEncodingBoxLabel" Text="字幕编码" />
+                                <Image Grid.Row="1" x:Name="SubtitleEncodingBoxFocus" Style="{StaticResource OrbitFieldLayer}" />
+                                <ComboBox Grid.Row="1"
+                                    x:Name="SubtitleEncodingBox"
+                                    AutomationProperties.Name="字幕编码"
+                                    HorizontalAlignment="Stretch"
+                                    ProcessKeyboardAccelerators="MoreDrawerComboBox_OnProcessKeyboardAccelerators"
+                                    Style="{StaticResource TvPlaybackOptionComboBoxStyle}"
+                                    SelectionChanged="SubtitleEncodingBox_OnSelectionChanged" />
+                            </Grid>
                             <Grid>
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="{StaticResource TvPlaybackFieldRowHeight}" />

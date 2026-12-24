@@ -89,7 +89,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             {
                 auto& head = m_blocks.front();
                 auto n = (std::min)(bytes - offset, head.End - head.Begin);
-                std::memcpy(data + offset, head.Data.get() + head.Begin, n);
+                if (data) std::memcpy(data + offset, head.Data.get() + head.Begin, n);
                 offset += n;
                 head.Begin += n;
                 if (head.Begin == head.End && (m_blocks.size() > 1 || !m_pending))

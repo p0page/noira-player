@@ -140,6 +140,15 @@ namespace winrt::NoiraPlayer::Native::implementation
         void Interrupt() noexcept;
         void MarkPresented() noexcept { if (m_bufferSignals) m_bufferSignals->Presented = true; }
         void SetReadPaused(bool value) noexcept { if (m_bufferSignals) m_bufferSignals->Paused = value; }
+        bool NeedsRefill() const noexcept
+        {
+            return m_bufferSignals && m_bufferSignals->Refill && !m_interruptRequested && !SeekWaiting();
+        }
+        void EndRefill() noexcept { if (m_bufferSignals) m_bufferSignals->Refill = false; }
+        void PrimeForSeek(std::atomic<bool> const& cancelled)
+        {
+            if (m_httpMediaInput && !m_pendingLanding) m_httpMediaInput->PrimeForSeek(cancelled);
+        }
         void RequestSeek() noexcept { m_seekWaiting.store(true); }
         bool SeekWaiting() const noexcept { return m_seekWaiting.load(); }
         void BeginSeek() noexcept { m_seekWaiting.store(false); }
@@ -174,6 +183,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         static int InterruptCallback(void* opaque) noexcept;
         void BeginBlockingIo(int64_t timeoutMilliseconds) noexcept;
         bool TryReopenHttpTransport(int& errorCode, int64_t deadline);
+        FfmpegReadDisposition ObserveReadError(int error, bool allowRetry) noexcept;
         void ClearPacketQueues() noexcept;
         bool TryTakeQueuedPacket(int32_t streamIndex, AVPacket* packet);
         bool ShouldQueueStream(int32_t streamIndex) const;
@@ -197,6 +207,15 @@ namespace winrt::NoiraPlayer::Native::implementation
         std::atomic<bool> m_interruptRequested{false};
         std::atomic<bool> m_seekWaiting{false};
         bool m_seekInterruptedRead{false};
+        // Demux worker only. A successful av_seek_frame is not a landing:
+        // audio preroll can keep requesting packets from a stale timeline.
+        struct PendingLanding
+        {
+            int32_t VideoStream;
+            int64_t TargetTicks;
+            int64_t DeadlineNs;
+        };
+        std::optional<PendingLanding> m_pendingLanding;
         std::atomic<int64_t> m_ioDeadlineNanoseconds{0};
         mutable std::mutex m_demuxMutex;
         MediaTimeline m_timeline;

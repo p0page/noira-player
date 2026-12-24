@@ -65,9 +65,10 @@ public sealed class PlaybackOrchestratorTests
         var source = Source("v", Caption(2, "eng"), sidecar);
         var unavailable = false;
         var backend = new RecordingStreamSwitchingPlaybackBackend();
-        var player = new PlaybackOrchestrator(backend, (item, version, index) =>
+        var player = new PlaybackOrchestrator(backend, (item, version, track, _) =>
         {
-            Assert.Equal(("movie", "v", 9), (item, version, index));
+            Assert.Equal(("movie", "v", 9), (item, version, track.Index));
+            Assert.Same(sidecar, track);
             if (unavailable) throw new System.Net.Http.HttpRequestException();
             return Task.FromResult("00:00:01,000 --> 00:00:02,000\nHello");
         });
@@ -83,6 +84,40 @@ public sealed class PlaybackOrchestratorTests
     }
 
     [Fact]
+    public async Task Encoding_Reload_Is_In_Place_And_Rejects_Stale_Or_Invalid_Results()
+    {
+        var track = Caption(9, "chs");
+        track.IsExternal = true;
+        track.Codec = "srt";
+        var backend = new RecordingStreamSwitchingPlaybackBackend();
+        var pending = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var player = new PlaybackOrchestrator(backend, (_, _, _, codePage) => codePage switch
+        {
+            65001 => throw new System.IO.InvalidDataException(),
+            950 => pending.Task,
+            936 => Task.FromResult("corrected"),
+            _ => Task.FromResult("auto")
+        });
+        await player.StartAsync("item", new[] { Source("v", track) }, 0);
+        await player.PauseAsync();
+        Assert.True(await player.ReloadSubtitleEncodingAsync(936));
+        Assert.Equal("corrected", player.CurrentDescriptor!.ExternalSubtitleText);
+        Assert.Equal(9, backend.LastSwitchedSubtitleStreamIndex);
+        await Assert.ThrowsAsync<System.IO.InvalidDataException>(() => player.ReloadSubtitleEncodingAsync(65001));
+        Assert.Equal("corrected", player.CurrentDescriptor.ExternalSubtitleText);
+        Assert.Equal(1, backend.SubtitleSwitchCount);
+        Assert.Equal(PlaybackState.Paused, player.State);
+        Assert.True(await player.ReloadSubtitleEncodingAsync(SubtitleEncoding.Auto));
+        Assert.Equal("auto", player.CurrentDescriptor.ExternalSubtitleText);
+        Assert.Equal(1, backend.StartCount);
+        var reload = player.ReloadSubtitleEncodingAsync(950);
+        await player.StopAsync();
+        pending.SetResult("stale");
+        Assert.False(await reload);
+        Assert.Equal(2, backend.SubtitleSwitchCount);
+    }
+
+    [Fact]
     public async Task Leaving_During_A_Sidecar_Download_Does_Not_Start_Playback_Later()
     {
         var sidecar = Caption(3, "chi");
@@ -90,7 +125,7 @@ public sealed class PlaybackOrchestratorTests
         sidecar.IsTextSubtitleStream = true;
         var backend = new RecordingStreamSwitchingPlaybackBackend();
         var pending = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var player = new PlaybackOrchestrator(backend, (_, _, _) => pending.Task);
+        var player = new PlaybackOrchestrator(backend, (_, _, _, _) => pending.Task);
         var start = player.StartAsync("movie", new[] { Source("v", sidecar) }, 0);
         await player.StopAsync();
         pending.SetResult("00:00:01,000 --> 00:00:02,000\nHello");

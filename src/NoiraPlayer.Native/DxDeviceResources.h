@@ -46,6 +46,9 @@ namespace winrt::NoiraPlayer::Native::implementation
             bool outputHdr10,
             DXGI_HDR_METADATA_HDR10 const* hdr10Metadata,
             VideoRenderPhaseSample* phaseSample);
+#ifdef NOIRA_ENABLE_DV5
+        bool TryScaleEncodedRgb(ID3D11Texture2D* texture, uint32_t displayWidth, uint32_t displayHeight, bool hdr);
+#endif
         bool DrawBgraFrameToBackBuffer(
             uint8_t const* pixels,
             uint32_t width,

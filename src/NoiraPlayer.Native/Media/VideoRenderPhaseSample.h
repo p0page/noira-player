@@ -7,7 +7,10 @@ namespace winrt::NoiraPlayer::Native::implementation
         None,
         DirectCopy,
         VideoProcessor,
-        Bgra
+        Bgra,
+#ifdef NOIRA_ENABLE_DV5
+        RgbShader,
+#endif
     };
 
     struct VideoRenderPhaseSample

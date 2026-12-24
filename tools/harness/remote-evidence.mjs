@@ -60,7 +60,7 @@ export function matchingFrames(observation, startMs, endMs, videoTicks) {
 }
 
 // A matching launch parameter alone is not evidence of actual nonzero playback.
-export function resumeEvidence(lines, observation, numbered=false) {
+export function resumeClocks(lines) {
   const rows=lines.map(line=>line.split(' '));
   const event=name=>rows.find(r=>r[1]===name);
   const clocks=rows.filter(r=>r[1]==='replay-clock');
@@ -71,7 +71,14 @@ export function resumeEvidence(lines, observation, numbered=false) {
       clocks.length<5 || clocks.some((r,i)=>r.length!==5 || !r.slice(2).every(v=>Number.isSafeInteger(+v)) ||
         (i && !(+r[2]>+clocks[i-1][2] && +r[3]>+clocks[i-1][3] && +r[4]>+clocks[i-1][4]))) ||
       Math.abs(first[2]-target)>1.5e7 || Math.abs(first[3]-target)>1.5e7 ||
-      last[2]-first[2]<1.5e7 || last[3]-first[3]<1.5e7 || observation?.error) return false;
+      last[2]-first[2]<1.5e7 || last[3]-first[3]<1.5e7) return null;
+  return {first,last};
+}
+
+export function resumeEvidence(lines, observation, numbered=false) {
+  const clocks = resumeClocks(lines);
+  if (!clocks || observation?.error) return false;
+  const {first,last} = clocks;
   if (numbered) return matchingFrames(observation, +first[0], +last[0], +first[2])>=40;
   const output=windowEvidence(observation.data,+first[0],+last[0]);
   return output.changes>=10 && output.videoGapMs<250 && output.audibleMs>=100;
