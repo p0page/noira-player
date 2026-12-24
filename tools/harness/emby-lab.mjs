@@ -8,6 +8,7 @@ import { createInterface } from 'node:readline';
 import { once } from 'node:events';
 import { command } from './suites.mjs';
 import { configPath, lab, withServer } from './emby-server.mjs';
+import { enduranceProfiles } from './emby-endurance.mjs';
 import { network, scenarios } from './emby-network.mjs';
 import { columns, fields, summarize, validateSet } from './emby-evidence.mjs';
 import { digest } from './identity.mjs';
@@ -15,7 +16,7 @@ import { digest } from './identity.mjs';
 export function labOptions(args) {
   const options={repeat:1,reader:'windows',policy:'adaptive',budget:'host'};
   const allowed={repeat:/^[1-9]$/,reader:/^(windows|ffmpeg|both)$/,profile:/^[a-z][a-z0-9-]{0,31}$/,
-    policy:/^(fixed|capacity|adaptive)$/,budget:/^(host|simulated)$/,seconds:/^\d{1,3}$/,
+    policy:/^(fixed|capacity|adaptive)$/,budget:/^(host|simulated)$/,seconds:/^\d{1,4}$/,
     sample:/^[A-F0-9]{64}$/};
   const seen=new Set();
   for(const arg of args) {
@@ -38,9 +39,8 @@ export function schedule(config,options) {
   let chosen=all.slice(2);
   if(options.profile) {
     const target=chosen.find(p=>p.name===options.profile);
-    if(!target) throw Error('lab-unknown-profile');
-    chosen=chosen.filter(p=>p===target || (!p.events?.length && p.mbps===target.mbps &&
-      (p.latencyMs??0)===(target.latencyMs??0)));
+    chosen=target?chosen.filter(p=>p===target || (!p.events?.length && p.mbps===target.mbps &&
+      (p.latencyMs??0)===(target.latencyMs??0))):enduranceProfiles(options.profile,durationSeconds);
   }
   scenarios({durationSeconds,profiles:chosen});
   const readers=options.reader==='both'?['windows','ffmpeg']:[options.reader];
@@ -58,7 +58,7 @@ export function schedule(config,options) {
 
 async function play(helper,url,manifest) {
   const {durationSeconds,policy,budget}=manifest;
-  const samples=[],buffers=[],budgets=[];
+  const samples=[],buffers=[],budgets=[],memory=[];
   let output='',openedAt,stage;
   const proc=spawn(helper,['--stream-url',url,'--scenario','playback','--duration-seconds',String(durationSeconds)],{
     windowsHide:true,timeout:(durationSeconds+60)*1000,
@@ -71,13 +71,15 @@ async function play(helper,url,manifest) {
     if(/^helperStage=[a-z-]+$/.test(line)) stage=line.slice(12);
     if(line==='helperStage=graph-open-completed') openedAt=performance.now();
     const [type,...rest]=line.trim().split(/\s+/);
-    const keys=type==='labSample'?columns:type==='buffer'?['target','available','peak','bitrate','delayMs']:
+    const keys=type==='labMemory'?['ms','privateBytes','workingSetBytes']:
+      type==='labSample'?columns:type==='buffer'?['target','available','peak','bitrate','delayMs']:
       type==='budget'?['limit','used','deviceMiB']:null;
     if(!keys || keys.length!==rest.length) return;
     const values=rest.map(Number);
     if(!values.every(Number.isFinite)) return;
     const row=Object.fromEntries(keys.map((k,i)=>[k,values[i]]));
     if(type==='labSample') samples.push(row);
+    else if(type==='labMemory') memory.push(row);
     else if(type==='buffer') buffers.push({...row,at:performance.now()});
     else budgets.push(row);
   });
@@ -86,7 +88,7 @@ async function play(helper,url,manifest) {
   const metrics=Object.fromEntries(fields.map(k=>[k,raw[k]?Number(raw[k]):null]));
   const codec=/^[a-z0-9_.-]+$/i.test(raw.sourceCodec??'')?raw.sourceCodec:null;
   return {exit,stage:stage??null,opened:openedAt!==undefined,openedAt,codec,
-    provider:raw.playbackTransportProvider??null,metrics,samples,buffers,budgets};
+    provider:raw.playbackTransportProvider??null,metrics,samples,buffers,budgets,memory};
 }
 
 export async function fileDigest(file) {

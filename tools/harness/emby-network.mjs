@@ -6,7 +6,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 export function scenarios({durationSeconds,profiles}) {
   const valid=(n,min,max)=>Number.isInteger(n) && n>=min && n<=max;
   const only=(obj,keys)=>Object.keys(obj).every(k=>keys.includes(k));
-  if(!valid(durationSeconds,8,240) || !Array.isArray(profiles) || !valid(profiles.length,1,24))
+  if(!valid(durationSeconds,8,3600) || !Array.isArray(profiles) || !valid(profiles.length,1,24))
     throw Error('invalid-matrix');
   const names=new Set(['file','clean']);
   for(const p of profiles) {
@@ -47,6 +47,32 @@ export async function network(upstream, profile, play) {
     const offset=+match[1], row={atMs:now(),offset,bytes:0,ifRange:!!req.headers['if-range']};
     trace.requests.push(row);
     const controller=new AbortController(), {signal}=controller;
+    // Timed faults are link changes, independent of whether the client
+    // currently drains the socket. Record actual delivery separately.
+    let timer,cut=false;
+    const fire=e=>{
+      clearTimeout(timer);
+      const event={...e,actualMs:now(),offset:offset+row.bytes,request:trace.requests.indexOf(row)};
+      trace.events.push(event);
+      if(e.disconnect) {
+        cut=true;
+        res.socket.end();
+        controller.abort();
+        return;
+      }
+      if(e.pauseMs) pauseUntil=due=event.actualMs+e.pauseMs;
+      else { rate=e.mbps; due=event.actualMs; }
+      arm();
+    };
+    const arm=()=>{
+      const e=profile.events?.[trace.events.length];
+      if(e?.atMs===undefined) return;
+      timer=setTimeout(()=>{
+        if(signal.aborted || !res.socket || profile.events[trace.events.length]!==e) return;
+        if(now()<e.atMs) return arm();
+        fire(e);
+      },Math.max(0,e.atMs-now()));
+    };
     res.on('close',()=>controller.abort());
     res.on('error',()=>controller.abort());
     try {
@@ -69,6 +95,7 @@ export async function network(upstream, profile, play) {
       res.writeHead(206,{'Content-Range':range,'Content-Length':upstream.size-offset,
         'Content-Type':'video/x-matroska','Accept-Ranges':'bytes',...(etag?{ETag:etag}:{})});
       res.flushHeaders();
+      arm();
       for await(const chunk of r.body) {
         // Cap each write to about 5 ms of link capacity. Bound timer catch-up
         // after idle/backpressure and never give credit for a blackout.
@@ -77,15 +104,9 @@ export async function network(upstream, profile, play) {
           for(let left=pauseUntil-now();left>0;left=pauseUntil-now()) await wait(left,null,{signal});
           const e=profile.events?.[trace.events.length];
           if(e && (now()>=e.atMs || offset+row.bytes===e.atByte)) {
-            const event={...e,actualMs:now(),offset:offset+row.bytes,request:trace.requests.indexOf(row)};
-            trace.events.push(event);
-            if(e.disconnect) return res.socket.end();
-            if(e.pauseMs) {
-              pauseUntil=event.actualMs+e.pauseMs;
-              due=pauseUntil;
-              continue;
-            }
-            rate=e.mbps;
+            fire(e);
+            if(cut) return;
+            continue;
           }
           const untilCut=e?.atByte>offset+row.bytes ? e.atByte-offset-row.bytes : Infinity;
           const part=chunk.subarray(i,i+Math.min(untilCut,rate?Math.ceil(rate*625):65536));
@@ -96,6 +117,9 @@ export async function network(upstream, profile, play) {
             const delay=due-now();
             if(delay>0) await wait(delay,null,{signal});
           }
+          // Recompute chunk size and pacing if the timer changed the link
+          // while a write was sleeping. Never write into a blackout.
+          if(e!==profile.events?.[trace.events.length]) continue;
           const t=now(), bin=Math.floor(t/250);
           row.firstByteMs??=t;
           row.lastByteMs=t;
@@ -111,8 +135,8 @@ export async function network(upstream, profile, play) {
       res.end();
     } catch {
       if(!signal.aborted) trace.errors.push({atMs:now(),offset});
-      res.destroy();
-    } finally { controller.abort(); }
+      if(!cut) res.destroy();
+    } finally { clearTimeout(timer); controller.abort(); }
   });
   server.listen(0,'127.0.0.1');
   await once(server,'listening');

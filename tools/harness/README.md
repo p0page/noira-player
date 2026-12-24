@@ -19,6 +19,7 @@ active. Default and full runs **play pinned SDR and HDR media and update progres
 | `node tools/harness/run.mjs --focus` | No registration. Audit Web scopes and playback XAML, run Web unit cases, real browser paths, layout, simulated gamepad and native policy checks. |
 | `node tools/harness/run.mjs --native` | Run loopback media transport tests and the isolated PlaybackQuality matrix, with strict report validation **and** per-case outcomes. No package activation. |
 | `node tools/harness/run.mjs --emby-lab` | [Initialize once per worktree](../../docs/qa/local-emby-lab.md). Compare file and real local Emby playback under controlled HTTP faults. Starts and stops a private server, without the installed app or its credentials. |
+| `node tools/harness/run.mjs --emby-lab --lab-profile=soak --lab-seconds=600` | Pin a 600 s clip for repeated interruptions and memory tracking. Use `--lab-profile=burst --lab-seconds=30` for a short diagnostic. |
 | `node tools/harness/run.mjs --emby-lab --lab-reader=both --lab-repeat=3` | Rotate the launch order of matched Windows and FFmpeg trials. Inspect `timeline.html` and `statistics.json` in this run's folder. |
 | `node tools/harness/emby-compare.mjs <reference-run> <candidate-run>` | Revalidate both sets, then compare matched trials. Does not write application baselines. |
 | `node tools/harness/run.mjs --full` | L3 including both scopes, installed package, injected faults, SDR/HDR controls and pinned real attempts. Also used by CutoverCheck. |

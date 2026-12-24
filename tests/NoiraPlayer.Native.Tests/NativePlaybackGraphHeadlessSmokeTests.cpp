@@ -20,6 +20,7 @@
 #include "DxDeviceResources.h"
 #include "HdrDisplayRefreshRatePolicy.h"
 #include "Media/PlaybackGraph.h"
+#include <psapi.h>
 
 using namespace std::chrono_literals;
 using winrt::NoiraPlayer::Native::implementation::DxDeviceResources;
@@ -194,7 +195,7 @@ namespace
             else if (std::wcscmp(argv[index], L"--duration-seconds") == 0 && index + 1 < argc)
             {
                 auto parsed = std::wcstol(argv[++index], nullptr, 10);
-                if (parsed > 0 && parsed <= 240)
+                if (parsed > 0 && parsed <= 3600)
                 {
                     options.DurationSeconds = static_cast<int>(parsed);
                 }
@@ -455,6 +456,13 @@ int wmain(int argc, wchar_t** argv)
                     metrics.VideoStarvedPasses, metrics.AudioStarvedPasses, metrics.ReadRetryCount,
                     metrics.ReadRecoveryCount, metrics.MaxFrameGapMs, ms(now - before),
                     metrics.PlaybackDemuxBytes, metrics.PlaybackTransportCalls.ReadWaitMs);
+                PROCESS_MEMORY_COUNTERS_EX memory{};
+                if (::K32GetProcessMemoryInfo(::GetCurrentProcess(),
+                    reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof(memory)))
+                {
+                    std::fprintf(stderr, "labMemory %lld %zu %zu\n",
+                        ms(now - sampleStartedAt), memory.PrivateUsage, memory.WorkingSetSize);
+                }
                 std::this_thread::sleep_until((std::min)(deadline, now + 250ms));
             }
         }

@@ -5,7 +5,7 @@ param(
     [switch]$AcceptEmbyTerms,
     [string]$Archive,
     [Parameter(ParameterSetName='Local')][ValidateRange(0, 86400)][int]$StartSeconds = 300,
-    [Parameter(ParameterSetName='Local')][ValidateRange(8, 240)][int]$DurationSeconds = 20,
+    [Parameter(ParameterSetName='Local')][ValidateRange(8, 3600)][int]$DurationSeconds = 20,
     [ValidateRange(1024, 65534)][int]$Port = 18896
 )
 $ErrorActionPreference = 'Stop'

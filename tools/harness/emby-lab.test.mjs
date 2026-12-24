@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { network, scenarios } from './emby-network.mjs';
 import { labOptions, schedule } from './emby-lab.mjs';
+import { recoveryWindows, stability } from './emby-endurance.mjs';
 import { assess, fields, columns, summarize, validateSet } from './emby-evidence.mjs';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
@@ -89,6 +90,59 @@ test('repeat schedule rotates controls, pins the source window and rejects inval
   assert.equal(plan.cases[7].profile.name,'clean');
   for(const arg of ['repeat=0','repeat=10','reader=auto','seconds=241','seconds=3','profile=missing'])
     assert.throws(()=>schedule(config,labOptions(['--lab-'+arg])));
+});
+
+test('soak is opt-in, includes matched controls and requires the full pinned window',()=>{
+  const plan=seconds=>schedule({...config,durationSeconds:seconds},labOptions(['--lab-profile=soak']));
+  const burst=seconds=>schedule({...config,durationSeconds:600},
+    labOptions(['--lab-profile=burst','--lab-seconds='+seconds]));
+  assert.throws(()=>burst(29),/clip-too-short/);
+  assert.equal(burst(30).cases.at(-1).profile.events.length,6);
+  assert.throws(()=>plan(599),/clip-too-short/);
+  assert.throws(()=>plan(3601),/invalid/);
+  assert.equal(plan(3600).durationSeconds,3600);
+  const profiles=plan(600).cases.map(c=>c.profile);
+  assert.deepEqual(profiles.map(p=>p.name),['file','clean','steady','soak']);
+  const [, ,steady,soak]=profiles;
+  assert.equal(steady.mbps,soak.mbps);
+  assert.equal(steady.latencyMs,soak.latencyMs);
+  assert.equal(soak.events.length,24);
+  assert.equal(soak.events.filter(e=>e.disconnect).length,8);
+  assert.equal(schedule(config,labOptions([])).cases.length,4);
+});
+
+test('late playback progress cannot mask a stalled earlier recovery',()=>{
+  const e=fixture(schedule(config,labOptions([])).cases.at(-1));
+  const events=[{atMs:3000,pauseMs:500},{atMs:6500,pauseMs:400}];
+  e.profile.events=events;
+  e.trace.events=events.map(p=>({...p,request:0,offset:128,actualMs:p.atMs,nextWriteMs:p.atMs+p.pauseMs}));
+  e.playback.samples.splice(2,0,sample(4800,80),sample(6000,80));
+  assert.equal(assess(e),'no-playback-resume');
+  e.playback.samples[3].frames++;
+  assert.equal(assess(e),'ok');
+  const windows=recoveryWindows([{actualMs:100,nextWriteMs:3650},{actualMs:4000,nextWriteMs:6900}],e.playback.samples,100);
+  assert.deepEqual(windows,[{first:0,last:1,reason:'ok',advanceObservedMs:3000}]);
+  assert.equal(recoveryWindows([{nextWriteMs:0}],[sample(100,1),sample(900,1),sample(25000,9)],0)[0].reason,
+    'no-playback-resume');
+});
+
+test('stationary time excludes blind gaps and memory change uses disjoint medians',()=>{
+  const samples=Array.from({length:400},(_,i)=>sample(i*250,i));
+  samples[2].frames=1;
+  samples.splice(8,2);
+  const memory=samples.map(({ms})=>({ms,privateBytes:ms>=70000?150:100,workingSetBytes:80}));
+  memory.at(-1).privateBytes=300;
+  const s=stability({samples,memory,metrics:{observedSampleWallClockDurationMs:100000}});
+  assert.deepEqual(s,{maxSampleGapMs:750,stationaryMs:250,longestStationaryMs:250,privatePeakBytes:300,
+    workingSetPeakBytes:80,privateChangeBytes:50});
+  const e=fixture(schedule(config,labOptions([])).cases.at(-1));
+  e.playback.memory=e.playback.samples.map(({ms})=>({ms,privateBytes:100,workingSetBytes:80}));
+  e.playback.metrics.maxFrameGapMs=500;
+  assert.equal(summarize(e).status,'pass');
+  assert.equal(summarize(e).continuous,false);
+  assert.equal(summarize(e).privateChangeBytes,null);
+  e.playback.memory.pop();
+  assert.equal(assess(e),'missing-memory');
 });
 
 test('invalid, ambiguous and overlapping schedules fail before playback',()=>{
@@ -185,6 +239,32 @@ test('a successful helper exit and a matching 206 do not prove resumed frames',(
   assert.equal(result(),'no-range-resume');
   trace.events=[];
   assert.equal(result(),'missed-injection');
+});
+
+test('timed faults fire without another upstream byte and cannot fabricate delivery',async t=>{
+  const server=createServer((req,res)=>{
+    res.writeHead(206,{'Content-Range':'bytes 0-4095/4096','Content-Length':4096,ETag:'"hold"'});
+    res.write(Buffer.alloc(256));
+    const timer=setTimeout(()=>res.end(Buffer.alloc(3840)),1500);
+    res.on('close',()=>clearTimeout(timer));
+  });
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(()=>{server.close();server.closeAllConnections();});
+  const upstream={url:'http://127.0.0.1:'+server.address().port,size:4096,headers:{}};
+  const {trace}=await network(upstream,{events:[
+    {atMs:150,mbps:3},{atMs:300,pauseMs:100},{atMs:500,disconnect:true},
+  ]},async url=>{
+    const res=await fetch(url,{headers:{Range:'bytes=0-'}});
+    await assert.rejects(res.arrayBuffer());
+  });
+  assert.equal(trace.events.length,3);
+  for(const event of trace.events) {
+    assert.equal(event.offset,256);
+    assert.equal(event.nextWriteMs,undefined);
+    assert.ok(Math.abs(event.actualMs-event.atMs)<=150);
+  }
+  assert.deepEqual(trace.errors,[]);
 });
 
 test('loopback forwards only the pinned stream, paces, pauses and resumes at an exact cut',async t=>{

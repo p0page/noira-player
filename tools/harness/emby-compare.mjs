@@ -6,7 +6,8 @@ import { completeSchedule, idPattern, validateSet } from './emby-evidence.mjs';
 import { continuityLimits } from './remote-evidence.mjs';
 
 const metrics=['videoMs','audioMs','firstFrameMs','maxGapMs','p99GapMs','drops','tailFreezeMs',
-  'driftP99Ms','readWaitMs','maxSnapshotWaitMs','peakBytes'];
+  'driftP99Ms','readWaitMs','maxSnapshotWaitMs','peakBytes','privatePeakBytes','workingSetPeakBytes',
+  'privateChangeBytes','maxSampleGapMs','longestStationaryMs','stationaryMs'];
 
 export function statistics(lab) {
   if(!completeSchedule(lab)) throw Error('Incomplete schedule');

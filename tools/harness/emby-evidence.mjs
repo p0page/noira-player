@@ -2,6 +2,7 @@ import { isDeepStrictEqual as same } from 'node:util';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { digest } from './identity.mjs';
+import { recoveryWindows, stability } from './emby-endurance.mjs';
 import { continuityLimits } from './remote-evidence.mjs';
 
 export const fields=[
@@ -18,7 +19,7 @@ export const columns=['ms','frames','drops','videoTicks','audioTicks','audioBuff
 export const idPattern=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 export const hashPattern=/^[A-F0-9]{64}$/;
 
-function transport({profile,trace,openMs,playback}) {
+function transport({profile,trace,openMs,playback},windows) {
   const expected=profile.reader==='ffmpeg'?'instrumented-ffmpeg-avio':'windows-loopback-avio';
   if(playback.provider!==expected || !Number.isFinite(openMs) || openMs<0 ||
      playback.metrics.playbackTransportCallEvidenceAvailable!==1 || !(playback.metrics.playbackTransportReadCalls>0) ||
@@ -49,10 +50,23 @@ function transport({profile,trace,openMs,playback}) {
     if(end.frames<=after.frames || end.audioTicks<=after.audioTicks || end.videoTicks<=after.videoTicks)
       return 'no-playback-resume';
   }
-  return null;
+  return windows.find(w=>w.reason!=='ok')?.reason??null;
+}
+
+function continuous(m,duration) {
+  return m.maxFrameGapMs<=continuityLimits.gap.max && m.droppedVideoFrames<=continuityLimits.drops.max &&
+    Math.min(m.videoPositionTicks,m.audioClockTicks)/10000>=duration*1000-1000;
+}
+
+function windowsFor(evidence) {
+  return recoveryWindows(evidence.trace?.events??[],evidence.playback.samples,evidence.openMs);
 }
 
 export function assess(evidence) {
+  return evaluate(evidence,windowsFor(evidence));
+}
+
+function evaluate(evidence,windows) {
   const {profile,playback,durationSeconds:duration}=evidence;
   const {exit,metrics:m,samples}=playback;
   if(exit!==0 || m.playbackFailed || m.fatalReadErrorCode) return 'native-error';
@@ -64,10 +78,14 @@ export function assess(evidence) {
      samples.some((s,i)=>columns.some(k=>!Number.isFinite(s[k])) || s.ms<0 ||
        (i && (s.ms<=samples[i-1].ms || s.frames<samples[i-1].frames))) ||
      samples.at(-1).frames>m.renderedVideoFrames) return 'missing-metrics';
+  const {memory}=playback;
+  if(memory!==undefined && (!Array.isArray(memory) || memory.length!==samples.length ||
+     memory.some((row,i)=>row?.ms!==samples[i].ms || ![row.privateBytes,row.workingSetBytes]
+       .every(n=>Number.isSafeInteger(n) && n>0)))) return 'missing-memory';
   if(profile.reader==='file' && (playback.provider!=='ffmpeg-builtin' || evidence.trace))
     return 'missing-transport';
   if(profile.reader!=='file') {
-    const issue=transport(evidence);
+    const issue=transport(evidence,windows);
     if(issue) return issue;
   }
   // Completed frame gaps cannot include a freeze that lasts until Stop.
@@ -77,15 +95,14 @@ export function assess(evidence) {
      tail.frames>=m.renderedVideoFrames || tail.audioTicks>=m.audioClockTicks ||
      tail.videoTicks>=m.videoPositionTicks) return 'stopped-advancing';
   if(m.maxConsecutiveReadErrors>10 || m.readRecoveryCount>m.readRetryCount) return 'invalid-recovery';
-  if(profile.expect==='continuous' && (m.maxFrameGapMs>continuityLimits.gap.max ||
-      m.droppedVideoFrames>continuityLimits.drops.max ||
-      Math.min(m.videoPositionTicks,m.audioClockTicks)/10000<duration*1000-1000))
+  if(profile.expect==='continuous' && !continuous(m,duration))
     return 'control-degraded';
   return 'ok';
 }
 
 export function summarize(e) {
-  const reason=assess(e);
+  const windows=windowsFor(e);
+  const reason=evaluate(e,windows);
   const status=reason==='ok'?'pass':/^(missing-|missed-|short-)/.test(reason)?'unverified':'fail';
   const {metrics:m,samples,buffers,exit,stage,opened}=e.playback;
   const last=samples.find(s=>s.frames===m.renderedVideoFrames);
@@ -99,6 +116,10 @@ export function summarize(e) {
     maxSnapshotWaitMs:samples.length?Math.max(...samples.map(s=>s.snapshotWaitMs)):null,
     peakBytes:buffers.length?Math.max(...buffers.map(b=>b.peak)):null,
     readWaitMs:m.playbackTransportReadWaitMs,retries:m.readRetryCount,recoveries:m.readRecoveryCount,
+    ...(Array.isArray(e.playback.memory) && !['missing-memory','native-error','missing-metrics'].includes(reason)?{
+      ...stability(e.playback),
+      continuous:continuous(m,e.durationSeconds),windows,
+    }:{}),
     ...(e.trace?{events:e.trace.events}:{})};
 }
 
