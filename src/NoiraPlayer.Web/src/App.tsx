@@ -1,3 +1,4 @@
+import { enterFromOrbit } from './components/serverOrbit';
 import { ServerPicker, serverName } from './components/ServerPicker';
 import type { BootstrapResult } from './bridge';
 import { t, bilingual, useLanguage } from './i18n';
@@ -992,11 +993,16 @@ export function App() {
       ) : null}
       {pickerOpen && directory?.servers?.length ? (
         <ServerPicker directory={directory} xbox={isXbox}
-          onResult={result => void applyServers(result)}
-          onClose={() => {
+          onResult={(result, enter) => enter && result.session
+            ? enterFromOrbit(() => applyServers(result)) : applyServers(result)}
+          onClose={enter => {
             if (!currentServer) { void postNativeBack(); return; }
-            setPickerOpen(false);
-            setRestoreRequest(createFocusRestoreRequest({scopeKey:guideScopeKey,focusKey:'guide:logout'}));
+            const close = () => {
+              setPickerOpen(false);
+              setRestoreRequest(createFocusRestoreRequest({scopeKey:guideScopeKey,focusKey:'guide:logout'}));
+            };
+            if (enter) void enterFromOrbit(close);
+            else close();
           }}
           onSettings={() => { setPickerOpen(false); setAccountRequested(true); }}
         />

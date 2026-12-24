@@ -127,7 +127,7 @@ export function Guide({
           onSelect={onLogout}
         >
           {userName ? <>
-            {iconSeed != null ? <Planet seed={iconSeed} /> : <span className="account-orbit" />}
+            {iconSeed != null ? <Planet seed={iconSeed} angle={-131} /> : <span className="account-orbit" />}
             <span className="account-name">{userName}</span>
             <ChevronRight aria-hidden="true" />
           </> : <LogOut aria-hidden="true" size={24} strokeWidth={1.8} />}

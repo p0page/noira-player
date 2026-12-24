@@ -220,7 +220,7 @@ export const Planet = memo(function Planet({
           <circle r="99.7" fill={'url(#veil' + id + ')'} />
         </mask>
       </defs>
-      <g transform={'rotate(' + angle + ')'}>
+      <g style={{ transform: 'rotate(' + angle + 'deg)' }}>
         {enabled ? (
           <>
             <image href={radiance()} x="-125" y="-125" width="250" height="250" />
@@ -228,7 +228,7 @@ export const Planet = memo(function Planet({
               <image
                 href={pigment(seed)}
                 opacity={0.75 * (active ? 1 : 0.85)}
-                transform={'rotate(' + -angle + ')'}
+                style={{ transform: 'rotate(' + -angle + 'deg)' }}
                 x="-100"
                 y="-100"
                 width="200"

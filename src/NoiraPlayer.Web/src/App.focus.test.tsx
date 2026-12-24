@@ -66,19 +66,19 @@ describe('route handoff without measured layout', () => {
     };
   }
 
-  it('places Add below the only saved account and restores the expired account after Back', async () => {
+  it('places Add to the right of the only saved account and restores the expired account after Back', async () => {
     setup(false, {
       session: null, revision: 'one', activeServerId: '',
       servers: [{ ...servers[0], expired: true, alias: '' }],
     });
     await active('server:select');
     expect(document.querySelector('.orbit-id strong')?.textContent).toBe('alpha.invalid');
-    expect(document.querySelector('.orbit-id small')?.textContent).toBe('viewer');
+    expect(document.querySelector('.orbit-id small span')?.textContent).toBe('viewer');
     expect(target('server:account')).toBeNull();
     expect(target('server:close')).toBeNull();
-    press('ArrowDown');
+    press('ArrowRight');
     await active('server:add');
-    press('ArrowUp');
+    press('ArrowLeft');
     await active('server:select');
     press('Enter');
     await active('auth:password');
@@ -93,7 +93,8 @@ describe('route handoff without measured layout', () => {
     const home = target(resume(0))!;
     await open('guide:logout');
     await active('server:select');
-    press('ArrowDown');
+    press('ArrowRight');
+    expect(document.querySelector('.selected strong')?.textContent).toBe('beta');
     mockBridge().mockRejectedValueOnce(Object.assign(new Error('offline'), { code: 'login-connection' }));
     press('Enter');
     await waitFor(() => expect(document.querySelector('.server-error')).toBeTruthy());
@@ -107,6 +108,28 @@ describe('route handoff without measured layout', () => {
     expect(home.isConnected).toBe(false);
     expect(loadHomeCatalog).toHaveBeenCalledTimes(2);
     expect(target('guide:logout')?.textContent).toContain('beta');
+  });
+
+  it('cycles across the horizontal rail including Add without committing a server', async () => {
+    setup(false, directory(0));
+    await active(resume(0));
+    await open('guide:logout');
+    await active('server:select');
+    press('ArrowLeft');
+    await active('server:add');
+    press('ArrowLeft');
+    await active('server:select');
+    expect(document.querySelector('.selected strong')?.textContent).toBe('beta');
+    press('ArrowRight');
+    await active('server:add');
+    press('ArrowRight');
+    await active('server:select');
+    expect(document.querySelector('.selected strong')?.textContent).toBe('alpha');
+    press('ArrowDown');
+    await active('server:manage');
+    press('ArrowUp');
+    await active('server:select');
+    expect(loadHomeCatalog).toHaveBeenCalledTimes(1);
   });
 
   it('returns from add and manage through the planet to the guide without loading home again', async () => {

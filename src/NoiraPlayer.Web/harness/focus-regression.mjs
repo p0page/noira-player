@@ -18,16 +18,17 @@ const tab=['rightShoulder',library], play='details-action:play';
 // An independent path oracle. Every pair specifies exactly ONE input and its destination.
 // Never use click(), focus() or the app's own "nearest" function to obtain an expected key.
 const paths={
-  'server-single':[['start','server:select'],['ArrowDown','server:add'],['ArrowUp','server:select'],
-    ['Enter','auth:password'],['Escape','server:select'],['moveDown','server:add'],['accept','auth:server-url'],
+  'server-single':[['start','server:select'],['ArrowRight','server:add'],['ArrowLeft','server:select'],
+    ['Enter','auth:password'],['Escape','server:select'],['moveRight','server:add'],['accept','auth:server-url'],
     ['back','server:select']],
   servers:[...search,['ArrowRight','guide:logout'],['Enter','server:select'],
-    ['moveDown','server:select'],['moveUp','server:select'],['ArrowLeft','server:close'],
-    ['ArrowRight','server:add'],['ArrowRight','server:account'],['ArrowLeft','server:add'],
+    ['moveRight','server:select'],['moveLeft','server:select'],['ArrowUp','server:close'],
+    ['ArrowRight','server:account'],['ArrowDown','server:select'],['ArrowLeft','server:add'],
+    ['ArrowRight','server:select'],['ArrowRight','server:select'],['ArrowRight','server:add'],
     ['Enter','auth:server-url'],['ArrowUp','auth:language'],['ArrowRight','auth:close'],
     ['ArrowDown','auth:server-url'],['ArrowDown','auth:https'],['ArrowDown','auth:username'],
     ['ArrowDown','auth:password'],['ArrowDown','auth:alias'],['ArrowDown','auth:submit'],
-    ['ArrowRight','auth:only'],['Escape','server:select'],['ArrowRight','server:manage'],
+    ['ArrowRight','auth:only'],['Escape','server:select'],['ArrowDown','server:manage'],
     ['Enter','choice:0'],['Enter','server:alias'],['ArrowDown','server:save'],
     ['ArrowDown','server:cancel'],['Escape','choice:0'],['Escape','server:select'],
     ['Escape','guide:logout'],['ArrowLeft','guide:search']],
@@ -603,13 +604,35 @@ async function exercise([id,steps,width=1920]){
           await page.locator('[data-focus-key="home-card:latest:media:id0"]').getAttribute('aria-label')!==(en?'Open Movie 0':'打开 Movie 0')
         )) issues.push('wrong-home-language');
       }
+      if((id==='server-single' && action==='start') || (id==='servers' && action==='Enter' && expected==='server:select')){
+        const orbit=await page.evaluate(()=>{
+          const node=s=>document.querySelector(s);
+          const rect=s=>node(s).getBoundingClientRect();
+          const size=s=>parseFloat(getComputedStyle(node(s)).fontSize);
+          const tv=node('.app-root').dataset.device==='xbox';
+          const scale=innerWidth/1920;
+          const mark=rect('.server-stage .launch-mark'), title=rect('.orbit-ui h1');
+          const unit=size('.app-root');
+          return {
+            brand:Math.abs(mark.width/size('.server-stage .login-brand span:last-child')-2.05)<.025 &&
+              mark.bottom<title.top,
+            typography:tv ? size('.orbit-id strong')>=25*scale && size('.orbit-preview')>=22*scale :
+              size('.orbit-ui h1')<=1.78*unit+.1 && size('.orbit-id strong')<=unit+.1,
+            caption:rect('.selected .orbit-id').bottom<=rect('.orbit-preview').top+1,
+            safe:rect('.orbit-foot').bottom<=innerHeight*.95+1,
+          };
+        });
+        for(const [rule,ok] of Object.entries(orbit)) if(!ok) issues.push('server-orbit-'+rule);
+      }
       if(id==='server-single' && action==='start'){
         const layout=await page.evaluate(()=>{
           const box=selector=>document.querySelector(selector).getBoundingClientRect();
-          const star=box('.planet-slot.selected'), name=box('.orbit-id strong');
+          const star=box('.planet-slot.selected .server-planet'), name=box('.orbit-id strong');
           const login=box('.orbit-switch'), add=box('.orbit-add');
-          return star.width>=innerWidth*.04 && name.height>=innerHeight*.04 &&
-            login.top>=name.bottom && Math.abs(login.left-name.left)<2 && add.top>login.bottom && add.bottom<innerHeight;
+          return star.width>=innerHeight*.075 && star.width<=innerHeight*.10 &&
+            Math.abs(star.x+star.width/2+add.x+add.width/2-innerWidth)<innerWidth*.05 &&
+            star.right<add.left && Math.abs(star.y+star.height/2-(add.y+add.height/2))<innerHeight*.03 &&
+            name.top>star.bottom && login.top>=name.bottom && login.bottom<innerHeight*.80;
         });
         if(!layout) issues.push('single-server-density');
       }
