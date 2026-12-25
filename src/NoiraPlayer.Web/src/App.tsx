@@ -23,6 +23,7 @@ import { coreRowOrder } from './focus/regionNavigation';
 import { EmbyRequestError, EmbyWebClient } from './emby';
 import { episodeList, playbackTitle, preferredEpisode } from './episodes';
 import { BrowseTabHost } from './components/BrowseTabHost';
+import { StartLoadingPass, useLoadingPill } from './components/LoadingPill';
 import { browseTab } from './navigation/browseTabs';
 import { BrowseShell, type BrowseShellProps } from './components/BrowseShell';
 import { ArtworkContext } from './components/ArtworkImage';
@@ -91,6 +92,7 @@ export function App() {
     useState<FocusRestoreRequest | null>(null);
   const [detailsLayer, setDetailsLayer] = useState<BrowseShellProps['modalLayer']>();
   const [busy, setBusy] = useState(false);
+  const { start: showLoading, pill } = useLoadingPill(busy);
   const [error, setError] = useState('');
   const [credentialError, setCredentialError] = useState(false);
   const [reauth, setReauth] = useState<Pick<SessionBootstrap, 'serverUrl' | 'userName'>>();
@@ -350,6 +352,7 @@ export function App() {
   }
 
   async function loadHome(nextClient: EmbyWebClient, generation: number, intent?: ReturnIntent) {
+    showLoading();
     const revision = ++homeGeneration.current;
     const catalog = await loadHomeCatalog(nextClient);
     if (!isCurrentOperation(generation)) {
@@ -517,6 +520,7 @@ export function App() {
       setBusy(false);
     };
     work?.signal.addEventListener('abort', cancel);
+    showLoading();
     setBusy(true);
     setError('');
     try {
@@ -675,6 +679,7 @@ export function App() {
     // Keep its pending episode and track loads until navigation invalidates them.
     const generation = currentRoute.kind === 'details' ? operationGenerationRef.current : beginOperation();
     focusPolicy.pause();
+    showLoading();
     setBusy(true);
     setError('');
     setRestoreRequest(null);
@@ -746,6 +751,7 @@ export function App() {
 
     logoutPendingRef.current = true;
     const generation = beginOperation();
+    showLoading();
     setBusy(true);
     setError('');
     try {
@@ -859,6 +865,7 @@ export function App() {
 
   return (
     <div className="app-root" data-device={isXbox ? 'xbox' : 'desktop'} data-auth={authState}>
+      {pill}
       {authState === 'browse' && busy ? (
         <span className="loading-status" role="status">{bilingual('正在加载…', 'Loading…')}</span>
       ) : null}
@@ -932,6 +939,7 @@ export function App() {
           routeStack={routeStack}
         >
           <ArtworkContext.Provider value={client?.artwork}>
+          <StartLoadingPass.Provider value={showLoading}>
           {client && <BrowseTabHost ref={deck} tab={tab}>
             {currentRoute.kind === 'home' || currentRoute.kind === 'libraries' ? (
               <HomePage
@@ -1001,6 +1009,7 @@ export function App() {
               onPlay={(item, explicit) => void playNatively(item, undefined, explicit)}
             />
           ) : null}
+          </StartLoadingPass.Provider>
           </ArtworkContext.Provider>
         </BrowseShell>
       ) : null}

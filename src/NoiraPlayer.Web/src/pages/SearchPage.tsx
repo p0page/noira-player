@@ -1,4 +1,5 @@
 import { t, bilingual } from '../i18n';
+import { useLoadingPass } from '../components/LoadingPill';
 import { accessDenied } from '../embyError';
 import { editWithHost } from '../editorBounds';
 import { Search } from 'lucide-react';
@@ -54,6 +55,7 @@ export function SearchPage({
   const [submittedQuery, setSubmittedQuery] = useState(snapshot?.submittedQuery ?? '');
   const [items, setItems] = useState<MediaItem[]>(snapshot?.items ?? []);
   const [status, setStatus] = useState<SearchStatus>(snapshot ? 'ready' : 'idle');
+  const showLoading = useLoadingPass();
   const [editorError, setEditorError] = useState(false);
   const editing = useRef(false);
   const requestIdRef = useRef(0);
@@ -100,6 +102,7 @@ export function SearchPage({
     const requestId = requestIdRef.current + 1;
     requestIdRef.current = requestId;
     setSubmittedQuery(normalizedQuery);
+    showLoading();
     setStatus('loading');
     try {
       const result = await client.searchItems(normalizedQuery);
