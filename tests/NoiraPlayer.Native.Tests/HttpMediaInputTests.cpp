@@ -86,6 +86,25 @@ int main(int argc, char** argv)
         assert(!h.Select(5, size, false) && !SeekHistory::Total());
     }
     {
+        constexpr auto xsx = ReadAheadPolicy::XboxCapMiB(L"XBOX_SCARLETT_AN", L"Xbox Series X");
+        static_assert(xsx == 128);
+        static_assert(ReadAheadPolicy::XboxCapMiB(L"XBOX_SCARLETT_AN", L"Xbox Series S") == 32);
+        static_assert(ReadAheadPolicy::XboxCapMiB(L"unknown", L"Xbox Series X") == 32);
+        static_assert(ReadAheadPolicy::XboxCapMiB(L"", L"") == 32);
+#if !defined(_DEBUG) && !defined(NOIRA_XBOX_BUFFER_TRIAL)
+        static_assert(ReadAheadPolicy::XboxCapMiB(L"", L"Xbox Series X") == 32);
+        static_assert(ReadAheadPolicy::XboxCapMiB(L"Xbox Series S", L"Xbox Series S") == 32);
+#endif
+        ReadAheadBudget console{3328ull*mb,1000ull*mb,0,xsx};
+        assert(ReadAheadPolicy::Target(console, 52000000, 0) == 128*mb);
+        assert(ReadAheadPolicy::Target(console, 20000000, 0) == 64*mb);
+        assert(ReadAheadPolicy::Target(console, 0, 0) == 32*mb);
+        console.High = true;
+        assert(ReadAheadPolicy::Target(console, 52000000, 128*mb) == 32*mb);
+        console.Over = true;
+        assert(!ReadAheadPolicy::Target(console, 52000000, 128*mb));
+    }
+    {
         ReadAheadBudget budget{1024ull*mb,640ull*mb,0,128};
         auto target = [&](uint64_t rate = 80000000) { return ReadAheadPolicy::Target(budget,rate,32*mb); };
         assert(target() == 128*mb && target(10000000) == 32*mb && target(0) == 32*mb);

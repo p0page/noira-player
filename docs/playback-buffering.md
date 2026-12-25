@@ -6,7 +6,7 @@
 
 - [播放协调器](../src/NoiraPlayer.App/Playback/PlaybackSessionCoordinator.cs)管理代次、忙碌状态、退出和最后可信位置。[上报队列](../src/NoiraPlayer.App/Playback/PlaybackReportQueue.cs)串行发送并限制上一页收尾等待。页面仍负责 XAML、菜单、选轨与定时器。Core 负责播放决策。
 - [播放进度](../src/NoiraPlayer.Web/src/catalog/playbackProgress.ts)在同一登录客户端最多保留 24 条停止快照，独立于页面缓存。正常返回不再因 120 秒到期而退回旧值；只有旧宿主沿用 30 秒兼容窗口。登出和认证失效时清理。
-- Windows 读取路径已启用[分块队列](../src/NoiraPlayer.Native/Media/ReadAheadBlocks.h)、[预算采样](../src/NoiraPlayer.Native/Media/ReadAheadMemory.h)与[水位策略](../src/NoiraPlayer.Native/Media/ReadAheadPolicy.h)。默认桌面最高 128 MiB。Xbox 正式包和预算未知的设备仍以 32 MiB 为上限，压力大时继续降档。Xbox 调试版或显式试验构建才对已识别型号开放更高上限。普通 HTTP 仍用原有 FFmpeg 路径。
+- Windows 读取路径已启用[分块队列](../src/NoiraPlayer.Native/Media/ReadAheadBlocks.h)、[预算采样](../src/NoiraPlayer.Native/Media/ReadAheadMemory.h)与[水位策略](../src/NoiraPlayer.Native/Media/ReadAheadPolicy.h)。桌面和[已验证的 Xbox Series X](qa/xbox-read-ahead.md) 最高 128 MiB。其他 Xbox 正式包和预算未知的设备最高 32 MiB，压力大时继续降档。普通 HTTP 仍用原有 FFmpeg 路径。
 - 第 6 节列出验收目标。实际完成的测量与未验证项见[验证记录](store/verification.md)。未做跨响应提前拼接、用户行为预测、自动降画质或持久化本地进度。
 
 ## 1. 改造前的路径与限制
@@ -56,16 +56,16 @@ flowchart LR
 
 ### 3.1 机型决定上限，应用预算决定能否分配
 
-机型只在启动时检测一次。先按设备族分开 Xbox 与桌面。Xbox 在应用内尝试读取 [SystemSku](https://learn.microsoft.com/en-us/uwp/api/windows.security.exchangeactivesyncprovisioning.easclientdeviceinformation.systemsku?view=winrt-26100)，为空时再读 [SystemProductName](https://learn.microsoft.com/en-us/uwp/api/windows.security.exchangeactivesyncprovisioning.easclientdeviceinformation.systemproductname?view=winrt-26100)。只认实机核对过的精确映射。值不存在、未知或访问失败，使用通用档。开发机 Portal 的 Platform 可以用于交叉核对，正式包不连接 Portal，也不依赖开发模式。不得保存设备唯一标识。
+机型只在启动时检测一次。先按设备族分开 Xbox 与桌面。Xbox 在应用内尝试读取 [SystemSku](https://learn.microsoft.com/en-us/uwp/api/windows.security.exchangeactivesyncprovisioning.easclientdeviceinformation.systemsku?view=winrt-26100) 和 [SystemProductName](https://learn.microsoft.com/en-us/uwp/api/windows.security.exchangeactivesyncprovisioning.easclientdeviceinformation.systemproductname?view=winrt-26100)。正式包只在两个字段分别为 `XBOX_SCARLETT_AN` 和 `Xbox Series X` 时开放 128 MiB。实机的 SKU 不是产品名，单独用 SKU 对比商品名会漏判。值不存在、未知或访问失败，使用通用档。开发机 Portal 的 Platform 可以用于交叉核对，正式包不连接 Portal，也不依赖开发模式。不得保存设备唯一标识。
 
-| 档位 | 第一轮候选上限 | 启用条件 |
+| 档位 | 正式包上限 | 启用条件 |
 |---|---:|---|
-| 已验证的 Xbox Series X | 128 MiB | 已测得当前应用预算且通过 4K HDR 峰值验收 |
-| Series S、Xbox One 家族或未知 Xbox | 64 MiB | 已实测该档且余量足够。未验证前 32 MiB |
+| 已验证的 Xbox Series X | 128 MiB | 按应用配额和片源码率动态分配，首帧前最多 32 MiB |
+| Series S、Xbox One 家族或未知 Xbox | 32 MiB | 调试版或显式试验构建保留已识别旧型号的候选档 |
 | Windows 桌面 | 128 MiB | 单独验证，配置缺失沿用 32 MiB |
 | 机型或预算不可信、功能关闭 | 32 MiB | 即使在默认档，明确的内存压力仍可继续降档 |
 
-256 MiB 只作为后续实验，默认不开放。主机物理内存、SystemOS 可用页、进程工作集都不能直接代替应用配额。一次首页读数无法代表 4K HDR 解码、字幕和换源时的峰值。
+256 MiB 仅用于[长时间停供对照](qa/xbox-read-ahead.md)，正式策略最高 128 MiB。主机物理内存、SystemOS 可用页、进程工作集都不能直接代替应用配额。一次首页读数无法代表 4K HDR 解码、字幕和换源时的峰值。
 
 **采样与预算。** Native 在 Windows 适配层读取 [MemoryManager](https://learn.microsoft.com/en-us/uwp/api/windows.system.memorymanager?view=winrt-26100)，向纯 C++ 策略注入数值。打开、恢复、换源时采样，此后每秒一次。订阅 `AppMemoryUsageIncreased`、`AppMemoryUsageDecreased` 和 `AppMemoryUsageLimitChanging`。事件线程只标记重采样，生产端在下一次预约前检查新限额。会话释放时撤销订阅。测试用假时钟和假预算。
 

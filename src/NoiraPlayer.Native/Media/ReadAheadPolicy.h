@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <string_view>
 
 namespace winrt::NoiraPlayer::Native::implementation
 {
@@ -30,6 +31,21 @@ namespace winrt::NoiraPlayer::Native::implementation
     public:
         static constexpr uint32_t MB = 1024u * 1024u;
         using Clock = std::chrono::steady_clock;
+
+        // Match the pair observed on hardware. A family name alone does not
+        // identify a console whose playback memory budget we have measured.
+        static constexpr uint32_t XboxCapMiB(std::wstring_view sku, std::wstring_view product) noexcept
+        {
+            if (sku == L"XBOX_SCARLETT_AN" && product == L"Xbox Series X") return 128;
+#if defined(_DEBUG) || defined(NOIRA_XBOX_BUFFER_TRIAL)
+            auto model = sku.empty() ? product : sku;
+            if (model == L"Xbox Series X") return 128;
+            if (model == L"Xbox Series S" || model == L"Xbox One" ||
+                model == L"Xbox One S" || model == L"Xbox One X") return 64;
+#endif
+            return 32;
+        }
+
         static uint32_t Demand(uint64_t bitrate) noexcept
         {
             if (!bitrate) return 32;

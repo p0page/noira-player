@@ -37,15 +37,8 @@ namespace winrt::NoiraPlayer::Native::implementation
                 auto family = Windows::System::Profile::AnalyticsInfo::VersionInfo().DeviceFamily();
                 if (family == L"Windows.Desktop") return 128;
                 if (family != L"Windows.Xbox") return 32;
-                // A physical peak-memory run must precede any retail uplift.
-#if defined(_DEBUG) || defined(NOIRA_XBOX_BUFFER_TRIAL)
                 Windows::Security::ExchangeActiveSyncProvisioning::EasClientDeviceInformation info;
-                auto model = info.SystemSku();
-                if (model.empty()) model = info.SystemProductName();
-                if (model == L"Xbox Series X") return 128;
-                if (model == L"Xbox Series S" || model == L"Xbox One" ||
-                    model == L"Xbox One S" || model == L"Xbox One X") return 64;
-#endif
+                return ReadAheadPolicy::XboxCapMiB(info.SystemSku(), info.SystemProductName());
             }
             catch (...) {}
             return 32;
