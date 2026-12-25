@@ -109,32 +109,26 @@ try {
       });
     };
     await page.goto(server.resolvedUrls.local[0]);
-    // Exercise first paint with a pending request, before the root has an idle frame.
-    const peak = await page.evaluate(async () => {
-      const root = document.createElement('div');
-      root.className = 'app-root';
-      root.dataset.auth = 'browse';
-      const status = document.createElement('span');
-      status.className = 'loading-status';
-      root.append(status);
-      root.style.cssText = 'position:fixed;inset:0;pointer-events:none';
-      document.body.append(root);
-      try {
-        const opacity = () => Number(getComputedStyle(root, '::after').opacity);
-        let max = opacity();
-        const start = performance.now();
-        while (performance.now() - start < 260) {
-          await new Promise(requestAnimationFrame);
-          max = Math.max(max, opacity());
-        }
-        status.remove();
-        await new Promise(requestAnimationFrame);
-        return Math.max(max, opacity());
-      } finally {
-        root.remove();
-      }
-    });
-    assert.equal(peak, 0, 'A short request on the first frame must stay invisible');
+    const pill = page.locator('.loading-pill');
+    const checkPill = async reduced => {
+      const signal = await pill.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        const bars = el.querySelectorAll('.loading-pill__wave i');
+        return {
+          centered: Math.abs(box.left + box.width / 2 - innerWidth / 2) < 1,
+          safe: box.left >= innerWidth * .05 && box.right <= innerWidth * .95 &&
+            box.top > innerHeight * .8 && box.bottom <= innerHeight * .95,
+          bars: bars.length,
+          label: el.textContent,
+          animation: getComputedStyle(bars[0]).animationName,
+          nonBlocking: getComputedStyle(el).pointerEvents === 'none' && getComputedStyle(el).position === 'fixed' &&
+            el.getAttribute('aria-hidden') === 'true' && el.tabIndex === -1,
+          toast: !!document.querySelector('.app-notices'),
+        };
+      });
+      assert.deepEqual(signal, { centered: true, safe: true, bars: 3, label: '正在加载',
+        animation: reduced ? 'loading-still' : 'loading-pulse', nonBlocking: true, toast: false });
+    };
     const fields = page.locator('.login-form input');
     await focused(fields.first());
     const input = await fields.first().boundingBox();
@@ -487,25 +481,14 @@ try {
     await press('details');
     try {
       await page.locator('.loading-status[role=status]').first().waitFor({ state: 'attached' });
-      await page.waitForTimeout(270);
-      assert.equal(await page.locator('.app-root').evaluate(root =>
-        getComputedStyle(root, '::after').opacity), '0', 'Short waits must not flash');
-      await page.waitForFunction(() =>
-        Number(getComputedStyle(document.querySelector('.app-root'), '::after').opacity) === 1 &&
-        document.querySelector('.loading-status[role=status]'));
-      const signal = await page.locator('.app-root').evaluate(root => {
-        const style = getComputedStyle(root, '::after');
-        return {
-          ring: style.width === style.height && style.borderRadius === '50%',
-          moving: style.animationName.includes('loading-turn'),
-          nonBlocking: style.pointerEvents === 'none' && style.position === 'fixed',
-          toast: !!root.querySelector('.app-notices'),
-        };
-      });
-      assert.deepEqual(signal, { ring: true, moving: !reduced, nonBlocking: true, toast: false });
+      await checkPill(reduced);
+      const firstPass = await pill.elementHandle();
+      await page.waitForTimeout(760);
+      assert.ok(await firstPass.evaluate(el => el.isConnected), 'Slow loads must continue without restarting');
+      await checkPill(reduced);
       await focused(resume.nth(6));
       if (width === 1920 && replay) await page.screenshot({
-        path: join(process.argv[3], 'browse-loading.png'), clip: { x: 0, y: 0, width, height: 200 },
+        path: join(process.argv[3], 'browse-loading.png'), clip: { x: 0, y: height - 200, width, height: 200 },
       });
     } finally {
       detailsGate.resolve();
@@ -513,7 +496,7 @@ try {
     }
     await page.locator('.details-page').waitFor();
     await page.locator('.loading-status').waitFor({ state: 'detached' });
-    await page.waitForFunction(() => getComputedStyle(document.querySelector('.app-root'), '::after').opacity === '0');
+    await pill.waitFor({ state: 'detached' });
     assert.deepEqual(detailRequests, ['id6']);
     await checkSurface();
     await press('rightShoulder');
@@ -557,8 +540,22 @@ try {
     await selected.waitFor();
     await highlighted(selected);
     const selectedId = await selected.getAttribute('data-item-id');
+    await pill.waitFor({ state: 'detached' });
+    // The fast response must reveal details immediately, while one pass
+    // continues in the same safe area with no guide or live announcement.
+    await page.evaluate(() => {
+      window.pillPasses = [];
+      document.addEventListener('animationiteration', e => {
+        if (e.animationName === 'loading-pulse' && e.target.matches('.loading-pill__wave i:first-child')) window.pillPasses.push(e.elapsedTime);
+      });
+    });
     await press('accept');
     await page.locator('.details-page').waitFor();
+    await page.locator('.loading-status').waitFor({ state: 'detached' });
+    await checkPill(false);
+    await pill.waitFor({ state: 'detached' });
+    const passes = await page.evaluate(() => window.pillPasses);
+    assert.ok(passes.length === 1 && Math.abs(passes[0] - .68) < .01, JSON.stringify(passes));
     assert.equal(detailRequests.at(-1), selectedId);
     await press('back');
     await focused(cards.nth(Number(selectedId.slice(2))));

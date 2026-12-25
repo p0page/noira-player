@@ -1,4 +1,5 @@
 import { t, bilingual } from '../i18n';
+import { useLoadingPass } from '../components/LoadingPill';
 import { usePageActive } from '../navigation/pageBoundary';
 import { accessDenied } from '../embyError';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -34,6 +35,7 @@ export function FavoritesPage({ client, onOpenMedia }: FavoritesPageProps) {
   const { begin, superseded } = useEntryIntent();
   const [result, setResult] = useState<readonly MediaItem[]>([]);
   const [status, setStatus] = useState<FavoritesStatus>(client.browse?.favoriteItems ? 'ready' : 'loading');
+  const showLoading = useLoadingPass();
   const requestIdRef = useRef(0);
   // Re-entry reads the current catalog synchronously, including background
   // membership changes and denials. Never register a superseded snapshot.
@@ -54,6 +56,7 @@ export function FavoritesPage({ client, onOpenMedia }: FavoritesPageProps) {
     requestIdRef.current = requestId;
     const cached = client.browse?.favoriteItems;
     if (!cached) {
+      showLoading();
       setResult([]);
       setStatus('loading');
     }
@@ -77,7 +80,7 @@ export function FavoritesPage({ client, onOpenMedia }: FavoritesPageProps) {
       setResult([]);
       setStatus(denied ? 'denied' : 'error');
     }
-  }, [client, begin]);
+  }, [client, begin, showLoading]);
 
   useEffect(() => {
     if (!active) return;

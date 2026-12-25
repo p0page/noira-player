@@ -265,8 +265,7 @@ h2 {
   background: var(--canvas);
 }
 
-/* Keep localised announcements, but paint one signal for overlapping
-   browse requests. Cached navigation finishes before the first frame. */
+/* Screen readers track real requests, independently of the visual pass. */
 .loading-status {
   position: absolute;
   width: 1px;
@@ -277,62 +276,64 @@ h2 {
   white-space: nowrap;
 }
 
-/* Keep the indicator mounted: cancelling a pending transition never paints it.
-   The same ring serves overlapping requests, even where the guide is hidden. */
-.app-root::after {
-  content: "";
+.loading-pill {
   position: fixed;
   z-index: 40;
   pointer-events: none;
-  box-sizing: border-box;
-  width: 1.12em;
-  height: 1.12em;
-  top: calc(var(--bar-height) / 2);
-  left: calc(var(--page-inset) + 9em);
-  border: max(2px, .12em) solid var(--violet-soft);
-  border-left-color: transparent;
-  border-radius: 50%;
-  opacity: 0;
-  transition: opacity 300ms cubic-bezier(.22,.72,.18,1);
+  left: 50%;
+  bottom: 6vh;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: .55em;
+  height: 2.78em;
+  padding-inline: 1.1em;
+  border-radius: 4em;
+  color: var(--text);
+  background: #11101ef5;
+  box-shadow: 0 .27em 1.37em #03020c65, inset 0 0 0 max(1px, .055em) #ffffff25;
+  font-size: 1.08em;
+  font-weight: 500;
+  letter-spacing: .045em;
+  white-space: nowrap;
 }
 
-.app-root[data-auth="browse"]:has(.loading-status)::after {
-  opacity: 1;
-  transition: opacity 200ms cubic-bezier(.4,0,.2,1) 500ms;
-  /* A busy first paint has no previous computed style to transition from. */
-  @starting-style { opacity: 0; }
+.loading-pill__wave {
+  display: flex;
+  align-items: center;
+  gap: .15em;
+  height: 1.06em;
+  transform: skewX(-10deg);
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .app-root[data-auth="browse"]:has(.loading-status)::after {
-    animation: loading-turn 1s linear 500ms infinite;
-  }
+.loading-pill__wave i {
+  width: .17em;
+  height: 78%;
+  border-radius: 1em;
+  background: #baabff;
+  animation: loading-pulse 680ms ease-in-out infinite;
 }
 
-@keyframes loading-turn {
-  to { transform: rotate(1turn); }
+.loading-pill__wave i:nth-child(2) { height: 100%; background: #e7deff; animation-delay: -560ms; }
+.loading-pill__wave i:last-child { height: 68%; animation-delay: -440ms; }
+
+@keyframes loading-pulse {
+  0%, 64%, 100% { transform: scaleY(.45); opacity: .65; }
+  32% { transform: scaleY(1); opacity: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .app-root[data-auth="browse"]::after { transition-duration: 150ms; }
+  /* Keep the minimum display interval without movement or blinking. */
+  .loading-pill__wave i { animation-name: loading-still; }
+}
+
+@keyframes loading-still {
+  from, to { opacity: 1; }
 }
 
 @media (forced-colors: active) {
-  .app-root[data-auth="browse"]::after {
-    forced-color-adjust: none;
-    border-color: CanvasText CanvasText CanvasText transparent;
-  }
-}
-
-@media (max-width: 850px) {
-  .app-root[data-auth="browse"]::after { left: calc(var(--page-inset) + 46px); }
-}
-
-@media (max-width: 600px) {
-  .app-root[data-auth="browse"]::after {
-    left: calc(50% - .56em);
-    top: calc(var(--bar-height) + .35em);
-  }
+  .loading-pill { border: 1px solid CanvasText; }
+  .loading-pill__wave i { forced-color-adjust: none; background: CanvasText; }
 }
 
 .app-notices {

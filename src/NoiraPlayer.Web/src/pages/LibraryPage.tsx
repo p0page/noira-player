@@ -1,4 +1,5 @@
 import { t, bilingual } from '../i18n';
+import { useLoadingPass } from '../components/LoadingPill';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   initialGridArtworkPriorityCount,
@@ -84,6 +85,7 @@ function LibraryContent({
   const [renderedIdentity, setRenderedIdentity] = useState(initial ? identity : '');
   const [items, setItems] = useState<MediaItem[]>(initial?.items ?? []);
   const [loadStatus, setLoadStatus] = useState<LoadStatus>(initial ? 'ready' : 'loading');
+  const showLoading = useLoadingPass();
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [exhausted, setExhausted] = useState(initial?.exhausted ?? false);
@@ -184,6 +186,7 @@ function LibraryContent({
 
     context.inFlightStart = startIndex;
     if (startIndex === 0) {
+      showLoading();
       setLoadStatus('loading');
     } else {
       setLoadingMore(true);
