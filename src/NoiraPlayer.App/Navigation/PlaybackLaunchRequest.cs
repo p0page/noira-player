@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using NoiraPlayer.Core.Diagnostics;
 using NoiraPlayer.Core.Emby;
+using NoiraPlayer.Core.Playback;
 using NoiraPlayer.Core.PlaybackQuality;
 
 namespace NoiraPlayer.App.Navigation
@@ -136,6 +137,14 @@ namespace NoiraPlayer.App.Navigation
         public PlaybackQualityExpected? QualityExpected { get; }
 
         public DateTimeOffset QualityCommandReceivedAtUtc { get; }
+
+        // A retry keeps the browse handoff identity, never the old PlaybackInfo or signed URLs.
+        internal PlaybackLaunchRequest ForRetry(long ticks, PlaybackDescriptor? selection = null) =>
+            new PlaybackLaunchRequest(ItemId, ItemName, ticks, selection?.MediaSource.Id ?? MediaSourceId,
+                RuntimeTicks, ForceSdrOutput,
+                audioStreamIndex: selection == null ? AudioStreamIndex : selection.AudioStreamIndex,
+                subtitleStreamIndex: selection == null ? SubtitleStreamIndex : selection.SubtitleStreamIndex ?? -1,
+                subtitleLanguage: SubtitleLanguage, playbackId: PlaybackId);
 
         public bool IsQualityRun => !string.IsNullOrWhiteSpace(QualityRunId);
 

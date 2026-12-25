@@ -271,6 +271,21 @@
                                 </Grid>
                             </Button>
                             <Button
+                                x:Name="RetryButton"
+                                Grid.Column="4"
+                                AutomationProperties.Name="重试播放"
+                                ToolTipService.ToolTip="重试播放"
+                                Click="Retry_OnClick"
+                                GotFocus="TransportControl_OnGotFocus"
+                                LostFocus="TransportControl_OnLostFocus"
+                                Style="{StaticResource TvPlaybackTransportButtonStyle}"
+                                IsEnabled="False" Visibility="Collapsed">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <SymbolIcon Symbol="Refresh" />
+                                    <TextBlock x:Name="RetryLabel" Text="重试" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button
                                 x:Name="ResumeButton"
                                 Grid.Column="4"
                                 AutomationProperties.Name="继续播放"

@@ -6,6 +6,22 @@ namespace NoiraPlayer.Core.Tests.Playback;
 public sealed class PlaybackTransportFocusPolicyTests
 {
     [Fact]
+    public void Failure_focus_starts_on_retry_and_can_return_from_both_neighbours()
+    {
+        var retry = PlaybackTransportFocusTarget.Retry;
+        Assert.Equal(retry, PlaybackTransportFocusPolicy.GetDefaultTarget(PlaybackState.Failed,
+            false, false, false, false, true, true, retryEnabled: true));
+        PlaybackTransportFocusTarget Move(PlaybackTransportFocusTarget from, PlaybackTransportFocusDirection direction) =>
+            PlaybackTransportFocusPolicy.Move(from, direction, false, false, false, false, true, true, retryEnabled: true);
+        var left = PlaybackTransportFocusDirection.Left;
+        var right = PlaybackTransportFocusDirection.Right;
+        Assert.Equal(PlaybackTransportFocusTarget.Stop, Move(retry, left));
+        Assert.Equal(PlaybackTransportFocusTarget.More, Move(retry, right));
+        Assert.Equal(retry, Move(Move(retry, right), left));
+        Assert.Equal(retry, Move(Move(retry, left), right));
+    }
+
+    [Fact]
     public void Multiple_routes_keep_transport_centered_and_reachable_in_both_directions()
     {
         var order = new[] { PlaybackTransportFocusTarget.Stop, PlaybackTransportFocusTarget.Route,

@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
 using System.Threading.Tasks;
+using NoiraPlayer.App.Navigation;
 using NoiraPlayer.App.Playback;
+using NoiraPlayer.Core.Emby;
 using NoiraPlayer.Core.Playback;
 using Xunit;
 
@@ -11,6 +13,34 @@ namespace NoiraPlayer.Core.Tests.Playback;
 
 public class PlaybackSessionCoordinatorTests
 {
+    [Fact]
+    public void Retry_before_first_frame_discards_the_failed_handoff_and_respects_teardown()
+    {
+        var c = new PlaybackSessionCoordinator(new PlaybackOrchestrator(new Backend()), () => 0,
+            new PlaybackReportQueue(Assert.Fail, Task.CompletedTask));
+        var session = new EmbySession { ServerUrl = "https://example.invalid", UserId = "user", AccessToken = "fixture" };
+        var handoff = PlaybackInfoHandoff.Capture(session, "Items/movie/PlaybackInfo?UserId=user",
+            new TaskCompletionSource<EmbyMetadataResponse>().Task, Environment.TickCount64);
+        Assert.NotNull(handoff);
+        c.PrepareItem(new PlaybackLaunchRequest("movie", "Title", 54321, "cut", 99999,
+            preview: [new EmbyMediaSource { Id = "cut" }], playbackInfo: handoff));
+        Assert.Null(c.PrepareRetry());
+        Assert.True(c.TryEnter());
+        var request = Assert.IsType<PlaybackLaunchRequest>(c.PrepareRetry());
+        Assert.Equal(54321, request.StartPositionTicks);
+        Assert.Equal(99999, request.RuntimeTicks);
+        Assert.Null(request.PlaybackInfo);
+        Assert.Empty(request.Preview);
+        Assert.Null(request.SubtitleStreamIndex);
+        c.Observe(0, confirmed: true);
+        c.Exit();
+        Assert.True(c.TryEnter());
+        Assert.Equal(0, c.PrepareRetry()!.StartPositionTicks);
+        Assert.True(c.BeginTeardown());
+        Assert.False(c.CanRetry);
+        Assert.Null(c.PrepareRetry());
+    }
+
     [Fact]
     public async Task StopPrecedesNextStartAndOvertakesObsoleteProgress()
     {

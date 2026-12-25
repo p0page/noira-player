@@ -16,7 +16,8 @@ namespace NoiraPlayer.Core.Playback
         Audio,
         Subtitles,
         Timeline,
-        Route
+        Route,
+        Retry
     }
 
     public enum PlaybackTransportFocusDirection
@@ -38,7 +39,8 @@ namespace NoiraPlayer.Core.Playback
             bool sourceEnabled = false,
             bool audioEnabled = false,
             bool subtitlesEnabled = false,
-            bool routeEnabled = false)
+            bool routeEnabled = false,
+            bool retryEnabled = false)
         {
             var targets = GetEnabledTargets(
                 pauseEnabled,
@@ -50,8 +52,10 @@ namespace NoiraPlayer.Core.Playback
                 sourceEnabled,
                 audioEnabled,
                 subtitlesEnabled,
-                routeEnabled);
+                routeEnabled,
+                retryEnabled);
 
+            if (retryEnabled) return PlaybackTransportFocusTarget.Retry;
             if (state == PlaybackState.Opening)
             {
                 if (sourceEnabled) return PlaybackTransportFocusTarget.Source;
@@ -76,7 +80,8 @@ namespace NoiraPlayer.Core.Playback
             bool sourceEnabled = false,
             bool audioEnabled = false,
             bool subtitlesEnabled = false,
-            bool routeEnabled = false)
+            bool routeEnabled = false,
+            bool retryEnabled = false)
         {
             var targets = GetEnabledTargets(
                 pauseEnabled,
@@ -88,7 +93,8 @@ namespace NoiraPlayer.Core.Playback
                 sourceEnabled,
                 audioEnabled,
                 subtitlesEnabled,
-                routeEnabled);
+                routeEnabled,
+                retryEnabled);
             if (current == PlaybackTransportFocusTarget.Timeline) return current;
             var currentIndex = targets.IndexOf(current);
             if (currentIndex < 0)
@@ -111,7 +117,8 @@ namespace NoiraPlayer.Core.Playback
             bool sourceEnabled = false,
             bool audioEnabled = false,
             bool subtitlesEnabled = false,
-            bool routeEnabled = false)
+            bool routeEnabled = false,
+            bool retryEnabled = false)
         {
             return new[]
                 {
@@ -120,6 +127,7 @@ namespace NoiraPlayer.Core.Playback
                     sourceEnabled ? PlaybackTransportFocusTarget.Source : (PlaybackTransportFocusTarget?)null,
                     !routeEnabled && audioEnabled ? PlaybackTransportFocusTarget.Audio : (PlaybackTransportFocusTarget?)null,
                     seekBackEnabled ? PlaybackTransportFocusTarget.SeekBack : (PlaybackTransportFocusTarget?)null,
+                    retryEnabled ? PlaybackTransportFocusTarget.Retry : (PlaybackTransportFocusTarget?)null,
                     pauseEnabled ? PlaybackTransportFocusTarget.Pause : (PlaybackTransportFocusTarget?)null,
                     resumeEnabled ? PlaybackTransportFocusTarget.Resume : (PlaybackTransportFocusTarget?)null,
                     seekForwardEnabled ? PlaybackTransportFocusTarget.SeekForward : (PlaybackTransportFocusTarget?)null,

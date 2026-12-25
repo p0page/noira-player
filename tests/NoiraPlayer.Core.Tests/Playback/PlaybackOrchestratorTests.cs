@@ -1,5 +1,10 @@
 ﻿using System;
+using System.Collections.Generic;
+using System.Net;
+using System.Net.Http;
 using System.Threading.Tasks;
+using NoiraPlayer.App.Navigation;
+using NoiraPlayer.App.Playback;
 using NoiraPlayer.Core.Emby;
 using NoiraPlayer.Core.Playback;
 using Xunit;
@@ -8,6 +13,78 @@ namespace NoiraPlayer.Core.Tests.Playback;
 
 public sealed class PlaybackOrchestratorTests
 {
+    [Theory]
+    [InlineData(12)]
+    [InlineData(-1)]
+    public async Task Retry_after_interruption_preserves_choices_across_another_failed_open(int subtitle)
+    {
+        var backend = new RecordingPlaybackBackend();
+        var player = new PlaybackOrchestrator(backend);
+        var session = new PlaybackSessionCoordinator(player, () => backend.CurrentPositionTicks,
+            new PlaybackReportQueue(Assert.Fail, Task.CompletedTask));
+        var reports = new List<string>();
+        using var http = new HttpClient(new TestHttpMessageHandler(message =>
+        {
+            reports.Add(message.RequestUri!.AbsolutePath);
+            return new HttpResponseMessage(HttpStatusCode.NoContent);
+        }));
+        const string server = "https://example.invalid";
+        session.Bind(new EmbyApiClient(http, new EmbyClientOptions { ServerUrl = server, DeviceId = "fixture" }),
+            new EmbySession { ServerUrl = server, UserId = "user", AccessToken = "fixture" });
+        session.PrepareItem(new PlaybackLaunchRequest("item", "Title", 50, "first",
+            audioStreamIndex: 3, subtitleStreamIndex: 7, playbackId: "browse-handoff"));
+        EmbyMediaSource Version() => Source("cut", Stream(5, EmbyStreamKind.Audio), Stream(12, EmbyStreamKind.Subtitle));
+        var original = Version();
+        session.BeginOpen(50);
+        await player.StartAsync("item", [original], 50, "cut", 5, subtitle);
+        session.RememberSelection(player.CurrentDescriptor!);
+        session.QueuePlaybackStart();
+        Assert.False(session.CanRetry);
+        backend.CurrentPositionTicks = 750;
+        Assert.Equal(750, session.CurrentPosition());
+        backend.RaiseStateChanged(PlaybackState.Failed);
+        backend.CurrentPositionTicks = 0;
+        Assert.True(session.CanRetry);
+
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            var generation = session.Generation;
+            Assert.True(session.TryEnter());
+            Assert.False(session.TryEnter());
+            var request = Assert.IsType<PlaybackLaunchRequest>(session.PrepareRetry());
+            Assert.True(session.Generation > generation);
+            Assert.Equal("browse-handoff", request.PlaybackId);
+            Assert.Equal("Title", request.ItemName);
+            Assert.Equal(750, request.StartPositionTicks);
+            Assert.Equal(750, session.ReturnProgress!.PositionTicks);
+            Assert.Equal("cut", request.MediaSourceId);
+            Assert.Equal(5, request.AudioStreamIndex);
+            Assert.Equal(subtitle, request.SubtitleStreamIndex);
+            Assert.Null(request.PlaybackInfo);
+            Assert.Empty(request.Preview);
+
+            var fresh = Version();
+            session.BeginOpen(request.StartPositionTicks);
+            if (attempt == 0) backend.StateToRaiseDuringStart = PlaybackState.Failed;
+            var opening = new PlaybackOpeningSelection(request.ItemId, request.StartPositionTicks,
+                request.MediaSourceId, request.AudioStreamIndex, request.SubtitleStreamIndex,
+                request.SubtitleLanguage, request.Preview);
+            await opening.OpenAsync(player, [fresh], () => { }, () => session.Leaving);
+            session.Exit();
+            Assert.Same(fresh, backend.LastDescriptor!.MediaSource);
+            Assert.Equal(750, backend.LastDescriptor.StartPositionTicks);
+            Assert.Equal(5, backend.LastDescriptor.AudioStreamIndex);
+            Assert.Equal(subtitle, backend.LastDescriptor.SubtitleStreamIndex ?? -1);
+            Assert.Equal(attempt == 0, session.CanRetry);
+        }
+        Assert.Equal(3, backend.StartCount);
+        Assert.Equal(PlaybackState.Playing, player.State);
+        session.QueuePlaybackStart();
+        await session.Pending;
+        Assert.Null(session.ReturnProgress);
+        Assert.Equal(new[] { "/Sessions/Playing", "/Sessions/Playing/Stopped", "/Sessions/Playing" }, reports);
+    }
+
     [Theory]
     [InlineData(false, 12)]
     [InlineData(true, -1)]

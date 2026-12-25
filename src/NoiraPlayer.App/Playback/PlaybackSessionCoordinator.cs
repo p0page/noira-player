@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using NoiraPlayer.App.Navigation;
 using NoiraPlayer.Core.Emby;
 using NoiraPlayer.Core.Playback;
 
@@ -55,15 +56,39 @@ namespace NoiraPlayer.App.Playback
             return true;
         }
 
-        internal void BeginOpen()
+        private PlaybackLaunchRequest? _retry;
+        internal bool CanRetry => _retry != null && !Leaving && _orchestrator.CurrentDescriptor == null;
+
+        internal void PrepareItem(PlaybackLaunchRequest request)
+        {
+            _retry = request.ForRetry(request.StartPositionTicks);
+            Observe(request.StartPositionTicks, confirmed: true);
+        }
+
+        // The backend clears its descriptor before delivering Failed. Cache only
+        // the selected IDs while they are still known, not the media URLs.
+        internal void RememberSelection(PlaybackDescriptor descriptor)
+        {
+            if (_retry != null && _retry.ItemId == descriptor.ItemId)
+                _retry = _retry.ForRetry(_lastPosition, descriptor);
+        }
+
+        internal PlaybackLaunchRequest? PrepareRetry()
+        {
+            if (!Busy || !CanRetry) return null;
+            QueuePlaybackStop();
+            Generation++; // Ignore queued terminal callbacks during the new PlaybackInfo request.
+            return _retry!.ForRetry(_lastPosition);
+        }
+
+        internal void BeginOpen(long startTicks = 0)
         {
             Generation++;
             _lastPlaybackSessionRequest = null;
             _stopQueued = false;
             _started = false;
-            ReturnProgress = null;
             Completed = false;
-            _lastPosition = 0;
+            _lastPosition = startTicks;
         }
 
         internal void Observe(long ticks, bool confirmed = false)
@@ -134,6 +159,7 @@ namespace NoiraPlayer.App.Playback
             var client = _embyClient;
             var session = _session;
             if (client == null || session == null || _orchestrator.CurrentDescriptor == null || Leaving) return;
+            ReturnProgress = null;
             _started = true;
             var request = _orchestrator.CreateSessionRequest();
             Observe(request.PositionTicks);
