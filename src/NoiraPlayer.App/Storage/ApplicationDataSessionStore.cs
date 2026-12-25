@@ -1,4 +1,6 @@
 ﻿using System.Threading.Tasks;
+using System.Threading;
+using System.Net.Http;
 using System.Collections.Generic;
 using System.Linq;
 using NoiraPlayer.Core.Contracts;
@@ -77,7 +79,13 @@ namespace NoiraPlayer.App.Storage
         private sealed record Entry(string Id, string Server, string User, string Name, string Nonce,
             string Alias, long Seed, bool Expired)
         {
-            public string Credential => CredentialName(Server, User, Nonce);
+            public string VaultServer { get; init; } = Server;
+            public string Credential => CredentialName(VaultServer, User, Nonce);
+            public int Number { get; init; }
+            public string ServerName { get; init; } = "";
+            public string EmbyId { get; init; } = "";
+            public List<Wire.ServerRoute> Routes { get; init; } =
+                [new() { Id = Id, Url = Server, Alias = "" }];
         }
 
         private sealed class Catalog
@@ -116,7 +124,7 @@ namespace NoiraPlayer.App.Storage
                         Field(legacy, UserNameKey), Field(legacy, NonceKey), "", NewSeed(catalog), false);
                     if (Open(entry) != null) catalog.Active = entry.Id;
                     else entry = entry with { Expired = true };
-                    catalog.Entries.Add(entry);
+                    catalog.Entries.Add(entry with { Number = 1 });
                 }
                 Publish(catalog);
                 _settings.Values.Remove(CurrentKey);
@@ -133,8 +141,27 @@ namespace NoiraPlayer.App.Storage
                     !Guid.TryParseExact(Get("login"), "N", out _) || Get("user").Length == 0 ||
                     !uint.TryParse(Get("seed"), out var seed))
                     throw new InvalidOperationException("Invalid server entry.");
-                catalog.Entries.Add(new Entry(id, Get("url"), Get("user"), Get("name"),
-                    Get("login"), Get("alias"), seed, Get("expired") == "1"));
+                var entry = new Entry(id, Get("url"), Get("user"), Get("name"),
+                    Get("login"), Get("alias"), seed, Get("expired") == "1")
+                {
+                    VaultServer = Get("vault") is { Length: > 0 } origin ? origin : Get("url"),
+                    Number = int.TryParse(Get("number"), out int number) ? number : catalog.Entries.Count + 1,
+                    EmbyId = Get("embyId"), ServerName = Get("title")
+                };
+                if (Get("routes") is { Length: > 0 } routes)
+                {
+                    entry.Routes.Clear();
+                    foreach (var key in routes.Split(','))
+                    {
+                        var url = Get(key + "url");
+                        if (!Guid.TryParseExact(key, "N", out _) || !Allowed(url))
+                            throw new InvalidOperationException("Invalid server route.");
+                        entry.Routes.Add(new Wire.ServerRoute { Id = key, Url = url, Alias = Get(key + "alias") });
+                    }
+                    if (!entry.Routes.Any(r => r.Url == entry.Server))
+                        throw new InvalidOperationException("Missing current route.");
+                }
+                catalog.Entries.Add(entry);
             }
             return catalog;
         }
@@ -151,12 +178,24 @@ namespace NoiraPlayer.App.Storage
             foreach (var entry in catalog.Entries)
             {
                 data[entry.Id + "url"] = entry.Server;
+                if (entry.VaultServer != entry.Server) data[entry.Id + "vault"] = entry.VaultServer;
+                data[entry.Id + "number"] = entry.Number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                data[entry.Id + "embyId"] = entry.EmbyId;
+                data[entry.Id + "title"] = entry.ServerName;
                 data[entry.Id + "user"] = entry.User;
                 data[entry.Id + "name"] = entry.Name;
                 data[entry.Id + "login"] = entry.Nonce;
                 data[entry.Id + "alias"] = entry.Alias;
                 data[entry.Id + "seed"] = entry.Seed.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 data[entry.Id + "expired"] = entry.Expired ? "1" : "0";
+                // Keep single-route entries as small as the legacy directory where possible.
+                if (entry.Routes is [{ Alias.Length: 0 } only] && only.Id == entry.Id) continue;
+                data[entry.Id + "routes"] = string.Join(",", entry.Routes.Select(r => r.Id));
+                foreach (var route in entry.Routes)
+                {
+                    data[entry.Id + route.Id + "url"] = route.Url;
+                    data[entry.Id + route.Id + "alias"] = route.Alias;
+                }
             }
             _settings.Values[CatalogKey] = data;
         }
@@ -169,7 +208,7 @@ namespace NoiraPlayer.App.Storage
             catch (Exception error) when (error.HResult == unchecked((int)0x80070490)) { return null; }
             return string.IsNullOrWhiteSpace(token) ? null : new EmbySession
             {
-                ServerUrl = entry.Server, UserId = entry.User, UserName = entry.Name, AccessToken = token
+                ServerId = entry.EmbyId, ServerUrl = entry.Server, UserId = entry.User, UserName = entry.Name, AccessToken = token
             };
         }
 
@@ -181,6 +220,7 @@ namespace NoiraPlayer.App.Storage
                 result.Servers = catalog.Entries.Select(e => new Wire.SavedServer
                 {
                     Id = e.Id, ServerUrl = e.Server, UserName = e.Name, Alias = e.Alias, IconSeed = e.Seed,
+                    ServerName = e.ServerName, Number = e.Number, Routes = e.Routes,
                     Expired = e.Expired || (catalog.Active == e.Id && result.Session == null)
                 }).ToList();
                 result.ActiveServerId = result.Session == null ? "" : catalog.Active;
@@ -202,6 +242,57 @@ namespace NoiraPlayer.App.Storage
         internal EmbySession? Candidate(string id, string revision)
         {
             lock (Sync) return Open(Checked(revision).Find(id));
+        }
+
+        internal sealed record RoutePlan(EmbySession? Session, bool Active, Action Commit);
+
+        internal async Task<RoutePlan> PrepareRouteAsync(Wire.ServerChange change, HttpClient http, CancellationToken cancellation)
+        {
+            Entry before;
+            ServerRoutes routes;
+            bool active;
+            EmbySession? session;
+            lock (Sync)
+            {
+                var catalog = Checked(change.Revision);
+                before = catalog.Find(change.ServerId);
+                active = catalog.Active == before.Id;
+                routes = new ServerRoutes(before.Server, before.Routes).Change(change);
+                if (catalog.Entries.Any(e => e.Id != before.Id && e.User == before.User &&
+                    e.Routes.Any(a => routes.Items.Any(b => Endpoint(a.Url) == Endpoint(b.Url)))))
+                    throw new ServerProblem("route-duplicate");
+                session = routes.Current == before.Server ? null : Open(before);
+            }
+            var identity = before.EmbyId;
+            if (routes.Current != before.Server)
+            {
+                http.Timeout = TimeSpan.FromSeconds(8);
+                if (identity.Length == 0)
+                    identity = (await EmbyApiClient.PublicIdentityAsync(http, before.Server, cancellation)).Id;
+                var target = await EmbyApiClient.PublicIdentityAsync(http, routes.Current, cancellation);
+                if (identity.Length == 0 || identity != target.Id) throw new ServerProblem("route-mismatch");
+                if (session != null)
+                {
+                    session.ServerUrl = routes.Current;
+                    session.ServerId = identity;
+                }
+                else if (!before.Expired) throw new ServerProblem("server-expired");
+            }
+
+            return new RoutePlan(session, active, () =>
+            {
+                cancellation.ThrowIfCancellationRequested();
+                lock (Sync)
+                {
+                    var catalog = Checked(change.Revision);
+                    var index = catalog.Entries.IndexOf(catalog.Find(before.Id));
+                    catalog.Entries[index] = before with
+                    {
+                        Server = routes.Current, Routes = routes.Items.ToList(), EmbyId = identity
+                    };
+                    Publish(catalog);
+                }
+            });
         }
 
         internal void Change(string action, string? id, string? alias, string revision)
@@ -244,21 +335,31 @@ namespace NoiraPlayer.App.Storage
 
         private static string Endpoint(string value) => new Uri(value).AbsoluteUri.TrimEnd('/');
 
-        internal void SaveProfile(EmbySession session, Wire.LoginPayload login)
+        internal void SaveProfile(EmbySession session, Wire.LoginPayload login, string title = "")
         {
             if (!Allowed(session.ServerUrl) || string.IsNullOrWhiteSpace(session.UserId) ||
                 string.IsNullOrWhiteSpace(session.AccessToken)) throw new InvalidOperationException();
             lock (Sync)
             {
                 var catalog = Checked(string.IsNullOrEmpty(login.Revision) ? null : login.Revision);
-                var prior = catalog.Entries.FirstOrDefault(e => Endpoint(e.Server) == Endpoint(session.ServerUrl)
+                var prior = catalog.Entries.FirstOrDefault(e => e.Routes.Any(r => Endpoint(r.Url) == Endpoint(session.ServerUrl))
                     && e.User == session.UserId);
                 if (!string.IsNullOrEmpty(login.ServerId) && prior?.Id != login.ServerId)
                     throw new ServerProblem("server-mismatch");
                 if (prior == null && catalog.Entries.Count >= 19) throw new ServerProblem("server-limit");
                 var alias = string.IsNullOrWhiteSpace(login.Alias) ? prior?.Alias ?? "" : CleanAlias(login.Alias);
+                if (prior != null && prior.EmbyId.Length > 0 && session.ServerId.Length > 0 &&
+                    prior.EmbyId != session.ServerId) throw new ServerProblem("server-mismatch");
                 var next = new Entry(prior?.Id ?? NewId(), session.ServerUrl, session.UserId, session.UserName ?? "",
-                    NewId(), alias, prior?.Seed ?? NewSeed(catalog), false);
+                    NewId(), alias, prior?.Seed ?? NewSeed(catalog), false)
+                {
+                    Number = prior?.Number ?? Enumerable.Range(1, 20).First(n => !catalog.Entries.Any(e => e.Number == n)),
+                    EmbyId = session.ServerId.Length > 0 ? session.ServerId : prior?.EmbyId ?? "",
+                    ServerName = prior?.ServerName is { Length: > 0 } saved ? saved : title
+                };
+                if (prior != null)
+                    next = next with { Routes = prior.Routes.Select(r => Endpoint(r.Url) != Endpoint(session.ServerUrl)
+                        ? r : new Wire.ServerRoute { Id = r.Id, Alias = r.Alias, Url = session.ServerUrl }).ToList() };
                 CleanOrphans(catalog);
                 if (prior == null) catalog.Entries.Add(next);
                 else catalog.Entries[catalog.Entries.IndexOf(prior)] = next;

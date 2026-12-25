@@ -26,6 +26,19 @@ namespace NoiraPlayer.Core.Emby
             _http.BaseAddress = new Uri(options.ServerUrl.TrimEnd('/') + "/");
         }
 
+        // Never attach account headers to a candidate endpoint before matching its server identity.
+        public static async Task<(string Id, string Name)> PublicIdentityAsync(
+            HttpClient client, string url, System.Threading.CancellationToken cancellation)
+        {
+            using var response = await client.GetAsync(url.TrimEnd('/') + "/System/Info/Public", cancellation)
+                .ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            var info = await JsonSerializer.DeserializeAsync(
+                await response.Content.ReadAsStreamAsync(cancellation).ConfigureAwait(false),
+                EmbyApiJsonContext.Default.PublicServerDto, cancellation).ConfigureAwait(false);
+            return (info?.Id?.Trim() ?? "", info?.ServerName?.Trim() ?? "");
+        }
+
         public async Task<EmbySession> AuthenticateAsync(string username, string password, System.Threading.CancellationToken cancellation = default)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, "Users/AuthenticateByName");
@@ -44,6 +57,7 @@ namespace NoiraPlayer.Core.Emby
             return new EmbySession
             {
                 ServerUrl = _options.ServerUrl.TrimEnd('/'),
+                ServerId = dto.ServerId ?? "",
                 UserId = dto.User.Id,
                 UserName = dto.User.Name,
                 AccessToken = dto.AccessToken
@@ -1192,6 +1206,7 @@ namespace NoiraPlayer.Core.Emby
             DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
             UseStringEnumConverter = true)]
         [JsonSerializable(typeof(AuthRequestDto))]
+        [JsonSerializable(typeof(PublicServerDto))]
         [JsonSerializable(typeof(AuthResponseDto))]
         [JsonSerializable(typeof(List<ItemDto>), TypeInfoPropertyName = "ItemDtoList")]
         [JsonSerializable(typeof(ItemListDto<ItemDto>), TypeInfoPropertyName = "ItemDtoItemList")]
@@ -1220,6 +1235,7 @@ namespace NoiraPlayer.Core.Emby
 
         private sealed class AuthResponseDto
         {
+            public string? ServerId { get; set; }
             public string AccessToken { get; set; } = "";
             public UserDto User { get; set; } = new UserDto();
         }

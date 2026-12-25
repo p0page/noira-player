@@ -1,5 +1,6 @@
 import { enterFromOrbit } from './components/serverOrbit';
-import { ServerPicker, serverName } from './components/ServerPicker';
+import { ServerPicker } from './components/ServerPicker';
+import { ServerRoutes, serverName } from './components/ServerRoutes';
 import type { BootstrapResult } from './bridge';
 import { t, bilingual, useLanguage } from './i18n';
 import type { ServerAddress } from './serverAddress';
@@ -67,6 +68,7 @@ type AuthState = 'loading' | 'login' | 'browse';
 export function App() {
   const focusPolicy = useFocusNavigationPolicy();
   const [directory, setDirectory] = useState<BootstrapResult>();
+  const [routeMenu, setRouteMenu] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [accountRequested, setAccountRequested] = useState(false);
   const currentServer = directory?.servers?.find(s => s.id === directory.activeServerId);
@@ -164,7 +166,7 @@ export function App() {
       }
       if (event.event === 'activated-home') {
         // A second launch is navigation, not cancellation of session work.
-        if (pickerOpen || authState !== 'browse' || !activeClient.current || logoutPendingRef.current ||
+        if (routeMenu || pickerOpen || authState !== 'browse' || !activeClient.current || logoutPendingRef.current ||
             playbackLaunchInFlightRef.current) return;
         const activationRestoreTarget =
           currentRoute.kind === 'home' ? null : currentRoute.origin;
@@ -194,6 +196,8 @@ export function App() {
 
       if (event.playbackId && event.playbackId !== playbackId.current) return;
       if (!playbackLaunchInFlightRef.current) return;
+      if (event.routeDirectory?.session?.scope && event.routeDirectory.session.scope === activeClient.current?.scope)
+        setDirectory(event.routeDirectory);
       const launched = playbackItem.current;
       const ticks = event.positionTicks;
       const owner = activeClient.current;
@@ -250,7 +254,7 @@ export function App() {
         }),
       );
     });
-  }, [pickerOpen, authState, currentRoute.kind, currentRoute.kind === 'details' ? currentRoute.itemId : '']);
+  }, [routeMenu, pickerOpen, authState, currentRoute.kind, currentRoute.kind === 'details' ? currentRoute.itemId : '']);
 
   async function bootstrap() {
     const generation = beginOperation();
@@ -889,13 +893,16 @@ export function App() {
         <BrowseShell
           key={client?.scope}
           userName={client?.userName || t('我的账户')}
-          serverName={currentServer && serverName(currentServer)}
+          serverName={currentServer && serverName(currentServer, directory?.servers)}
           iconSeed={currentServer?.iconSeed}
-          serversOpen={pickerOpen}
+          serversOpen={pickerOpen || routeMenu}
           showAccount={accountRequested}
           onAccountClosed={() => setAccountRequested(false)}
           onServers={currentServer ? () => {
-            if (!playbackLaunchInFlightRef.current && !logoutPendingRef.current) setPickerOpen(true);
+            if (!playbackLaunchInFlightRef.current && !logoutPendingRef.current) {
+              if (currentServer.routes?.length) setRouteMenu(true);
+              else setPickerOpen(true);
+            }
           } : undefined}
           activeRoute={guideActiveRoute}
           defaultGuideFocus={
@@ -997,6 +1004,12 @@ export function App() {
           </ArtworkContext.Provider>
         </BrowseShell>
       ) : null}
+      {routeMenu && currentServer && directory && <ServerRoutes initial="home" server={currentServer}
+        directory={directory} xbox={isXbox} openServers={() => { setRouteMenu(false); setPickerOpen(true); }}
+        onResult={applyServers} close={() => {
+          setRouteMenu(false);
+          setRestoreRequest(createFocusRestoreRequest({scopeKey:guideScopeKey,focusKey:'guide:logout'}));
+        }} />}
       {pickerOpen && directory?.servers?.length ? (
         <ServerPicker directory={directory} xbox={isXbox}
           onResult={(result, enter) => enter && result.session

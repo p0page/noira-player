@@ -121,6 +121,7 @@ namespace NoiraPlayer.App.Views
             }
             PreviewKeyDown += (_, args) =>
             {
+                if (_routeMenuOpen) return;
                 var key = args.OriginalKey;
                 if (OwnsTransportDirection(key) ||
                     (_moreVisible && key == VirtualKey.GamepadA && !IsAnyMoreDrawerComboBoxOpen()) ||
@@ -233,6 +234,7 @@ namespace NoiraPlayer.App.Views
             Label(ProgressSlider, "Playback position");
             Windows.UI.Xaml.Automation.AutomationProperties.SetHelpText(ProgressSlider,
                 "Seek with Left and Right. Press Down to return to playback controls.");
+            Label(RouteButton, "Switch route");
             Label(SourceButton, "Change source");
             Label(AudioButton, "Change audio");
             Label(SubtitleButton, "Change subtitles");
@@ -254,8 +256,6 @@ namespace NoiraPlayer.App.Views
             InfoLabel.Text = "Playback info";
             OptionsTitle.Text = "Playback options";
             SeekForwardLabel.Text = SeekBackLabel.Text = "10 s";
-            PauseLabel.Text = "Pause";
-            ResumeLabel.Text = "Resume";
         }
 
         private void PlaybackPage_OnLoaded(object sender, RoutedEventArgs e)
@@ -618,7 +618,7 @@ namespace NoiraPlayer.App.Views
 
         private async void PlaybackPage_OnCoreWindowKeyDown(CoreWindow sender, Windows.UI.Core.KeyEventArgs args)
         {
-            if (_moreVisible && IsAnyMoreDrawerComboBoxOpen()) return;
+            if (_routeMenuOpen || (_moreVisible && IsAnyMoreDrawerComboBoxOpen())) return;
             if (IsGamepadVirtualKey(args.VirtualKey))
             {
                 args.Handled = true;
@@ -876,6 +876,7 @@ namespace NoiraPlayer.App.Views
 
         private async Task<bool> HandlePlaybackKeyAsync(VirtualKey key, bool previewModifierDown, InputPhase phase)
         {
+            if (_routeMenuOpen) return false;
             if (_opening != null && phase == InputPhase.Pressed) _openingInteraction = true;
             if (!PlaybackOverlayInputPolicy.CanHandlePageInput(_moreVisible, IsAnyMoreDrawerComboBoxOpen()))
                 return false;
@@ -1031,7 +1032,7 @@ namespace NoiraPlayer.App.Views
                     StopButton.IsEnabled,
                     SourceButton.IsEnabled,
                     AudioButton.IsEnabled,
-                    SubtitleButton.IsEnabled)
+                    SubtitleButton.IsEnabled, RouteButton.IsEnabled)
                 : GetDefaultTransportFocusTarget();
 
             FocusTransportTarget(nextTarget);
@@ -1448,6 +1449,7 @@ namespace NoiraPlayer.App.Views
         private async void PlaybackPage_OnUnloaded(object sender, RoutedEventArgs e)
         {
             if (!_playback.BeginTeardown()) return;
+            _routeLifetime.Cancel();
             DetachPlaybackInput();
             DetachPlaybackKeyHandler();
             _seekTimer.Tick -= SeekTimer_OnTick;
@@ -3952,7 +3954,15 @@ namespace NoiraPlayer.App.Views
             var hasActivePlayback = _opening?.Menu != null ||
                 (_hasPlaybackContext && state != CorePlaybackState.Failed && state != CorePlaybackState.Stopped);
 
-            SourceButton.IsEnabled = SourceBox.IsEnabled = hasActivePlayback && SourceBox.Items.Count > 1;
+            SourceBox.IsEnabled = hasActivePlayback && SourceBox.Items.Count > 1;
+            bool routes = _routeServer?.Routes?.Count > 1 && _opening == null;
+            RouteButton.Visibility = routes ? Visibility.Visible : Visibility.Collapsed;
+            RouteButton.IsEnabled = routes && hasActivePlayback;
+            SourceButton.Visibility = routes ? Visibility.Collapsed : Visibility.Visible;
+            SourceButton.IsEnabled = !routes && SourceBox.IsEnabled;
+            Grid.SetColumn(AudioButton, routes ? 6 : 2);
+            Grid.SetColumn(SubtitleButton, routes ? 7 : 6);
+            Grid.SetColumn(MoreButton, routes ? 8 : 7);
             AudioButton.IsEnabled = AudioStreamBox.IsEnabled = hasActivePlayback && AudioStreamBox.Items.Count > 1;
             SubtitleButton.IsEnabled = SubtitleStreamBox.IsEnabled = hasActivePlayback && SubtitleStreamBox.Items.Count > 1;
             var updating = _updatingStreamControls;
@@ -3991,9 +4001,6 @@ namespace NoiraPlayer.App.Views
             CurrentTimeBlock.FontSize = DurationBlock.FontSize = TimeDivider.FontSize = narrow ? 19 : 23;
             SeekBackLabel.Text = narrow ? "10" : AppLanguage.Text("10 秒", "10 s");
             SeekForwardLabel.Text = SeekBackLabel.Text;
-            PauseLabel.Text = compact ? AppLanguage.Text("暂停", "Pause") : AppLanguage.Text("暂停播放", "Pause");
-            ResumeLabel.Text = compact ? AppLanguage.Text("播放", "Play") : AppLanguage.Text("继续播放", "Resume");
-            PauseLabel.FontSize = ResumeLabel.FontSize = narrow ? 19 : 26;
             MoreDrawer.MaxWidth = layout.DrawerWidth;
             MoreDrawer.MaxHeight = Math.Min(ActualHeight * .8, fittedHeight);
             MoreDrawer.Margin = xbox ? margin : compact ? new Thickness(8) : _drawerMargin;
@@ -4026,6 +4033,7 @@ namespace NoiraPlayer.App.Views
             _httpClient = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
             _embyClient = EmbyClientFactory.Create(_httpClient, _session);
             _playback.Bind(_embyClient, _session);
+            LoadRoutes();
         }
 
         private void TimelineTimer_OnTick(object? sender, object e)
@@ -4218,7 +4226,7 @@ namespace NoiraPlayer.App.Views
                 StopButton.IsEnabled,
                 SourceButton.IsEnabled,
                 AudioButton.IsEnabled,
-                SubtitleButton.IsEnabled);
+                SubtitleButton.IsEnabled, RouteButton.IsEnabled);
         }
 
         private void FocusTransportTarget(PlaybackTransportFocusTarget target)
@@ -4246,6 +4254,7 @@ namespace NoiraPlayer.App.Views
             PlaybackTransportFocusTarget.Resume => ResumeButton,
             PlaybackTransportFocusTarget.SeekBack => SeekBackButton,
             PlaybackTransportFocusTarget.SeekForward => SeekForwardButton,
+            PlaybackTransportFocusTarget.Route => RouteButton,
             PlaybackTransportFocusTarget.Source => SourceButton,
             PlaybackTransportFocusTarget.Audio => AudioButton,
             PlaybackTransportFocusTarget.Subtitles => SubtitleButton,
@@ -4264,7 +4273,7 @@ namespace NoiraPlayer.App.Views
                 var button = TransportControl(item);
                 var state = item != target || _moreVisible || !button.IsEnabled ? "Rest" : item switch
                 {
-                    PlaybackTransportFocusTarget.Pause or PlaybackTransportFocusTarget.Resume => "Primary",
+                    PlaybackTransportFocusTarget.Route => "Pill",
                     PlaybackTransportFocusTarget.SeekBack or PlaybackTransportFocusTarget.SeekForward => "Pill",
                     _ => "Disc"
                 };
@@ -4325,6 +4334,10 @@ namespace NoiraPlayer.App.Views
 
                 case PlaybackTransportFocusTarget.SeekForward:
                     QueueSkip(1);
+                    return;
+
+                case PlaybackTransportFocusTarget.Route:
+                    ShowRoutes();
                     return;
 
                 case PlaybackTransportFocusTarget.Source:
@@ -4568,7 +4581,7 @@ namespace NoiraPlayer.App.Views
 
         private bool ShouldKeepOverlayPinned()
         {
-            return PlaybackOverlayInputPolicy.ShouldKeepOverlayPinned(
+            return _routeMenuOpen || PlaybackOverlayInputPolicy.ShouldKeepOverlayPinned(
                 _moreVisible,
                 (_overlayVisible && _seekGesture.HasPendingTarget) || _progressPointer.HasValue,
                 _launchRequest == null && ManualDebugPanel.Visibility == Visibility.Visible,

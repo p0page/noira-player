@@ -1,7 +1,7 @@
 import { Planet } from './Planet';
 import { t, bilingual } from '../i18n';
 import { restoreProps } from '../focus/usePageFocus';
-import { ChevronRight, LogOut, Search } from 'lucide-react';
+import { ChevronDown, ChevronRight, LogOut, Search } from 'lucide-react';
 import { Focusable } from '../focus/Focusable';
 import { FocusScope } from '../focus/FocusScope';
 import { navigatedTab } from '../focus/globalInputPolicy';
@@ -129,7 +129,7 @@ export function Guide({
           {userName ? <>
             {iconSeed != null ? <Planet seed={iconSeed} angle={-131} /> : <span className="account-orbit" />}
             <span className="account-name">{userName}</span>
-            <ChevronRight aria-hidden="true" />
+            {iconSeed != null ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
           </> : <LogOut aria-hidden="true" size={24} strokeWidth={1.8} />}
         </Focusable>
       </FocusScope>

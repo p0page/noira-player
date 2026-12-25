@@ -1,5 +1,8 @@
 using System;
 using System.IO;
+using System.Net.Http;
+using System.Threading;
+using NoiraPlayer.Core.Storage;
 using System.Text.Json;
 using NoiraPlayer.Core.Contracts;
 using System.Threading.Tasks;
@@ -39,6 +42,137 @@ public sealed class SessionIsolationTests
     {
         ServerUrl = Account(name).ServerUrl, Username = name, Password = "", Revision = revision, SaveOnly = saveOnly
     };
+
+    private sealed class IdentityHandler : HttpMessageHandler
+    {
+        public int Calls;
+        public string Id = "fixture";
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Calls++;
+            Assert.EndsWith("/System/Info/Public", request.RequestUri!.AbsolutePath);
+            Assert.DoesNotContain("token", request.Headers.ToString(), StringComparison.OrdinalIgnoreCase);
+            Assert.Null(request.Headers.Authorization);
+            return Task.FromResult(new HttpResponseMessage
+            {
+                Content = new StringContent("{\"Id\":\"" + Id + "\",\"ServerName\":\"Other name\"}")
+            });
+        }
+    }
+
+    [Fact]
+    public async Task Routes_share_one_vault_entry_and_publish_only_on_confirmed_switch()
+    {
+        var initial = Account("home");
+        initial.ServerId = "fixture";
+        Store.SaveProfile(initial, Login("home", (await DirectoryAsync()).Revision!), "Library");
+        var saved = await DirectoryAsync();
+        var server = Assert.Single(saved.Servers!);
+        Assert.Equal(1, server.Number);
+        var handler = new IdentityHandler();
+        using var message = JsonDocument.Parse(File.ReadAllText(Path.Combine(
+            AppContext.BaseDirectory, "Contracts", "route.json")));
+        var edit = Wire.ReadServerChange(message.RootElement);
+        Assert.Equal("route-edit", edit.Action);
+        Assert.Equal("https://edge.example.test/emby", edit.RouteUrl);
+        edit.ServerId = server.Id;
+        edit.Revision = saved.Revision!;
+        edit.Action = "route-add";
+        edit.Alias = "";
+        using (var http = new HttpClient(handler, false))
+            (await Store.PrepareRouteAsync(edit, http, default)).Commit();
+        Assert.Equal(0, handler.Calls);
+        var pair = await DirectoryAsync();
+        var routes = Assert.Single(pair.Servers!).Routes!;
+        Assert.Equal(2, routes.Count);
+        Assert.Equal(initial.ServerUrl, pair.Session!.ServerUrl);
+        edit.Revision = pair.Revision!;
+        edit.RouteId = routes[1].Id;
+        edit.Action = "route-select";
+        handler.Id = "wrong";
+        using (var http = new HttpClient(handler, false))
+            await Assert.ThrowsAsync<ServerProblem>(() => Store.PrepareRouteAsync(edit, http, default));
+        Assert.Equal(pair.Revision, (await DirectoryAsync()).Revision);
+        handler.Id = "fixture";
+        using var validation = new HttpClient(handler, false);
+        var plan = await Store.PrepareRouteAsync(edit, validation, default);
+        Assert.Equal(edit.RouteUrl, plan.Session!.ServerUrl);
+        Assert.Equal(initial.ServerUrl, (await Store.LoadAsync())!.ServerUrl);
+        plan.Commit();
+        Assert.Throws<ServerProblem>(plan.Commit);
+        var changed = await DirectoryAsync();
+        var selected = Assert.Single(changed.Servers!);
+        Assert.Equal("Library", selected.ServerName);
+        Assert.Equal(server.IconSeed, selected.IconSeed);
+        Assert.Equal(edit.RouteUrl, selected.ServerUrl);
+        Assert.Equal(initial.AccessToken, (await Store.LoadAsync())!.AccessToken);
+        Assert.Single(_vault.Items);
+        Assert.DoesNotContain(initial.AccessToken, Wire.ReplyAuthBootstrap("fixture", changed));
+        edit.Action = "route-remove";
+        edit.Revision = changed.Revision!;
+        edit.ReplacementId = routes[0].Id;
+        using var remove = new HttpClient(handler, false);
+        (await Store.PrepareRouteAsync(edit, remove, default)).Commit();
+        Assert.Equal(initial.ServerUrl, (await Store.LoadAsync())!.ServerUrl);
+        Assert.Single((await DirectoryAsync()).Servers![0].Routes!);
+    }
+
+    [Fact]
+    public async Task Legacy_server_keeps_number_and_seed_after_route_edit_and_renewal()
+    {
+        await Store.SaveAsync(Account("legacy"));
+        var saved = await DirectoryAsync();
+        var server = Assert.Single(saved.Servers!);
+        var route = Assert.Single(server.Routes!);
+        var edit = new Wire.ServerChange
+        {
+            Action = "route-edit", ServerId = server.Id, Revision = saved.Revision!,
+            RouteId = route.Id, RouteUrl = "https://other.test/emby/", Alias = "Fast"
+        };
+        var handler = new IdentityHandler();
+        using var http = new HttpClient(handler, false);
+        (await Store.PrepareRouteAsync(edit, http, default)).Commit();
+        Assert.Equal(2, handler.Calls);
+        var next = await DirectoryAsync();
+        var renewed = Account("legacy");
+        renewed.ServerUrl = "https://other.test/emby";
+        renewed.AccessToken = "new-token";
+        Store.SaveProfile(renewed, Login("legacy", next.Revision!));
+        var result = Assert.Single((await DirectoryAsync()).Servers!);
+        Assert.Equal(server.Number, result.Number);
+        Assert.Equal(server.IconSeed, result.IconSeed);
+        Assert.Equal("Fast", Assert.Single(result.Routes!).Alias);
+        Assert.Equal("new-token", Assert.Single(_vault.Items).Password);
+    }
+
+    [Theory]
+    [InlineData("file:///data")]
+    [InlineData("https://user@host.test")]
+    [InlineData("https://host.test/?key=value")]
+    [InlineData("https://host.test/#end")]
+    [InlineData("https://host.test:0")]
+    [InlineData("https://host.test/white space")]
+    public void Unsafe_addresses_are_rejected(string address) =>
+        Assert.Throws<RouteProblem>(() => ServerRoutes.Normalize(address));
+
+    [Fact]
+    public void Routes_reject_duplicate_endpoints_and_require_explicit_replacement()
+    {
+        var first = new Wire.ServerRoute { Id = "a", Url = "https://a.test", Alias = "" };
+        var second = new Wire.ServerRoute { Id = "b", Url = "https://b.test", Alias = "" };
+        var plan = new ServerRoutes(first.Url, [first]);
+        var remove = new Wire.ServerChange { Action = "route-remove", Revision = "", RouteId = "a" };
+        Assert.Throws<RouteProblem>(() => plan.Change(remove));
+        Assert.Throws<RouteProblem>(() => plan.Change(new Wire.ServerChange
+            { Action = "route-add", Revision = "", RouteUrl = "https://A.test:443/" }));
+        var pair = new ServerRoutes(first.Url, [first, second]);
+        Assert.Throws<RouteProblem>(() => pair.Change(remove));
+        remove.ReplacementId = "a";
+        Assert.Throws<RouteProblem>(() => pair.Change(remove));
+        remove.ReplacementId = "b";
+        Assert.Equal(second.Url, pair.Change(remove).Current);
+        Assert.Equal(first.Url, pair.Current);
+    }
 
     [Fact]
     public void Redacted_server_selection_preserves_revision_and_id()

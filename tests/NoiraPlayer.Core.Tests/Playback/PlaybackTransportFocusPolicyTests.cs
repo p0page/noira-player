@@ -5,6 +5,24 @@ namespace NoiraPlayer.Core.Tests.Playback;
 
 public sealed class PlaybackTransportFocusPolicyTests
 {
+    [Fact]
+    public void Multiple_routes_keep_transport_centered_and_reachable_in_both_directions()
+    {
+        var order = new[] { PlaybackTransportFocusTarget.Stop, PlaybackTransportFocusTarget.Route,
+            PlaybackTransportFocusTarget.SeekBack, PlaybackTransportFocusTarget.Pause,
+            PlaybackTransportFocusTarget.SeekForward, PlaybackTransportFocusTarget.Audio,
+            PlaybackTransportFocusTarget.Subtitles, PlaybackTransportFocusTarget.More };
+        for (var i = 1; i < order.Length; i++)
+        {
+            Assert.Equal(order[i], PlaybackTransportFocusPolicy.Move(order[i - 1],
+                PlaybackTransportFocusDirection.Right, true, false, true, true, true, true,
+                audioEnabled: true, subtitlesEnabled: true, routeEnabled: true));
+            Assert.Equal(order[i - 1], PlaybackTransportFocusPolicy.Move(order[i],
+                PlaybackTransportFocusDirection.Left, true, false, true, true, true, true,
+                audioEnabled: true, subtitlesEnabled: true, routeEnabled: true));
+        }
+    }
+
     [Theory]
     [InlineData(true, true, true, PlaybackTransportFocusTarget.Source)]
     [InlineData(false, true, true, PlaybackTransportFocusTarget.Subtitles)]

@@ -1,6 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
+    "PublicServerDto": {
+      "required": [],
+      "type": "object",
+      "properties": {
+        "Id": {"type": "string", "x-init": true},
+        "ServerName": {"type": "string", "x-init": true}
+      }
+    },
     "ItemDto": {
       "type": "object",
       "properties": {

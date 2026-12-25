@@ -608,6 +608,15 @@
                 <Setter Property="FontSize" Value="26" />
             </Style>
 
+            <Style x:Key="PlaybackRouteFlyout" TargetType="FlyoutPresenter">
+                <Setter Property="Background" Value="{StaticResource PlaybackSurfaceBrush}" />
+                <Setter Property="BorderBrush" Value="#21E1D9FF" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="20" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="MaxWidth" Value="480" />
+            </Style>
+
             <Style x:Key="TvPlaybackMoreMenuButtonStyle" TargetType="Button">
                 <Setter Property="VerticalAlignment" Value="Stretch" />
                 <Setter Property="MinWidth" Value="0" />

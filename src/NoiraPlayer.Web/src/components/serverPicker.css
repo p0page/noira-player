@@ -24,6 +24,7 @@
   --fold: 980ms cubic-bezier(.42, 0, .2, 1);
   --ring-fade: 700ms ease;
 }
+.server-stage[data-pair] { --slot-width: calc(270 * var(--u)); }
 .server-stage[data-single] {
   --planet-size: calc(72 * var(--u));
   --selected-size: calc(82 * var(--u));
@@ -349,14 +350,68 @@
 .orbit-id small > span + span { white-space: pre; color: #c3badf; flex: none; }
 .orbit-id small > span.expired { color: #e1bb77; }
 .orbit-ui .orbit-preview {
-  margin-top: calc(53 * var(--u) + 5.3em);
+  transform: translate(-50%, 0);
+  margin-top: calc(var(--selected-size) / 2 + max(18px, 24 * var(--u)));
   display: flex;
   align-items: center;
-  gap: .45em;
+  gap: .48em;
+  width: max-content;
+  max-width: var(--slot-width);
   font-size: clamp(11px, 17 * var(--u), .92 * var(--detail-unit));
-  color: #d2c2ff;
 }
-.orbit-ui .orbit-switch { height: 2.15em; gap: .33em; white-space: nowrap; }
+.orbit-ui .orbit-preview.multi { flex-direction: column; }
+.orbit-ui .orbit-switch {
+  min-width: 0;
+  max-width: 100%;
+  font-size: clamp(12px, 21 * var(--u), .96 * var(--detail-unit));
+  gap: .48em;
+  white-space: nowrap;
+}
+.orbit-switch strong, .orbit-route span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.orbit-tag, .orbit-actions { display: flex; gap: .45em; align-items: center; flex: none; max-width: 100%; }
+.orbit-tag {
+  color: #d7caff;
+  padding: .18em .55em;
+  border-radius: 1em;
+  border: 1px solid #ae91ff44;
+  background: #7559c220;
+  font-size: .72em;
+}
+.orbit-tag.expired { color: #e1bb77; background: #d09b2c12; border-color: #e1bb7744; }
+.orbit-ui .orbit-more { background: #ffffff0a; flex: none; }
+.orbit-ui .orbit-route {
+  border-radius: 2em;
+  background: #a894ff1a;
+  box-shadow: inset 0 0 0 1px #bbabf730;
+  color: #e2d9ff;
+  white-space: nowrap;
+  gap: .4em;
+  min-width: 0;
+  height: 2.3em;
+  padding-inline: .82em;
+}
+.orbit-route svg { flex: none; }
+.orbit-route span { font-size: .93em; font-weight: 500; }
+.server-stage:not([data-pair],[data-single]) .orbit-route { gap: .2em; padding-inline: .55em; }
+.server-stage:not([data-pair],[data-single]) .orbit-route svg:first-child { display: none; }
+.orbit-ui .orbit-route:is([data-focused='true'], :hover) {
+  background: #372d61;
+  box-shadow: inset 0 0 0 1px #c3b4ff55, 0 0 1.3em #946eff48;
+  color: white;
+}
+.route-editor.auth-page { position: fixed; inset: 0; z-index: 115; }
+.route-editor .login-form { width: min(26em, 90vw); background: var(--detail-glass); padding: 1.35em; border-radius: 1.3em; }
+.route-editor p, .route-panel p { margin: .2em 0; font-size: .86em; color: var(--text-muted); overflow-wrap: anywhere; }
+.route-editor [role="alert"], .route-panel [role="alert"], .route-editor button[data-focus-key="route:delete"] { color: #ffb5c5; }
+.route-panel.route-home .details-dimmer { align-items: flex-start; justify-content: flex-end; padding-top: max(10vh, 5em); background: #02020b78; }
+.route-panel .details-choice > span { flex: 1; min-width: 0; }
+.route-panel .details-choice > svg { width: 1.12em; height: 1.12em; flex: none; }
+.route-panel[aria-busy="true"] button, .route-editor:has([aria-busy="true"]) button { pointer-events: none; }
 .orbit-ui :is(.orbit-switch, .orbit-add) {
   --pill-fill: transparent;
   --pill-shadow: none;
@@ -452,8 +507,8 @@
 [data-device="xbox"] .orbit-id small { font-size: .9em; }
 [data-device="xbox"] .orbit-preview {
   font-size: calc(.92 * var(--detail-unit));
-  margin-top: calc(55 * var(--u) + 5.55em);
 }
+[data-device="xbox"] .orbit-ui .orbit-switch { font-size: var(--detail-unit); }
 [data-device="xbox"] .orbit-foot { font-size: calc(.8 * var(--detail-unit)); }
 [data-device="xbox"] .orbit-foot kbd { font-size: .92em; }
 @media (max-aspect-ratio: 5/4), (max-width: 800px) {
@@ -470,7 +525,7 @@
   .orbit-foot span:nth-child(3), .orbit-foot span:nth-child(4) { display: none; }
   .orbit-ui h1 { top: calc(50% - 13vw); }
   .server-stage { --brand-y: calc(-13vw - 32px); }
-  .orbit-ui .orbit-preview { margin-top: calc(6vw + 49px); }
+  .orbit-ui .orbit-preview { margin-top: calc(6vw + 12px); }
 }
 @media (prefers-reduced-motion: reduce) {
   .server-stage *, .server-stage::before { animation: none !important; transition: none !important; }

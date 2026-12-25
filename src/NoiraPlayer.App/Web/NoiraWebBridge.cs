@@ -198,6 +198,7 @@ namespace NoiraPlayer.App.Web
             using var cancellation = new CancellationTokenSource();
             _cancellation = cancellation;
             try { return await operation(); }
+            catch (RouteProblem problem) { return Result(Error(id, problem.Message, "Invalid route.")); }
             catch (ServerProblem problem) { return Result(Error(id, problem.Code, "Unable to change server.")); }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
             { return Result(Error(id, "server-cancelled", "Cancelled.")); }
@@ -221,6 +222,16 @@ namespace NoiraPlayer.App.Web
         {
             var store = Directory ?? throw new ServerProblem("server-readonly");
             var target = change.ServerId ?? "";
+            if (change.Action is "route-add" or "route-edit" or "route-select" or "route-remove")
+            {
+                using var http = EmbyClientFactory.CreateValidationClient();
+                var plan = await store.PrepareRouteAsync(change, http, _cancellation!.Token);
+                if (plan.Session != null) await ValidateAsync(plan.Session);
+                if (PlaybackBusy?.Invoke() == true) throw new ServerProblem("server-busy");
+                plan.Commit();
+                if (plan.Active && plan.Session != null && RefreshRoute(plan.Session) is { } updated) return updated;
+                return await SnapshotAsync();
+            }
             if (change.Action == "select")
             {
                 var candidate = store.Candidate(target, change.Revision) ?? throw new ServerProblem("server-expired");
@@ -237,14 +248,43 @@ namespace NoiraPlayer.App.Web
             return await SnapshotAsync();
         }
 
+        // Only verified routes for the same account can retain the browse scope.
+        // Web requests use relative paths, so the focused page and play history survive.
+        internal Wire.BootstrapResult? RefreshRoute(EmbySession session)
+        {
+            var old = _artworkContext?.Session;
+            if (old == null || !old.SharesLoginWith(session)) return null;
+            var scope = _scope;
+            BindArtwork(session);
+            _scope = scope;
+            return CreateBootstrap(session);
+        }
+
         private async Task<Wire.BootstrapResult> SnapshotAsync()
         {
             var session = await _sessionStore.LoadAsync();
             var old = _artworkContext?.Session;
-            if (old?.ServerUrl != session?.ServerUrl || old?.UserId != session?.UserId ||
-                old?.AccessToken != session?.AccessToken)
+            if (old?.ServerUrl != session?.ServerUrl || (session != null && old?.SharesLoginWith(session) != true))
                 BindArtwork(session);
             return CreateBootstrap(session);
+        }
+
+        private static async Task<string> ReadServerNameAsync(EmbySession session, CancellationToken token)
+        {
+            using var http = EmbyClientFactory.CreateValidationClient();
+            http.Timeout = TimeSpan.FromSeconds(3);
+            try
+            {
+                var info = await EmbyApiClient.PublicIdentityAsync(http, session.ServerUrl, token);
+                if (session.ServerId.Length > 0 && info.Id.Length > 0 && info.Id != session.ServerId) return "";
+                if (session.ServerId.Length == 0) session.ServerId = info.Id;
+                return info.Name.Length <= 64 ? info.Name : "";
+            }
+            catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException)
+            {
+                token.ThrowIfCancellationRequested();
+                return "";
+            }
         }
 
         private async Task<NoiraWebBridgeResult> LoginAsync(string id, JsonElement root)
@@ -268,7 +308,9 @@ namespace NoiraPlayer.App.Web
                 try { await ValidateAsync(candidate); }
                 catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Unauthorized)
                 { throw new ServerProblem("login-credentials"); }
-                store.SaveProfile(candidate, credentials);
+                var title = await ReadServerNameAsync(candidate, _cancellation!.Token);
+                _cancellation.Token.ThrowIfCancellationRequested();
+                store.SaveProfile(candidate, credentials, title);
             }
             return Result(Wire.ReplyAuthLogin(id, await SnapshotAsync()));
         }
@@ -321,6 +363,9 @@ namespace NoiraPlayer.App.Web
                 PlaybackInfoHandoff.Capture(session, path, pending, Environment.TickCount64) is { } handoff)
                 _playbackInfo = handoff;
             var response = await pending;
+            // A late 401 from the old endpoint must not expire a freshly switched route.
+            if (response.StatusCode == 401 && !ReferenceEquals(artworkSession, _artworkContext?.Session))
+                return Result(Error(id, "stale-session", "Session has changed."));
 #if DEBUG
             if (HarnessSession.Remote && response.StatusCode >= 300)
                 HarnessSession.Mark("metadata-http " + response.StatusCode);

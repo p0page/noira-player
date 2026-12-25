@@ -319,7 +319,7 @@ export function LoginView({
           <AuthTextInput {...binding(passwordFocusKey)} autoComplete="current-password"
             icon={LockKeyhole} label={t('密码')} placeholder={t('无密码可留空')} type="password" />
           {serverMode === 'add' && <AuthTextInput {...binding('auth:alias')} icon={Pencil} optional maxLength={32}
-            label={bilingual('显示名称','Display name')} placeholder={bilingual('默认使用主机名','Defaults to hostname')} />}
+            label={bilingual('显示名称','Display name')} placeholder={bilingual('默认使用服务器名称','Defaults to server name')} />}
           {serverMode === 'add' && <small className="shared-login">{bilingual('此设备上的使用者可直接进入已保存的账号。','Anyone on this device can use saved accounts.')}</small>}
           <div className="login-choices">
           <OrbitAction
