@@ -9,6 +9,7 @@ public sealed class PlaybackTransportFocusPolicyTests
     public void Multiple_routes_keep_transport_centered_and_reachable_in_both_directions()
     {
         var order = new[] { PlaybackTransportFocusTarget.Stop, PlaybackTransportFocusTarget.Route,
+            PlaybackTransportFocusTarget.Source,
             PlaybackTransportFocusTarget.SeekBack, PlaybackTransportFocusTarget.Pause,
             PlaybackTransportFocusTarget.SeekForward, PlaybackTransportFocusTarget.Audio,
             PlaybackTransportFocusTarget.Subtitles, PlaybackTransportFocusTarget.More };
@@ -16,11 +17,25 @@ public sealed class PlaybackTransportFocusPolicyTests
         {
             Assert.Equal(order[i], PlaybackTransportFocusPolicy.Move(order[i - 1],
                 PlaybackTransportFocusDirection.Right, true, false, true, true, true, true,
-                audioEnabled: true, subtitlesEnabled: true, routeEnabled: true));
+                sourceEnabled: true, audioEnabled: true, subtitlesEnabled: true, routeEnabled: true));
             Assert.Equal(order[i - 1], PlaybackTransportFocusPolicy.Move(order[i],
                 PlaybackTransportFocusDirection.Left, true, false, true, true, true, true,
-                audioEnabled: true, subtitlesEnabled: true, routeEnabled: true));
+                sourceEnabled: true, audioEnabled: true, subtitlesEnabled: true, routeEnabled: true));
         }
+    }
+
+    [Fact]
+    public void Failed_playback_focuses_retry_and_keeps_both_recovery_choices_reachable()
+    {
+        Assert.Equal(PlaybackTransportFocusTarget.Retry, PlaybackTransportFocusPolicy.GetDefaultTarget(
+            PlaybackState.Failed, false, false, false, false, true, true,
+            sourceEnabled: true, routeEnabled: true, retryEnabled: true));
+        Assert.Equal(PlaybackTransportFocusTarget.Route, PlaybackTransportFocusPolicy.Move(
+            PlaybackTransportFocusTarget.Retry, PlaybackTransportFocusDirection.Right,
+            false, false, false, false, true, true, sourceEnabled: true, routeEnabled: true, retryEnabled: true));
+        Assert.Equal(PlaybackTransportFocusTarget.Source, PlaybackTransportFocusPolicy.Move(
+            PlaybackTransportFocusTarget.Route, PlaybackTransportFocusDirection.Right,
+            false, false, false, false, true, true, sourceEnabled: true, routeEnabled: true, retryEnabled: true));
     }
 
     [Theory]

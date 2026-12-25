@@ -47,18 +47,23 @@ public sealed class SessionIsolationTests
     {
         public int Calls;
         public string Id = "fixture";
+        public string? OfflineHost;
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             Calls++;
             Assert.EndsWith("/System/Info/Public", request.RequestUri!.AbsolutePath);
             Assert.DoesNotContain("token", request.Headers.ToString(), StringComparison.OrdinalIgnoreCase);
             Assert.Null(request.Headers.Authorization);
+            if (request.RequestUri.Host == OfflineHost)
+                return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable));
             return Task.FromResult(new HttpResponseMessage
             {
                 Content = new StringContent("{\"Id\":\"" + Id + "\",\"ServerName\":\"Other name\"}")
             });
         }
     }
+
+    private static Task AcceptFixtureAccount(EmbySession _) => Task.CompletedTask;
 
     [Fact]
     public async Task Routes_share_one_vault_entry_and_publish_only_on_confirmed_switch()
@@ -80,8 +85,19 @@ public sealed class SessionIsolationTests
         edit.Action = "route-add";
         edit.Alias = "";
         using (var http = new HttpClient(handler, false))
-            (await Store.PrepareRouteAsync(edit, http, default)).Commit();
-        Assert.Equal(0, handler.Calls);
+        {
+            var added = await Store.PrepareRouteAsync(edit, http, candidate =>
+            {
+                Assert.Equal(1, handler.Calls);
+                Assert.Equal(edit.RouteUrl, candidate.ServerUrl);
+                Assert.Equal(initial.AccessToken, candidate.AccessToken);
+                return Task.CompletedTask;
+            }, default);
+            Assert.False(added.ChangesActiveRoute);
+            Assert.Single(Assert.Single((await DirectoryAsync()).Servers!).Routes!);
+            added.Commit();
+        }
+        Assert.Equal(1, handler.Calls);
         var pair = await DirectoryAsync();
         var routes = Assert.Single(pair.Servers!).Routes!;
         Assert.Equal(2, routes.Count);
@@ -91,11 +107,11 @@ public sealed class SessionIsolationTests
         edit.Action = "route-select";
         handler.Id = "wrong";
         using (var http = new HttpClient(handler, false))
-            await Assert.ThrowsAsync<ServerProblem>(() => Store.PrepareRouteAsync(edit, http, default));
+            await Assert.ThrowsAsync<ServerProblem>(() => Store.PrepareRouteAsync(edit, http, AcceptFixtureAccount, default));
         Assert.Equal(pair.Revision, (await DirectoryAsync()).Revision);
         handler.Id = "fixture";
         using var validation = new HttpClient(handler, false);
-        var plan = await Store.PrepareRouteAsync(edit, validation, default);
+        var plan = await Store.PrepareRouteAsync(edit, validation, AcceptFixtureAccount, default);
         Assert.Equal(edit.RouteUrl, plan.Session!.ServerUrl);
         Assert.Equal(initial.ServerUrl, (await Store.LoadAsync())!.ServerUrl);
         plan.Commit();
@@ -112,9 +128,42 @@ public sealed class SessionIsolationTests
         edit.Revision = changed.Revision!;
         edit.ReplacementId = routes[0].Id;
         using var remove = new HttpClient(handler, false);
-        (await Store.PrepareRouteAsync(edit, remove, default)).Commit();
+        (await Store.PrepareRouteAsync(edit, remove, AcceptFixtureAccount, default)).Commit();
         Assert.Equal(initial.ServerUrl, (await Store.LoadAsync())!.ServerUrl);
         Assert.Single((await DirectoryAsync()).Servers![0].Routes!);
+    }
+
+    [Fact]
+    public async Task Adding_a_backup_validates_before_saving_and_allows_switching_when_the_original_is_offline()
+    {
+        Store.SaveProfile(Account("home"), Login("home", (await DirectoryAsync()).Revision!));
+        var directory = await DirectoryAsync();
+        var server = Assert.Single(directory.Servers!);
+        var change = new Wire.ServerChange
+        {
+            Action = "route-add", Revision = directory.Revision!, ServerId = server.Id,
+            RouteUrl = "https://backup.test"
+        };
+        var identity = new IdentityHandler();
+        using (var http = new HttpClient(identity, false))
+            await Assert.ThrowsAsync<HttpRequestException>(() => Store.PrepareRouteAsync(change, http,
+                _ => throw new HttpRequestException("Fixture account was denied."), default));
+        var unchanged = await DirectoryAsync();
+        Assert.Equal(directory.Revision, unchanged.Revision);
+        Assert.Single(Assert.Single(unchanged.Servers!).Routes!);
+        Assert.Empty((await Store.LoadAsync())!.ServerId);
+
+        using (var http = new HttpClient(identity, false))
+            (await Store.PrepareRouteAsync(change, http, AcceptFixtureAccount, default)).Commit();
+        Assert.Equal("fixture", (await Store.LoadAsync())!.ServerId);
+        identity.OfflineHost = "home.test";
+        var saved = await DirectoryAsync();
+        change.Revision = saved.Revision!;
+        change.RouteId = Assert.Single(saved.Servers!).Routes![1].Id;
+        change.Action = "route-select";
+        using (var http = new HttpClient(identity, false))
+            (await Store.PrepareRouteAsync(change, http, AcceptFixtureAccount, default)).Commit();
+        Assert.Equal(change.RouteUrl, (await Store.LoadAsync())!.ServerUrl);
     }
 
     [Fact]
@@ -131,7 +180,7 @@ public sealed class SessionIsolationTests
         };
         var handler = new IdentityHandler();
         using var http = new HttpClient(handler, false);
-        (await Store.PrepareRouteAsync(edit, http, default)).Commit();
+        (await Store.PrepareRouteAsync(edit, http, AcceptFixtureAccount, default)).Commit();
         Assert.Equal(2, handler.Calls);
         var next = await DirectoryAsync();
         var renewed = Account("legacy");

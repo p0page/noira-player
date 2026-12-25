@@ -55,13 +55,13 @@ namespace NoiraPlayer.App.Playback
             return true;
         }
 
-        internal void BeginOpen()
+        internal void BeginOpen(bool preserveReturnProgress = false)
         {
             Generation++;
             _lastPlaybackSessionRequest = null;
             _stopQueued = false;
             _started = false;
-            ReturnProgress = null;
+            if (!preserveReturnProgress) ReturnProgress = null;
             Completed = false;
             _lastPosition = 0;
         }

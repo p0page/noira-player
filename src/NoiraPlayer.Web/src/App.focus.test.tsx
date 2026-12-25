@@ -131,6 +131,50 @@ describe('route handoff without measured layout', () => {
     await active('server:routes');
   });
 
+  it('keeps the route menu open after refreshing an unconfirmed selection', async () => {
+    setup(false, withRoutes());
+    await active(resume(0));
+    await open('guide:logout');
+    await active('choice:0');
+    mockBridge().mockRejectedValueOnce(Object.assign(new Error('stale'), { code: 'server-changed' }))
+      .mockResolvedValueOnce({ ...withRoutes(), revision: 'refreshed' });
+    await open('choice:1');
+    await waitFor(() => expect(document.querySelector('.route-panel [role="alert"]')?.textContent)
+      .toContain('线路列表已更新'));
+    expect(target('choice:0')?.getAttribute('aria-pressed')).toBe('true');
+    mockBridge().mockResolvedValueOnce(withRoutes(1));
+    await open('choice:1');
+    await active('guide:logout');
+    expect(requestBridge).toHaveBeenCalledWith('servers.change',
+      { action: 'route-select', revision: 'refreshed', serverId: 'alpha', routeId: 'b' }, expect.anything());
+  });
+
+  it('closes the route menu when a refreshed directory confirms the requested change', async () => {
+    setup(false, withRoutes());
+    await active(resume(0));
+    await open('guide:logout');
+    await active('choice:0');
+    mockBridge().mockRejectedValueOnce(new Error('response lost')).mockResolvedValueOnce(withRoutes(1));
+    await open('choice:1');
+    await active('guide:logout');
+    expect(document.querySelector('.route-panel')).toBeNull();
+    await open('guide:logout');
+    await active('choice:1');
+    expect(target('choice:1')?.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('distinguishes target account rejection from a connection failure', async () => {
+    setup(false, withRoutes());
+    await active(resume(0));
+    await open('guide:logout');
+    await active('choice:0');
+    mockBridge().mockRejectedValueOnce(Object.assign(new Error('denied'), { code: 'route-account-denied' }));
+    await open('choice:1');
+    await waitFor(() => expect(document.querySelector('.route-panel [role="alert"]')?.textContent)
+      .toContain('拒绝了当前账户'));
+    expect(target('choice:0')?.getAttribute('aria-pressed')).toBe('true');
+  });
+
   it('adds a second endpoint without a server name field or a redundant enter button', async () => {
     const single = withRoutes();
     single.servers[0].routes.pop();

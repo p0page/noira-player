@@ -54,6 +54,11 @@ export function ServerRoutes({ server, directory, xbox, initial, close, openServ
   }
   useRoutePanelInput(view !== 'form', busy, back);
 
+  function selectedRoute(result: BootstrapResult, routeId?: string) {
+    const saved = result.servers?.find(entry => entry.id === server.id);
+    return !!saved?.routes?.some(route => route.id === routeId && route.url === saved.serverUrl);
+  }
+
   async function change(data: Omit<ServerChange, 'revision' | 'serverId'>) {
     if (lock.current) return;
     lock.current = true;
@@ -64,20 +69,36 @@ export function ServerRoutes({ server, directory, xbox, initial, close, openServ
         ...data, revision: directory.revision!, serverId: server.id,
       }, { timeoutMs: 60000 });
       await onResult(result);
-      if (data.action === 'route-select') close();
-      else show('list');
+      if (data.action !== 'route-select') show('list');
+      else if (selectedRoute(result, data.routeId)) close();
+      else setError(b('未确认切换成功，请检查当前线路后重试。', 'Switch not confirmed. Check the selected route and retry.'));
     } catch (cause) {
       const code = cause instanceof Error && 'code' in cause ? cause.code : '';
       if (code === 'server-changed' || !code || code === 'bridge-failed') {
         try {
-          await onResult(await requestBridge('auth.bootstrap'));
-          close();
-          return;
-        } catch { /* Keep the error visible if the host is unavailable. */ }
+          const updated = await requestBridge('auth.bootstrap');
+          await onResult(updated);
+          if (data.action === 'route-select' && selectedRoute(updated, data.routeId)) {
+            close();
+            return;
+          }
+        } catch { /* The operation is still unconfirmed. */ }
+        setError(code === 'server-changed'
+          ? b('线路列表已更新，请重新选择后重试。', 'Routes changed. Check your selection and try again.')
+          : b('未确认操作结果，请检查当前线路后重试。', 'Change not confirmed. Check the selected route and retry.'));
+        return;
       }
       setError(code === 'route-duplicate' ? b('该地址已添加。', 'This address is already saved.')
         : code === 'route-address' ? b('请填写有效的 HTTP 或 HTTPS 地址。', 'Enter a valid HTTP or HTTPS address.')
         : code === 'route-mismatch' ? b('无法确认是同一台服务器，已保留原线路。', 'Could not match the server. Original route kept.')
+        : code === 'route-current-identity' ? b('无法验证原线路的服务器身份。请恢复原线路或重新登录。', 'Could not verify the original server. Restore that route or sign in again.')
+        : code === 'route-identity-timeout' ? b('验证目标线路超时，请重试。', 'Route verification timed out. Try again.')
+        : code === 'route-identity' ? b('无法读取目标线路的 Emby 服务器信息，请检查地址。', 'Could not read Emby server information on this route. Check its address.')
+        : code === 'route-redirect' ? b('线路地址发生重定向，请填写最终的 Emby 地址。', 'The route redirects. Enter the final Emby address.')
+        : code === 'route-account-timeout' ? b('目标线路的账户验证超时，请重试。', 'Account verification timed out on this route. Try again.')
+        : code === 'route-account-denied' ? b('目标线路拒绝了当前账户，请检查登录。', 'This route rejected the current account. Check your sign-in.')
+        : code === 'route-account' ? b('无法通过目标线路访问媒体库，请检查代理或网络。', 'Could not access the library on this route. Check its proxy or network.')
+        : code === 'server-busy' ? b('请等当前操作结束后再试。', 'Wait for the current operation to finish and try again.')
         : code === 'server-expired' ? b('请重新登录。', 'Sign in again.')
         : b('操作失败，原线路已保留。请检查地址后重试。', 'Route unchanged. Check the address and retry.'));
     } finally {

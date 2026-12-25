@@ -244,13 +244,15 @@ namespace NoiraPlayer.App.Storage
             lock (Sync) return Open(Checked(revision).Find(id));
         }
 
-        internal sealed record RoutePlan(EmbySession? Session, bool Active, Action Commit);
+        internal sealed record RoutePlan(EmbySession? Session, bool ChangesActiveRoute, Action Commit);
 
-        internal async Task<RoutePlan> PrepareRouteAsync(Wire.ServerChange change, HttpClient http, CancellationToken cancellation)
+        internal async Task<RoutePlan> PrepareRouteAsync(Wire.ServerChange change, HttpClient http,
+            Func<EmbySession, Task> validateAccount, CancellationToken cancellation)
         {
             Entry before;
             ServerRoutes routes;
             bool active;
+            string endpoint;
             EmbySession? session;
             lock (Sync)
             {
@@ -261,25 +263,27 @@ namespace NoiraPlayer.App.Storage
                 if (catalog.Entries.Any(e => e.Id != before.Id && e.User == before.User &&
                     e.Routes.Any(a => routes.Items.Any(b => Endpoint(a.Url) == Endpoint(b.Url)))))
                     throw new ServerProblem("route-duplicate");
-                session = routes.Current == before.Server ? null : Open(before);
+                // Validate a newly entered address even when it will be saved inactive.
+                endpoint = routes.Items.FirstOrDefault(route => !before.Routes.Any(old => old.Url == route.Url))?.Url
+                    ?? routes.Current;
+                session = endpoint == before.Server ? null : Open(before);
             }
             var identity = before.EmbyId;
-            if (routes.Current != before.Server)
+            if (endpoint != before.Server)
             {
+                if (session == null) throw new ServerProblem("server-expired");
                 http.Timeout = TimeSpan.FromSeconds(8);
                 if (identity.Length == 0)
-                    identity = (await EmbyApiClient.PublicIdentityAsync(http, before.Server, cancellation)).Id;
-                var target = await EmbyApiClient.PublicIdentityAsync(http, routes.Current, cancellation);
-                if (identity.Length == 0 || identity != target.Id) throw new ServerProblem("route-mismatch");
-                if (session != null)
-                {
-                    session.ServerUrl = routes.Current;
-                    session.ServerId = identity;
-                }
-                else if (!before.Expired) throw new ServerProblem("server-expired");
+                    identity = await ReadRouteIdentityAsync(http, before.Server, "route-current-identity", cancellation);
+                var target = await ReadRouteIdentityAsync(http, endpoint, "route-identity", cancellation);
+                if (identity != target) throw new ServerProblem("route-mismatch");
+                session.ServerUrl = endpoint;
+                session.ServerId = identity;
+                cancellation.ThrowIfCancellationRequested();
+                await validateAccount(session);
             }
 
-            return new RoutePlan(session, active, () =>
+            return new RoutePlan(session, active && routes.Current != before.Server, () =>
             {
                 cancellation.ThrowIfCancellationRequested();
                 lock (Sync)
@@ -293,6 +297,28 @@ namespace NoiraPlayer.App.Storage
                     Publish(catalog);
                 }
             });
+        }
+
+        private static async Task<string> ReadRouteIdentityAsync(HttpClient http, string endpoint,
+            string stage, CancellationToken cancellation)
+        {
+            try
+            {
+                var (id, _) = await EmbyApiClient.PublicIdentityAsync(http, endpoint, cancellation);
+                return id.Length > 0 ? id : throw new ServerProblem(stage);
+            }
+            catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
+            {
+                throw new ServerProblem(stage == "route-identity" ? "route-identity-timeout" : stage);
+            }
+            catch (HttpRequestException error) when ((int?)error.StatusCode is >= 300 and < 400)
+            {
+                throw new ServerProblem(stage == "route-identity" ? "route-redirect" : stage);
+            }
+            catch (Exception error) when (error is HttpRequestException or System.Text.Json.JsonException)
+            {
+                throw new ServerProblem(stage);
+            }
         }
 
         internal void Change(string action, string? id, string? alias, string revision)

@@ -506,7 +506,8 @@ namespace NoiraPlayer.Core.Emby
         public async Task<IReadOnlyList<EmbyMediaSource>> GetPlaybackInfoAsync(
             EmbySession session,
             string itemId,
-            string mediaSourceId = "")
+            string mediaSourceId = "",
+            System.Threading.CancellationToken cancellation = default)
         {
             var parameters = new List<string>();
             AddQueryParameter(parameters, "UserId", session.UserId);
@@ -517,9 +518,9 @@ namespace NoiraPlayer.Core.Emby
                 $"Items/{EscapeUriComponent(itemId)}/PlaybackInfo?{string.Join("&", parameters)}");
             EmbyAuthorization.Apply(request, _options, session);
 
-            using var response = await _http.SendAsync(request).ConfigureAwait(false);
+            using var response = await _http.SendAsync(request, cancellation).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
-            var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            var body = await response.Content.ReadAsStringAsync(cancellation).ConfigureAwait(false);
             return ParsePlaybackInfo(session, itemId, body);
         }
 

@@ -150,9 +150,24 @@
                                     Foreground="{StaticResource PlaybackSecondaryBrush}" />
                             </StackPanel>
                         </Grid>
-                        <TextBlock x:Name="StatusBlock" FontSize="16" Margin="0,6,0,0"
-                            Foreground="{StaticResource PlaybackSecondaryBrush}" TextWrapping="Wrap" MaxLines="3"
-                            TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="StatusBlock" FontSize="16" Margin="0,6,0,0"
+                                Foreground="{StaticResource PlaybackSecondaryBrush}" TextWrapping="Wrap" MaxLines="3"
+                                VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
+                            <Button x:Name="RetryButton" Grid.Column="1" Visibility="Collapsed" IsEnabled="False"
+                                AutomationProperties.Name="重试播放" Click="Retry_OnClick"
+                                GotFocus="TransportControl_OnGotFocus" LostFocus="TransportControl_OnLostFocus"
+                                Style="{StaticResource TvPlaybackTransportButtonStyle}">
+                                <StackPanel Orientation="Horizontal" Spacing="8" Margin="12,0">
+                                    <SymbolIcon Symbol="Refresh" />
+                                    <TextBlock x:Name="RetryLabel" Text="重试" FontSize="18" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
                         <Grid Height="40">
                             <Grid Margin="10,0" VerticalAlignment="Center" IsHitTestVisible="False">
                                 <Grid.ColumnDefinitions>
@@ -202,21 +217,12 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <Button x:Name="RouteButton" Grid.Column="0" Grid.ColumnSpan="3"
+                            <Button x:Name="RouteButton" Grid.Column="0"
                                 AutomationProperties.Name="切换线路" ToolTipService.ToolTip="切换线路"
                                 Click="Route_OnClick" IsEnabled="False" Visibility="Collapsed"
-                                HorizontalAlignment="Left" MaxWidth="232"
                                 GotFocus="TransportControl_OnGotFocus" LostFocus="TransportControl_OnLostFocus"
                                 Style="{StaticResource TvPlaybackTransportButtonStyle}">
-                                <Grid ColumnSpacing="12" Margin="16,0" MaxWidth="188">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <FontIcon FontFamily="Segoe MDL2 Assets" Glyph="&#xE8CE;" FontSize="21" />
-                                    <TextBlock x:Name="RouteLabel" Grid.Column="1" VerticalAlignment="Center"
-                                        FontSize="20" TextTrimming="CharacterEllipsis" />
-                                </Grid>
+                                <FontIcon FontFamily="Segoe MDL2 Assets" Glyph="&#xE8CE;" />
                             </Button>
                             <Button
                                 x:Name="SourceButton"
@@ -450,6 +456,34 @@
                     </ScrollViewer>
                 </Viewbox>
             </Border>
+            <Grid x:Name="RouteMenuLayer" Visibility="Collapsed" Background="#66000000">
+                <Border MaxWidth="460" MaxHeight="500" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    Background="{StaticResource PlaybackSurfaceBrush}" BorderBrush="#21E1D9FF"
+                    BorderThickness="1" CornerRadius="20" Margin="28" Padding="20">
+                    <Grid RowSpacing="10">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <Grid>
+                            <TextBlock x:Name="RouteMenuTitle" FontSize="22" VerticalAlignment="Center"
+                                Foreground="{StaticResource PlaybackFocusBrush}" Text="切换线路" />
+                            <Button x:Name="CloseRouteMenuButton" HorizontalAlignment="Right" IsTabStop="False"
+                                AutomationProperties.Name="关闭" Click="CloseRouteMenu_OnClick"
+                                Style="{StaticResource TvPlaybackTransportButtonStyle}" Width="42" Height="42">
+                                <SymbolIcon Symbol="Cancel" />
+                            </Button>
+                        </Grid>
+                        <ScrollViewer Grid.Row="1" HorizontalScrollMode="Disabled"
+                            VerticalScrollBarVisibility="Auto">
+                            <StackPanel x:Name="RouteMenuRows" Spacing="8" />
+                        </ScrollViewer>
+                        <TextBlock x:Name="RouteMenuStatus" Grid.Row="2" TextWrapping="Wrap"
+                            Foreground="{StaticResource PlaybackSecondaryBrush}" Visibility="Collapsed" />
+                    </Grid>
+                </Border>
+            </Grid>
         </Grid>
     </Grid>
 </Page>

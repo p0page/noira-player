@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
+using System.Threading;
 using System.Threading.Tasks;
 using NoiraPlayer.App.Playback;
+using NoiraPlayer.Core.Emby;
 using NoiraPlayer.Core.Playback;
 using Xunit;
 
@@ -84,6 +86,29 @@ public class PlaybackSessionCoordinatorTests
         Assert.False(c.TryEnter());
     }
 
+    [Fact]
+    public async Task Failed_retry_keeps_the_previous_stop_position_for_the_browse_page()
+    {
+        using var http = new HttpClient(new AcceptedReportHandler());
+        var player = new PlaybackOrchestrator(new Backend());
+        var queue = new PlaybackReportQueue(Assert.Fail, Task.CompletedTask);
+        var coordinator = new PlaybackSessionCoordinator(player, () => 0, queue);
+        var session = new EmbySession { ServerUrl = "https://fixture.test", UserId = "test", AccessToken = "fixture" };
+        coordinator.Bind(new EmbyApiClient(http, new EmbyClientOptions { ServerUrl = session.ServerUrl }), session);
+
+        coordinator.BeginOpen();
+        await player.StartAsync("item", [new EmbyMediaSource { Id = "version" }], 0);
+        coordinator.Observe(42, confirmed: true);
+        coordinator.QueuePlaybackStart();
+        coordinator.QueuePlaybackStop();
+        coordinator.BeginOpen(preserveReturnProgress: true);
+        await player.StopAsync();
+
+        Assert.Equal(42, coordinator.ReturnProgress?.PositionTicks);
+        Assert.Equal("version", coordinator.ReturnProgress?.MediaSourceId);
+        await queue.Pending;
+    }
+
     [Theory]
     [InlineData(401, "denied")]
     [InlineData(403, "denied")]
@@ -130,5 +155,11 @@ public class PlaybackSessionCoordinatorTests
         public Task ResumeAsync() => Task.CompletedTask;
         public Task SeekAsync(long positionTicks) => Task.CompletedTask;
         public Task StopAsync() => Task.CompletedTask;
+    }
+
+    private sealed class AcceptedReportHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
     }
 }

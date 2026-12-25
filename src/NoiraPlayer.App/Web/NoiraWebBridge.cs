@@ -218,6 +218,20 @@ namespace NoiraPlayer.App.Web
             if (PlaybackBusy?.Invoke() == true) throw new ServerProblem("server-busy");
         }
 
+        private async Task ValidateRouteAccountAsync(EmbySession session)
+        {
+            try { await ValidateAsync(session); }
+            catch (OperationCanceledException) when (_cancellation?.IsCancellationRequested != true)
+            { throw new ServerProblem("route-account-timeout"); }
+            catch (HttpRequestException error) when (error.StatusCode is System.Net.HttpStatusCode.Unauthorized
+                or System.Net.HttpStatusCode.Forbidden)
+            { throw new ServerProblem("route-account-denied"); }
+            catch (HttpRequestException error) when ((int?)error.StatusCode is >= 300 and < 400)
+            { throw new ServerProblem("route-redirect"); }
+            catch (Exception error) when (error is HttpRequestException or JsonException)
+            { throw new ServerProblem("route-account"); }
+        }
+
         private async Task<Wire.BootstrapResult> ChangeServerAsync(Wire.ServerChange change)
         {
             var store = Directory ?? throw new ServerProblem("server-readonly");
@@ -225,11 +239,10 @@ namespace NoiraPlayer.App.Web
             if (change.Action is "route-add" or "route-edit" or "route-select" or "route-remove")
             {
                 using var http = EmbyClientFactory.CreateValidationClient();
-                var plan = await store.PrepareRouteAsync(change, http, _cancellation!.Token);
-                if (plan.Session != null) await ValidateAsync(plan.Session);
+                var plan = await store.PrepareRouteAsync(change, http, ValidateRouteAccountAsync, _cancellation!.Token);
                 if (PlaybackBusy?.Invoke() == true) throw new ServerProblem("server-busy");
                 plan.Commit();
-                if (plan.Active && plan.Session != null && RefreshRoute(plan.Session) is { } updated) return updated;
+                if (plan.ChangesActiveRoute && plan.Session != null && RefreshRoute(plan.Session) is { } updated) return updated;
                 return await SnapshotAsync();
             }
             if (change.Action == "select")
