@@ -6,7 +6,7 @@
 
 - [播放协调器](../src/NoiraPlayer.App/Playback/PlaybackSessionCoordinator.cs)管理代次、忙碌状态、退出和最后可信位置。[上报队列](../src/NoiraPlayer.App/Playback/PlaybackReportQueue.cs)串行发送并限制上一页收尾等待。页面仍负责 XAML、菜单、选轨与定时器。Core 负责播放决策。
 - [播放进度](../src/NoiraPlayer.Web/src/catalog/playbackProgress.ts)在同一登录客户端最多保留 24 条停止快照，独立于页面缓存。正常返回不再因 120 秒到期而退回旧值；只有旧宿主沿用 30 秒兼容窗口。登出和认证失效时清理。
-- Windows 读取路径已启用[分块队列](../src/NoiraPlayer.Native/Media/ReadAheadBlocks.h)、[预算采样](../src/NoiraPlayer.Native/Media/ReadAheadMemory.h)与[水位策略](../src/NoiraPlayer.Native/Media/ReadAheadPolicy.h)。桌面和[已验证的 Xbox Series X](qa/xbox-read-ahead.md) 最高 128 MiB。其他 Xbox 正式包和预算未知的设备最高 32 MiB，压力大时继续降档。普通 HTTP 仍用原有 FFmpeg 路径。
+- Windows 读取路径已启用[分块队列](../src/NoiraPlayer.Native/Media/ReadAheadBlocks.h)、[预算采样](../src/NoiraPlayer.Native/Media/ReadAheadMemory.h)与[水位策略](../src/NoiraPlayer.Native/Media/ReadAheadPolicy.h)。[已验证的 Xbox Series X](qa/xbox-read-ahead.md) 最高 256 MiB，桌面最高 128 MiB。其他 Xbox 正式包和预算未知的设备最高 32 MiB，压力大时继续降档。普通 HTTP 仍用原有 FFmpeg 路径。
 - 第 6 节列出验收目标。实际完成的测量与未验证项见[验证记录](store/verification.md)。未做跨响应提前拼接、用户行为预测、自动降画质或持久化本地进度。
 
 ## 1. 改造前的路径与限制
@@ -56,16 +56,16 @@ flowchart LR
 
 ### 3.1 机型决定上限，应用预算决定能否分配
 
-机型只在启动时检测一次。先按设备族分开 Xbox 与桌面。Xbox 在应用内尝试读取 [SystemSku](https://learn.microsoft.com/en-us/uwp/api/windows.security.exchangeactivesyncprovisioning.easclientdeviceinformation.systemsku?view=winrt-26100) 和 [SystemProductName](https://learn.microsoft.com/en-us/uwp/api/windows.security.exchangeactivesyncprovisioning.easclientdeviceinformation.systemproductname?view=winrt-26100)。正式包只在两个字段分别为 `XBOX_SCARLETT_AN` 和 `Xbox Series X` 时开放 128 MiB。实机的 SKU 不是产品名，单独用 SKU 对比商品名会漏判。值不存在、未知或访问失败，使用通用档。开发机 Portal 的 Platform 可以用于交叉核对，正式包不连接 Portal，也不依赖开发模式。不得保存设备唯一标识。
+机型只在启动时检测一次。先按设备族分开 Xbox 与桌面。Xbox 在应用内尝试读取 [SystemSku](https://learn.microsoft.com/en-us/uwp/api/windows.security.exchangeactivesyncprovisioning.easclientdeviceinformation.systemsku?view=winrt-26100) 和 [SystemProductName](https://learn.microsoft.com/en-us/uwp/api/windows.security.exchangeactivesyncprovisioning.easclientdeviceinformation.systemproductname?view=winrt-26100)。正式包只在两个字段分别为 `XBOX_SCARLETT_AN` 和 `Xbox Series X` 时开放 256 MiB。实机的 SKU 不是产品名，单独用 SKU 对比商品名会漏判。值不存在、未知或访问失败，使用通用档。开发机 Portal 的 Platform 可以用于交叉核对，正式包不连接 Portal，也不依赖开发模式。不得保存设备唯一标识。
 
 | 档位 | 正式包上限 | 启用条件 |
 |---|---:|---|
-| 已验证的 Xbox Series X | 128 MiB | 按应用配额和片源码率动态分配，首帧前最多 32 MiB |
+| 已验证的 Xbox Series X | 256 MiB | 按应用配额和片源码率动态分配，首帧前最多 32 MiB |
 | Series S、Xbox One 家族或未知 Xbox | 32 MiB | 调试版或显式试验构建保留已识别旧型号的候选档 |
 | Windows 桌面 | 128 MiB | 单独验证，配置缺失沿用 32 MiB |
 | 机型或预算不可信、功能关闭 | 32 MiB | 即使在默认档，明确的内存压力仍可继续降档 |
 
-256 MiB 仅用于[长时间停供对照](qa/xbox-read-ahead.md)，正式策略最高 128 MiB。主机物理内存、SystemOS 可用页、进程工作集都不能直接代替应用配额。一次首页读数无法代表 4K HDR 解码、字幕和换源时的峰值。
+[实机对照](qa/xbox-read-ahead.md)中，256 MiB 在 18 秒停供时避免了约 4 秒停顿。实际分配随读取逐块增长。主机物理内存、SystemOS 可用页、进程工作集都不能直接代替应用配额。一次首页读数无法代表 4K HDR 解码、字幕和换源时的峰值。
 
 **采样与预算。** Native 在 Windows 适配层读取 [MemoryManager](https://learn.microsoft.com/en-us/uwp/api/windows.system.memorymanager?view=winrt-26100)，向纯 C++ 策略注入数值。打开、恢复、换源时采样，此后每秒一次。订阅 `AppMemoryUsageIncreased`、`AppMemoryUsageDecreased` 和 `AppMemoryUsageLimitChanging`。事件线程只标记重采样，生产端在下一次预约前检查新限额。会话释放时撤销订阅。测试用假时钟和假预算。
 
@@ -89,20 +89,20 @@ B = 当前响应已计入 U 的预读块
 
 ```text
 需求 MiB = 总码率 Mbit/s × 1,000,000 × 20 秒 ÷ 8 ÷ 1,048,576
-需求档 = 向上选 32、64、128 MiB，超过 128 则截断到 128
-可用档 = 在 0、8、16、32、64、128 MiB 中选不超过机型和内存限制的最大档
+需求档 = 20 秒用量不超过 32 或 64 MiB 时向上选这两档，超过 64 MiB 时使用机型上限
+可用档 = 在 0、8、16、32、64、128、256 MiB 中选不超过机型和内存限制的最大档
 响应目标 = min(需求档, 可用档, 本响应未消费字节数)
 估计可播秒数 = 当前未消费的预读字节 × 8 ÷ 总码率 bit/s
 ```
 
-0 表示直接读取。512 KiB 的启用门槛只在决定建立新的预读时判断。响应末尾仍需读完原有数据。下表假设内存充足、预算上限 128 MiB、响应足够长且已填满。
+0 表示直接读取。512 KiB 的启用门槛只在决定建立新的预读时判断。响应末尾仍需读完原有数据。在已验证的 XSX 上，码率超过约 26.84 Mbit/s 时允许升到 256 MiB，给瞬时高码率和长停供留出余量。预算收紧仍可降至 128 MiB 或更低。下表假设内存充足、响应足够长且已填满。
 
-| 影片码率 | 20 秒所需 | 目标档 | 满缓冲理论时长 | 当前 32 MiB |
+| 影片码率 | 20 秒所需 | XSX 目标档 | XSX 满缓冲时长 | 桌面满缓冲时长 |
 |---:|---:|---:|---:|---:|
 | 10 Mbit/s | 23.8 MiB | 32 MiB | 26.8 秒 | 26.8 秒 |
-| 40 Mbit/s | 95.4 MiB | 128 MiB | 26.8 秒 | 6.7 秒 |
-| 80 Mbit/s | 190.7 MiB | 128 MiB | 13.4 秒 | 3.4 秒 |
-| 120 Mbit/s | 286.1 MiB | 128 MiB | 8.9 秒 | 2.2 秒 |
+| 40 Mbit/s | 95.4 MiB | 256 MiB | 53.7 秒 | 26.8 秒 |
+| 80 Mbit/s | 190.7 MiB | 256 MiB | 26.8 秒 | 13.4 秒 |
+| 120 Mbit/s | 286.1 MiB | 256 MiB | 17.9 秒 | 8.9 秒 |
 
 例如假设 L 为 1,024 MiB、U 为 640 MiB、B 为 32 MiB，R 暂取 153.6 MiB，允许总量为 147.2 MiB，可选 128 MiB。同样设备若 U 为 800 MiB，则允许 67.2 MiB，只选 64 MiB。这是算例，主机实际取值待测。服务器只返回 8 MiB 时，在 80 Mbit/s 下单响应最多约 0.84 秒。
 

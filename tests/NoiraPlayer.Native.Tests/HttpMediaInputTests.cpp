@@ -87,7 +87,7 @@ int main(int argc, char** argv)
     }
     {
         constexpr auto xsx = ReadAheadPolicy::XboxCapMiB(L"XBOX_SCARLETT_AN", L"Xbox Series X");
-        static_assert(xsx == 128);
+        static_assert(xsx == 256);
         static_assert(ReadAheadPolicy::XboxCapMiB(L"XBOX_SCARLETT_AN", L"Xbox Series S") == 32);
         static_assert(ReadAheadPolicy::XboxCapMiB(L"unknown", L"Xbox Series X") == 32);
         static_assert(ReadAheadPolicy::XboxCapMiB(L"", L"") == 32);
@@ -96,13 +96,32 @@ int main(int argc, char** argv)
         static_assert(ReadAheadPolicy::XboxCapMiB(L"Xbox Series S", L"Xbox Series S") == 32);
 #endif
         ReadAheadBudget console{3328ull*mb,1000ull*mb,0,xsx};
-        assert(ReadAheadPolicy::Target(console, 52000000, 0) == 128*mb);
+        constexpr auto boundary = 64ull * mb * 8 / 20;
+        assert(ReadAheadPolicy::Target(console, boundary, 0) == 64*mb);
+        assert(ReadAheadPolicy::Target(console, boundary + 1, 0) == 256*mb);
+        assert(ReadAheadPolicy::Target(console, 40586248, 0) == 256*mb);
+        assert(ReadAheadPolicy::Target(console, 51970404, 0) == 256*mb);
+        assert(ReadAheadPolicy::Target(console, 120000000, 256*mb) == 256*mb);
         assert(ReadAheadPolicy::Target(console, 20000000, 0) == 64*mb);
         assert(ReadAheadPolicy::Target(console, 0, 0) == 32*mb);
+        console.Used = 2500ull*mb;
+        assert(ReadAheadPolicy::Target(console, 52000000, 0) == 128*mb);
         console.High = true;
-        assert(ReadAheadPolicy::Target(console, 52000000, 128*mb) == 32*mb);
+        assert(ReadAheadPolicy::Target(console, 52000000, 256*mb) == 32*mb);
         console.Over = true;
-        assert(!ReadAheadPolicy::Target(console, 52000000, 128*mb));
+        assert(!ReadAheadPolicy::Target(console, 52000000, 256*mb));
+
+        ReadAheadPolicy policy;
+        auto now = ReadAheadPolicy::Clock::now();
+        assert(policy.Update(256*mb,false,now) == 32*mb);
+        assert(policy.Update(256*mb,true,now) == 256*mb);
+        assert(policy.Update(32*mb,true,now) == 32*mb);
+        assert(policy.Update(256*mb,true,now) == 32*mb);
+        for (auto tier : {64u,128u,256u})
+        {
+            now += std::chrono::seconds(10);
+            assert(policy.Update(256*mb,true,now) == tier*mb);
+        }
     }
     {
         ReadAheadBudget budget{1024ull*mb,640ull*mb,0,128};
@@ -281,17 +300,16 @@ int main(int argc, char** argv)
             }
             return 0;
         }
-        if (scenario == "capacity")
+        if (scenario == "capacity" || scenario == "xsx-capacity")
         {
-            for (int round = 0; round < 5; ++round)
-            for (int trial = 0; trial < 2; ++trial)
+            auto verifyCapacity = [&](ReadAheadBudget budget, uint64_t rate, uint32_t minimum)
             {
-                const auto cap = (trial + round) % 2 ? 128u : 32u;
+                const auto cap = budget.DeviceMiB;
                 auto signals = std::make_shared<ReadAheadSignals>();
-                signals->BitRate = 80000000;
+                signals->BitRate = rate;
                 signals->Presented = true;
                 SecureMediaStream stream(argv[2], interrupt, signals);
-                stream.SimulateBudget({1024ull*mb,500ull*mb,0,cap});
+                stream.SimulateBudget(budget);
                 std::array<uint8_t,65536> buffer{};
                 auto check = [&] {
                     auto pos = stream.Position();
@@ -301,16 +319,31 @@ int main(int argc, char** argv)
                 };
                 check();
                 auto until = std::chrono::steady_clock::now() + std::chrono::seconds(8);
-                while (stream.BufferSnapshot().Available < (cap == 32 ? 31 : 63)*mb &&
+                while (stream.BufferSnapshot().Available < minimum &&
                     std::chrono::steady_clock::now() < until)
                     std::this_thread::sleep_for(std::chrono::milliseconds(10));
                 auto sample = stream.BufferSnapshot();
                 assert(sample.Target == cap*mb && sample.Peak <= sample.Target);
-                assert(sample.Available >= (cap == 32 ? 31 : 63)*mb);
+                assert(sample.Available >= minimum);
                 std::cout << "capacity " << cap << " bytes " << sample.Available << std::endl;
                 signals->Paused = true;
                 while (stream.Position() < stream.Size()) check();
                 assert(stream.Read(buffer.data(), 1) == AVERROR_EOF);
+            };
+            if (scenario == "xsx-capacity")
+            {
+                constexpr auto cap = ReadAheadPolicy::XboxCapMiB(L"XBOX_SCARLETT_AN", L"Xbox Series X");
+                // Use a high synthetic rate so water-level pacing fits the test deadline.
+                verifyCapacity({3328ull*mb,1100ull*mb,0,cap}, 400000000, 255*mb);
+            }
+            else
+            {
+                for (int round = 0; round < 5; ++round)
+                for (int trial = 0; trial < 2; ++trial)
+                {
+                    const auto cap = (trial + round) % 2 ? 128u : 32u;
+                    verifyCapacity({1024ull*mb,500ull*mb,0,cap}, 80000000, (cap == 32 ? 31 : 63)*mb);
+                }
             }
             return 0;
         }

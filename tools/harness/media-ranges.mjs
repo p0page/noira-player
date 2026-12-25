@@ -11,6 +11,15 @@ const validators=[];
 const server=createServer((req,res)=>{
   const offset=Number(/^bytes=(\d+)-$/.exec(req.headers.range??'')?.[1]);
   received.push(offset);
+  if(req.url==='/xsx-capacity'){
+    // Repeat an exact multiple of the 251-byte pattern without allocating
+    // another 256 MiB in the server. Leave data past the reader's cap.
+    const chunk=large.subarray(0,251*65536);
+    res.writeHead(206,{'Content-Range':'bytes 0-'+(17*chunk.length-1)+'/'+(17*chunk.length),
+      'Content-Length':17*chunk.length,ETag:'"stable"'});
+    for(let i=0;i<17;i++) res.write(chunk);
+    return res.end();
+  }
   if(req.url.startsWith('/continuation')){
     validators.push(req.headers['if-range']);
     const start=offset && req.url==='/continuation-offset'?offset-1:offset;
@@ -109,6 +118,11 @@ try {
   assert.deepEqual(received,Array(10).fill(0));
   for(const size of [32,128]) assert.equal(capacity.stdout.split('capacity '+size+' bytes ').length,6);
   console.log(capacity.stdout.trim());
+  received.length=validators.length=0;
+  const xsx=await promisify(execFile)(process.argv[2],['xsx-capacity','http://127.0.0.1:'+server.address().port+'/xsx-capacity'],{timeout:20000});
+  assert.deepEqual(received,[0]);
+  assert.match(xsx.stdout,/capacity 256 bytes /);
+  console.log(xsx.stdout.trim());
   received.length=validators.length=0;
   const seeks=await promisify(execFile)(process.argv[2],['seek-stress','http://127.0.0.1:'+server.address().port+'/ahead'],{timeout:30000});
   // A send interrupted by the Windows stack may already have reached the

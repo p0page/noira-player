@@ -36,7 +36,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         // identify a console whose playback memory budget we have measured.
         static constexpr uint32_t XboxCapMiB(std::wstring_view sku, std::wstring_view product) noexcept
         {
-            if (sku == L"XBOX_SCARLETT_AN" && product == L"Xbox Series X") return 128;
+            if (sku == L"XBOX_SCARLETT_AN" && product == L"Xbox Series X") return 256;
 #if defined(_DEBUG) || defined(NOIRA_XBOX_BUFFER_TRIAL)
             auto model = sku.empty() ? product : sku;
             if (model == L"Xbox Series X") return 128;
@@ -50,7 +50,9 @@ namespace winrt::NoiraPlayer::Native::implementation
         {
             if (!bitrate) return 32;
             for (auto size : {32u, 64u}) if (bitrate <= size * MB * 8ull / 20) return size;
-            return 128;
+            // Allow the measured high-rate tier for VBR peaks and long outages.
+            // Target still clamps it to the device cap and available memory.
+            return 256;
         }
 
         static uint32_t Target(ReadAheadBudget b, uint64_t rate, uint32_t owned) noexcept
@@ -68,7 +70,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                     credited - (std::min)(credited, b.Used - ceiling);
                 limit = (std::min)(limit, allowed);
             }
-            for (auto tier : {128u,64u,32u,16u,8u}) if (tier * MB <= limit) return tier * MB;
+            for (auto tier : {256u,128u,64u,32u,16u,8u}) if (tier * MB <= limit) return tier * MB;
             return 0;
         }
 

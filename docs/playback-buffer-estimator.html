@@ -35,7 +35,7 @@
   <div class="panels">
     <form id="settings">
       <h2>片源与设备条件</h2>
-      <label>机型上限<select id="cap"><option value="128">128 MiB</option><option value="64">64 MiB</option><option value="32">32 MiB</option></select></label>
+      <label>机型上限<select id="cap"><option value="128">128 MiB</option><option value="64">64 MiB</option><option value="32">32 MiB</option><option value="256">XSX · 256 MiB</option></select></label>
       <label>应用配额 · MiB<input id="limit" type="number" min="32" max="65536" value="1024" required></label>
       <label>应用已用 · MiB<input id="used" type="number" min="32" max="65536" value="640" required></label>
       <label>影片码率 · Mbit/s<input id="rate" type="number" min="1" max="2000" value="80" required></label>
@@ -47,6 +47,7 @@
       <button type="button" data-preset="1">内存收紧</button>
       <button type="button" data-preset="2">带宽受限</button>
       <button type="button" data-preset="3">短响应</button>
+      <button type="button" data-preset="4">XSX 长停供</button>
     </form>
     <section aria-live="polite">
       <h2>预计停发覆盖</h2>
@@ -75,14 +76,15 @@
 const $ = id => document.getElementById(id);
 const fields = ['cap','limit','used','rate','speed','remaining','lead','gap'];
 const presets = [[128,1024,640,80,160,1024,20,8],[128,1024,800,80,160,1024,20,8],
-  [128,1024,640,80,120,1024,10,8],[128,1024,640,80,160,8,20,8]];
+  [128,1024,640,80,120,1024,10,8],[128,1024,640,80,160,8,20,8],
+  [256,3328,1100,80,150,1024,71,18]];
 function estimate([cap,limit,used,rate,speed,remaining,lead,gap]) {
   const reserve = Math.max(128,limit*.15);
   const free = limit-used-reserve;
   const budget = Math.max(0,32+Math.min(free,free*.5));
-  const tier = [128,64,32,16,8,0].find(n=>n<=Math.min(cap,budget));
+  const tier = [256,128,64,32,16,8,0].find(n=>n<=Math.min(cap,budget));
   const perSecond = rate*1e6/8/1048576;
-  const demand = [32,64,128].find(n=>n>=perSecond*20) ?? 128;
+  const demand = [32,64].find(n=>n>=perSecond*20) ?? cap;
   const gain = Math.max(0,speed/rate-1)*lead;
   function scenario(max) {
     const size = Math.min(remaining,max);
