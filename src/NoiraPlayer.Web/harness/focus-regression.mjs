@@ -21,7 +21,15 @@ const paths={
   'server-single':[['start','server:select'],['ArrowRight','server:add'],['ArrowLeft','server:select'],
     ['Enter','auth:password'],['Escape','server:select'],['moveRight','server:add'],['accept','auth:server-url'],
     ['back','server:select']],
-  servers:[...search,['ArrowRight','guide:logout'],['Enter','server:select'],
+  servers:[...search,['ArrowRight','guide:logout'],['Enter','choice:0'],
+    ['ArrowDown','choice:1'],['ArrowDown','choice:2'],['Enter','choice:0'],
+    ['ArrowDown','choice:1'],['ArrowDown','choice:2'],['Enter','route:url'],
+    ['ArrowDown','route:https'],['ArrowLeft','route:http'],['ArrowRight','route:https'],['ArrowRight','route:port'],
+    ['ArrowDown','route:name'],['ArrowUp','route:port'],['ArrowDown','route:name'],['ArrowDown','route:save'],['ArrowDown','route:cancel'],
+    ['Escape','choice:0'],['Escape','choice:0'],['ArrowDown','choice:1'],
+    ['ArrowDown','choice:2'],['ArrowDown','choice:3'],['Enter','server:select'],
+    ['ArrowDown','server:routes'],['ArrowRight','server:manage'],['ArrowLeft','server:routes'],
+    ['Enter','choice:0'],['Escape','server:routes'],['ArrowUp','server:select'],
     ['moveRight','server:select'],['moveLeft','server:select'],['ArrowUp','server:close'],
     ['ArrowRight','server:account'],['ArrowDown','server:select'],['ArrowLeft','server:add'],
     ['ArrowRight','server:select'],['ArrowRight','server:select'],['ArrowRight','server:add'],
@@ -29,7 +37,7 @@ const paths={
     ['ArrowDown','auth:server-url'],['ArrowDown','auth:https'],['ArrowDown','auth:username'],
     ['ArrowDown','auth:password'],['ArrowDown','auth:alias'],['ArrowDown','auth:submit'],
     ['ArrowRight','auth:only'],['Escape','server:select'],['ArrowDown','server:manage'],
-    ['Enter','choice:0'],['Enter','server:alias'],['ArrowDown','server:save'],
+    ['Enter','choice:0'],['ArrowDown','choice:1'],['Enter','server:alias'],['ArrowDown','server:save'],
     ['ArrowDown','server:cancel'],['Escape','choice:0'],['Escape','server:select'],
     ['Escape','guide:logout'],['ArrowLeft','guide:search']],
   'keyboard-parity':[right,['ArrowRight',resume(2)],['ArrowLeft',resume(1)],up,['ArrowDown',resume(1)]],
@@ -186,7 +194,8 @@ async function mount(page,id){
           {id:'saved',serverUrl:'https://media.test',userName:'user',alias:'',iconSeed:42,expired:true},
         ]}:{}),
         ...(id==='servers'?{revision:'v1',activeServerId:'home',servers:[
-          {id:'home',serverUrl:session.serverUrl,userName:'me',alias:'Home',iconSeed:4,expired:false},
+          {id:'home',serverUrl:session.serverUrl,userName:'me',alias:'Home',iconSeed:4,expired:false,
+            routes:[{id:'first',url:session.serverUrl,alias:''},{id:'second',url:'https://alternate.test',alias:'Backup'}]},
           {id:'movies',serverUrl:'https://movies.test',userName:'me',alias:'Movies',iconSeed:5,expired:false},
         ]}:{}),
         language:id==='login-store-en'||id==='episodes'?'en-US':sessionStorage.getItem('hostLanguage')??'zh-CN'}:
@@ -643,23 +652,30 @@ async function exercise([id,steps,width=1920]){
           return {
             brand:Math.abs(mark.width/size('.server-stage .login-brand span:last-child')-2.05)<.025 &&
               mark.bottom<title.top,
-            typography:tv ? size('.orbit-id strong')>=25*scale && size('.orbit-preview')>=22*scale :
-              size('.orbit-ui h1')<=1.78*unit+.1 && size('.orbit-id strong')<=unit+.1,
-            caption:rect('.selected .orbit-id').bottom<=rect('.orbit-preview').top+1,
+            typography:tv ? size('.orbit-switch strong')>=25*scale && size('.orbit-preview')>=22*scale :
+              size('.orbit-ui h1')<=1.78*unit+.1 && size('.orbit-switch strong')<=unit+.1,
+            caption:rect('.orbit-body.selected').bottom<rect('.orbit-preview').top && (
+              node('.orbit-route') ? rect('.orbit-switch').bottom<=rect('.orbit-route').top &&
+                rect('.orbit-route').right<=rect('.orbit-more').left :
+                rect('.orbit-switch').right<=rect('.orbit-more').left),
             safe:rect('.orbit-foot').bottom<=innerHeight*.95+1,
           };
         });
         for(const [rule,ok] of Object.entries(orbit)) if(!ok) issues.push('server-orbit-'+rule);
       }
+      if(id==='servers' && (expected==='route:url' || expected==='server:routes' || (action==='Enter' && origin==='guide:logout'))){
+        const state=expected==='route:url'?'edit':expected==='server:routes'?'orbit':'home';
+        await page.screenshot({path:join(dir,'server-routes-'+state+'.png')});
+      }
       if(id==='server-single' && action==='start'){
         const layout=await page.evaluate(()=>{
           const box=selector=>document.querySelector(selector).getBoundingClientRect();
-          const star=box('.orbit-body.selected .server-planet'), name=box('.orbit-id strong');
+          const star=box('.orbit-body.selected .server-planet'), name=box('.orbit-switch strong');
           const login=box('.orbit-switch'), add=box('.orbit-add');
           return star.width>=innerHeight*.075 && star.width<=innerHeight*.10 &&
             Math.abs(star.x+star.width/2+add.x+add.width/2-innerWidth)<innerWidth*.05 &&
             star.right<add.left && Math.abs(star.y+star.height/2-(add.y+add.height/2))<innerHeight*.03 &&
-            name.top>star.bottom && login.top>=name.bottom && login.bottom<innerHeight*.80;
+            name.top>star.bottom && login.top<=name.top && login.bottom<innerHeight*.80;
         });
         if(!layout) issues.push('single-server-density');
       }

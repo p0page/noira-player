@@ -55,15 +55,18 @@ export function move(lanes: readonly Lane[], key: string, direction: Direction,
   return { target, crossing: { from: key, to: target, direction, layout } };
 }
 
-export const connectionRow = ['auth:http', 'auth:https', 'auth:port'];
+export function connectionLanes(scope: 'auth' | 'route', protocol: string, below: string[]): Lane[] {
+  const row = ['http', 'https', 'port'].map(key => scope + ':' + key);
+  const above = scope === 'auth' ? [['auth:language'], ['auth:server-url']] : [['route:url']];
+  return [...above, row, ...below.map(key => [key])].map(keys => ({
+    id: keys[0],
+    cells: keys.map((key, center) => ({ key, center })),
+    ...(keys === row ? { fromAbove: scope + ':' + protocol, fromBelow: scope + ':port' } : {}),
+  }));
+}
+
 export function loginLanes(protocol: string): Lane[] {
-  return [['auth:language'], ['auth:server-url'], connectionRow,
-    ['auth:username'], ['auth:password'], ['auth:submit']]
-    .map(keys => ({
-      id: keys[0],
-      cells: keys.map((key, center) => ({ key, center })),
-      ...(keys === connectionRow ? { fromAbove: 'auth:' + protocol, fromBelow: 'auth:port' } : {}),
-    }));
+  return connectionLanes('auth', protocol, ['auth:username', 'auth:password', 'auth:submit']);
 }
 
 // A regular CSS grid keeps its column even if a control is disabled.

@@ -53,6 +53,7 @@
     "HostMemoryPressureEvent"
   ],
   "responses": {
+    "publicServer": "PublicServerDto",
     "views": "ItemListDto<ViewDto>",
     "items": "ItemListDto<ItemDto>",
     "latest": "ItemDto[] | null",

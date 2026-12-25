@@ -815,6 +815,8 @@ namespace NoiraPlayer.App
             if (sender is PlaybackPage page)
             {
                 _returnMessage.PlaybackId = page.PlaybackId;
+                if (page.ChangedRoute is { } session)
+                    _returnMessage.RouteDirectory = _webBridge.RefreshRoute(session);
                 if (page.ReturnProgress is { } progress)
                 {
 #if DEBUG

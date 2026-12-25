@@ -9,6 +9,32 @@ namespace NoiraPlayer.Core.Tests.Playback;
 public sealed class PlaybackOrchestratorTests
 {
     [Theory]
+    [InlineData(false, 12)]
+    [InlineData(true, -1)]
+    public async Task Reopening_on_another_route_uses_fresh_sources_and_preserves_choices(bool paused, int subtitle)
+    {
+        var backend = new RecordingPlaybackBackend();
+        var player = new PlaybackOrchestrator(backend);
+        EmbyMediaSource Version() => Source("cut", Stream(5, EmbyStreamKind.Audio), Stream(12, EmbyStreamKind.Subtitle));
+        await player.StartAsync("item", [Version()], 0, "cut", 5, subtitle);
+        if (paused) await player.PauseAsync();
+        var previous = player.CurrentDescriptor!;
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            player.ReopenRouteAsync(previous, [Source("other")], 1234, paused));
+        Assert.Same(previous, player.CurrentDescriptor);
+        var fresh = Version();
+        fresh.PlaySessionId = "fixture-new";
+        await player.ReopenRouteAsync(previous, [Source("other"), fresh], 1234, paused);
+        var current = player.CurrentDescriptor!;
+        Assert.Same(fresh, current.MediaSource);
+        Assert.Equal(1234, current.StartPositionTicks);
+        Assert.Equal(previous.AudioStreamIndex, current.AudioStreamIndex);
+        Assert.Equal(previous.SubtitleStreamIndex, current.SubtitleStreamIndex);
+        Assert.Equal(paused ? PlaybackState.Paused : PlaybackState.Playing, player.State);
+        Assert.Equal("fixture-new", player.CreateSessionRequest().PlaySessionId);
+    }
+
+    [Theory]
     [InlineData("version", 5, 12, 5, 12)]
     [InlineData("version", 12, 5, null, 12)]
     [InlineData("version", 5, -1, 5, null)]

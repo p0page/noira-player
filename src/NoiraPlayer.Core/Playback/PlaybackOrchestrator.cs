@@ -116,6 +116,21 @@ namespace NoiraPlayer.Core.Playback
             return sources[0];
         }
 
+        public async Task ReopenRouteAsync(PlaybackDescriptor previous, IReadOnlyList<EmbyMediaSource> sources,
+            long position, bool paused, System.Threading.CancellationToken cancellation = default)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            // A different cut may have different time codes and track indices.
+            if (!sources.Any(source => source.Id == previous.MediaSource.Id))
+                throw new InvalidOperationException("The current version is unavailable on this route.");
+            await StartAsync(previous.ItemId, sources, position, previous.MediaSource.Id,
+                previous.AudioStreamIndex, previous.SubtitleStreamIndex ?? -1, _subtitleLanguage).ConfigureAwait(false);
+            cancellation.ThrowIfCancellationRequested();
+            if (CurrentDescriptor?.MediaSource.Id != previous.MediaSource.Id || State != PlaybackState.Playing)
+                throw new InvalidOperationException("The route could not be opened.");
+            if (paused) await PauseAsync().ConfigureAwait(false);
+        }
+
         public async Task SwitchMediaSourceAsync(string mediaSourceId)
         {
             if (mediaSourceId == null)

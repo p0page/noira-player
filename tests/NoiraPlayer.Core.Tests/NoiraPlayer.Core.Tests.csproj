@@ -20,6 +20,7 @@
     <Compile Include="..\..\src\NoiraPlayer.App\Storage\PlaybackPreferenceStore.cs" Link="Storage\PlaybackPreferenceStore.cs" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="../contracts/route.json" Link="Contracts/route.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../contracts/servers.json" Link="Contracts/servers.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../contracts/playback-info.json" Link="Contracts/playback-info.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

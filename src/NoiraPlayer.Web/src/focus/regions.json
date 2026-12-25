@@ -1,6 +1,7 @@
 [
   {"id":"auth-login","type":"form","viewport":"control","owner":"components/AuthViews","binding":"loginScopeKey","journey":"login","keys":"^auth:(language|server-url|https?|port|username|password|submit|alias|only|close)$"},
-  {"id":"server-orbit","type":"form","viewport":"control","owner":"components/ServerPicker","binding":"orbitScope","journey":"servers","keys":"^server:(close|add|account|select|manage)$"},
+  {"id":"server-orbit","type":"form","viewport":"control","owner":"components/ServerPicker","binding":"orbitScope","journey":"servers","keys":"^server:(close|add|account|select|routes|manage)$"},
+  {"id":"route-editor","type":"form","viewport":"control","owner":"components/ServerRoutes","binding":"routeScope","journey":"servers","keys":"^route:(url|http|https|port|name|save|cancel|delete)$"},
   {"id":"server-rename","type":"form","viewport":"control","owner":"components/ServerPicker","binding":"renameScope","journey":"servers","keys":"^server:(alias|save|cancel)$"},
   {"id":"auth-status","type":"single","viewport":"control","owner":"components/AuthViews","binding":"retryScopeKey","journey":"bootstrap-error","keys":"^auth:retry$"},
   {"id":"home-guide","type":"guide","viewport":"fixed","owner":"components/Guide","binding":"guideScopeKey","journey":"guide","keys":"^guide:(home|libraries|favorites|search|logout)$"},

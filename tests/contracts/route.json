@@ -1,0 +1,8 @@
+{
+  "id": "fixture-route",
+  "type": "servers.change",
+  "payload": {
+    "action": "route-edit", "serverId": "fixture-server", "revision": "fixture-directory",
+    "routeId": "fixture-route", "routeUrl": "https://edge.example.test/emby", "alias": "Home"
+  }
+}

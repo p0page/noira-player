@@ -15,7 +15,8 @@ namespace NoiraPlayer.Core.Playback
         Source,
         Audio,
         Subtitles,
-        Timeline
+        Timeline,
+        Route
     }
 
     public enum PlaybackTransportFocusDirection
@@ -36,7 +37,8 @@ namespace NoiraPlayer.Core.Playback
             bool stopEnabled,
             bool sourceEnabled = false,
             bool audioEnabled = false,
-            bool subtitlesEnabled = false)
+            bool subtitlesEnabled = false,
+            bool routeEnabled = false)
         {
             var targets = GetEnabledTargets(
                 pauseEnabled,
@@ -47,7 +49,8 @@ namespace NoiraPlayer.Core.Playback
                 stopEnabled,
                 sourceEnabled,
                 audioEnabled,
-                subtitlesEnabled);
+                subtitlesEnabled,
+                routeEnabled);
 
             if (state == PlaybackState.Opening)
             {
@@ -72,7 +75,8 @@ namespace NoiraPlayer.Core.Playback
             bool stopEnabled,
             bool sourceEnabled = false,
             bool audioEnabled = false,
-            bool subtitlesEnabled = false)
+            bool subtitlesEnabled = false,
+            bool routeEnabled = false)
         {
             var targets = GetEnabledTargets(
                 pauseEnabled,
@@ -83,7 +87,8 @@ namespace NoiraPlayer.Core.Playback
                 stopEnabled,
                 sourceEnabled,
                 audioEnabled,
-                subtitlesEnabled);
+                subtitlesEnabled,
+                routeEnabled);
             if (current == PlaybackTransportFocusTarget.Timeline) return current;
             var currentIndex = targets.IndexOf(current);
             if (currentIndex < 0)
@@ -105,17 +110,20 @@ namespace NoiraPlayer.Core.Playback
             bool stopEnabled,
             bool sourceEnabled = false,
             bool audioEnabled = false,
-            bool subtitlesEnabled = false)
+            bool subtitlesEnabled = false,
+            bool routeEnabled = false)
         {
             return new[]
                 {
                     stopEnabled ? PlaybackTransportFocusTarget.Stop : (PlaybackTransportFocusTarget?)null,
+                    routeEnabled ? PlaybackTransportFocusTarget.Route : (PlaybackTransportFocusTarget?)null,
                     sourceEnabled ? PlaybackTransportFocusTarget.Source : (PlaybackTransportFocusTarget?)null,
-                    audioEnabled ? PlaybackTransportFocusTarget.Audio : (PlaybackTransportFocusTarget?)null,
+                    !routeEnabled && audioEnabled ? PlaybackTransportFocusTarget.Audio : (PlaybackTransportFocusTarget?)null,
                     seekBackEnabled ? PlaybackTransportFocusTarget.SeekBack : (PlaybackTransportFocusTarget?)null,
                     pauseEnabled ? PlaybackTransportFocusTarget.Pause : (PlaybackTransportFocusTarget?)null,
                     resumeEnabled ? PlaybackTransportFocusTarget.Resume : (PlaybackTransportFocusTarget?)null,
                     seekForwardEnabled ? PlaybackTransportFocusTarget.SeekForward : (PlaybackTransportFocusTarget?)null,
+                    routeEnabled && audioEnabled ? PlaybackTransportFocusTarget.Audio : (PlaybackTransportFocusTarget?)null,
                     subtitlesEnabled ? PlaybackTransportFocusTarget.Subtitles : (PlaybackTransportFocusTarget?)null,
                     moreEnabled ? PlaybackTransportFocusTarget.More : (PlaybackTransportFocusTarget?)null
                 }

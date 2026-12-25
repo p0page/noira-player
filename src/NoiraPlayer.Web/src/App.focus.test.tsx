@@ -73,8 +73,8 @@ describe('route handoff without measured layout', () => {
       servers: [{ ...servers[0], expired: true, alias: '' }],
     });
     await active('server:select');
-    expect(document.querySelector('.orbit-id strong')?.textContent).toBe('alpha.invalid');
-    expect(document.querySelector('.orbit-id small span')?.textContent).toBe('viewer');
+    expect(document.querySelector('.orbit-switch strong')?.textContent).toBe('服务器 1');
+    expect(document.querySelector('.orbit-ui')?.textContent).not.toContain('viewer');
     expect(target('server:account')).toBeNull();
     expect(target('server:close')).toBeNull();
     press('ArrowRight');
@@ -86,6 +86,178 @@ describe('route handoff without measured layout', () => {
     press('Escape');
     await active('server:select');
     expect(requestBridge).toHaveBeenCalledTimes(1);
+  });
+
+  function withRoutes(index = 0) {
+    const routes = [{ id: 'a', alias: '', url: 'https://alpha.invalid' },
+      { id: 'b', alias: 'Backup', url: 'https://other.invalid/emby' }];
+    const base = directory(0);
+    return { ...base, revision: 'r' + index, session: { ...base.session, serverUrl: routes[index].url },
+      servers: [{ ...servers[0], serverUrl: routes[index].url, routes, alias: '', number: 3 }] };
+  }
+
+  it('switches trusted routes without changing the planet name, home position or account', async () => {
+    setup(false, withRoutes());
+    await active(resume(0));
+    const home = target(resume(0))!;
+    await open('guide:logout');
+    await active('choice:0');
+    expect(target('choice:0')?.textContent).toContain('alpha.invalid');
+    expect(target('guide:logout')?.textContent).toContain('服务器 3');
+    press('ArrowDown');
+    await active('choice:1');
+    mockBridge().mockRejectedValueOnce(Object.assign(new Error('wrong'), { code: 'route-mismatch' }));
+    press('Enter');
+    await waitFor(() => expect(document.querySelector('.route-panel [role="alert"]')?.textContent).toContain('同一台服务器'));
+    expect(target('choice:0')?.getAttribute('aria-pressed')).toBe('true');
+    mockBridge().mockResolvedValueOnce(withRoutes(1));
+    press('Enter');
+    await active('guide:logout');
+    expect(requestBridge).toHaveBeenCalledWith('servers.change',
+      { action: 'route-select', revision: 'r0', serverId: 'alpha', routeId: 'b' }, expect.anything());
+    expect(home.isConnected).toBe(true);
+    expect(loadHomeCatalog).toHaveBeenCalledTimes(1);
+    await open('guide:logout');
+    await active('choice:1');
+    await open('choice:3');
+    await active('server:select');
+    expect(target('server:select')?.textContent).toContain('服务器 3');
+    expect(target('server:routes')?.textContent).toBe('Backup');
+    press('ArrowDown');
+    await active('server:routes');
+    press('Enter');
+    await active('choice:1');
+    press('Escape');
+    await active('server:routes');
+  });
+
+  it('adds a second endpoint without a server name field or a redundant enter button', async () => {
+    const single = withRoutes();
+    single.servers[0].routes.pop();
+    setup(false, single);
+    await active(resume(0));
+    await open('guide:logout');
+    await active('choice:0');
+    await open('choice:1');
+    await active('server:select');
+    expect(target('server:routes')).toBeNull();
+    expect(target('server:select')?.textContent).not.toMatch(/进入|返回首页|viewer/);
+    press('ArrowDown');
+    await active('server:manage');
+    press('Enter');
+    await active('choice:0');
+    press('Enter');
+    await active('choice:0');
+    await waitFor(() => expect(document.querySelector('.route-list')).toBeTruthy());
+    await open('choice:1');
+    await active('route:url');
+    expect(Array.from(document.querySelectorAll<HTMLInputElement>('.route-editor input'), el => el.name))
+      .toEqual(['serverUrl', 'port', 'alias']);
+    expect(target('route:https')?.getAttribute('aria-pressed')).toBe('true');
+    expect(target('route:port')?.getAttribute('placeholder')).toBe('443');
+    expect(target('route:delete')).toBeNull();
+    fireEvent.change(target('route:url')!, { target: { value: 'other.invalid/emby' } });
+    mockBridge().mockResolvedValueOnce(withRoutes());
+    await open('route:save');
+    await active('choice:0');
+    expect(requestBridge).toHaveBeenCalledWith('servers.change',
+      { action: 'route-add', revision: 'r0', serverId: 'alpha', routeId: undefined, routeUrl: 'https://other.invalid/emby', alias: '' },
+      expect.anything());
+    expect(target('choice:0')?.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('uses the login protocol defaults, validates the port and keeps the route path', async () => {
+    setup(false, withRoutes());
+    await active(resume(0));
+    await open('guide:logout');
+    await active('choice:0');
+    await open('choice:2');
+    await active('choice:0');
+    await open('choice:2');
+    await active('route:url');
+    fireEvent.change(target('route:url')!, { target: { value: '192.168.1.10/emby' } });
+    expect(target('route:port')?.getAttribute('placeholder')).toBe('8920');
+    press('ArrowDown');
+    await active('route:https');
+    press('ArrowLeft');
+    await active('route:http');
+    press('Enter');
+    expect(target('route:port')?.getAttribute('placeholder')).toBe('8096');
+    expect(document.querySelector('.route-editor #address-help')?.textContent).toContain('HTTP');
+    fireEvent.change(target('route:port')!, { target: { value: '65536' } });
+    await open('route:save');
+    await active('route:port');
+    expect(document.querySelector('.route-editor [role="alert"]')?.textContent).toContain('65535');
+    expect(requestBridge).toHaveBeenCalledTimes(1);
+    fireEvent.change(target('route:port')!, { target: { value: '8097' } });
+    mockBridge().mockResolvedValueOnce(withRoutes());
+    await open('route:save');
+    await active('choice:0');
+    expect(requestBridge).toHaveBeenCalledWith('servers.change',
+      { action: 'route-add', revision: 'r0', serverId: 'alpha', routeId: undefined, routeUrl: 'http://192.168.1.10:8097/emby', alias: '' },
+      expect.anything());
+  });
+
+  it('splits stored and pasted route URLs and restores the whole address when editing is cancelled', async () => {
+    const data = withRoutes();
+    data.servers[0].routes[1].url = 'http://other.invalid:8096/emby';
+    setup(false, data);
+    await active(resume(0));
+    await open('guide:logout');
+    await active('choice:0');
+    await open('choice:2');
+    await active('choice:0');
+    await open('choice:1');
+    await active('route:url');
+    const url = target('route:url') as HTMLInputElement;
+    const port = target('route:port') as HTMLInputElement;
+    expect(url.value).toBe('other.invalid/emby');
+    expect(port.value).toBe('8096');
+    expect(target('route:http')?.getAttribute('aria-pressed')).toBe('true');
+    const paste = () => fireEvent.change(url, { target: { value: 'https://new.invalid:8443/path/' } });
+    press('Enter');
+    paste();
+    expect(port.value).toBe('8443');
+    press('Escape');
+    expect(url.value).toBe('other.invalid/emby');
+    expect(port.value).toBe('8096');
+    press('Enter');
+    paste();
+    press('Enter');
+    expect(url.value).toBe('new.invalid/path');
+    expect(target('route:https')?.getAttribute('aria-pressed')).toBe('true');
+    mockBridge().mockResolvedValueOnce(withRoutes());
+    await open('route:save');
+    await active('choice:0');
+    expect(requestBridge).toHaveBeenCalledWith('servers.change',
+      { action: 'route-edit', revision: 'r0', serverId: 'alpha', routeId: 'b', routeUrl: 'https://new.invalid:8443/path', alias: 'Backup' },
+      expect.anything());
+  });
+
+  it('requires choosing another route before removing the current one and hides the last delete action', async () => {
+    const next = withRoutes(1);
+    next.servers[0].routes.shift();
+    setup(false, withRoutes());
+    await active(resume(0));
+    await open('guide:logout');
+    await active('choice:0');
+    await open('choice:2');
+    await active('choice:0');
+    await open('choice:0');
+    await active('route:url');
+    await open('route:delete');
+    await active('choice:0');
+    expect(target('choice:0')?.textContent).toBe('取消');
+    expect(requestBridge).toHaveBeenCalledTimes(1);
+    mockBridge().mockResolvedValueOnce(next);
+    await open('choice:1');
+    await waitFor(() => expect(document.querySelector('.route-list')).toBeTruthy());
+    expect(requestBridge).toHaveBeenCalledWith('servers.change',
+      { action: 'route-remove', revision: 'r0', serverId: 'alpha', routeId: 'a', replacementId: 'b' }, expect.anything());
+    await open('choice:0');
+    await active('route:url');
+    expect(target('route:delete')).toBeNull();
+    expect((target('route:name') as HTMLInputElement).value).toBe('Backup');
   });
 
   it('keeps home on failed selection and rebuilds it only after a confirmed switch', async () => {

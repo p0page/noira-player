@@ -1,6 +1,6 @@
 import { createFocusRestoreRequest } from '../navigation/focusRequests';
 import { useEffect, useMemo, useRef, useState, type FormEvent, type CSSProperties } from 'react';
-import { ArrowRight, ChevronLeft, Ellipsis, Pencil, Plus, UserRound } from 'lucide-react';
+import { Check, Route, ChevronDown, ChevronLeft, Ellipsis, Pencil, Plus, UserRound } from 'lucide-react';
 import {
   requestBridge,
   type SavedServer,
@@ -20,25 +20,19 @@ import { AuthTextInput, LoginView } from './AuthViews';
 import { LoginBrand } from './LoginBrand';
 import { serverOrbit } from './serverOrbit';
 import { Planet } from './Planet';
+import { ServerRoutes, serverName, defaultName, routeName } from './ServerRoutes';
 import './serverPicker.css';
 
 const orbitScope = 'server-orbit';
 const renameScope = 'server-rename';
-type Panel = 'orbit' | 'add' | 'renew' | 'manage' | 'rename' | 'remove' | 'clear';
+type Panel = 'routes' | 'list' | 'orbit' | 'add' | 'renew' | 'manage' | 'rename' | 'remove' | 'clear';
 const lanes = [
   { id: 'tools', cells: [{ key: 'server:close', center: 0 }, { key: 'server:account', center: 2 }] },
   { id: 'choice', cells: [{ key: 'server:select', center: 0 }, { key: 'server:add', center: 2 }],
     fromAbove: 'server:select' },
-  { id: 'manage', cells: [{ key: 'server:manage', center: 0 }] },
+  { id: 'manage', cells: [{ key: 'server:routes', center: 0 }, { key: 'server:manage', center: 1 }] },
 ];
 
-export function serverName(server: SavedServer) {
-  return server.alias || new URL(server.serverUrl).hostname;
-}
-function address(server: SavedServer) {
-  const url = new URL(server.serverUrl);
-  return (url.protocol === 'http:' ? 'HTTP · ' : '') + url.host + url.pathname.replace(/\/$/, '');
-}
 interface Props {
   directory: BootstrapResult;
   xbox: boolean;
@@ -86,7 +80,12 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings }:
   const [focusId, select] = useState(active?.id ?? list[0]?.id);
   const current = list.find((s) => s.id === focusId) ?? list[0];
   const index = list.indexOf(current);
+  const routes = current.routes ?? [];
+  const route = routes.find(r => r.url === current.serverUrl);
+  const multiple = routes.length > 1 && !!route;
+  const returnKey = useRef('server:select');
   const [panel, setPanel] = useState<Panel>('orbit');
+  const routing = panel === 'routes' || panel === 'list';
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [errorId, bump] = useState(0);
@@ -96,7 +95,7 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings }:
   const running = useRef(false);
   const mounted = useRef(false);
   const entry = useMemo(
-    () => createFocusRestoreRequest({ scopeKey: orbitScope, focusKey: 'server:select' }),
+    () => createFocusRestoreRequest({ scopeKey: orbitScope, focusKey: returnKey.current }),
     [panel],
   );
   const form = panel === 'add' || panel === 'renew';
@@ -111,6 +110,7 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings }:
   const go = (p: Panel) => {
     setError('');
     credential(false);
+    if (p === 'orbit') returnKey.current = panel === 'routes' && multiple ? 'server:routes' : 'server:select';
     setPanel(p);
   };
   function move(delta: number) {
@@ -196,7 +196,7 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings }:
     void update('select');
   }
   useServerInput({
-    enabled: !form && panel !== 'rename', index, count: list.length, pending, dialog, retrySync,
+    enabled: !form && !routing && panel !== 'rename', index, count: list.length, pending, dialog, retrySync,
     move, back, manage: () => go('manage'), add: () => go('add'),
   });
   const caption = pending
@@ -231,39 +231,37 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings }:
   const gallery = visible.map((server, j) => {
     const slot = slots[j];
     const chosen = server === current;
-    const name = serverName(server);
-    const status = server === active ? b('当前使用', 'Current') : server.expired ? b('需登录', 'Sign in') : '';
+    const name = serverName(server, list);
+    const status = server === active ? b('当前', 'Current') : server.expired ? b('需登录', 'Sign in') : '';
     return (
       <PointerShortcut
         key={server.id}
         action={first + j < index ? 'previous' : 'next'}
         ownerKey="server:select"
         className={'planet-slot' + (chosen ? ' selected' : '')}
-        label={[name, server.userName, status].filter(Boolean).join(' · ')}
+        label={[name, status].filter(Boolean).join(' · ')}
         disabled={pending || retrySync}
         style={position(slot)}
         onInvoke={() => chosen ? activate() : move(first + j - index)}
       >
-        <span className="orbit-id" title={name + ' · ' + server.userName + ' · ' + address(server)}>
+        {!chosen && <span className="orbit-id" title={name}>
           <strong>{name}</strong>
-          <small>
-            <span>{server.userName}</span>
-            {status && <span className={server.expired ? 'expired' : ''}> · {status}</span>}
-          </small>
-        </span>
+          {status && <small><span className={server.expired ? 'expired' : ''}>{status}</span></small>}
+        </span>}
       </PointerShortcut>
     );
   });
   return (
     <section
       data-single={single || undefined}
+      data-pair={total === 2 || undefined}
       className={'server-stage' + (form ? ' adding' : '')}
       role="dialog"
       aria-modal="true"
       aria-label={b('切换服务器', 'Switch server')}
     >
       <LoginBrand />
-      {(form || panel === 'orbit') && planets}
+      {planets}
       <div className="orbit-ui" inert={panel !== 'orbit'}>
         {(form || panel === 'orbit') && <h1>{b('选择服务器', 'Choose a server')}</h1>}
         {panel === 'orbit' && (
@@ -292,15 +290,26 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings }:
               <Plus />
               <span>{b('添加服务器', 'Add server')}</span>
             </Focusable>
-            <div className="orbit-preview" style={position(selected)}>
+            <div className={'orbit-preview selected' + (multiple ? ' multi' : '')} style={position(selected)}>
               <Focusable className="orbit-switch" focusKey="server:select" onSelect={activate}
-                aria-live="polite" aria-label={serverName(current) + ' · ' + current.userName + ' · ' + caption}>
-                {caption}<ArrowRight />
+                aria-live="polite" aria-label={serverName(current, list) + ' · ' + caption}
+                title={serverName(current, list)}>
+                <strong>{serverName(current, list)}</strong>
+                {(pending || retrySync || current === active || current.expired) &&
+                  <span className={'orbit-tag' + (current.expired ? ' expired' : '')}>
+                    {pending || retrySync ? caption : current === active ? <><Check />{b('当前', 'Current')}</> : b('需登录', 'Sign in')}
+                  </span>}
               </Focusable>
-              <Focusable className="orbit-more" focusKey="server:manage" disabled={pending || retrySync}
-                onSelect={() => go('manage')} aria-label={b('管理服务器', 'Manage server')}>
-                <Ellipsis />
-              </Focusable>
+              <div className="orbit-actions">
+                {multiple && <Focusable className="orbit-route" focusKey="server:routes" disabled={pending || retrySync}
+                  onSelect={() => go('routes')} aria-label={b('切换线路', 'Switch route') + ' · ' + routeName(route)}>
+                  <Route /><span>{routeName(route)}</span><ChevronDown />
+                </Focusable>}
+                <Focusable className="orbit-more" focusKey="server:manage" disabled={pending || retrySync}
+                  onSelect={() => go('manage')} aria-label={b('管理服务器', 'Manage server')}>
+                  <Ellipsis />
+                </Focusable>
+              </div>
             </div>
             <footer className="orbit-foot">
               <span><kbd>← →</kbd>{b('选择', 'Choose')}</span>
@@ -340,6 +349,9 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings }:
           }}
         />
       )}
+      {routing && <ServerRoutes server={current} directory={directory} xbox={xbox}
+        initial={panel === 'routes' ? 'switch' : 'list'} onResult={onResult}
+        close={() => go(panel === 'list' ? 'manage' : 'orbit')} />}
       {dialog && (
         <div className="account-panel">
           <DetailsPanel
@@ -355,6 +367,8 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings }:
             entries={
               panel === 'manage'
                 ? [
+                    { title: b('管理线路', 'Manage routes'), detail: b(routes.length + ' 条线路', routes.length + ' routes'),
+                      choose: () => go('list') },
                     { title: b('重命名', 'Rename'), choose: () => go('rename') },
                     {
                       title: b('重新登录', 'Sign in again'),
@@ -379,7 +393,7 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings }:
             <div className="server-summary">
               <Planet seed={current.iconSeed} />
               <div>
-                {serverName(current)} · {current.userName}
+                {serverName(current, list)}
                 <small>{current.serverUrl}</small>
               </div>
             </div>
@@ -476,7 +490,7 @@ function Rename({
             focusKey="server:alias"
             maxLength={32}
             defaultValue={server.alias}
-            placeholder={new URL(server.serverUrl).hostname}
+            placeholder={defaultName(server)}
             engaged={editing}
             onFinish={() => {}}
             onEngagedChange={engage}
