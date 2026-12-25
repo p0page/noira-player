@@ -1,14 +1,13 @@
 import { useRef, useState } from 'react';
-import { Link, Pencil, Plus, Route, Server, Trash2 } from 'lucide-react';
+import { Pencil, Plus, Route, Server, Trash2 } from 'lucide-react';
 import { requestBridge, type BootstrapResult, type SavedServer, type ServerChange, type ServerRoute } from '../bridge';
 import { bilingual as b } from '../i18n';
-import { editWithHost } from '../editorBounds';
 import { Focusable } from '../focus/Focusable';
 import { FocusScope } from '../focus/FocusScope';
 import { useRoutePanelInput } from '../focus/useServerInput';
-import { useFormFocus } from '../focus/useFormFocus';
+import { connectionLanes } from '../focus/regionNavigation';
 import { DetailsPanel, type PanelEntry } from '../pages/DetailsPanel';
-import { AuthTextInput } from './AuthViews';
+import { AuthTextInput, ConnectionInputs, useConnectionEditor } from './AuthViews';
 
 export function defaultName(server: SavedServer) {
   return server.serverName?.trim() || b('服务器 ', 'Server ') + (server.number ?? 1);
@@ -97,7 +96,7 @@ export function ServerRoutes({ server, directory, xbox, initial, close, openServ
     return { title, detail: showAddress ? r.url : undefined, keepOpen: true, selected: active(r), choose };
   };
   if (view === 'form') return <RouteEditor {...{ xbox, target, feedback, busy, back }}
-    current={!!target && active(target)} remove={multi && target
+    onClearError={() => setError('')} current={!!target && active(target)} remove={multi && target
       ? () => show(active(target) ? 'replace' : 'remove') : undefined}
     save={(routeUrl, alias) => void change({ action: target ? 'route-edit' : 'route-add',
       routeId: target?.id, routeUrl, alias })} />;
@@ -134,57 +133,37 @@ export function ServerRoutes({ server, directory, xbox, initial, close, openServ
 }
 
 const routeScope = 'route-editor';
-function RouteEditor({ xbox, target, feedback, busy, current, save, remove, back }: {
+function RouteEditor({ xbox, target, feedback, busy, current, save, remove, back, onClearError }: {
   xbox: boolean; target?: ServerRoute; feedback: string; busy: boolean; current: boolean;
+  onClearError: () => void;
   save: (url: string, name: string) => void; remove?: () => void; back: () => void;
 }) {
-  const root = useRef<HTMLFormElement>(null);
-  const working = useRef(false);
-  const [editing, engage] = useState('');
-  const [error, setError] = useState('');
-  const focus = useFormFocus({
-    root, scopeKey: routeScope, defaultFocusKey: 'route:url', editing: !!editing,
-    blocked: () => busy || working.current, cancel: () => engage(''),
-    onBack: () => { if (!busy && !working.current) back(); },
-    next: { 'route:url': 'route:name', 'route:name': 'route:save' },
+  const editor = useConnectionEditor({
+    mode: 'route', initialUrl: target?.url, busy, nativeTextEntry: xbox, onClearError,
+    scopeKey: routeScope, defaultFocusKey: 'route:url', onBack: back,
+    next: { 'route:url': 'route:name', 'route:port': 'route:name', 'route:name': 'route:save' },
   });
-  const keys = ['route:url', 'route:name', 'route:save', 'route:cancel', ...(remove ? ['route:delete'] : [])];
-  function binding(name: 'serverUrl' | 'alias', key: string, maxLength: number) {
-    async function native() {
-      const input = root.current?.elements.namedItem(name);
-      if (!(input instanceof HTMLInputElement) || working.current) return;
-      working.current = true;
-      try {
-        const { value } = await editWithHost(input, name, input.value);
-        if (typeof value === 'string') input.value = value.slice(0, maxLength);
-        focus.finishEditor(key, value != null);
-      } catch { setError(b('无法打开键盘，请重试。', 'Could not open keyboard.')); }
-      finally { working.current = false; }
-    }
-    return { name, focusKey: key, maxLength, engaged: editing === key,
-      onEngagedChange: (on: boolean) => engage(on ? key : ''), onFinish: () => {},
-      onOpenNativeEditor: xbox ? () => void native() : undefined };
-  }
+  const { formRef, focus, fields, binding, editorError, nativeEditorPending } = editor;
+  const lanes = connectionLanes('route', fields.protocol, [
+    'route:name', 'route:save', 'route:cancel', ...(remove ? ['route:delete'] : []),
+  ]);
   return <div className="auth-page rename-server route-editor">
-    <FocusScope {...focus.scopeProps} scopeKey={routeScope} orderedKeys={keys}
-      lanes={keys.map(key => ({ id: key, cells: [{key, center: 0}] }))}>
-      <form className="login-form" aria-busy={busy} ref={root} onSubmit={e => {
+    <FocusScope {...focus.scopeProps} scopeKey={routeScope} lanes={lanes}
+      orderedKeys={lanes.flatMap(row => row.cells.map(cell => cell.key))}>
+      <form className="login-form" aria-busy={busy} ref={formRef} noValidate onChange={editor.clearError} onSubmit={e => {
         e.preventDefault();
-        const fields = new FormData(e.currentTarget);
-        const value = String(fields.get('serverUrl') || '').trim();
-        if (!value) { setError(b('请填写线路地址。', 'Enter a route address.')); focus.recover('route:url'); return; }
-        setError('');
-        save(value.includes('://') ? value : 'https://' + value, String(fields.get('alias') || '').trim());
+        if (busy || nativeEditorPending.current) return;
+        const address = editor.validate();
+        if (address) save(address.url, String(new FormData(e.currentTarget).get('alias') ?? '').trim());
       }}>
         <h1>{target ? b('编辑线路', 'Edit route') : b('添加线路', 'Add route')}</h1>
-        <AuthTextInput {...binding('serverUrl', 'route:url', 2048)} icon={Link} label={b('线路地址', 'Route address')}
-          defaultValue={target?.url} placeholder="https://example.com" />
-        <AuthTextInput {...binding('alias', 'route:name', 32)} icon={Pencil} optional label={b('线路名称', 'Route name')}
+        <ConnectionInputs editor={editor} />
+        <AuthTextInput {...binding('route:name')} maxLength={32} icon={Pencil} optional label={b('线路名称', 'Route name')}
           defaultValue={target?.alias} placeholder={b('默认使用域名', 'Defaults to host')} />
         <p>{current ? b('更改当前地址后会重新连接。', 'Changing the address reconnects this server.')
-          : b('请仅填写同一台服务器的可信地址。保存后不会自动切换。', 'Use a trusted address for this server. Saving does not switch routes.')}</p>
-        {(feedback || error) && <p role="alert">{error || feedback}</p>}
-        <Focusable type="button" focusKey="route:save" onSelect={() => root.current?.requestSubmit()}>
+          : b('仅填写可信地址。沿用原账号，保存后不自动切换。', 'Use a trusted address for this account. Saving does not switch routes.')}</p>
+        {(feedback || editorError) && <p role="alert">{editorError || feedback}</p>}
+        <Focusable type="button" focusKey="route:save" onSelect={() => formRef.current?.requestSubmit()}>
           {target ? b('保存', 'Save') : b('添加', 'Add')}</Focusable>
         <Focusable type="button" focusKey="route:cancel" onSelect={back}>{b('取消', 'Cancel')}</Focusable>
         {remove && <Focusable type="button" focusKey="route:delete" onSelect={remove}><Trash2 />{b('删除线路', 'Delete route')}</Focusable>}

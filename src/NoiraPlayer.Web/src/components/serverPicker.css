@@ -405,7 +405,7 @@
   color: white;
 }
 .route-editor.auth-page { position: fixed; inset: 0; z-index: 115; }
-.route-editor .login-form { width: min(26em, 90vw); background: var(--detail-glass); padding: 1.35em; border-radius: 1.3em; }
+.auth-page.route-editor .login-form { gap: .58em; width: min(26em, 90vw); background: var(--detail-glass); padding: 1.35em; border-radius: 1.3em; }
 .route-editor p, .route-panel p { margin: .2em 0; font-size: .86em; color: var(--text-muted); overflow-wrap: anywhere; }
 .route-editor [role="alert"], .route-panel [role="alert"], .route-editor button[data-focus-key="route:delete"] { color: #ffb5c5; }
 .route-panel.route-home .details-dimmer { align-items: flex-start; justify-content: flex-end; padding-top: max(10vh, 5em); background: #02020b78; }

@@ -151,7 +151,10 @@ describe('route handoff without measured layout', () => {
     await waitFor(() => expect(document.querySelector('.route-list')).toBeTruthy());
     await open('choice:1');
     await active('route:url');
-    expect(document.querySelectorAll('.route-editor input')).toHaveLength(2);
+    expect(Array.from(document.querySelectorAll<HTMLInputElement>('.route-editor input'), el => el.name))
+      .toEqual(['serverUrl', 'port', 'alias']);
+    expect(target('route:https')?.getAttribute('aria-pressed')).toBe('true');
+    expect(target('route:port')?.getAttribute('placeholder')).toBe('443');
     expect(target('route:delete')).toBeNull();
     fireEvent.change(target('route:url')!, { target: { value: 'other.invalid/emby' } });
     mockBridge().mockResolvedValueOnce(withRoutes());
@@ -161,6 +164,74 @@ describe('route handoff without measured layout', () => {
       { action: 'route-add', revision: 'r0', serverId: 'alpha', routeId: undefined, routeUrl: 'https://other.invalid/emby', alias: '' },
       expect.anything());
     expect(target('choice:0')?.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('uses the login protocol defaults, validates the port and keeps the route path', async () => {
+    setup(false, withRoutes());
+    await active(resume(0));
+    await open('guide:logout');
+    await active('choice:0');
+    await open('choice:2');
+    await active('choice:0');
+    await open('choice:2');
+    await active('route:url');
+    fireEvent.change(target('route:url')!, { target: { value: '192.168.1.10/emby' } });
+    expect(target('route:port')?.getAttribute('placeholder')).toBe('8920');
+    press('ArrowDown');
+    await active('route:https');
+    press('ArrowLeft');
+    await active('route:http');
+    press('Enter');
+    expect(target('route:port')?.getAttribute('placeholder')).toBe('8096');
+    expect(document.querySelector('.route-editor #address-help')?.textContent).toContain('HTTP');
+    fireEvent.change(target('route:port')!, { target: { value: '65536' } });
+    await open('route:save');
+    await active('route:port');
+    expect(document.querySelector('.route-editor [role="alert"]')?.textContent).toContain('65535');
+    expect(requestBridge).toHaveBeenCalledTimes(1);
+    fireEvent.change(target('route:port')!, { target: { value: '8097' } });
+    mockBridge().mockResolvedValueOnce(withRoutes());
+    await open('route:save');
+    await active('choice:0');
+    expect(requestBridge).toHaveBeenCalledWith('servers.change',
+      { action: 'route-add', revision: 'r0', serverId: 'alpha', routeId: undefined, routeUrl: 'http://192.168.1.10:8097/emby', alias: '' },
+      expect.anything());
+  });
+
+  it('splits stored and pasted route URLs and restores the whole address when editing is cancelled', async () => {
+    const data = withRoutes();
+    data.servers[0].routes[1].url = 'http://other.invalid:8096/emby';
+    setup(false, data);
+    await active(resume(0));
+    await open('guide:logout');
+    await active('choice:0');
+    await open('choice:2');
+    await active('choice:0');
+    await open('choice:1');
+    await active('route:url');
+    const url = target('route:url') as HTMLInputElement;
+    const port = target('route:port') as HTMLInputElement;
+    expect(url.value).toBe('other.invalid/emby');
+    expect(port.value).toBe('8096');
+    expect(target('route:http')?.getAttribute('aria-pressed')).toBe('true');
+    const paste = () => fireEvent.change(url, { target: { value: 'https://new.invalid:8443/path/' } });
+    press('Enter');
+    paste();
+    expect(port.value).toBe('8443');
+    press('Escape');
+    expect(url.value).toBe('other.invalid/emby');
+    expect(port.value).toBe('8096');
+    press('Enter');
+    paste();
+    press('Enter');
+    expect(url.value).toBe('new.invalid/path');
+    expect(target('route:https')?.getAttribute('aria-pressed')).toBe('true');
+    mockBridge().mockResolvedValueOnce(withRoutes());
+    await open('route:save');
+    await active('choice:0');
+    expect(requestBridge).toHaveBeenCalledWith('servers.change',
+      { action: 'route-edit', revision: 'r0', serverId: 'alpha', routeId: 'b', routeUrl: 'https://new.invalid:8443/path', alias: 'Backup' },
+      expect.anything());
   });
 
   it('requires choosing another route before removing the current one and hides the last delete action', async () => {

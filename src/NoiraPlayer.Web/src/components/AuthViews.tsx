@@ -34,8 +34,11 @@ const fieldByFocusKey = {
   [usernameFocusKey]: 'username',
   [passwordFocusKey]: 'password',
   'auth:alias': 'alias',
+  'route:url': 'serverUrl',
+  'route:port': 'port',
+  'route:name': 'alias',
 } as const;
-type LoginField = keyof typeof fieldByFocusKey;
+type EditorField = keyof typeof fieldByFocusKey;
 
 export interface LoadingSessionViewProps {
   busy: boolean;
@@ -107,40 +110,36 @@ export interface LoginViewProps {
   onSubmit: (event: FormEvent<HTMLFormElement>, address: ServerAddress | null, saveOnly?: boolean) => void;
 }
 
-export function LoginView({
-  initialAccount, serverMode, onBack,
-  busy,
-  error,
-  errorRequestId,
-  nativeTextEntry = false,
-  credentialError,
-  onClearError,
-  onSubmit,
-}: LoginViewProps) {
+function isAddressField(name: string) {
+  return name === 'serverUrl' || name === 'port';
+}
+
+type EditorOptions = Pick<Parameters<typeof useFormFocus>[0], 'scopeKey' | 'defaultFocusKey' | 'next' | 'closeModal' | 'onBack'> & {
+  mode: 'route' | 'login';
+  initialUrl?: string;
+  busy: boolean;
+  nativeTextEntry: boolean;
+  onClearError?: () => void;
+};
+
+export function useConnectionEditor({
+  mode, initialUrl, busy, nativeTextEntry, onClearError, onBack, ...options
+}: EditorOptions) {
+  const route = mode === 'route';
   const formRef = useRef<HTMLFormElement>(null);
-  const [engagedFocusKey, setEngagedFocusKey] = useState<string | null>(null);
+  const [engagedFocusKey, setEngagedFocusKey] = useState<EditorField | null>(null);
   const nativeEditorPending = useRef(false);
   const [draft, setDraft] = useState<ConnectionDraft>(() => connectionFields({
-    host: initialAccount?.serverUrl ?? '', port: '', protocol: 'https',
+    host: initialUrl ?? '', port: '', protocol: 'https',
   }).normalized);
   const fields = connectionFields(draft);
-  const lanes = loginLanes(fields.protocol);
-  const only = useRef(false);
-  if (serverMode) {
-    lanes[0] = {id:'heading', cells:[{key:'auth:language',center:0},{key:'auth:close',center:1}]};
-    if (serverMode === 'add') {
-      lanes.splice(-1,1, {id:'alias', cells:[{key:'auth:alias',center:0}]},
-        {id:'submit',cells:[{key:submitFocusKey,center:0},{key:'auth:only',center:1}]});
-    }
-  }
-  const language = useLanguagePicker(() => recover('auth:language'));
   const [editorError, setEditorError] = useState('');
   const beforeEdit = useRef<{ draft: ConnectionDraft; value: string } | null>(null);
 
   const cancelEdit = useCallback(() => {
     const snapshot = beforeEdit.current;
     if (snapshot && document.activeElement instanceof HTMLInputElement) {
-      if (engagedFocusKey === serverUrlFocusKey || engagedFocusKey === portFocusKey) {
+      if (engagedFocusKey && isAddressField(fieldByFocusKey[engagedFocusKey])) {
         setDraft(snapshot.draft);
       } else {
         document.activeElement.value = snapshot.value;
@@ -151,23 +150,14 @@ export function LoginView({
   }, [engagedFocusKey]);
 
   const focus = useFormFocus({
-    root: formRef, scopeKey: loginScopeKey, defaultFocusKey: serverMode === 'renew' ? passwordFocusKey : serverUrlFocusKey,
-    onBack: onBack && (() => { if(!nativeEditorPending.current) onBack(); }),
-    editing: !!engagedFocusKey, blocked: () => busy || nativeEditorPending.current, cancel: cancelEdit,
-    closeModal: language.open ? language.close : undefined,
-    next: {
-      [serverUrlFocusKey]: usernameFocusKey, [portFocusKey]: usernameFocusKey,
-      [usernameFocusKey]: passwordFocusKey, [passwordFocusKey]: serverMode === 'add' ? 'auth:alias' : submitFocusKey, 'auth:alias': submitFocusKey,
-    },
+    ...options, root: formRef, editing: !!engagedFocusKey, cancel: cancelEdit,
+    blocked: () => busy || nativeEditorPending.current,
+    onBack: onBack && (() => { if (!busy && !nativeEditorPending.current) onBack(); }),
   });
-  const { recover } = focus;
-  useEffect(() => {
-    if(serverMode) recover(serverMode === 'renew' ? passwordFocusKey : serverUrlFocusKey);
-  }, [serverMode,recover]);
 
   function clearError() {
     setEditorError('');
-    if (error) onClearError?.();
+    onClearError?.();
   }
 
   function chooseProtocol(protocol: ServerProtocol) {
@@ -178,23 +168,20 @@ export function LoginView({
     }
   }
 
-  function finishField(key: LoginField, value: string) {
-    if (key === serverUrlFocusKey || key === portFocusKey) {
-      const next = connectionFields(key === serverUrlFocusKey
+  function finishField(key: EditorField, value: string) {
+    const name = fieldByFocusKey[key];
+    if (isAddressField(name)) {
+      const next = connectionFields(name === 'serverUrl'
         ? { ...draft, host: value } : { ...fields.normalized, port: value });
       setDraft(next.normalized);
-      if (key === serverUrlFocusKey && !next.validHost) return t('请填写有效的域名、IP 或完整网址。');
-      if (key === portFocusKey && !next.validPort) return t('端口请留空或填写 1–65535。');
+      if (name === 'serverUrl' && !next.validHost) return t('请填写有效的域名、IP 或完整网址。');
+      if (name === 'port' && !next.validPort) return t('端口请留空或填写 1–65535。');
     }
     if (key === usernameFocusKey && !value.trim()) return t('请填写用户名。');
     return '';
   }
 
-  useEffect(() => {
-    if (error) recover(credentialError ? passwordFocusKey : serverUrlFocusKey);
-  }, [error, errorRequestId, credentialError, recover]);
-
-  async function editNativeField(focusKey: LoginField) {
+  async function editNativeField(focusKey: EditorField) {
     const field = fieldByFocusKey[focusKey];
     const input = formRef.current?.elements.namedItem(field);
     if (busy || nativeEditorPending.current || !(input instanceof HTMLInputElement)) {
@@ -206,7 +193,7 @@ export function LoginView({
     try {
       const result = await editWithHost(input, field, input.value);
       if (input.isConnected && typeof result.value === 'string') {
-        if (field === 'username' || field === 'password' || field === 'alias') input.value = result.value;
+        if (!isAddressField(field)) input.value = field === 'alias' ? result.value.slice(0, 32) : result.value;
         const issue = finishField(focusKey, result.value);
         if (issue) setEditorError(issue);
         else accepted = true;
@@ -221,23 +208,7 @@ export function LoginView({
     }
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (busy || language.open || nativeEditorPending.current) return;
-    const data = new FormData(event.currentTarget);
-    const failed = !fields.validHost ? serverUrlFocusKey : !fields.validPort ? portFocusKey
-      : !String(data.get('username') ?? '').trim() ? usernameFocusKey : null;
-    if (failed) {
-      setEditorError(finishField(failed, String(data.get(fieldByFocusKey[failed]) ?? '')));
-      recover(failed);
-      return;
-    }
-    setEditorError('');
-    setDraft(fields.normalized);
-    onSubmit(event, fields.address, only.current);
-  }
-
-  function binding(key: LoginField) {
+  function binding(key: EditorField) {
     return {
       name: fieldByFocusKey[key],
       focusKey: key,
@@ -253,6 +224,108 @@ export function LoginView({
       },
       onFinish: (value: string) => setEditorError(finishField(key, value)),
     };
+  }
+
+  function validate() {
+    const failed = !fields.validHost ? (route ? 'route:url' : serverUrlFocusKey)
+      : !fields.validPort ? (route ? 'route:port' : portFocusKey) : null;
+    if (failed) {
+      setEditorError(finishField(failed, !fields.validHost ? draft.host : fields.normalized.port));
+      focus.recover(failed);
+      return null;
+    }
+    setEditorError('');
+    setDraft(fields.normalized);
+    return fields.address;
+  }
+
+  return { route, formRef, focus, busy, binding, nativeEditorPending, engagedFocusKey, editorError, setEditorError,
+    clearError, draft, setDraft, fields, chooseProtocol, validate };
+}
+
+export function ConnectionInputs({ editor }: { editor: ReturnType<typeof useConnectionEditor> }) {
+  const { route, binding, draft, setDraft, fields, chooseProtocol, busy } = editor;
+  return <>
+    <div className="login-server">
+      <AuthTextInput {...binding(route ? 'route:url' : serverUrlFocusKey)} autoComplete="url" icon={Server}
+        label={route ? bilingual('线路地址', 'Route address') : t('服务器地址')} placeholder={t('192.168.1.10 或 media.example')}
+        value={draft.host} aria-describedby="address-help"
+        onChange={event => setDraft({ ...draft, host: event.currentTarget.value })}
+        spellCheck={false} autoCapitalize="none" required inputMode="url" />
+      <p id="address-help" aria-live="polite">{fields.protocol === 'http'
+        ? t('HTTP 不加密登录信息，仅建议在可信局域网使用')
+        : t('只需填写 IP 或域名，也可粘贴完整网址')}</p>
+    </div>
+    <div className="login-connection">
+      <div className="login-protocols" role="group" aria-label={t('连接协议')}>
+        <span>{t('协议')}</span>
+        {(['http', 'https'] as const).map(protocol => (
+          <Focusable key={protocol} focusKey={(route ? 'route:' : 'auth:') + protocol}
+            className="login-protocol" disabled={busy}
+            aria-pressed={fields.protocol === protocol}
+            onSelect={() => chooseProtocol(protocol)}>
+            {protocol.toUpperCase()}
+          </Focusable>
+        ))}
+      </div>
+      <AuthTextInput {...binding(route ? 'route:port' : portFocusKey)} icon={Hash} label={t('端口')} optional
+        autoComplete="off" inputMode="numeric" placeholder={String(fields.defaultPort)}
+        value={fields.normalized.port}
+        onChange={event => setDraft({ ...fields.normalized, port: event.currentTarget.value })} />
+    </div>
+  </>;
+}
+
+export function LoginView({
+  initialAccount, serverMode, onBack,
+  busy,
+  error,
+  errorRequestId,
+  nativeTextEntry = false,
+  credentialError,
+  onClearError,
+  onSubmit,
+}: LoginViewProps) {
+  const language = useLanguagePicker(() => recover('auth:language'));
+  const editor = useConnectionEditor({
+    mode: 'login', initialUrl: initialAccount?.serverUrl, busy, nativeTextEntry, onClearError: error ? onClearError : undefined,
+    scopeKey: loginScopeKey, defaultFocusKey: serverMode === 'renew' ? passwordFocusKey : serverUrlFocusKey,
+    onBack, closeModal: language.open ? language.close : undefined,
+    next: {
+      [serverUrlFocusKey]: usernameFocusKey, [portFocusKey]: usernameFocusKey,
+      [usernameFocusKey]: passwordFocusKey, [passwordFocusKey]: serverMode === 'add' ? 'auth:alias' : submitFocusKey, 'auth:alias': submitFocusKey,
+    },
+  });
+  const { formRef, focus, fields, editorError, setEditorError, engagedFocusKey, binding, nativeEditorPending, clearError } = editor;
+  const { recover } = focus;
+  const lanes = loginLanes(fields.protocol);
+  const only = useRef(false);
+  if (serverMode) {
+    lanes[0] = {id:'heading', cells:[{key:'auth:language',center:0},{key:'auth:close',center:1}]};
+    if (serverMode === 'add') {
+      lanes.splice(-1,1, {id:'alias', cells:[{key:'auth:alias',center:0}]},
+        {id:'submit',cells:[{key:submitFocusKey,center:0},{key:'auth:only',center:1}]});
+    }
+  }
+  useEffect(() => {
+    if(serverMode) recover(serverMode === 'renew' ? passwordFocusKey : serverUrlFocusKey);
+  }, [serverMode,recover]);
+
+  useEffect(() => {
+    if (error) recover(credentialError ? passwordFocusKey : serverUrlFocusKey);
+  }, [error, errorRequestId, credentialError, recover]);
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || language.open || nativeEditorPending.current) return;
+    const address = editor.validate();
+    if (!address) return;
+    if (!String(new FormData(event.currentTarget).get('username') ?? '').trim()) {
+      setEditorError(t('请填写用户名。'));
+      recover(usernameFocusKey);
+      return;
+    }
+    onSubmit(event, address, only.current);
   }
 
   return (
@@ -287,33 +360,7 @@ export function LoginView({
             </Focusable>
             {onBack && <Focusable focusKey="auth:close" className="server-close" onSelect={onBack} aria-label={t('关闭')}><X/></Focusable>}
           </div>
-          <div className="login-server">
-            <AuthTextInput {...binding(serverUrlFocusKey)} autoComplete="url" icon={Server}
-              label={t('服务器地址')} placeholder={t('192.168.1.10 或 media.example')}
-              value={draft.host} aria-describedby="address-help"
-              onChange={event => setDraft({ ...draft, host: event.currentTarget.value })}
-              spellCheck={false} autoCapitalize="none" required inputMode="url" />
-            <p id="address-help" aria-live="polite">{fields.protocol === 'http'
-              ? t('HTTP 不加密登录信息，仅建议在可信局域网使用')
-              : t('只需填写 IP 或域名，也可粘贴完整网址')}</p>
-          </div>
-          <div className="login-connection">
-            <div className="login-protocols" role="group" aria-label={t('连接协议')}>
-              <span>{t('协议')}</span>
-              {(['http', 'https'] as const).map(protocol => (
-                <Focusable key={protocol} focusKey={'auth:' + protocol}
-                  className="login-protocol" disabled={busy}
-                  aria-pressed={fields.protocol === protocol}
-                  onSelect={() => chooseProtocol(protocol)}>
-                  {protocol.toUpperCase()}
-                </Focusable>
-              ))}
-            </div>
-            <AuthTextInput {...binding(portFocusKey)} icon={Hash} label={t('端口')} optional
-              autoComplete="off" inputMode="numeric" placeholder={String(fields.defaultPort)}
-              value={fields.normalized.port}
-              onChange={event => setDraft({ ...fields.normalized, port: event.currentTarget.value })} />
-          </div>
+          <ConnectionInputs editor={editor} />
           <AuthTextInput {...binding(usernameFocusKey)} autoComplete="username" defaultValue={initialAccount?.userName}
             icon={UserRound} label={t('用户名')} placeholder={t('输入用户名')} required />
           <AuthTextInput {...binding(passwordFocusKey)} autoComplete="current-password"
