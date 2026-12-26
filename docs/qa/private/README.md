@@ -4,6 +4,37 @@
 
 本目录只提交本页和两个脱敏模板。真实服务器地址、账号、令牌、条目标识、文件路径、媒体、截图和报告保存在本地。下列命令从仓库根目录运行。
 
+## 检查 Emby 账号
+
+使用 Node.js 24 和 PowerShell 7。在每个需要远程测试的工作树根目录创建 `.private/emby-qa.json`，在本机填写一次即可。Git 会忽略这个明文文件。请勿把内容粘贴到对话或日志里。
+
+```json
+{
+  "serverUrl": "https://main.example.invalid/emby",
+  "username": "",
+  "password": "",
+  "routes": {
+    "backup": "https://backup.example.invalid/emby"
+  }
+}
+```
+
+```powershell
+node tools/emby.mjs qa list                     # 仅列出线路别名，不联网
+node tools/emby.mjs qa                          # 主线路登录、媒体库元数据探测和退出
+node tools/emby.mjs qa --route backup           # 只检查指定线路
+node tools/emby.mjs qa --all                    # 逐条检查，任一失败则最终返回非零
+node tools/emby.mjs qa manifest                 # 生成或覆盖主线路的播放清单
+node tools/emby.mjs qa manifest --route backup  # 为指定线路单独生成或覆盖清单
+node tools/emby.mjs local                       # 本地实验账号登录和样片 Range 校验
+```
+
+`serverUrl` 对应 `main`。单线路可省略 `routes`。其他别名会出现在输出和文件名中，请使用不含隐私信息的短名称，限 1 至 40 个小写英文字母、数字、下划线或连字符，以字母或数字开头。
+
+所有线路共用同一账号，只填写你信任的同一台 Emby 服务器的 HTTPS API 根地址，保留路径前缀。脚本不跟随重定向，不在失败后自动切线。`--all` 会继续检查余下线路，仅用于探测。清单写入 `docs/qa/private/`，主线路使用 `emby-reference-manifest.local.json`，其他线路使用 `emby-reference-manifest.<别名>.local.json`。
+
+[本地实验](../local-emby-lab.md)沿用自己的账号。已安装应用继续使用自己的登录会话。
+
 ## 界面样本
 
 复制[界面模板](ui-real-samples.template.json)为同目录下的 `ui-real-samples.local.json`，填入测试账号可访问的真实条目。用保存的会话验证界面，不要恢复已退役的模拟页面路由。
@@ -18,7 +49,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\Write-AppUiSampleComma
 
 可从[公开清单](../playback-quality-reference-manifest.example.json)选取 HTTP 直链，或复制[播放模板](reference-manifest.template.json)为 `emby-reference-manifest.local.json`，替换示例标识、地址和媒体预期。真实账号播放可能更新服务端观看记录。
 
-如需从 Emby 生成清单，先在本地进程设置 `NOIRAPLAYER_QA_SERVER_URL`、`NOIRAPLAYER_QA_USERNAME`、`NOIRAPLAYER_QA_PASSWORD`。以下命令会写入指定清单，保留手工修改时另选文件名。
+如需自定义清单路径或数量，也可在本地进程设置 `NOIRAPLAYER_QA_SERVER_URL`、`NOIRAPLAYER_QA_USERNAME`、`NOIRAPLAYER_QA_PASSWORD`。以下命令会写入指定清单，保留手工修改时另选文件名。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\quality-run\New-PrivateEmbyReferenceManifest.ps1 -OutputPath docs\qa\private\emby-reference-manifest.local.json -Limit 1000
