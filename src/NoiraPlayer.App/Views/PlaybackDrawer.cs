@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using NoiraPlayer.App.Services;
 using NoiraPlayer.Core.Playback;
+using Windows.Foundation;
 using Windows.UI.Core;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Automation;
@@ -23,6 +24,38 @@ internal sealed record DrawerRow(Field Kind, Control Control, Image Layer,
     public bool Enabled => Control.IsEnabled && Control.Visibility == Visibility.Visible;
     public bool Selected => Choice?.Selected == true;
     public string? Key => Choice?.Key;
+}
+
+// The nine-slice Orbit image has a natural size even at opacity zero.
+// Only the button (including wrapped text) determines the row's size.
+internal sealed partial class DrawerChoiceRow : Panel
+{
+    private readonly Button _button;
+    private readonly Image _glow;
+
+    public DrawerChoiceRow(Button button, Image glow)
+    {
+        _button = button;
+        _glow = glow;
+        Children.Add(glow);
+        Children.Add(button);
+    }
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        _button.Measure(availableSize);
+        var size = _button.DesiredSize;
+        _glow.Measure(size);
+        return size;
+    }
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        var slot = new Rect(default, finalSize);
+        _glow.Arrange(slot);
+        _button.Arrange(slot);
+        return finalSize;
+    }
 }
 
 // Presenter for the single fitted XAML surface. The caller supplies a form or
@@ -100,16 +133,18 @@ internal sealed class PlaybackDrawer
         // Use typed XAML references. Untyped resource lookups can fail to
         // project Style under NativeAOT.
         var layer = new Image { Style = GlowTemplate.Style };
-        var button = new Button { Style = ButtonTemplate.Style, Content = content };
+        var button = new Button
+        {
+            Style = ButtonTemplate.Style,
+            Content = content,
+            MinHeight = choice.Detail == null ? 54 : 74
+        };
         var name = choice.Title + (choice.Selected ? AppLanguage.Text("，当前选项", ", current selection") : "") +
             (choice.Detail == null ? "" : " " + choice.Detail);
         AutomationProperties.SetName(button, name);
         ToolTipService.SetToolTip(button, name);
         button.Click += Choice_OnClick;
-        var row = new Grid { MinHeight = choice.Detail == null ? 54 : 74 };
-        row.Children.Add(layer);
-        row.Children.Add(button);
-        ChoiceRows.Children.Add(row);
+        ChoiceRows.Children.Add(new DrawerChoiceRow(button, layer));
         _choices.Add(new(Field.Choice, button, layer, choice));
     }
 

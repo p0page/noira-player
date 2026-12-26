@@ -34,6 +34,24 @@ public sealed class PlaybackOverlayLayoutTests
         Assert.Equal(108, PlaybackOverlayLayout.DrawerOffset(140, 300, 620, -32, 106, 106));
     }
 
+    [Theory]
+    [InlineData(54, 42)]   // audio or subtitle
+    [InlineData(64, 52)]   // wrapped source
+    [InlineData(74, 62)]   // route with its address
+    [InlineData(132, 120)] // long source name
+    public void Drawer_Scrolls_Only_The_Clipped_Part_Of_Each_Choice_And_Its_Glow(
+        double buttonHeight, double expectedScroll)
+    {
+        const double viewport = 620, buttonTop = 576, bleed = 32;
+        var top = buttonTop - bleed;
+        var bottom = buttonTop + buttonHeight + bleed;
+        var offset = PlaybackOverlayLayout.DrawerOffset(0, 300, viewport, top, bottom, bottom);
+        Assert.Equal(expectedScroll, offset);
+        // Image loading or highlighting the same row must not add a second jump.
+        Assert.Equal(offset, PlaybackOverlayLayout.DrawerOffset(offset, 300, viewport,
+            top - offset, bottom - offset, bottom - offset));
+    }
+
     [Fact]
     public void Desktop_Caps_Chrome_And_Preserves_Narrow_Controls()
     {
