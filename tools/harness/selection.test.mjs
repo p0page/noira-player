@@ -76,6 +76,10 @@ test('a recovery must follow an actual cut and transfer new bytes on the resumed
   const trace={originUtc:1000,events:[{request:0,offset:2097152,actualMs:12,disconnect:true}],
     requests:[{status:206,offset:0,bytes:2097152},{status:206,atMs:15,firstByteMs:17,offset:2097152,bytes:12345}]};
   assert.equal(recovered(trace,lines),true);
+  assert.equal(recovered(trace,['1018 pause']),true);
+  assert.equal(recovered(trace,['1017 pause',...lines]),false);
+  assert.equal(recovered(trace,['1016 pause']),false);
+  assert.equal(recovered(trace,[]),false);
   for(const bad of [{offset:0},{offset:2300000},{bytes:0},{status:200},{atMs:0},{offset:2097151},{firstByteMs:170},{firstByteMs:560}]){
     assert.equal(recovered({...trace,requests:[trace.requests[0],{...trace.requests[1],...bad}]},lines),false);
   }
@@ -110,7 +114,7 @@ test('the application proxy cuts only the selected movie and verifies a range re
     const res=await fetch('http://127.0.0.1:'+port+'/emby'+movie,{headers:{Range:'bytes=0-'}});
     assert.deepEqual(Buffer.from(await res.arrayBuffer()),sent);
   },{ephemeral:true,disconnect:false});
-  const {transport}=await withFault(base,'75',{url:base+movie,size,headers:{}},async port=>{
+  const {transport,pause}=await withFault(base,'75',{url:base+movie,size,headers:{}},async port=>{
     const proxy='http://127.0.0.1:'+port+'/emby';
     assert.equal(await (await fetch(proxy+'/Videos/76/stream.mkv')).text(),'passthrough');
     const first=await fetch(proxy+movie,{headers:{Range:'bytes=0-'}});
@@ -119,10 +123,13 @@ test('the application proxy cuts only the selected movie and verifies a range re
     const retry=await fetch(proxy+movie,{headers:{Range:'bytes='+cut+'-','If-Range':'"fixture"'}});
     assert.equal(retry.status,206);
     assert.deepEqual(Buffer.from(await retry.arrayBuffer()),sent.subarray(cut));
-    return {};
+    // Use the proxy's monotonic clock. Its relative write times round to whole
+    // milliseconds, so place the synthetic pause one tick after receipt.
+    return {pause:Math.ceil(performance.timeOrigin+performance.now())+1};
   },{ephemeral:true});
   assert.equal(transport.requests.length,2);
-  assert.equal(recovered(transport,[(Date.now()+1)+' pause']),true);
+  assert.equal(transport.requests[1].ifRange,true);
+  assert.equal(recovered(transport,[pause+' pause']),true);
 });
 
 test('soak measures memory for the entire ten minutes, not just startup',()=>{
