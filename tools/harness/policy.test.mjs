@@ -20,6 +20,7 @@ test('a test-only change schedules its actual worker, even outside full regressi
     ['tools/harness/native.mjs','native-matrix'],
     ['tools/harness/surround-playback.mjs','native-matrix'],
     ['tools\\harness\\mkv-recovery.mjs','native-matrix'],
+    ['tools/harness/av-sync-recovery.mjs','native-matrix'],
     ['tests/NoiraPlayer.Native.Tests/AudioOutputTests.cpp','native-matrix'],
     ['tests/NoiraPlayer.Native.Tests/HttpMediaInputTests.cpp','native-matrix'],
     ['tests/NoiraPlayer.Native.Tests/NativePlaybackGraphHeadlessSmokeTests.cpp','native-matrix']

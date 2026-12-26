@@ -2,6 +2,7 @@
 
 #include "AudioBufferAccumulator.h"
 #include "AudioDecoder.h"
+#include "AudioPlaybackClock.h"
 
 #include <deque>
 #include <memory>
@@ -23,7 +24,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         void Resume() noexcept;
         void Stop() noexcept;
         void SwitchStream(int32_t audioStreamIndex);
-        void Flush() noexcept;
+        void Flush();
         bool SubmitFrame(DecodedAudioFrame const& frame);
         bool DrainPendingFrame();
         size_t QueuedBufferCount() const;
@@ -48,9 +49,10 @@ namespace winrt::NoiraPlayer::Native::implementation
             AudioRenderer& m_owner;
         };
 
+        HRESULT CreateSourceVoice(IXAudio2SourceVoice** target) noexcept;
         void CloseAudioDevice() noexcept;
-        void OnBufferEnd(void* context) noexcept;
-        void ResetClock() noexcept;
+        void ResetBuffers() noexcept;
+        void ReleaseBuffer(void* context, bool played) noexcept;
         bool SubmitAccumulatedBuffer(AccumulatedAudioBuffer buffer);
         uint64_t CurrentSamplesPlayed() const noexcept;
         AudioOutput m_output{};
@@ -61,12 +63,10 @@ namespace winrt::NoiraPlayer::Native::implementation
         IXAudio2SourceVoice* m_sourceVoice{nullptr};
         mutable std::mutex m_bufferMutex;
         AudioBufferAccumulator m_audioBufferAccumulator;
-        std::deque<std::shared_ptr<std::vector<uint8_t>>> m_submittedBuffers;
-        int64_t m_clockBasePositionTicks{0};
-        uint64_t m_clockBaseSamplesPlayed{0};
+        std::deque<std::shared_ptr<AccumulatedAudioBuffer>> m_submittedBuffers;
+        AudioPlaybackClock m_clock;
         int32_t m_selectedAudioStreamIndex{0};
         bool m_hasSelection{false};
-        bool m_hasClockBase{false};
         bool m_open{false};
         bool m_started{false};
         bool m_paused{false};
