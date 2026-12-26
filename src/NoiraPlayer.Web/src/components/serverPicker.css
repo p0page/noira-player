@@ -1,3 +1,14 @@
+.server-stage.session-renewal { z-index: 130; }
+.renewal-address [role="textbox"] {
+  padding: .7em 1.15em;
+  overflow-wrap: anywhere;
+  background: var(--auth-glass);
+  border-radius: .68em;
+  box-shadow: var(--surface-edge);
+}
+.session-background { display: contents; }
+.session-background[inert] { visibility: hidden; }
+
 .server-stage {
   position: fixed;
   inset: 0;
@@ -411,7 +422,6 @@
 .route-panel.route-home .details-dimmer { align-items: flex-start; justify-content: flex-end; padding-top: max(10vh, 5em); background: #02020b78; }
 .route-panel .details-choice > span { flex: 1; min-width: 0; }
 .route-panel .details-choice > svg { width: 1.12em; height: 1.12em; flex: none; }
-.route-panel[aria-busy="true"] button, .route-editor:has([aria-busy="true"]) button { pointer-events: none; }
 .orbit-ui :is(.orbit-switch, .orbit-add) {
   --pill-fill: transparent;
   --pill-shadow: none;

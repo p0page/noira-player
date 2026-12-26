@@ -28,7 +28,7 @@ try {
             new MessageEvent('message', { data: { id, ok: true, result: { session: null, isXbox, servers } } }));
         }
       };
-      window.chrome.webview = host;
+      (window.chrome ??= {}).webview = host;
     }, isXbox);
     await page.goto(server.resolvedUrls.local[0]);
     await page.waitForFunction(() => Boolean(window.showLogin));
@@ -49,6 +49,9 @@ try {
       await Promise.all(document.getAnimations().filter(a => a.effect.getTiming().iterations !== Infinity)
         .map(a => a.finished));
     });
+    const passwords = page.locator('[id^="noira-auth:password--"]');
+    if (await passwords.count() !== 1 || await passwords.getAttribute('type') !== 'password')
+      throw Error('Missing unique protected password control');
     const samples = [];
     async function sample(state) {
       await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
@@ -85,6 +88,9 @@ try {
       }
       await field.click({ timeout: 3000 });
       if (!await field.isEditable()) throw Error('Field did not enter edit mode');
+      if (await field.getAttribute('data-focus-key') === 'auth:password' &&
+          !await passwords.evaluate(input => document.activeElement === input && !input.readOnly))
+        throw Error('Password control lost focus during editing');
       await sample('editing-' + i);
       await field.press('Escape');
       if (await field.isEditable()) throw Error('Field did not exit edit mode');

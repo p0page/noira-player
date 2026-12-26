@@ -207,14 +207,14 @@ namespace winrt::NoiraPlayer::Native::implementation
             Open(0);
         }
 
-        ~SecureMediaStream() { CancelPrepared(); }
+        ~SecureMediaStream() { DiscardResponse(); }
 
         // Only the demux thread may initiate a request. The failed producer
         // will never commit more bytes, so position + unread is stable.
         int64_t MissingOffset() const noexcept
         {
             if (m_historyRemaining || !m_ahead || m_preparedOffset >= 0 || m_responseEnd != m_size || !CanResume() ||
-                !m_signals->Presented || m_signals->Paused) return -1;
+                !m_signals->Presented || ReadAheadSignals::Suspended) return -1;
             auto const left = m_ahead->FailedTail();
             return left >= 128 * 1024 && left < m_size - m_position ? m_position + left : -1;
         }
@@ -232,7 +232,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         // process cap. No byte crosses into AVIO until the normal retry at EIO.
         void PumpPrepared() noexcept
         {
-            if (m_preparedOffset < 0 || m_rejected || m_signals->Paused ||
+            if (m_preparedOffset < 0 || m_rejected || ReadAheadSignals::Suspended ||
                 (m_interrupt.callback && m_interrupt.callback(m_interrupt.opaque))) return;
             try
             {
@@ -293,8 +293,11 @@ namespace winrt::NoiraPlayer::Native::implementation
                 // WinHTTP may abort the next send during rapid seeks while the
                 // previous body is being cancelled. Retry a validated GET once
                 // on a fresh filter. Stop, superseding seeks and the outer deadline win.
-                auto const rangeTimeout = timedRange && error.code() == HRESULT_FROM_WIN32(ERROR_CANCELLED);
-                if ((!rangeTimeout && error.code() != E_ABORT) || m_strongTag.empty() || !m_seekable ||
+                // Previous read cancellation can invalidate the next send's handle.
+                // Limit these errors to a reposition before any response is accepted.
+                auto const interruptedRange = timedRange && (error.code() == HRESULT_FROM_WIN32(ERROR_CANCELLED) ||
+                    error.code() == WININET_E_OPERATION_CANCELLED || error.code() == E_HANDLE);
+                if ((!interruptedRange && error.code() != E_ABORT) || m_strongTag.empty() || !m_seekable ||
                     (m_interrupt.callback && m_interrupt.callback(m_interrupt.opaque))) throw;
                 std::this_thread::sleep_for(std::chrono::milliseconds(25));
                 if (m_interrupt.callback && m_interrupt.callback(m_interrupt.opaque)) throw winrt::hresult_canceled();
@@ -311,6 +314,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         bool Seekable() const noexcept { return m_seekable; }
         int64_t Size() const noexcept { return m_size; }
 #ifdef NOIRA_BUFFER_TEST
+        bool HasPendingRead() const { return m_ahead && m_ahead->HasPendingRead(); }
         uint32_t StagedBytes() const
         {
             return m_staged && m_staged->Ahead ? m_staged->Ahead->Snapshot().Available : 0;
@@ -362,7 +366,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                     // deadline, Stop and Seek interrupt both waits.
                     auto timeout = std::chrono::seconds(!CanResume() ? 20 :
                         (retry && m_signals->Presented ? 12 : 4));
-                    if (!m_ahead && !m_signals->Paused && m_responseEnd - m_position >= 512 * 1024 &&
+                    if (!m_ahead && !ReadAheadSignals::Suspended && m_responseEnd - m_position >= 512 * 1024 &&
                         std::chrono::steady_clock::now() >= m_retry)
                         m_ahead = std::make_unique<MediaReadAhead>(m_responseEnd - m_position, m_signals, m_memory);
                     if (m_ahead)

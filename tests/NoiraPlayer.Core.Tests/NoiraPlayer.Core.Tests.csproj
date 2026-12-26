@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <IsPackable>false</IsPackable>
@@ -10,16 +10,29 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Remove="RouteProbe/**/*.cs" />
+    <Compile Include="..\..\src\NoiraPlayer.App\Services\PlaybackEvents.cs" Link="Services\PlaybackEvents.cs" />
+    <Compile Include="RouteProbe/Platform.cs" Link="Storage/RouteProbePlatform.cs" />
+    <Compile Include="..\..\src\NoiraPlayer.App\Navigation\PlaybackLaunchRequest.cs" Link="Navigation\PlaybackLaunchRequest.cs" />
     <Compile Include="..\..\src\NoiraPlayer.App\Playback\PlaybackReportQueue.cs" Link="Playback\PlaybackReportQueue.cs" />
     <Compile Include="..\..\src\NoiraPlayer.App\Playback\PlaybackSessionCoordinator.cs" Link="Playback\PlaybackSessionCoordinator.cs" />
     <ProjectReference Include="..\..\src\NoiraPlayer.Core\NoiraPlayer.Core.csproj" />
     <Compile Include="..\..\src\NoiraPlayer.App\Web\WebHostInputMessageSerializer.cs" Link="Input\WebHostInputMessageSerializer.cs" />
     <Compile Include="..\..\src\NoiraPlayer.App\Web\WebInputSession.cs" Link="Input\WebInputSession.cs" />
     <Compile Include="..\..\src\NoiraPlayer.App\Web\WebHostControlMessage.cs" Link="Input\WebHostControlMessage.cs" />
+    <Compile Include="..\..\src\NoiraPlayer.App\Storage\SessionRecovery.cs" Link="Storage\SessionRecovery.cs" />
+    <Compile Include="..\..\src\NoiraPlayer.App\Services\SessionValidation.cs" Link="Services\SessionValidation.cs" />
+    <Compile Include="..\..\src\NoiraPlayer.App\Services\EmbyClientFactory.cs" Link="Services\EmbyClientFactory.cs" />
+    <Compile Include="..\..\src\NoiraPlayer.App\Web\NoiraWebBridge.cs" Link="Web\NoiraWebBridge.cs" />
+    <Compile Include="..\..\src\NoiraPlayer.App\Web\NoiraWebBridgeResult.cs" Link="Web\NoiraWebBridgeResult.cs" />
+    <Compile Include="..\..\src\NoiraPlayer.App\ViewModels\LoginViewModel.cs" Link="ViewModels\LoginViewModel.cs" />
     <Compile Include="..\..\src\NoiraPlayer.App\Storage\ApplicationDataSessionStore.cs" Link="Storage\ApplicationDataSessionStore.cs" />
     <Compile Include="..\..\src\NoiraPlayer.App\Storage\PlaybackPreferenceStore.cs" Link="Storage\PlaybackPreferenceStore.cs" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="../../contracts/playback-diagnostics.json" Link="Contracts/playback-diagnostics.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../contracts/login-first.json" Link="Contracts/login-first.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../contracts/local-seek-target.json" Link="Contracts/local-seek-target.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../contracts/route.json" Link="Contracts/route.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../contracts/servers.json" Link="Contracts/servers.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../contracts/playback-info.json" Link="Contracts/playback-info.json" CopyToOutputDirectory="PreserveNewest" />

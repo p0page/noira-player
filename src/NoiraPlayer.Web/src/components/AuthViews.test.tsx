@@ -35,6 +35,11 @@ describe('authentication focus surfaces', () => {
     const username = screen.getByRole('textbox', { name: '用户名' });
     const password = screen.getByLabelText('密码');
     const submit = screen.getByRole('button', { name: '登录 Emby' });
+    for (const [key, control] of Object.entries({ 'server-url': serverUrl, username, password, submit })) {
+      expect(document.querySelectorAll(`[id^="noira-auth:${key}--"]`)).toHaveLength(1);
+      expect(document.getElementById(control.id)).toBe(control);
+    }
+    expect(password).toHaveProperty('type', 'password');
     const scope = document.querySelector<HTMLElement>('[data-focus-scope="auth-login"]');
     expect(scope).not.toBeNull();
 
@@ -61,6 +66,7 @@ describe('authentication focus surfaces', () => {
     dispatchKey(username, 'ArrowDown', 40);
     await waitFor(() => expect(document.activeElement).toBe(username));
     expect(username).toHaveProperty('readOnly', false);
+    expect(document.querySelector('[id^="noira-auth:username--"]')).toBe(document.activeElement);
   });
 
   it('isolates text entry from host navigation and uses Back to leave it without losing focus', async () => {

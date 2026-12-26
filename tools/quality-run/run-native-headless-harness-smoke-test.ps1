@@ -3,6 +3,7 @@ param(
     [string]$SourceRevision = 'smoke-native-headless-real-revision',
     [string]$ImportSourceRevision = 'smoke-native-headless-import-revision',
     [string]$BuildConfiguration = 'Debug',
+    [switch]$DisableDv5,
     [switch]$SubtitleTimelineOnly,
     [switch]$ParserContractOnly,
     [switch]$IsolatedOutput,
@@ -13,7 +14,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+. (Join-Path $PSScriptRoot 'NativeTestTools.ps1')
+$repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
 $repoIdentityBytes = [System.Text.Encoding]::UTF8.GetBytes($repoRoot.ToLowerInvariant())
 $repoIdentityHasher = [System.Security.Cryptography.SHA256]::Create()
 $repoIdentityHash = $repoIdentityHasher.ComputeHash($repoIdentityBytes)
@@ -116,10 +118,7 @@ function New-NativePlaybackSdrSample {
     $sampleDirectory = Join-Path $smokeRoot 'samples'
     New-Item -ItemType Directory -Path $sampleDirectory -Force | Out-Null
     $samplePath = Join-Path $sampleDirectory ($Name + '.mp4')
-    $ffmpeg = 'C:\Program Files\FFmpeg\bin\ffmpeg.exe'
-    if (-not (Test-Path -LiteralPath $ffmpeg)) {
-        throw "ffmpeg.exe was not found at $ffmpeg."
-    }
+    $ffmpeg = Resolve-NativeMediaTool ffmpeg.exe
 
     & $ffmpeg `
         -y `
@@ -150,10 +149,7 @@ function New-NativePlaybackHdr10Sample {
     $sampleDirectory = Join-Path $smokeRoot 'samples'
     New-Item -ItemType Directory -Path $sampleDirectory -Force | Out-Null
     $samplePath = Join-Path $sampleDirectory ($Name + '.mp4')
-    $ffmpeg = 'C:\Program Files\FFmpeg\bin\ffmpeg.exe'
-    if (-not (Test-Path -LiteralPath $ffmpeg)) {
-        throw "ffmpeg.exe was not found at $ffmpeg."
-    }
+    $ffmpeg = Resolve-NativeMediaTool ffmpeg.exe
 
     & $ffmpeg `
         -y `
@@ -193,10 +189,7 @@ Native headless English subtitle smoke
 Native headless Spanish subtitle smoke
 
 "@ | Set-Content -LiteralPath $subtitle2Path -Encoding UTF8
-    $ffmpeg = 'C:\Program Files\FFmpeg\bin\ffmpeg.exe'
-    if (-not (Test-Path -LiteralPath $ffmpeg)) {
-        throw "ffmpeg.exe was not found at $ffmpeg."
-    }
+    $ffmpeg = Resolve-NativeMediaTool ffmpeg.exe
 
     & $ffmpeg `
         -y `
@@ -243,10 +236,7 @@ Native headless Spanish subtitle smoke
 function Assert-NativePlaybackAvSample {
     param([string]$SampleUrl)
 
-    $ffprobe = 'C:\Program Files\FFmpeg\bin\ffprobe.exe'
-    if (-not (Test-Path -LiteralPath $ffprobe)) {
-        throw "ffprobe.exe was not found at $ffprobe."
-    }
+    $ffprobe = Resolve-NativeMediaTool ffprobe.exe
 
     $samplePath = ([System.Uri]$SampleUrl).LocalPath
     $probeJson = & $ffprobe `
@@ -281,74 +271,19 @@ function Assert-NativePlaybackAvSample {
     }
 }
 
-function Get-AppRuntimePath {
-    $candidates = @(
-        $env:NOIRAPLAYER_VCRUNTIME140_APP_PATH,
-        'C:\Program Files (x86)\Microsoft SDKs\UWPNuGetPackages\microsoft.net.native.compiler\1.7.6\tools\x64\ilc\lib\MSCRT\vcruntime140_app.dll',
-        (Join-Path $HOME '.nuget\packages\microsoft.web.webview2\1.0.2849.39\tools\wv2winrt\vcruntime140_app.dll'),
-        'C:\Program Files\PowerToys\KeyboardManagerEditor\vcruntime140_app.dll',
-        'C:\Program Files\Microsoft OneDrive\26.113.0614.0004\vcruntime140_app.dll'
-    ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
-
-    foreach ($candidate in $candidates) {
-        if (Test-Path -LiteralPath $candidate) {
-            return (Resolve-Path $candidate).Path
-        }
-    }
-
-    throw 'Could not locate vcruntime140_app.dll required by the FFmpegInteropX UWP native DLLs.'
-}
-
-function Resolve-NativeFfmpegPackagePath {
-    $packagesConfigPath = Join-Path $repoRoot 'src\NoiraPlayer.Native\packages.config'
-    [xml]$packagesConfig = Get-Content -LiteralPath $packagesConfigPath -Raw
-    $package = @($packagesConfig.packages.package) |
-        Where-Object { $_.id -eq 'FFmpegInteropX.UWP.FFmpeg' } |
-        Select-Object -First 1
-    if ($null -eq $package -or [string]::IsNullOrWhiteSpace([string]$package.version)) {
-        throw 'FFmpegInteropX.UWP.FFmpeg is not declared in Native packages.config.'
-    }
-
-    $version = [string]$package.version
-    $globalPackagesRoot = if ([string]::IsNullOrWhiteSpace($env:NUGET_PACKAGES)) {
-        Join-Path ([Environment]::GetFolderPath('UserProfile')) '.nuget\packages'
-    }
-    else {
-        $env:NUGET_PACKAGES
-    }
-    $candidates = @(
-        (Join-Path $repoRoot "src\NoiraPlayer.Native\packages\FFmpegInteropX.UWP.FFmpeg.$version"),
-        (Join-Path $globalPackagesRoot "ffmpeginteropx.uwp.ffmpeg\$version")
-    )
-
-    foreach ($candidate in $candidates) {
-        if ((Test-Path -LiteralPath (Join-Path $candidate 'include\libavcodec\avcodec.h')) -and
-            (Test-Path -LiteralPath (Join-Path $candidate 'runtimes\win-x64\native\avcodec.lib'))) {
-            return (Resolve-Path -LiteralPath $candidate).Path
-        }
-    }
-
-    throw ('Could not locate FFmpegInteropX.UWP.FFmpeg ' + $version + ' in repo-local or global NuGet package roots.')
-}
-
 function Build-NativePlaybackGraphHelper {
     param(
         [string]$OutputDirectory
     )
 
-    $vcvars = 'C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat'
-    if (-not (Test-Path -LiteralPath $vcvars)) {
-        $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-        $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-        $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
-    }
-
+    $compiler = Initialize-NativeCompiler
+    $nativeRoot = Join-Path $repoRoot 'src\NoiraPlayer.Native'
+    $ffmpegPackage = Resolve-NativeFfmpegPackagePath -RepoRoot $repoRoot
+    $libPath = Join-Path $ffmpegPackage 'runtimes\win-x64\native'
     New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
-    $ffmpegPackage = Resolve-NativeFfmpegPackagePath
-    Copy-Item -Path (Join-Path $ffmpegPackage 'runtimes\win-x64\native\*.dll') -Destination $OutputDirectory -Force
-    Copy-Item -LiteralPath (Get-AppRuntimePath) -Destination $OutputDirectory -Force
+    Get-ChildItem -LiteralPath $libPath -Filter '*.dll' -File | Copy-Item -Destination $OutputDirectory -Force
+    Copy-Item -LiteralPath (Resolve-AppRuntimePath) -Destination "$OutputDirectory\vcruntime140_app.dll" -Force
 
-    $include = '/I src\NoiraPlayer.Native /I "' + (Join-Path $ffmpegPackage 'include') + '"'
     $testName = if ($SubtitleTimelineOnly) { 'SubtitleTimelineTests' } else { 'NativePlaybackGraphHeadlessSmokeTests' }
     $sources = @(
         "tests\NoiraPlayer.Native.Tests\$testName.cpp",
@@ -368,15 +303,18 @@ function Build-NativePlaybackGraphHelper {
         'src\NoiraPlayer.Native\Media\SubtitleDecoder.cpp',
         'src\NoiraPlayer.Native\Media\SubtitleRenderer.cpp',
         'src\NoiraPlayer.Native\Media\PlaybackGraph.cpp'
-    ) -join ' '
-    $libs = 'd3d11.lib dxgi.lib d2d1.lib dwrite.lib d3dcompiler.lib xaudio2.lib windowsapp.lib avcodec.lib avformat.lib avutil.lib swresample.lib swscale.lib'
-    $libPath = Join-Path $ffmpegPackage 'runtimes\win-x64\native'
+    ) | ForEach-Object { Join-Path $repoRoot $_ }
+    $libs = 'd3d11.lib','dxgi.lib','d2d1.lib','dwrite.lib','d3dcompiler.lib','xaudio2.lib','windowsapp.lib',
+        'avcodec.lib','avformat.lib','avutil.lib','swresample.lib','swscale.lib'
     $helperExe = Join-Path $OutputDirectory "$testName.exe"
-    $command = '"' + $vcvars + '" >nul && cl /nologo /MP /DNOIRA_HEADLESS_MEDIA_TEST /std:c++20 /EHsc /DWIN32_LEAN_AND_MEAN /DWINRT_LEAN_AND_MEAN ' + $include + ' /Fo:"' + $OutputDirectory + '\\" ' + $sources + ' /Fe:"' + $helperExe + '" /link /LIBPATH:"' + $libPath + '" ' + $libs
+    # Match the default app build. The offscreen swap chain is still SDR.
+    $dv5 = @()
+    if (!$DisableDv5) { $dv5 += '/DNOIRA_ENABLE_DV5' }
 
-    Push-Location $repoRoot
+    Push-Location -LiteralPath $OutputDirectory
     try {
-        cmd /c $command | ForEach-Object { Write-Host $_ }
+        Invoke-NativeCompiler $compiler /MP /DNOIRA_HEADLESS_MEDIA_TEST @dv5 "/I$nativeRoot" "/I$ffmpegPackage\include" `
+            @sources "/Fe:$helperExe" /link "/LIBPATH:$libPath" @libs | ForEach-Object { Write-Host $_ }
         if ($LASTEXITCODE -ne 0) {
             throw 'Failed to build native playback graph helper.'
         }
@@ -487,29 +425,21 @@ function Assert-NativeNetworkReconnectRecovery {
         -RedirectStandardError $serverStderr
 
     try {
-        $ready = $false
-        for ($attempt = 0; $attempt -lt 50; $attempt++) {
+        # A cold PowerShell launch can take several seconds on busy QA hosts.
+        # This deadline applies only to server startup, before the playback scenario.
+        $startup = [Diagnostics.Stopwatch]::StartNew()
+        while ($true) {
             if ($server.HasExited) {
+                throw "Fault server for $artifactName exited before readiness with exit code $($server.ExitCode)."
+            }
+            if ($startup.Elapsed.TotalSeconds -ge 30) {
+                throw "Timed out after 30 seconds waiting for the fault server for $artifactName to become ready."
+            }
+            if ((Test-Path -LiteralPath $serverStdout) -and
+                (Get-Content -LiteralPath $serverStdout -Raw) -match 'faultServerReady') {
                 break
             }
-
-            $readyOutput = if (Test-Path -LiteralPath $serverStdout) {
-                Get-Content -LiteralPath $serverStdout -Raw | Out-String
-            }
-            else {
-                ''
-            }
-            if (-not [string]::IsNullOrWhiteSpace($readyOutput) -and
-                $readyOutput -match 'faultServerReady') {
-                $ready = $true
-                break
-            }
-
             Start-Sleep -Milliseconds 100
-        }
-
-        if (-not $ready) {
-            throw 'Deterministic network reconnect server did not become ready.'
         }
 
         $networkManifestPath = Join-Path $networkRoot 'manifest.json'
@@ -1043,6 +973,7 @@ function New-NativeHeadlessParserFixtureOutput {
         videoRenderDirectCopyFrameCount = '0'
         videoRenderVideoProcessorFrameCount = '2'
         videoRenderBgraFrameCount = '0'
+        videoRenderRgbShaderFrameCount = '0'
         videoRenderPostProcessFrameCount = '1'
         videoProcessorSetupCpuSampleCount = '2'
         videoProcessorSetupCpuDurationMsP50 = '0.1'
@@ -1551,19 +1482,82 @@ function Assert-NativeHeadlessParserContracts {
         $failures.Add('A missing local media source was not preserved as a non-retriable sample error from the native open boundary.')
     }
 
+    $profile5Fields = @{
+        sourceCodec = 'hevc'
+        track0Codec = 'hevc'
+        sourceHdrKind = 'DolbyVisionProfile5'
+        sourceVideoRange = 'Dolby_Vision'
+        sourceIsDolbyVision = '1'
+        sourceDolbyVisionProfile = '5'
+        sourceDolbyVisionCompatibilityId = '0'
+        sourceHasHdr10BaseLayer = '0'
+        sourceHasHlgBaseLayer = '0'
+        dxgiInput = 'RGB_FULL_G22_NONE_P709'
+        dxgiOutput = 'RGB_FULL_G22_NONE_P709'
+        conversionStatus = 'validated'
+        isVideoProcessorColorSpaceValidated = '1'
+        decodedVideoFrames = '30'
+        hardwareDecodedVideoFrames = '30'
+        renderedVideoFrames = '30'
+        renderPasses = '31'
+        videoRenderVideoProcessorFrameCount = '30'
+        videoRenderPostProcessFrameCount = '0'
+        videoProcessorPostProcessCpuSampleCount = '0'
+    }
+    foreach ($phase in 'Setup', 'ViewTarget', 'Clear', 'Blt') {
+        $profile5Fields["videoProcessor${phase}CpuSampleCount"] = '30'
+    }
+    foreach ($percentile in 'P50', 'P95', 'P99', 'Max') {
+        $profile5Fields["videoProcessorPostProcessCpuDurationMs$percentile"] = '0'
+    }
+    $profile5 = Invoke-NativeHeadlessParserFixtureCase `
+        -FixtureHelper $fixtureHelper -HeadlessDll $headlessDll -Root $Root -Name 'observed-dv-profile5' `
+        -HelperOutput (New-NativeHeadlessParserFixtureOutput -Overrides $profile5Fields)
+    if ($profile5.ExitCode -ne 0 -or
+        $profile5.Report.report.result -ne 'pass' -or
+        $profile5.Report.report.source.hdrKind -ne 'DolbyVisionProfile5' -or
+        $profile5.Report.report.source.dolbyVisionProfile -ne 5 -or
+        $profile5.Report.report.source.isDirectPlayable -ne $true -or
+        $profile5.Report.report.display.isHdrOutputActive -ne $false) {
+        $failures.Add('Headless Profile 5 must preserve native playback evidence without claiming an active HDR display.')
+    }
+
+    $shaderFields = $profile5Fields.Clone()
+    $shaderFields.conversionStatus = 'rgb-shader-scale'
+    $shaderFields.isVideoProcessorColorSpaceValidated = '0'
+    $shaderFields.videoRenderVideoProcessorFrameCount = '0'
+    $shaderFields.videoRenderRgbShaderFrameCount = '30'
+    $shaderFields.videoRenderPostProcessFrameCount = '30'
+    foreach ($phase in 'Setup', 'ViewTarget', 'Clear', 'Blt') {
+        $shaderFields["videoProcessor${phase}CpuSampleCount"] = '0'
+        foreach ($percentile in 'P50', 'P95', 'P99', 'Max') {
+            $shaderFields["videoProcessor${phase}CpuDurationMs$percentile"] = '0'
+        }
+    }
+    $shader = Invoke-NativeHeadlessParserFixtureCase `
+        -FixtureHelper $fixtureHelper -HeadlessDll $headlessDll -Root $Root -Name 'dv-profile5-rgb-shader' `
+        -HelperOutput (New-NativeHeadlessParserFixtureOutput -Overrides $shaderFields)
+    if ($shader.ExitCode -ne 0 -or
+        $shader.Report.report.result -ne 'pass' -or
+        $shader.Report.report.source.isDirectPlayable -ne $true -or
+        $shader.Report.report.colorPipeline.conversionStatus -ne 'rgb-shader-scale' -or
+        $shader.Report.report.colorPipeline.isVideoProcessorColorSpaceValidated -ne $false -or
+        $shader.Report.report.timing.videoRenderVideoProcessorFrameCount -ne 0 -or
+        $shader.Report.report.timing.videoRenderPostProcessFrameCount -ne 30 -or
+        $shader.Report.report.timing.videoProcessorPostProcessCpuSampleCount -ne 0) {
+        $failures.Add('Profile 5 shader frames must count as rendered without fabricating video processor samples.')
+    }
+
+    $unsupportedOutput = 'unsupportedCode=dolby-vision-profile5-no-fallback ' +
+        'sourceCodec=hevc sourceWidth=3840 sourceHeight=2160 sourceFrameRate=60 ' +
+        'sourceHdrKind=DolbyVisionUnsupported sourceVideoRange=Dolby_Vision ' +
+        'sourceColorPrimaries=bt2020 sourceColorTransfer=smpte2084 sourceColorSpace=bt2020nc ' +
+        'sourceIsDolbyVision=1 sourceDolbyVisionProfile=5 ' +
+        'sourceDolbyVisionCompatibilityId=0 sourceHasHdr10BaseLayer=0 sourceHasHlgBaseLayer=0 ' +
+        'containerStartTimeTicks=0 videoStreamStartTimeTicks=0 logicalDurationTicks=299500000'
     $unsupported = Invoke-NativeHeadlessParserFixtureCase `
-        -FixtureHelper $fixtureHelper `
-        -HeadlessDll $headlessDll `
-        -Root $Root `
-        -Name 'unsupported-dv-profile5' `
-        -HelperOutput ('unsupportedCode=dolby-vision-profile5-no-fallback ' +
-            'sourceCodec=hevc sourceWidth=3840 sourceHeight=2160 sourceFrameRate=60 ' +
-            'sourceHdrKind=DolbyVisionUnsupported sourceVideoRange=Dolby_Vision ' +
-            'sourceColorPrimaries=bt2020 sourceColorTransfer=smpte2084 sourceColorSpace=bt2020nc ' +
-            'sourceIsDolbyVision=1 sourceDolbyVisionProfile=5 ' +
-            'sourceDolbyVisionCompatibilityId=0 sourceHasHdr10BaseLayer=0 sourceHasHlgBaseLayer=0 ' +
-            'containerStartTimeTicks=0 videoStreamStartTimeTicks=0 logicalDurationTicks=299500000') `
-        -HelperExitCode 3
+        -FixtureHelper $fixtureHelper -HeadlessDll $headlessDll -Root $Root -Name 'unsupported-dv-profile5' `
+        -HelperOutput $unsupportedOutput -HelperExitCode 3
     if ($unsupported.ExitCode -ne 0 -or
         $unsupported.Report.report.result -ne 'unsupported' -or
         $unsupported.Report.report.execution.status -ne 'unsupported' -or
@@ -1573,6 +1567,14 @@ function Assert-NativeHeadlessParserContracts {
         -not $unsupported.Report.report.execution.sourceOpened -or
         $unsupported.Report.report.execution.decoderOpened) {
         $failures.Add('Structured Dolby Vision Profile 5 rejection was not preserved as attributable unsupported-source evidence.')
+    }
+    foreach ($field in 'sourceDolbyVisionCompatibilityId', 'sourceHasHdr10BaseLayer', 'sourceHasHlgBaseLayer') {
+        $invalidRejection = Invoke-NativeHeadlessParserFixtureCase `
+            -FixtureHelper $fixtureHelper -HeadlessDll $headlessDll -Root $Root -Name "dv5-rejection-no-$field" `
+            -HelperOutput ($unsupportedOutput.Replace("$field=0", '')) -HelperExitCode 3
+        if ($invalidRejection.ExitCode -ne 1 -or $invalidRejection.Report.report.error.code -ne 'native-headless.helper-failed') {
+            $failures.Add("Profile 5 rejection without explicit $field must not pass as unsupported.")
+        }
     }
     $lateFailureStdoutPath = $lateFailure.ReportPath + '.helper.stdout.log'
     $lateFailureStderrPath = $lateFailure.ReportPath + '.helper.stderr.log'
@@ -2240,6 +2242,56 @@ function Assert-NativeHeadlessParserContracts {
         }
     }
 
+    $negativeCases += [pscustomobject]@{
+        Name = 'missing-rgb-shader-count'
+        ExpectedField = 'videoRenderRgbShaderFrameCount'
+        Output = New-NativeHeadlessParserFixtureOutput -Overrides $shaderFields -Omit @('videoRenderRgbShaderFrameCount')
+    }
+    foreach ($path in 'shader', 'processor') {
+        $validFields = if ($path -eq 'shader') { $shaderFields } else { $profile5Fields }
+        foreach ($field in 'sourceDolbyVisionCompatibilityId', 'sourceHasHdr10BaseLayer', 'sourceHasHlgBaseLayer', 'isVideoProcessorColorSpaceValidated') {
+            $invalid = $validFields.Clone()
+            $invalid[$field] = 'invalid'
+            $negativeCases += [pscustomobject]@{
+                Name = "dv5-$path-invalid-$field"
+                ExpectedField = 'Profile 5'
+                Output = New-NativeHeadlessParserFixtureOutput -Overrides $invalid
+            }
+            $negativeCases += [pscustomobject]@{
+                Name = "dv5-$path-missing-$field"
+                ExpectedField = 'Profile 5'
+                Output = New-NativeHeadlessParserFixtureOutput -Overrides $validFields -Omit @($field)
+            }
+        }
+    }
+    foreach ($badStatus in 'validated;requires-tone-mapping;shader-failed', 'legacy-unvalidated', 'validated') {
+        $invalid = $profile5Fields.Clone()
+        $invalid.conversionStatus = $badStatus
+        if ($badStatus -eq 'validated') { $invalid.isVideoProcessorColorSpaceValidated = '0' }
+        $negativeCases += [pscustomobject]@{
+            Name = 'dv5-processor-' + $badStatus.Replace(';', '-')
+            ExpectedField = 'conversionStatus'
+            Output = New-NativeHeadlessParserFixtureOutput -Overrides $invalid
+        }
+    }
+    foreach ($invalidShader in @(
+        @{ Name = 'wrong-profile'; Changes = @{ sourceDolbyVisionProfile = '8' }; ExpectedField = 'Profile 5' },
+        @{ Name = 'hdr10-base'; Changes = @{ sourceHasHdr10BaseLayer = '1' }; ExpectedField = 'Profile 5' },
+        @{ Name = 'wrong-output'; Changes = @{ conversionStatus = 'validated' } },
+        @{ Name = 'validated-processor'; Changes = @{ isVideoProcessorColorSpaceValidated = '1' }; ExpectedField = 'isVideoProcessorColorSpaceValidated' },
+        @{ Name = 'missing-frames'; Changes = @{ videoRenderRgbShaderFrameCount = '0' } },
+        @{ Name = 'short-path'; Changes = @{ videoRenderRgbShaderFrameCount = '1'; videoRenderPostProcessFrameCount = '1' }; ExpectedField = 'videoRenderVideoProcessorFrameCount' },
+        @{ Name = 'extra-processor-sample'; Changes = @{ videoProcessorPostProcessCpuSampleCount = '1'; videoRenderPostProcessFrameCount = '31' }; ExpectedField = 'videoProcessorPostProcessCpuSampleCount' }
+    )) {
+        $fields = $shaderFields.Clone()
+        foreach ($key in $invalidShader.Changes.Keys) { $fields[$key] = $invalidShader.Changes[$key] }
+        $negativeCases += [pscustomobject]@{
+            Name = 'rgb-shader-' + $invalidShader.Name
+            ExpectedField = if ($invalidShader.ExpectedField) { $invalidShader.ExpectedField } else { 'videoRenderRgbShaderFrameCount' }
+            Output = New-NativeHeadlessParserFixtureOutput -Overrides $fields
+        }
+    }
+
     foreach ($negativeCase in $negativeCases) {
         $negativeScenario = if ($negativeCase.Output -match 'seekAttempted=1') {
             'timeline'
@@ -2290,8 +2342,9 @@ if ($SubtitleTimelineOnly) {
     try {
         node (Join-Path $repoRoot 'tests\NoiraPlayer.Native.Tests\create-subtitle-fixtures.cjs')
         if ($LASTEXITCODE) { throw 'Failed to create subtitle fixtures.' }
+        $ffmpeg = Resolve-NativeMediaTool ffmpeg.exe
         function Invoke-SubtitleMux {
-            ffmpeg -v error -y @args
+            & $ffmpeg -v error -y @args
             if ($LASTEXITCODE) { throw 'Failed to mux subtitle fixtures.' }
         }
         Invoke-SubtitleMux -f lavfi -i 'color=size=320x180:rate=5:duration=11' -g 10 -bf 0 '-c:v' libx264 clip.mp4
@@ -2500,7 +2553,7 @@ function New-NativePlaybackNonZeroStartSample {
     $sampleDirectory = Join-Path $smokeRoot 'samples'
     New-Item -ItemType Directory -Path $sampleDirectory -Force | Out-Null
     $samplePath = Join-Path $sampleDirectory 'native-headless-nonzero-start.ts'
-    $ffmpeg = 'C:\Program Files\FFmpeg\bin\ffmpeg.exe'
+    $ffmpeg = Resolve-NativeMediaTool ffmpeg.exe
 
     & $ffmpeg `
         -y `
@@ -2521,7 +2574,7 @@ function New-NativePlaybackNonZeroStartSample {
         throw 'Failed to generate the non-zero-start native timeline sample.'
     }
 
-    $ffprobe = 'C:\Program Files\FFmpeg\bin\ffprobe.exe'
+    $ffprobe = Resolve-NativeMediaTool ffprobe.exe
     $probeJson = & $ffprobe `
         -v error `
         -show_entries 'format=start_time,duration:stream=index,codec_type,start_time,duration' `

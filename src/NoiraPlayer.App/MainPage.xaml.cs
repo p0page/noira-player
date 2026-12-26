@@ -6,6 +6,7 @@ using Microsoft.Web.WebView2.Core;
 using NoiraPlayer.App.Input;
 using NoiraPlayer.App.Navigation;
 using NoiraPlayer.App.Services;
+using NoiraPlayer.App.Storage;
 using NoiraPlayer.App.Web;
 using NoiraPlayer.App.Views;
 using NoiraPlayer.Core.Diagnostics;
@@ -101,8 +102,29 @@ namespace NoiraPlayer.App
             TryPostHomeNavigationRequested();
         }
 
+        private string? _notifiedScope;
+
+        private void OnSessionExpired(string id)
+        {
+            _ = Dispatcher.RunAsync(CoreDispatcherPriority.Normal, NotifySessionExpired);
+        }
+
+        private void NotifySessionExpired()
+        {
+            if (_playbackLaunchInFlight || _playbackNavigationPending || !IsLoaded ||
+                _webBridge.PendingExpiry() is not { } message || message.Scope == _notifiedScope ||
+                ShellWebView.CoreWebView2 is not { } core) return;
+            try
+            {
+                core.PostWebMessageAsJson(Wire.Serialize(message));
+                _notifiedScope = message.Scope;
+            }
+            catch (Exception) { InputDiagnosticsLog.Write("Session notice deferred."); }
+        }
+
         private async void MainPage_OnLoaded(object sender, RoutedEventArgs e)
         {
+            SessionRecovery.Shared.Expired += OnSessionExpired;
             EnsureBrowseInputRegistration();
             if (RecoveryPanel.Visibility == Visibility.Visible)
             {
@@ -178,6 +200,7 @@ namespace NoiraPlayer.App
 
         private void MainPage_OnUnloaded(object sender, RoutedEventArgs e)
         {
+            SessionRecovery.Shared.Expired -= OnSessionExpired;
             MarkWebInputNotReady();
             _browseInputRegistration?.Dispose();
             _browseInputRegistration = null;
@@ -194,7 +217,7 @@ namespace NoiraPlayer.App
             var owner = ShellWebView;
 #if DEBUG
             await HarnessSession.ConnectLabAsync();
-            if (!HarnessSession.Discover) HarnessSession.Mark("web-initializing");
+            HarnessSession.Mark("web-initializing");
 #endif
             await owner.EnsureCoreWebView2Async();
             if (!ReferenceEquals(owner, ShellWebView)) return;
@@ -250,11 +273,6 @@ namespace NoiraPlayer.App
             };
 
 #if DEBUG
-            if (HarnessSession.Discover)
-            {
-                await HarnessSession.DiscoverAsync();
-                return;
-            }
             if (!HarnessSession.Active && await TryRunDevelopmentPlaybackCommandAsync())
             {
                 return;
@@ -381,13 +399,6 @@ namespace NoiraPlayer.App
                 return null;
             }
 
-#if DEBUG
-            if (field == "search" && HarnessSession.ConsoleSearch is string query)
-            {
-                HarnessSession.Mark("console-search-input");
-                return query;
-            }
-#endif
             var title = field switch
             {
                 "serverUrl" => AppLanguage.Text("服务器地址", "Server address"),
@@ -678,27 +689,11 @@ namespace NoiraPlayer.App
 
             var launch = result.PlaybackRequest;
 #if DEBUG
-            if (HarnessSession.Remote)
+            if (HarnessSession.LocalSeek && (launch.ItemId != HarnessSession.Item || launch.MediaSourceId != HarnessSession.Source))
             {
-                if (launch.ItemId != HarnessSession.Item ||
-                    (!string.IsNullOrEmpty(launch.MediaSourceId) && launch.MediaSourceId != HarnessSession.Source))
-                {
-                    HarnessSession.Mark("selection-failed");
-                    sender.PostWebMessageAsJson(result.PlaybackNavigationFailedResponseJson);
-                    return;
-                }
-                if (!HarnessSession.Replaying && launch.StartPositionTicks > 0)
-                {
-                    if (HarnessSession.LastTestTicks <= 0 ||
-                        Math.Abs(launch.StartPositionTicks - HarnessSession.LastTestTicks) > TimeSpan.FromSeconds(2).Ticks)
-                    {
-                        HarnessSession.Mark("progress-failed " + launch.StartPositionTicks);
-                        sender.PostWebMessageAsJson(result.PlaybackNavigationFailedResponseJson);
-                        return;
-                    }
-                    // Replay the same time window only for the harness's own prior stop.
-                    launch = new PlaybackLaunchRequest(launch.ItemId, launch.ItemName, 0, launch.MediaSourceId, launch.RuntimeTicks, playbackId: launch.PlaybackId);
-                }
+                HarnessSession.Mark("selection-failed");
+                sender.PostWebMessageAsJson(result.PlaybackNavigationFailedResponseJson);
+                return;
             }
 #endif
             _playbackLaunchInFlight = true;
@@ -748,6 +743,7 @@ namespace NoiraPlayer.App
             finally
             {
                 _playbackLaunchInFlight = false;
+                NotifySessionExpired();
             }
 
             if (!_playbackNavigationPending)
@@ -808,13 +804,17 @@ namespace NoiraPlayer.App
             return false;
         }
 
+        private long _returnedOpen;
+
         private void PlaybackPage_OnTeardownCompleted(object? sender, EventArgs e)
         {
             PlaybackPage.TeardownCompleted -= PlaybackPage_OnTeardownCompleted;
             _returnMessage = new();
             if (sender is PlaybackPage page)
             {
+                _returnedOpen = page.ObservedOpen;
                 _returnMessage.PlaybackId = page.PlaybackId;
+                if (page.ResumeAfterLogin) _returnMessage.ResumeAfterLogin = true;
                 if (page.ChangedRoute is { } session)
                     _returnMessage.RouteDirectory = _webBridge.RefreshRoute(session);
                 if (page.ReturnProgress is { } progress)
@@ -827,6 +827,7 @@ namespace NoiraPlayer.App
                     _returnMessage.MediaSourceId = progress.MediaSourceId;
                     _returnMessage.PositionTicks = progress.PositionTicks;
                     _returnMessage.Completed = page.PlaybackCompleted;
+                    _ = _webBridge.RememberStopAsync(_returnMessage, page.StopReport);
                     if (page.PlaybackId is { Length: > 0 } id)
                         _ = PublishReportResultAsync(page.StopReport, id, _document);
                 }
@@ -890,8 +891,10 @@ namespace NoiraPlayer.App
                         _returnMessage.ReturnId = AwaitWebReady(playbackReturn: true);
                         core.PostWebMessageAsJson(Wire.Serialize(
                             _returnMessage));
+                        PlaybackEvents.Current?.Emit(_returnedOpen, "returned");
                         _returnMessage = new();
                         _playbackNavigationPending = false;
+                        NotifySessionExpired();
                         _playbackReturnObserved = false;
                         _playbackTeardownCompleted = false;
                         ShellWebView.Focus(FocusState.Programmatic);

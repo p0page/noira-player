@@ -1,4 +1,6 @@
 {
+  "diagnostics": { "playback": "playback-diagnostics.json" },
+  "fixtures": { "localSeekTarget": "LocalSeekTarget" },
   "rpc": {
     "auth.bootstrap": [
       "Empty",
@@ -49,6 +51,7 @@
     "HostActivatedHomeEvent",
     "HostPlaybackReturnedEvent",
     "HostPresenceEvent",
+    "HostSessionExpiredEvent",
     "HostPlaybackReportEvent",
     "HostMemoryPressureEvent"
   ],

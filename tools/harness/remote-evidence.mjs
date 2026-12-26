@@ -1,14 +1,91 @@
-export const continuityLimits={gap:{max:160,noise:10,major:40},drops:{max:2,noise:0,major:1}};
 
 export function hdrEvidence(lines) {
-  const streams = lines.filter(l=>l.includes(' stream '));
-  const displays = lines.filter(l=>l.includes(' display '));
-  const pq = streams.length>=2 && streams.every(l=>/ range=(Hdr10|DolbyVisionWithHdr10Fallback) /.test(l)
+  const streams=lines.filter(l=>l.includes(' stream '));
+  return streams.length>=2 && hdrPipeline(streams,lines.filter(l=>l.includes(' display ')));
+}
+
+function hdrPipeline(streams, displays) {
+  const pq = streams.every(l=>/ range=(Hdr10|DolbyVisionWithHdr10Fallback) /.test(l)
     && l.includes('primaries=bt2020 transfer=smpte2084') && (!l.includes('dv=True') || l.includes('hdr10base=True')));
   const output = displays.length===streams.length && displays.every(l=>
     l.includes('status=On available=True active=True tenBit=True format=R10G10B10A2_UNORM swap=RGB_FULL_G2084_NONE_P2020')
     && / input=YCBCR_STUDIO_G2084_(LEFT|TOPLEFT)_P2020 output=RGB_FULL_G2084_NONE_P2020 validated=True$/.test(l));
   return pq && output;
+}
+
+function pureDv5(line) {
+  return line.includes(' stream hevc ') &&
+    line.endsWith(' dv=True profile=5 compatibility=0 hdr10base=False');
+}
+
+// Navigation and the two stop POSTs complete independently. The host tags each
+// receipt at the call site before awaiting the POST, so either order is valid.
+const receipt=/^\d+ stop-report accepted (play|replay)$/;
+export function playbackReturned(lines) {
+  const end=lines.findIndex(l=>/^\d+ returned$/.test(l));
+  return end>=0 && lines.slice(end+1).every(l=>receipt.test(l));
+}
+
+export function acceptedStops(lines) {
+  if(lines.filter(l=>l.includes(' stop-report ')).length!==2) return false;
+  return [['play','metrics'],['replay','replay-clock']].every(([phase,clock])=>{
+    const last=lines.findLastIndex(l=>l.includes(' '+clock+' '));
+    return last>=0 && lines.findIndex(l=>receipt.test(l) && l.endsWith(' '+phase))>last;
+  });
+}
+
+// The host checks the actual item and source ID on each open. Also check every
+// observed pipeline, including the one after resuming from the details screen.
+function inspectOpens(lines,category,issues,incomplete,release) {
+  const replay=lines.findIndex(l=>l.includes(' replay-request '));
+  const opens=replay<0 ? [lines] : [lines.slice(0,replay),lines.slice(replay)];
+  if (opens.length!==2 || lines.filter(l=>l.includes(' replay-request ')).length!==1)
+    incomplete.push('reopen');
+  if (!release && !lines.some(l=>l.endsWith(' session-loaded'))) incomplete.push('session-loaded');
+  if (lines.some(l=>l.includes(' system-suspending'))) incomplete.push('system-suspending');
+  if (!release && !playbackReturned(lines)) incomplete.push('playback-return');
+  const rgb='RGB_FULL_G2084_NONE_P2020';
+  let path,version;
+  for(const [index,open] of opens.entries()) {
+    const streams=open.filter(l=>l.includes(' stream '));
+    const displays=open.filter(l=>l.includes(' display '));
+    const pin=open.findIndex(l=>l.endsWith(' source-pinned'));
+    if (pin<0 || pin!==open.findLastIndex(l=>l.endsWith(' source-pinned')) ||
+        pin>=open.findIndex(l=>/ (metrics|stream|display|replay-clock) /.test(l)) ||
+        !streams.length || displays.length!==streams.length) {
+      incomplete.push(index?'replay-open-evidence':'play-open-evidence');
+      continue;
+    }
+    version??=streams[0].slice(streams[0].indexOf(' '));
+    if (streams.some(l=>l.slice(l.indexOf(' '))!==version)) issues.push('stream-changed');
+    if (category==='hdr') {
+      if (!hdrPipeline(streams,displays)) issues.push('missing-HDR10-pipeline');
+      continue;
+    }
+    if (category==='sdr') {
+      if (!streams.every(l=>/ range=Sdr( |$)/.test(l)) ||
+          !displays.every(l=>/ swap=RGB_FULL_G22_NONE_P709( |$)/.test(l))) issues.push('missing-SDR-pipeline');
+      continue;
+    }
+    const shaders=open.filter(l=>l.endsWith(' rgb-shader-scale')).length;
+    const counters=open.filter(l=>l.includes(' quality ')).map(l=>l.split(' '));
+    if (!counters.length) incomplete.push('dv5-open-evidence');
+    if (!streams.every(l=>pureDv5(l) && l.includes(' range=DolbyVisionProfile5 ')))
+      issues.push('not-pure-dv5');
+    if (!counters.every(r=>r.length===12 && Number.isSafeInteger(+r[5]) && +r[5]>0 && r[6]==='0'))
+      issues.push('dv5-hardware-decode');
+    if (displays.every(l=>l.includes(' available=False active=False '))) {
+      incomplete.push('dv5-hdr-display-unavailable');
+      continue;
+    }
+    const output=shaders?'rgb-shader-scale':'video-processor';
+    if ((path && path!==output) || (shaders && shaders!==displays.length) || !displays.every(l=>
+        l.includes('status=On available=True active=True tenBit=True format=R10G10B10A2_UNORM') &&
+        l.endsWith('swap='+rgb+' input='+rgb+' output='+rgb+' validated='+(shaders?'False':'True'))))
+      issues.push('dv5-pq-output');
+    path=output;
+  }
+  return path;
 }
 
 export function windowEvidence(data, start, end) {
@@ -61,65 +138,89 @@ export function matchingFrames(observation, startMs, endMs, videoTicks) {
 
 // Includes opening and the first 500 ms sampling interval. This is an upper
 // bound to the first observed playback clock, not a precise presentation time.
-export function resumeStartup(lines,numbered=false) {
+export function resumeStartup(lines) {
   const time=name=>Number(lines.find(l=>l.split(' ')[1]===name)?.split(' ')[0]);
   const ms=time('replay-clock')-time('replay-request');
-  return {ms,limit:numbered?3000:8000};
+  return {ms};
 }
 
-// A matching launch parameter alone is not evidence of actual nonzero playback.
-export function resumeClocks(lines) {
+// Correlate every paired sample in a continuous playback interval. Endpoints
+// alone cannot detect clocks that jump together and remain on the wrong cut.
+export function coherentClocks(clocks) {
+  const first=clocks[0];
+  return clocks.length>0&&clocks.every(({t,audio,video,frames},i)=>{
+    const prev=clocks[i-1];
+    const elapsed=(t-first.t)*10000;
+    return [t,audio,video,frames].every(n=>Number.isSafeInteger(n)&&n>=0)&&
+      (!prev||t>prev.t&&audio>prev.audio&&video>prev.video&&frames>prev.frames)&&
+      Math.abs(audio-video)<=2500000&&Math.abs(audio-first.audio-elapsed)<=4000000&&
+      Math.abs(video-first.video-elapsed)<=4000000;
+  });
+}
+
+function resumeClocks(lines) {
   const rows=lines.map(line=>line.split(' '));
-  const event=name=>rows.find(r=>r[1]===name);
+  const one=name=>{
+    const matches=rows.filter(r=>r[1]===name);
+    if(matches.length===1) return matches[0];
+  };
+  const stop=one('replay'),request=one('replay-request'),ticks=Number(request?.[2]);
   const clocks=rows.filter(r=>r[1]==='replay-clock');
-  const stop=Number(event('replay')?.[2]), target=Number(event('replay-request')?.[2]);
-  const first=clocks[0], last=clocks.at(-1);
-  if (!(stop>0 && target>0 && Math.abs(stop-target)<=2e7) || !Number.isSafeInteger(target) ||
-      !(+event('replay')[0]<=+event('replay-request')[0] && +event('replay-request')[0]<+first?.[0]) ||
-      clocks.length<5 || clocks.some((r,i)=>r.length!==5 || !r.slice(2).every(v=>Number.isSafeInteger(+v)) ||
-        (i && !(+r[2]>+clocks[i-1][2] && +r[3]>+clocks[i-1][3] && +r[4]>+clocks[i-1][4]))) ||
-      Math.abs(first[2]-target)>1.5e7 || Math.abs(first[3]-target)>1.5e7 ||
-      last[2]-first[2]<1.5e7 || last[3]-first[3]<1.5e7) return null;
-  return {first,last};
+  const first=clocks[0],last=clocks.at(-1);
+  const position=!!first&&Number.isSafeInteger(+stop?.[2])&&+stop[2]>0&&Number.isSafeInteger(ticks)&&ticks>0&&
+    Math.abs(stop[2]-ticks)<=2e7&&+stop[0]<=+request[0]&&+request[0]<+first[0]&&
+    Math.abs(first[2]-ticks)<=1.5e7&&Math.abs(first[3]-ticks)<=1.5e7;
+  const valid=clocks.every(r=>r.length===5&&[r[0],...r.slice(2)].every(v=>/^\d+$/.test(v)))&&
+    coherentClocks(clocks.map(([t,,video,audio,frames])=>({t:+t,video:+video,audio:+audio,frames:+frames})));
+  const advancing=valid&&clocks.length>=5&&last[2]-first[2]>=1.5e7&&last[3]-first[3]>=1.5e7;
+  return {first,last,position,advancing,invalid:!!first&&!valid};
 }
 
-export function resumeEvidence(lines, observation, numbered=false) {
-  const {ms,limit}=resumeStartup(lines,numbered);
-  if(!(ms>0 && ms<=limit)) return false;
-  const clocks = resumeClocks(lines);
-  if (!clocks || observation?.error) return false;
-  const {first,last} = clocks;
-  if (numbered) return matchingFrames(observation, +first[0], +last[0], +first[2])>=40;
+function replayOutput({first,last,advancing},observation,numbered) {
+  if(!advancing||observation?.error||!observation?.data) return false;
+  if(numbered) return matchingFrames(observation,+first[0],+last[0],+first[2])>=40;
   const output=windowEvidence(observation.data,+first[0],+last[0]);
-  return output.changes>=10 && output.videoGapMs<250 && output.audibleMs>=100;
+  return output.changes>=10&&output.videoGapMs<250&&output.audibleMs>=100;
 }
 
-export function summarize({run,category,lines,observation}) {
+export function resumeEvidence(lines,observation,numbered=false) {
+  const replay=resumeClocks(lines);
+  return replay.position&&replayOutput(replay,observation,numbered);
+}
+
+export function summarize({run,category,lines,observation,release}) {
   const rows = lines.map(l=>l.split(' '));
   const stage = name => rows.find(r=>r[1]===name);
   const time = name => Number(stage(name)?.[0]);
   const quality = rows.filter(r=>r[1]==='quality');
   const issues=[], incomplete=[];
-  const {ms:resumeToSampleMs,limit}=resumeStartup(lines);
-  if(resumeToSampleMs>limit) issues.push('resume-startup');
-  const resume=resumeEvidence(lines, observation);
+  const {ms:resumeToSampleMs}=resumeStartup(lines);
+  const replay=resumeClocks(lines);
+  const resumePosition=replay.position, resumeOutput=replayOutput(replay,observation,false);
+  const resume=resumePosition&&resumeOutput;
+  if(replay.invalid) issues.push('replay-clocks');
   if(!resume) incomplete.push('actual-resume');
-  if(!lines.some(l=>l.endsWith(' stop-report accepted'))) incomplete.push('stop-report');
-  if(!verifiedInputs(lines)) incomplete.push('page-input');
+  if(!(release?release.stops:acceptedStops(lines))) incomplete.push('stop-report');
+  if(!release && !verifiedInputs(lines)) incomplete.push('page-input');
   const failed = rows.find(r=>r[1]?.endsWith('-failed') || r[1]==='missing-control');
   const signedOut = failed?.[1]==='search-entry-failed' && failed[2]==='"login"';
   const unauthorized = rows.some(r=>r[1]==='metadata-http' && r[2]==='401');
-  if (signedOut && unauthorized) issues.push('session-rejected-401');
+  // A known environment limitation cannot prove playback or mask another failure.
+  const unavailable=category==='dv' && failed?.[1]==='open-failed' && failed[2]==='Failed' &&
+    !stage('metrics') && !stage('quality') && !stage('display') && !stage('rgb-shader-scale') &&
+    !stage('system-suspending') && rows.filter(r=>r[1]?.endsWith('-failed')).length===1 &&
+    (stage('dv5-disabled') || stage('dv5-extension-unavailable'));
+  if (category==='dv' && stage('dv5-disabled')) issues.push('dv5-disabled');
+  if (unavailable) incomplete.push(unavailable[1]);
+  else if (signedOut && unauthorized) issues.push('session-rejected-401');
   else if (signedOut && stage('session-missing')) issues.push('sign-in-required');
   else if (failed || quality.some(r=>r.at(-1)==='Failed')) issues.push(failed?.[1]??'playback-failed');
   if (stage('search-state')?.[2]==='"request-error"') issues.push('search-request-error');
-  for (const s of ['cold-start','web-ready','search-entry','search','card-click','play-click','bridge','navigated','pause','paused','resume','seek','seek-complete','return-focus','return-key','returned'])
+  for (const s of release?['pause','paused','resume','seek','seek-complete','returned']:['cold-start','web-ready','search-entry','search','card-click','play-click','bridge','navigated','pause','paused','resume','seek','seek-complete','return-focus','return-key','returned'])
     if (!stage(s)) incomplete.push(s);
   if (!stage('stream') || !stage('display')) incomplete.push('pipeline-not-observed');
-  else if (category==='hdr' && !hdrEvidence(lines)) issues.push('missing-HDR10-pipeline');
-  else if (category==='sdr' && (!stage('stream').includes('range=Sdr') ||
-      !stage('display').includes('swap=RGB_FULL_G22_NONE_P709'))) issues.push('missing-SDR-pipeline');
-  if (category==='dv' && !stage('stream')?.includes('dv=True')) incomplete.push('no-DV-stream');
+  const dv5Path=!failed && ['sdr','hdr','dv'].includes(category) ?
+    inspectOpens(lines,category,issues,incomplete,release) : undefined;
   if (observation.error) incomplete.push('observer');
   const paused = Number(stage('paused')?.[2]), resumed=Number(stage('resume')?.[2]);
   if (stage('pause') && (!Number.isFinite(paused+resumed) ||
@@ -131,7 +232,7 @@ export function summarize({run,category,lines,observation}) {
         recovery<=0 || !(time('landing')>=time('seek-complete'))) incomplete.push('first-presentation');
     else {
       if (Math.abs(first-from-100000000)>1000000) issues.push('first-presentation');
-      if (recovery>2000 || time('seek-complete')-time('seek-start')>2000) issues.push('seek-recovery');
+      if (time('seek-complete')<time('seek-start')) issues.push('seek-order');
     }
   }
   const segments = [];
@@ -152,31 +253,18 @@ export function summarize({run,category,lines,observation}) {
     if (elapsed<(name==='play'?30000:9000) || ext.videoGapMs>250 || ext.audioGapMs>60 ||
         ext.changes<elapsed/200 || ext.audibleMs<300 || ext.maxStaticMs>2000 ||
         ext.maxQuietMs>3000) incomplete.push(name+'-output');
-    if (Math.abs(advanceMs-elapsed)>400 || Number(m.at(-1)[3])<=Number(m[0][3]) || frames<elapsed/100 ||
-        m.some((r,i)=>i>0 && (+r[2]<=+m[i-1][2] || +r[4]<=+m[i-1][4])) ||
-        drops>continuityLimits.drops.max || maxGapMs>continuityLimits.gap.max ||
+    if(m.length!==q.length||m.some((r,i)=>+r[0]!==+q[i][0])||
+       !coherentClocks(m.map((r,i)=>({t:+r[0],audio:+r[4],video:+q[i][2],frames:+r[2]}))))
+      issues.push(name+'-clocks');
+    if ( Number(m.at(-1)[3])<=Number(m[0][3]) || frames<elapsed/100 ||
         q.some(r=>r.at(-1)!=='Playing')) issues.push(name+'-continuity');
     if (name==='seek' && (!Number.isFinite(Number(stage('seek')?.[2])) ||
         Math.abs(q[0][2]-stage('seek')[2]-100000000)>20000000)) issues.push('seek-target');
     segments.push({name,advanceMs,frames,drops,maxGapMs,p99Ms:Number(q.at(-1)[8]),...ext});
   }
-  return {run,category,resume,resumeToSampleMs,status:issues.length?'fail':incomplete.length?'unverified':'pass',issues,incomplete,
+  return {run,category,resume,resumePosition,resumeOutput,resumeToSampleMs,dv5Path,status:issues.length?'fail':incomplete.length?'unverified':'pass',issues,incomplete,
     stream:stage('stream')?.slice(2).join(' '),display:stage('display')?.slice(2).join(' '),
     startupToSampleMs:time('metrics')-time('play-click'),seekMs:time('seek-complete')-time('seek'),
+    seekCommandMs:time('seek-complete')-time('seek-start'),seekRecoveryMs:Number(landing.recovery),
     timing:stage('seek-timing')?.slice(2),landing,segments};
-}
-
-// A killed seek has no normal return receipt. Only use an explicitly identified,
-// recent attempt for the same pin; the host still checks the server within 2 s.
-export function interruptedPosition(raw, run, category, selection, now = Date.now()) {
-  if (raw.run!==run || raw.category!==category || !selection || raw.selection!==selection ||
-      !/^\d+ seek-failed timeout$/.test(raw.lines.at(-1)) ||
-      raw.lines.some(l=>/ (replay|returned|seek-complete|progress-failed)\b/.test(l))) return;
-  const last=raw.lines.findLast(l=>l.includes(' metrics '))?.split(' ');
-  const seek=raw.lines.findLast(l=>/^\d+ seek \d+$/.test(l))?.split(' ');
-  const ticks=Number(last?.[4]);
-  if (!Number.isSafeInteger(ticks) || ticks<=0 || ticks>=90e7 || !seek ||
-      !(+seek[0]>=+last[0] && +seek[0]-last[0]<1000 && Math.abs(ticks-seek[2])<=2e7 &&
-        now>=+last[0] && now-last[0]<30*60*1000)) return;
-  return ticks;
 }

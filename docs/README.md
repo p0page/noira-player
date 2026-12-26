@@ -8,6 +8,7 @@ Noira 正在开发 1.0。首次使用请按[中文入门](../README.zh-CN.md)或
 | --- | --- |
 | 编译、注册、检查本机构建 | [Windows 开发与验证](development-workflow.md) |
 | 验证焦点、布局、播放返回或界面卡死 | [界面验收](qa/design-conformance-checklist.md) |
+| 检查登录失效、取消、切线与续播 | [会话恢复验收](qa/session-recovery.md) |
 | 增加真实样本，运行回归或比较两个版本 | [准备样本](qa/private/README.md) · [播放验证](qa/playback-core-quality-validation.md) |
 | 检查 Xbox 直放、字幕、音频和显示模式 | [实机检查](native-playback-smoke-tests.md) |
 | 检查 1.0 候选包、审核要求与未验证项 | [商店提交准备](store/README.md) |

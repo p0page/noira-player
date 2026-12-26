@@ -13,8 +13,8 @@
 统一 Harness 的 `focus-change-contract` 检查变更集中的策略、导航、部分布局和测试增量。改区块出口须在该区块登记的旅程里新增或修改对应方向的按键与目标；改测试标题、格式或只改其他页面不算。F2 另按实测矩形检查每种海报网格的首列向左停留证据。自动检查不能判断所有业务语义，仍需按新布局复核预期，不能只依赖自动生成的图。
 
 1. **F0 区块归属。** [区块声明](../../src/NoiraPlayer.Web/src/focus/regions.json) 是 Web 区块类型、键模式、组件绑定及验收路径的登记入口。新行沿用已有语义可复用路径；先核对[导航规范](../DESIGN.md#焦点与导航)。[架构检查](../../src/NoiraPlayer.Web/harness/focus-audit.mjs)不设页面例外：页面自行监听按键、调用焦点注册表、手写快捷按钮或伪造标记均不通过。鼠标代理必须有同区可用成员且不取得独立焦点；同时验证鼠标操作和对应按键的落点。原生控件同步登记 XAML 和输入策略。
-2. **F1 逻辑回归。** `node tools/harness/run.mjs --focus-logic` 运行 F0、[生成用例](../../src/NoiraPlayer.Web/src/focus/regionNavigation.test.ts)、组件、路由及原生策略。所有登记区块检查身份恢复和缺项回退；首页行、导航栏、海报网格与登录表单检查四向移动，首页另查可达、边界、反向、禁用、空行及固定种子游走。网格覆盖不同列数、短末行和禁用项。[跨区与入口策略](../../src/NoiraPlayer.Web/src/focus/entryPolicy.test.ts)覆盖详情换行、弹层、输入和过期交接；[无浏览器应用回归](../../src/NoiraPlayer.Web/src/App.focus.test.tsx)覆盖刷新、条目或整行移除、加载失败、收藏和搜索返回。组件测试不计为纯逻辑。失败按种子重放。
-3. **F2 页面回归。** UI 或输入变动执行 `node tools/harness/run.mjs --focus`，包含 F0/F1。Edge 以按键前卡片矩形独立核对首页及海报网格移动，按实际行列生成首页往返遍历和网格短行反向路径；逐行检查首列继续向左时原卡和滚动位置不变，覆盖媒体库、收藏、搜索的横向边界与首行向上入口；[独立路径](../../src/NoiraPlayer.Web/harness/focus-regression.mjs)约束具体落点、确认对象、刷新、失败、弹层、返回和返回首键。禁止直接设焦或点击替代按键。检查 `artifacts/harness/<run>/focus.json`、失败截图及总报告。未登记、区块未走到、缺少进入退出证据、检查未执行或预期不符均不能签收。
+2. **F1 逻辑回归。** `node tools/harness/run.mjs --case focus-logic` 运行 F0、[生成用例](../../src/NoiraPlayer.Web/src/focus/regionNavigation.test.ts)、组件、路由及原生策略。所有登记区块检查身份恢复和缺项回退；首页行、导航栏、海报网格与登录表单检查四向移动，首页另查可达、边界、反向、禁用、空行及固定种子游走。网格覆盖不同列数、短末行和禁用项。[跨区与入口策略](../../src/NoiraPlayer.Web/src/focus/entryPolicy.test.ts)覆盖详情换行、弹层、输入和过期交接；[无浏览器应用回归](../../src/NoiraPlayer.Web/src/App.focus.test.tsx)覆盖刷新、条目或整行移除、加载失败、收藏和搜索返回。组件测试不计为纯逻辑。失败按种子重放。
+3. **F2 页面回归。** UI 或输入变动执行 `node tools/harness/run.mjs --module focus`，包含 F0/F1。Edge 以按键前卡片矩形独立核对首页及海报网格移动，按实际行列生成首页往返遍历和网格短行反向路径；逐行检查首列继续向左时原卡和滚动位置不变，覆盖媒体库、收藏、搜索的横向边界与首行向上入口；[独立路径](../../src/NoiraPlayer.Web/harness/focus-regression.mjs)约束具体落点、确认对象、刷新、失败、弹层、返回和返回首键。禁止直接设焦或点击替代按键。检查 `artifacts/harness/<run>/focus.json`、失败截图及总报告。未登记、区块未走到、缺少进入退出证据、检查未执行或预期不符均不能签收。
 4. **F3 宿主复核。** 重大 UI、路由、桥接或手柄改动按[开发流程](../development-workflow.md)复核安装包；修改原生控件还要更新策略测试及安装包输入场景。浏览器、原生策略、安装包和实机分列。焦点专项不能替代实播。影响不明时保守扩大范围，报告漏测风险，不暂停等待。
 
 宿主冷启动至少核对 `cold-start → web-initializing → web-source → web-starting（或 web-starting-distinct-wrapper）→ web-ready`，随后需要真实目录和详情请求。WebView 事件参数可能是同一原生对象的不同托管包装，不能以包装引用不等拒绝导航；按所属 XAML 控件识别旧实例，按来源和文档代数校验消息。旧控件、跨源导航及过期响应都不得在新页面生效。只有进程启动或导航故障注入通过不算播放成功。
@@ -34,6 +34,8 @@ F1 注入输入投递异常、缺少应答、挂起和迟到应答，F2 核对�
 | 登录 → 首页 | 地址按上可切换中英文，切换前后已填字段和当前协议不变；按下进入已选协议，左右移动、A 选择，默认 HTTPS，HTTP 8096，保留手填端口。软键盘不遮挡编辑位置。错误后可重试，已有会话可恢复 |
 | 右上角服务器 → 切换服务器 → 星轨 | F2 `servers` 与 F3 实机分别记录。十字键和左摇杆左右选择，经过添加入口后首尾循环，上键到工具栏、下键到线路（只有一条线路时到管理），预览不切换。A 切换，B 返回入口。确认离线时保留当前会话，重试成功后聚焦新首页。用相同用户 ID、媒体 ID 的两台测试服核对海报、收藏、进度和播放来源 |
 | 服务器 → 线路 | 单线路隐藏切换按钮，保留管理入口。添加和编辑复用登录页的地址、HTTP/HTTPS、可选端口和完整网址解析，名称选填，沿用账号，新增不自动切换。验证默认端口、非法端口回焦、路径回填、删除、同名服务器和取消。服务器无名称时显示固定编号，线路无名称时显示主机。切换失败保留原选中项，切换成功保留星球、页签和焦点。 |
+| 播放中切换线路 | 仅多线路显示。检查线路与片源按钮可以同时使用。选择与返回均在播放器内完成。打开、重试、切线中改选时只保留最后一次意图。缺少片源需主动选择。登录失效后主动切线或换片源，先聚焦取消，明确确认后才退出。见[会话恢复验收](session-recovery.md)。 |
+| 播放失败原地重试 | F3 分别模拟首次请求失败、打开失败和播放中断。检查播放栏保持显示且默认聚焦重试，A、回车、鼠标均可重试。连续失败后恢复连接，确认沿用版本、音轨、字幕和最近进度，连按确认不重复打开，B 返回时不再拉起播放。 |
 | 播放中切线 | 用 F3 实机测试同一台 Emby 的两个可信地址。方向键到线路，A 展开，B 取消。分别在播放和暂停时切换，核对版本、位置、音轨、字幕和当前状态，返回后首页仍选中该线路。目标缺少该版本、地址不可用或打开失败时检查原线路及播放恢复。 |
 | 星轨 → 添加 | Y 只打开一次，检查轨道收拢、地址初始焦点、系统键盘和减少动态效果。仅保存后保持原会话，添加并切换后冷启动恢复新账号。B 取消输入、退出表单、返回入口逐层生效 |
 | 星轨 → 管理 | X 打开管理。改名、重登和冷启动后图标应相同。失效账号选中后按 A 进入密码框。移除或全部清除默认聚焦取消。移除当前账号后停在其余星球，移除最后一个后回登录页。仅用测试账号检查清除 |
@@ -62,23 +64,13 @@ F1 注入输入投递异常、缺少应答、挂起和迟到应答，F2 核对�
 
 ## 界面卡死回归
 
-视频继续播放时 UI 线程仍可能失去响应。在仓库根目录用 PowerShell 运行以下桌面检查。确认本轮播放检查成功后再读取本轮产物，避免沿用旧结果。
+视频继续播放时 UI 线程仍可能失去响应。按[单例采集](playback-core-quality-validation.md#从-debug-播放页采集单个场景)准备 Debug 应用与本轮目录，计划参数使用 `--purpose ui-responsiveness --duration 120`，选择 `w3c/ui-freeze-regression-sintel`。保留应用窗口，导出时加 `-RequireQualityPass`。成功后再执行本轮看门狗检查。
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\Test-NoiraModernPlaybackQuality.ps1 `
-  -Configuration Debug -Platform x64 `
-  -ManifestPath docs\qa\playback-quality-reference-manifest.example.json `
-  -CaseId w3c/ui-freeze-regression-sintel -Purpose ui-responsiveness `
-  -DurationSeconds 120 -WaitSeconds 180 -RequireQualityPass -KeepRunning
-if ($LASTEXITCODE -ne 0) { throw '播放检查失败，请先检查本轮报告。' }
-
 Start-Sleep -Seconds 15
-$command = Get-Content docs\qa\private\modern-aot-playback-check-command-summary.local.json -Raw | ConvertFrom-Json
-$gate = Get-Content docs\qa\private\modern-aot-playback-check.local.json -Raw | ConvertFrom-Json
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\Test-NoiraUiResponsivenessEvidence.ps1 `
-  -WatchdogLogPath (Join-Path $command.localState 'ui-responsiveness.log') `
-  -QualityReportPath $gate.capturedReportPath `
-  -MinimumHealthySeconds 120 -MinimumPostReportHealthySeconds 10
+$command = Get-Content "$run\command.json" -Raw | ConvertFrom-Json
+$gate = Get-Content "$run\export.json" -Raw | ConvertFrom-Json
+pwsh -File tools/Test-NoiraUiResponsivenessEvidence.ps1 -WatchdogLogPath (Join-Path $command.localState 'ui-responsiveness.log') -QualityReportPath $gate.reports[0].outputPath -MinimumHealthySeconds 120 -MinimumPostReportHealthySeconds 10
 ```
 
 Xbox 上登录后浏览至少 15 分钟，完成三次浏览与原生播放往返。每次测试暂停、恢复、跳转、轨道菜单、停止和返回。至少一次自然播完后在一秒内操作控件。核对看门狗窗口、播放终态和实际响应。发生卡死时先保留本地转储，区分 UI 线程阻塞、网络超时和解码失败。
@@ -95,7 +87,7 @@ Xbox 上登录后浏览至少 15 分钟，完成三次浏览与原生播放往�
 - 首页续播同时显示剧名和季集；A 直达该集进度，X 进详情。分别从剧、季和单集进入，跨季选集，确认启动的是目标集，不是剧或季；B 返回原卡。覆盖缺图、无可播集、多页、切换中返回及过期响应。
 - F2 `episodes`：同剧两条续播记录只显示一张剧卡，X 进 S1 E1，切至 S2 E1，模拟播放后返回 25% 进度，B 回首页核对焦点、集号和进度，再次 A 核对原生请求的 ID、标题和起播时间；右移至另一部片，左移仍回相同剧卡。马上主动刷新，服务器仍返回旧集在前，卡片不得回退。F1 额外覆盖用户快速启动时迟到的选集、旧宿主进度过期、拒绝访问、同名异剧、完播和会话隔离。真实进度写回另以整包和服务器验证。
 - 摇杆四向各轻推、斜推、快速松开、连续两推和持续按住，对照十字键。回放未回中跨轴和力度变化、短暂过零、同向换来源、系统映射早到与释放后迟到、手柄断开后恢复键盘导航；核对初按只走一步、400 ms 后连发、后续间隔不小于 120 ms，释放后不余跳。浏览与播放各测一次，包括全屏短推与长按进度操作。系统键盘、物理摇杆与 HDMI 需要单独记录实机证据。
-- `--focus` 的 GamepadWebReplayTests 以模拟物理读数经过归一化、轮询、路由和实际 Web 消息序列化，生成本轮 gamepad.json。四档浏览器逐步回放 20 条消息，混入系统映射先到及迟到的按键，验证唯一焦点和展开卡片、停手及再次轻推。快速右左往返覆盖漏采中心和短暂回中，确认四次换位回到原卡，单次回弹不移动。另核对焦点报告中原生和浏览器的 replaySha256 一致。该链路不含 Xbox 驱动或真实手柄。
+- `--module focus` 的 GamepadWebReplayTests 以模拟物理读数经过归一化、轮询、路由和实际 Web 消息序列化，生成本轮 gamepad.json。四档浏览器逐步回放 20 条消息，混入系统映射先到及迟到的按键，验证唯一焦点和展开卡片、停手及再次轻推。快速右左往返覆盖漏采中心和短暂回中，确认四次换位回到原卡，单次回弹不移动。另核对焦点报告中原生和浏览器的 replaySha256 一致。该链路不含 Xbox 驱动或真实手柄。
 - 模拟读数验证主轴 0.49 不动、0.50 起步，回中未满 48 ms 时反向 0.54 不触发换向。实机在长横排中部先轻推约半程，再向左右分别快速推到底并松手，观察是否只走一张。交替左右推，不在中心停顿，应跟随每次明确的换向。再按住到开始连发时反推，检查旧方向是否余跳。分开记录短推跳格、反向被吞和长按连发。
 - Xbox 分两条路径验证首页首键。先连接手柄，通过系统键盘填写登录表单，登录后不重启，立即短推右、左、下、上，再保留登录态冷启动对照。每次只移动一次。浏览器模拟须在编辑前标记手柄已连接，注入没有标准键名的可信方向键，覆盖系统键比宿主消息先到、后到和释放后迟到。保留 Tab 导航、输入框编辑和手柄断开后的键盘导航。
 

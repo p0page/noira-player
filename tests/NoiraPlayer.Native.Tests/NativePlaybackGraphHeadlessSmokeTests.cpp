@@ -228,8 +228,8 @@ namespace
             {
                 auto scenario = std::wstring{argv[++index]};
                 if (scenario == L"stall-seek" || scenario == L"stall-stop" || scenario == L"playback" ||
-                    scenario == L"timeline" ||
-                    scenario == L"audio-switch" ||
+                    scenario == L"timeline" || scenario == L"cancel-open" ||
+                    scenario == L"audio-switch" || scenario == L"paused-audio-switch" ||
                     scenario == L"subtitle-switch" || scenario == L"subtitle-reload" ||
                     scenario == L"pause-resume" ||
                     scenario == L"end-of-stream")
@@ -354,6 +354,43 @@ int wmain(int argc, wchar_t** argv)
             request.HasSubtitleStreamIndex = true;
             request.SubtitleStreamIndex = 90;
             request.ExternalSubtitleText = L"1\n00:00:00,000 --> 00:00:12,000\nOriginal\n\n";
+        }
+        if (options.Scenario == L"cancel-open")
+        {
+            // The loopback server signals only after a request is in progress.
+            auto cancelled = std::make_shared<std::atomic_bool>(false);
+            request.OpenCancelled = cancelled;
+            std::chrono::steady_clock::time_point requestedAt{};
+            std::jthread signal([&] {
+                std::string line;
+                if (std::getline(std::cin, line) && line == "cancel")
+                {
+                    requestedAt = std::chrono::steady_clock::now();
+                    cancelled->store(true);
+                }
+            });
+            bool rejected = false;
+            try { graph.Open(request); }
+            catch (...) { rejected = true; }
+            auto const returnedAt = std::chrono::steady_clock::now();
+            signal.join();
+            auto const elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                returnedAt - requestedAt).count();
+            if (!rejected || !cancelled->load() || elapsed < 0 || elapsed >= 1500) return 2;
+            request.OpenCancelled = std::make_shared<std::atomic_bool>(false);
+            request.DirectStreamUrl = options.StreamUrl +
+                (options.StreamUrl.ends_with(L"/windows-media.mp4") ? L"/next/windows-media.mp4" : L".next.mp4");
+            graph.Open(request);
+            auto const until = std::chrono::steady_clock::now() + 4s;
+            while (graph.CurrentPositionTicks() < 3'000'000 &&
+                   std::chrono::steady_clock::now() < until && !playbackFailed)
+                std::this_thread::sleep_for(25ms);
+            auto const resumed = graph.CurrentPositionTicks();
+            auto const provider = graph.QualityMetricsSnapshot().StartupTransportProvider;
+            graph.Stop();
+            std::cout << "cancelMs=" << elapsed << " resumedTicks=" << resumed
+                << " provider=" << provider << std::endl;
+            return resumed >= 3'000'000 && !playbackFailed ? 0 : 2;
         }
         ReportStage("graph-open-started");
         graph.Open(request);
@@ -587,6 +624,41 @@ int wmain(int argc, wchar_t** argv)
 
             return predicate();
         };
+
+        if (options.Scenario == L"paused-audio-switch")
+        {
+            if (audioStreamIndexes.size() < 2 || selectedAudioStreamIndex != audioStreamIndexes[0])
+                return 2;
+            graph.Pause();
+            auto const before = graph.QualityMetricsSnapshot();
+            auto const timing = graph.SwitchAudioStream(audioStreamIndexes[1]);
+            auto const switched = graph.QualityMetricsSnapshot();
+            std::this_thread::sleep_for(150ms);
+            auto const held = graph.QualityMetricsSnapshot();
+            bool const stayedPaused = before.VideoPositionTicks > 0 && before.AudioClockTicks > 0 &&
+                held.VideoPositionTicks == before.VideoPositionTicks &&
+                held.RenderedVideoFrames == before.RenderedVideoFrames &&
+                held.AudioClockTicks == switched.AudioClockTicks;
+            graph.Resume();
+
+            // A stopped XAudio2 voice still accepts buffers. Require actual playback
+            // on the new track, including progress after its first sample.
+            auto const advancing = waitForEvidence([&] {
+                return graph.QualityMetricsSnapshot().SubmittedAudioFrames > held.SubmittedAudioFrames;
+            });
+            auto const first = graph.QualityMetricsSnapshot();
+            auto const resumed = advancing && waitForEvidence([&] {
+                auto const next = graph.QualityMetricsSnapshot();
+                return next.AudioClockTicks - first.AudioClockTicks >= 2'000'000 &&
+                    next.VideoPositionTicks - first.VideoPositionTicks >= 2'000'000 &&
+                    next.RenderedVideoFrames > first.RenderedVideoFrames;
+            });
+            bool const changed = graph.SelectedAudioStreamIndex() == audioStreamIndexes[1];
+            graph.Stop();
+            std::cout << "stayedPaused=" << stayedPaused << " changed=" << changed
+                << " resumed=" << resumed << " cacheHit=" << timing.PacketCacheHit << std::endl;
+            return stayedPaused && changed && resumed && !playbackFailed ? 0 : 2;
+        }
 
         if (options.Scenario == L"audio-switch")
         {
@@ -1113,6 +1185,7 @@ int wmain(int argc, wchar_t** argv)
             << " videoRenderDirectCopyFrameCount=" << playbackSnapshot.VideoRenderDirectCopyFrameCount
             << " videoRenderVideoProcessorFrameCount=" << playbackSnapshot.VideoRenderVideoProcessorFrameCount
             << " videoRenderBgraFrameCount=" << playbackSnapshot.VideoRenderBgraFrameCount
+            << " videoRenderRgbShaderFrameCount=" << playbackSnapshot.VideoRenderRgbShaderFrameCount
             << " videoRenderPostProcessFrameCount=" << playbackSnapshot.VideoRenderPostProcessFrameCount
             << " videoProcessorSetupCpuSampleCount=" << playbackSnapshot.VideoProcessorSetupCpuSampleCount
             << " videoProcessorSetupCpuDurationMsP50=" << playbackSnapshot.VideoProcessorSetupCpuDurationMsP50
@@ -1254,7 +1327,8 @@ int wmain(int argc, wchar_t** argv)
         assert(
             playbackSnapshot.VideoRenderDirectCopyFrameCount +
             playbackSnapshot.VideoRenderVideoProcessorFrameCount +
-            playbackSnapshot.VideoRenderBgraFrameCount >=
+            playbackSnapshot.VideoRenderBgraFrameCount +
+            playbackSnapshot.VideoRenderRgbShaderFrameCount >=
             playbackSnapshot.RenderedVideoFrames);
         assert(
             playbackSnapshot.VideoProcessorSetupCpuSampleCount ==
@@ -1269,7 +1343,8 @@ int wmain(int argc, wchar_t** argv)
             playbackSnapshot.VideoProcessorBltCpuSampleCount ==
             playbackSnapshot.VideoRenderVideoProcessorFrameCount);
         assert(
-            playbackSnapshot.VideoProcessorPostProcessCpuSampleCount ==
+            playbackSnapshot.VideoProcessorPostProcessCpuSampleCount +
+            playbackSnapshot.VideoRenderRgbShaderFrameCount ==
             playbackSnapshot.VideoRenderPostProcessFrameCount);
         return playbackFailed.load(std::memory_order_relaxed) ||
             !pauseResumeRecovered ||
@@ -1278,11 +1353,14 @@ int wmain(int argc, wchar_t** argv)
     catch (winrt::hresult_error const& error)
     {
         auto source = graph.VideoSourceSnapshot();
-        if (source &&
+        auto const unsupportedProfile5 = source &&
+            source->HdrKind == "DolbyVisionUnsupported" &&
             source->IsDolbyVision &&
             source->DolbyVisionProfile == 5 &&
+            source->DolbyVisionCompatibilityId == 0 &&
             !source->HasHdr10BaseLayer &&
-            !source->HasHlgBaseLayer)
+            !source->HasHlgBaseLayer;
+        if (unsupportedProfile5)
         {
             std::cout
                 << "unsupportedCode=dolby-vision-profile5-no-fallback"
@@ -1307,13 +1385,7 @@ int wmain(int argc, wchar_t** argv)
         }
         std::wcerr << L"native playback graph smoke failed: " << error.message().c_str() << std::endl;
         graph.Stop();
-        return source &&
-            source->IsDolbyVision &&
-            source->DolbyVisionProfile == 5 &&
-            !source->HasHdr10BaseLayer &&
-            !source->HasHlgBaseLayer
-            ? 3
-            : 2;
+        return unsupportedProfile5 ? 3 : 2;
     }
     catch (std::exception const& error)
     {

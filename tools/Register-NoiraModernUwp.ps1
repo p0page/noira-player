@@ -10,7 +10,6 @@ param(
     [string]$LayoutDirectory = '',
     [switch]$SkipBuild,
     [switch]$EnableDv5 = $true,
-    [switch]$Dv5Lab,
     [switch]$Candidate,
     [switch]$ValidateOnly,
     [switch]$Launch,
@@ -19,15 +18,16 @@ param(
 
 $ErrorActionPreference = 'Stop'
 if ($DisableDv5) {
-    if ($Dv5Lab -or ($PSBoundParameters.ContainsKey('EnableDv5') -and $EnableDv5)) {
-        throw 'DisableDv5 cannot be combined with EnableDv5 or Dv5Lab.'
+    if ($PSBoundParameters.ContainsKey('EnableDv5') -and $EnableDv5) {
+        throw 'DisableDv5 cannot be combined with EnableDv5.'
     }
     $EnableDv5 = $false
 }
-if ($Dv5Lab -and !$Candidate) {
-    throw 'Use the isolated DV5 Lab layout only.'
+$useDefaultLayout = !$PSBoundParameters.ContainsKey('LayoutDirectory')
+if (!$useDefaultLayout -and [string]::IsNullOrWhiteSpace($LayoutDirectory)) {
+    throw 'An explicit layout directory cannot be empty.'
 }
-if ($Candidate -and ($Configuration -ne 'Release' -or !$ValidateOnly -or !$LayoutDirectory)) {
+if ($Candidate -and ($Configuration -ne 'Release' -or !$ValidateOnly -or $useDefaultLayout)) {
     throw "Candidate staging requires Release, ValidateOnly and a fresh explicit layout."
 }
 
@@ -53,19 +53,27 @@ function Invoke-CheckedProcess([string]$FilePath, [string[]]$Arguments) {
     }
 }
 
-function Remove-DirectoryInsideRoot([string]$Path, [string]$RootPath) {
-    if (-not (Test-Path -LiteralPath $Path)) {
-        return
+function Assert-NoiraStopped {
+    if (Get-Process -Name 'NoiraPlayer.App' -ErrorAction SilentlyContinue) {
+        throw 'Close the running Noira app before explicitly registering a new layout.'
+    }
+}
+
+function Assert-NoiraLayout([string]$Path) {
+    for ($dir = [IO.DirectoryInfo]$Path; $null -ne $dir; $dir = $dir.Parent) {
+        if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Refusing to replace a linked layout: $dir"
+        }
+    }
+    if (Get-ChildItem -LiteralPath $Path -Force -Recurse -Attributes ReparsePoint | Select-Object -First 1) {
+        throw "Refusing to replace a layout containing links: $Path"
     }
 
-    $resolvedPath = (Resolve-Path -LiteralPath $Path).Path
-    $resolvedRoot = (Resolve-Path -LiteralPath $RootPath).Path.TrimEnd('\')
-    $rootPrefix = $resolvedRoot + '\'
-    if (-not $resolvedPath.StartsWith($rootPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
-        throw "Refusing to delete path outside project directory: $resolvedPath"
+    $previous = [xml](Get-Content -LiteralPath (Join-Path $Path 'AppxManifest.xml') -Raw -Encoding UTF8)
+    if ($previous.Package.Identity.Name -cne 'NoiraPlayer.App' -or
+        !(Test-Path -LiteralPath (Join-Path $Path 'NoiraPlayer.App.exe') -PathType Leaf)) {
+        throw "Refusing to replace an unrecognized layout: $Path"
     }
-
-    Remove-Item -LiteralPath $resolvedPath -Recurse -Force
 }
 
 function Copy-PackageFile([string]$SourcePath, [string]$PackagePath, [string]$DestinationRoot) {
@@ -74,6 +82,9 @@ function Copy-PackageFile([string]$SourcePath, [string]$PackagePath, [string]$De
         throw "Packaged source file not found: $resolvedSource"
     }
 
+    if ([IO.Path]::IsPathRooted($PackagePath) -or $PackagePath -match '(^|[\\/])\.\.([\\/]|$)') {
+        throw "Package path must stay inside the new layout: $PackagePath"
+    }
     $destinationPath = Join-Path $DestinationRoot $PackagePath
     $destinationDirectory = Split-Path -Parent $destinationPath
     if (-not (Test-Path -LiteralPath $destinationDirectory)) {
@@ -95,7 +106,6 @@ function Get-MsBuildProperties(
         "/p:Platform=$Platform",
         "/p:RuntimeIdentifier=win-$Platform",
         "/p:NoiraEnableDv5=$($EnableDv5.IsPresent)",
-        "/p:NoiraDv5Lab=$($Dv5Lab.IsPresent)",
         '/getProperty:MSBuildProjectName,OutDir,NativeOutputPath,PublishDir,IntermediateOutputPath',
         '/nologo'
     )
@@ -108,6 +118,21 @@ function Get-MsBuildProperties(
 
     return ($output | Out-String | ConvertFrom-Json).Properties
 }
+
+# Stage from scratch even for registration. A failed validation must leave NativeAot intact.
+if ($useDefaultLayout) {
+    $flavor = if ($EnableDv5) { 'Dv5' } else { 'Modern' }
+    $layoutRoot = Join-Path $projectDirectory "bin\$flavor\AppxLayouts\$Configuration\$Platform"
+    $prefix = if ($ValidateOnly) { 'Validate' } else { 'Register' }
+    $LayoutDirectory = Join-Path $layoutRoot "$prefix-$([guid]::NewGuid().ToString('N'))"
+}
+elseif (-not [IO.Path]::IsPathRooted($LayoutDirectory)) {
+    $LayoutDirectory = Join-Path $repoRoot $LayoutDirectory
+}
+if (Test-Path -LiteralPath $LayoutDirectory) {
+    throw "Layout directory already exists: $LayoutDirectory"
+}
+if (!$ValidateOnly) { Assert-NoiraStopped }
 
 Assert-DotNetSdkSupportsModernNet
 $resolvedMsBuildPath = Resolve-ModernMsBuildPath $MsBuildPath
@@ -130,7 +155,6 @@ if (-not $SkipBuild) {
     $buildArguments += @('-MsBuildPath', $resolvedMsBuildPath)
 
     if (!$EnableDv5) { $buildArguments += '-DisableDv5' }
-    if ($Dv5Lab) { $buildArguments += '-Dv5Lab' }
     Invoke-CheckedProcess 'powershell' $buildArguments
 }
 
@@ -163,17 +187,7 @@ if (-not (Test-Path -LiteralPath $nativeExePath)) {
     throw "Native AOT executable not found under $nativeOutputPath or $publishDir."
 }
 
-if ([string]::IsNullOrWhiteSpace($LayoutDirectory)) {
-    $flavor = if ($EnableDv5) { 'Dv5' } else { 'Modern' }
-    $LayoutDirectory = Join-Path $projectDirectory "bin\$flavor\AppxLayouts\$Configuration\$Platform\NativeAot"
-}
-elseif (-not [System.IO.Path]::IsPathRooted($LayoutDirectory)) {
-    $LayoutDirectory = Join-Path $repoRoot $LayoutDirectory
-}
-
-if ($Candidate -and (Test-Path -LiteralPath $LayoutDirectory)) { throw 'Candidate layout already exists.' }
-if (!$Candidate) { Remove-DirectoryInsideRoot $LayoutDirectory $projectDirectory }
-New-Item -ItemType Directory -Force -Path $LayoutDirectory | Out-Null
+New-Item -ItemType Directory -Path $LayoutDirectory | Out-Null
 
 $recipe = [xml](Get-Content -LiteralPath $recipePath -Encoding UTF8 -Raw)
 $manifestItem = @($recipe.Project.ItemGroup.AppXManifest)[0]
@@ -262,15 +276,48 @@ $installedPackages = @(Get-AppxPackage -Name $packageName)
 $sameVersionPackages = @($installedPackages |
     Where-Object { $null -ne $_.Version -and ([version]$_.Version) -eq $packageVersion })
 
-foreach ($stalePackage in $sameVersionPackages) {
-    Remove-AppxPackage -Package $stalePackage.PackageFullName -PreserveApplicationData
+# Keep the previous layout intact until Windows accepts the replacement.
+$backup = $null
+$staged = $report.layoutDirectory
+try {
+    if ($useDefaultLayout) {
+        $registeredLayout = Join-Path $layoutRoot 'NativeAot'
+        if (Test-Path -LiteralPath $registeredLayout) {
+            Assert-NoiraLayout $registeredLayout
+            Assert-NoiraStopped
+            $backup = Join-Path $layoutRoot "Previous-$([guid]::NewGuid().ToString('N'))"
+            [IO.Directory]::Move($registeredLayout, $backup)
+        }
+        [IO.Directory]::Move($staged, $registeredLayout)
+        $report.layoutDirectory = $registeredLayout
+        $report.manifestPath = Join-Path $registeredLayout 'AppxManifest.xml'
+    }
+    Assert-NoiraStopped
+    Add-AppxPackage -Register $report.manifestPath
+}
+catch {
+    if ($backup -and (Test-Path -LiteralPath $backup)) {
+        # Never move an active layout. A new instance may have started during registration.
+        Assert-NoiraStopped
+        if ($report.layoutDirectory -eq $registeredLayout) {
+            [IO.Directory]::Move($registeredLayout, $staged)
+        }
+        [IO.Directory]::Move($backup, $registeredLayout)
+    }
+    throw
 }
 
-Add-AppxPackage -Register $manifestPath -ForceApplicationShutdown
-
-$package = Get-AppxPackage -Name $packageName | Sort-Object Version -Descending | Select-Object -First 1
+$package = Get-AppxPackage -Name $packageName | Where-Object {
+    ([version]$_.Version) -eq $packageVersion -and $_.InstallLocation -and
+    $_.InstallLocation.TrimEnd('\') -ieq $report.layoutDirectory.TrimEnd('\')
+} | Select-Object -First 1
 if ($null -eq $package) {
-    throw "Package was registered but Get-AppxPackage could not find it: $packageName"
+    throw "Could not verify the registered package version and layout: $packageName"
+}
+
+if ($backup) {
+    Assert-NoiraLayout $backup
+    Remove-Item -LiteralPath $backup -Recurse -Force
 }
 
 $appUserModelId = "$($package.PackageFamilyName)!$applicationId"

@@ -1,0 +1,1 @@
+{"id":"first-login","type":"auth.login","payload":{"serverUrl":"https://library.example.invalid","username":"viewer","password":""}}

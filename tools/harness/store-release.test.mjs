@@ -11,7 +11,7 @@ test('Store versions reserve the last component and reject malformed values',()=
 test('only external submission may remain unverified in a local handoff',()=>{
   const bytes=Buffer.from('fixture'),build=digest(bytes),version='1.0.1.0';
   const cases=['store-package','session-isolation','media-transport','store-listing','store-engine',
-    'store-upstream-inputs','store-pages','detector-tests','source-consistency'];
+    'store-upstream-inputs','store-pages','store-identity','detector-tests','source-consistency'];
   const checks=cases.map(name=>({case:name,status:'pass'}));
   checks[0].receipt={sha256:build,status:'local-package-only',version,publishable:false,
     partnerIdentity:'verify-in-partner-center'};

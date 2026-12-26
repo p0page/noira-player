@@ -150,9 +150,9 @@ export function useConnectionEditor({
   }, [engagedFocusKey]);
 
   const focus = useFormFocus({
-    ...options, root: formRef, editing: !!engagedFocusKey, cancel: cancelEdit,
+    ...options, root: formRef, editing: !!engagedFocusKey && !busy, cancel: cancelEdit,
     blocked: () => busy || nativeEditorPending.current,
-    onBack: onBack && (() => { if (!busy && !nativeEditorPending.current) onBack(); }),
+    onBack: onBack && (() => { if (!nativeEditorPending.current) onBack(); }),
   });
 
   function clearError() {
@@ -211,6 +211,7 @@ export function useConnectionEditor({
   function binding(key: EditorField) {
     return {
       name: fieldByFocusKey[key],
+      disabled: busy,
       focusKey: key,
       engaged: engagedFocusKey === key,
       onOpenNativeEditor: nativeTextEntry ? () => void editNativeField(key) : undefined,
@@ -302,6 +303,7 @@ export function LoginView({
   const only = useRef(false);
   if (serverMode) {
     lanes[0] = {id:'heading', cells:[{key:'auth:language',center:0},{key:'auth:close',center:1}]};
+    if (serverMode === 'renew') lanes.splice(1, 2);
     if (serverMode === 'add') {
       lanes.splice(-1,1, {id:'alias', cells:[{key:'auth:alias',center:0}]},
         {id:'submit',cells:[{key:submitFocusKey,center:0},{key:'auth:only',center:1}]});
@@ -312,8 +314,8 @@ export function LoginView({
   }, [serverMode,recover]);
 
   useEffect(() => {
-    if (error) recover(credentialError ? passwordFocusKey : serverUrlFocusKey);
-  }, [error, errorRequestId, credentialError, recover]);
+    if (error) recover(credentialError || serverMode === 'renew' ? passwordFocusKey : serverUrlFocusKey);
+  }, [error, errorRequestId, credentialError, recover, serverMode]);
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -360,7 +362,15 @@ export function LoginView({
             </Focusable>
             {onBack && <Focusable focusKey="auth:close" className="server-close" onSelect={onBack} aria-label={t('关闭')}><X/></Focusable>}
           </div>
-          <ConnectionInputs editor={editor} />
+          {serverMode === 'renew' ? <div className="login-server renewal-address">
+            <div className="login-field">
+              <span id="renewal-label">{t('服务器地址')}</span>
+              <div role="textbox" aria-readonly="true" aria-disabled="true" aria-labelledby="renewal-label"
+                aria-describedby="address-help">{initialAccount?.serverUrl}</div>
+            </div>
+            <p id="address-help">{bilingual('如需更换地址，请在「切换服务器」中选择「添加服务器」。',
+              'To change this address, choose Add server in Switch server.')}</p>
+          </div> : <ConnectionInputs editor={editor} />}
           <AuthTextInput {...binding(usernameFocusKey)} autoComplete="username" defaultValue={initialAccount?.userName}
             icon={UserRound} label={t('用户名')} placeholder={t('输入用户名')} required />
           <AuthTextInput {...binding(passwordFocusKey)} autoComplete="current-password"

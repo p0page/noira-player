@@ -11,11 +11,11 @@ node tools/harness/run.mjs --plan
 node tools/harness/run.mjs
 ```
 
-关注 `acceptance`、`failed`、`incomplete` 和 `missing`。原生专项复现用 `--native`。只排查编译和内核测试时，仍可运行 `tools/quality-run/run-playback-core-checks.ps1`，其 appDiffGuard 不代表整包覆盖。
+关注 `acceptance`、`failed`、`incomplete` 和 `missing`。离线单测用 `--module core`，原生解码与故障矩阵用 `--module native`。需要核对实验改动边界时，`tools/quality-run/run-playback-core-checks.ps1 -Mode Guard -AppDiffBase <ref>` 只比较差异。
 
 定位高码率卡顿时，先按[本地 Emby 实验](local-emby-lab.md)初始化，然后运行 `node tools/harness/run.mjs --emby-lab`。对照文件、静态原流、限速和故障组的交付与出帧时间线。此专项自动登录独立实例，不使用第三方账号。
 
-播放策略改动前后，保留同一套检测器和样片，分别跑 `--native` 与三轮本地实验。前者含可移植的 MKV 包边界故障回归，后者可分别检查 Windows 和 FFmpeg 读取器。记录真实失败的实验可以用作修复前对照，不得晋升为通过基线。比较长时间的容量和限速策略时，再执行[三档码率和慢速实验](../playback-buffering.md)。保留[以往断流、跳转和静音反例](surround-people-network.md#断流与恢复)。
+播放策略改动前后，保留同一套检测器和样片，分别跑 `--module native` 与三轮本地实验。前者含可移植的 MKV 包边界故障回归，后者可分别检查 Windows 和 FFmpeg 读取器。记录真实失败的实验可以用作修复前对照，不得晋升为通过基线。比较长时间的容量和限速策略时，再执行[三档码率和慢速实验](../playback-buffering.md)。保留[以往断流、跳转和静音反例](surround-people-network.md#断流与恢复)。
 
 ## 能力归属与退役条件
 
@@ -25,7 +25,7 @@ node tools/harness/run.mjs
 | 规格、节奏、字幕、音视频、EOS、网络恢复、跳转 | 复用原生矩阵和故障服务。只证明相应内核场景；不能填充安装包长播、切轨、网络恢复或屏幕输出。UI 卡死、复杂字幕、CPU 分阶段耗时等独有诊断保留，未纳入自动验收的场景不计通过。 |
 | 真实 Emby、安装包操作、首帧 | 每个固定槽只播一次。同次采集内核快照、跳转首帧与落点、窗口画面和进程音频。仅直接调用方法的旧包没有页面输入回执，不能证明按键。 |
 | 独立视听采集、故障注入 | 编号帧与音调检查连续性和同步，导航失败、冻结、静音、延迟须分别被识别。自然静帧和静音存在歧义，缺失证据不归为正常，也不直接归因于播放器。 |
-| 选例、判定和基线 | CutoverCheck 不再单独重试旧 smoke；统一计划和总判定负责签收。历史阈值与 CLI 候选比较仅作诊断，不迁入基线。剔除重复实现前须有正负对照和调用方迁移证明。 |
+| 选例、判定和基线 | 功能回归与性能比较独立运行。统一计划和总判定负责签收。历史阈值与 CLI 候选比较仅作诊断，不迁入基线。剔除重复实现前须有正负对照和调用方迁移证明。 |
 
 ## 准备样本
 
@@ -47,14 +47,12 @@ dotnet run --project $cli -- validate-manifest --manifest $public --output "$run
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\quality-run\Test-PublicReferenceMedia.ps1 -CaseId 'jellyfin/hdr10-hevc-main10-4k60-50m' -OutputPath "$run\probe.json"
 ```
 
-## 生成正式基线
+## 原生报告集与历史调优分析
 
-先[准备私有清单](private/README.md#播放样本)。保持被测提交、样本和运行参数可追溯，使用前一节的新目录。
+仅用于比较指定报告集。正式性能基线由 `--perf` 单独管理。真实 Emby 片源使用 `--target qa`，原生报告生成器不会读取账号或解析私有播放地址。
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\quality-run\New-PlaybackCoreTuningBaseline.ps1 `
-  -PrivateManifestPath docs\qa\private\emby-reference-manifest.local.json `
-  -OutputRoot "$run\baseline"
+pwsh -File tools/quality-run/New-PlaybackCoreTuningBaseline.ps1 -NoPrivateManifest -OutputRoot "$run\baseline"
 ```
 
 默认流程构建 native-headless helper 和本地样本，再通过 `Invoke-PlaybackQualityManifest.ps1` 执行正式用例。检查本轮选择、实际尝试、未解析、缺失和无效报告数。核对报告的 `attemptId` 与受测源码版本。保留精确执行清单、报告集、汇总和脱敏后的原始输出。
@@ -62,17 +60,21 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\quality-run\New-Playba
 - `local-fault://` 需要本轮启动的故障服务和运行时映射。缺失时重新运行基线或原生测试，不能把占位地址交给播放器。
 - source-only、core-probe 和 skip 报告只用于评测工具自测。保存在独立的临时目录，不提交到仓库，也不用于播放比较。
 
-## 采集完整应用的单个场景
+## 从 Debug 播放页采集单个场景
 
-需要已注册的 Debug 应用。以下示例验证 HTTP 跳转。每个用例只执行 `executionRequirement.scenario` 声明的动作。暂停恢复、音轨切换和字幕切换分别采集。
+需要从播放页开始复现时，使用已注册的本工作树 Debug。普通 Release 的登录、搜索、详情和返回路径仍用 [Harness](../../tools/harness/README.md)。以下使用上一节的公开清单、CLI 和新报告目录。用例只执行它声明的情景。
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\Test-NoiraModernPlaybackQuality.ps1 `
-  -Configuration Debug -Platform x64 -ManifestPath $public `
-  -CaseId 'jellyfin/hdr10-http-timeline-10s'
+dotnet run --project $cli -- plan-runs --manifest $public --duration 120 --output "$run\plan.json"
+pwsh -File tools/quality-run/Write-AppQualityRunCommand.ps1 -RunPlanPath "$run\plan.json" -CaseId 'jellyfin/hdr10-http-timeline-10s' -SummaryPath "$run\command.json"
 ```
 
-检查这次实际执行的清单和导出的报告。单例运行的计划、执行、导出、校验匹配和分析数量都应为 1。报告可以记录真实的质量失败。缺报告、场景不符或只产生编排错误时，先查采集过程。
+正常启动该 Debug 应用，完成采集后执行下列命令。导出器核对包、指令、采集时间和实际报告，避免沿用旧结果。此过程不会替换安装或强制关闭窗口。
+
+```powershell
+pwsh -File tools/quality-run/Export-AppQualityRunReports.ps1 -CommandSummaryPath "$run\command.json" -OutputDirectory "$run\capture" -SummaryPath "$run\export.json"
+```
+
 
 ## 校验和分析报告
 

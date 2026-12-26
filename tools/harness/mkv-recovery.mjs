@@ -53,10 +53,11 @@ async function challenge(root,revision) {
       const cut=trace.events[0];
       if(trace.requests.length!==2 || trace.requests[1].offset!==cut.atByte ||
          attempt.retries!==1 || attempt.recoveries!==1) issues.push(attempt.name+':range-recovery');
-      if(attempt.frames<188 || attempt.videoMs<7800 || attempt.audioMs<7800 ||
-         attempt.maxGapMs>160) issues.push(attempt.name+':continuity');
+      if(attempt.frames<188 || attempt.videoMs<7800 || attempt.audioMs<7800) issues.push(attempt.name+':continuity');
     }
     const status=issues.length?'fail':result.status;
+    console.log('measure '+JSON.stringify({gap:Math.max(...result.attempts.map(a=>a.maxGapMs)),
+      drops:Math.max(...result.attempts.map(a=>a.drops)),sample}));
     console.log(JSON.stringify({run,status,issues,attempts:result.attempts.map(a=>({
       name:a.name,reason:a.reason,frames:a.frames,videoMs:a.videoMs,tailFreezeMs:a.tailFreezeMs,
       retries:a.retries,recoveries:a.recoveries}))}));

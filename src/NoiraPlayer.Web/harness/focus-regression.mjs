@@ -17,13 +17,13 @@ const changeLanguage=[...search,['ArrowRight','guide:logout'],['Enter','choice:0
 const tab=['rightShoulder',library], play='details-action:play';
 // An independent path oracle. Every pair specifies exactly ONE input and its destination.
 // Never use click(), focus() or the app's own "nearest" function to obtain an expected key.
+const routeList=[...search,['ArrowRight','guide:logout'],['Enter','choice:0'],
+  ['ArrowDown','choice:1'],['ArrowDown','choice:2'],['Enter','choice:0'],['ArrowDown','choice:1']];
 const paths={
   'server-single':[['start','server:select'],['ArrowRight','server:add'],['ArrowLeft','server:select'],
-    ['Enter','auth:password'],['Escape','server:select'],['moveRight','server:add'],['accept','auth:server-url'],
+    ['Enter','auth:password'],['ArrowDown','auth:submit'],['ArrowUp','auth:password'],['Escape','server:select'],['moveRight','server:add'],['accept','auth:server-url'],
     ['back','server:select']],
-  servers:[...search,['ArrowRight','guide:logout'],['Enter','choice:0'],
-    ['ArrowDown','choice:1'],['ArrowDown','choice:2'],['Enter','choice:0'],
-    ['ArrowDown','choice:1'],['ArrowDown','choice:2'],['Enter','route:url'],
+  servers:[...routeList,['ArrowDown','choice:2'],['Enter','route:url'],
     ['ArrowDown','route:https'],['ArrowLeft','route:http'],['ArrowRight','route:https'],['ArrowRight','route:port'],
     ['ArrowDown','route:name'],['ArrowUp','route:port'],['ArrowDown','route:name'],['ArrowDown','route:save'],['ArrowDown','route:cancel'],
     ['Escape','choice:0'],['Escape','choice:0'],['ArrowDown','choice:1'],
@@ -63,7 +63,8 @@ const paths={
     ['play-return',showCard],['ArrowRight',resume(2)],['ArrowLeft',showCard],up,['Enter',showCard]],
   login:[['start','auth:server-url'],['ArrowUp','auth:language'],['ArrowDown','auth:server-url'],['ArrowDown','auth:https'],['ArrowLeft','auth:http'],
     ['ArrowRight','auth:https'],['ArrowRight','auth:port'],['ArrowDown','auth:username'],
-    ['ArrowDown','auth:password'],['ArrowDown','auth:submit'],['ArrowDown','auth:submit'],['ArrowUp','auth:password']],
+    ['ArrowDown','auth:password'],['ArrowDown','auth:submit'],['ArrowDown','auth:submit'],['ArrowUp','auth:password'],
+    ['Enter','auth:password'],['Escape','auth:password'],['ArrowDown','auth:submit']],
   'bootstrap-error':[['start','auth:retry'],['ArrowUp','auth:retry'],['Enter',resume(0)]],
   guide:[right,up,['ArrowRight','guide:libraries'],['ArrowDown',library]],
   'guide-back':[right,up,['Escape',resume(1)],['ArrowLeft',resume(0)]],
@@ -187,7 +188,9 @@ async function mount(page,id){
       const single=id==='server-single';
       const session=single||id.startsWith('login')?null:{serverUrl:'https://media.test',userId:'me',userName:'me',
         accessToken:'fixture',authorization:'fixture'};
-      const ok=!(id==='bootstrap-error' && type==='auth.bootstrap' && !booted);
+      const trust=id==='servers' && type==='servers.change' && payload.action==='route-edit' &&
+        payload.routeId==='second' && payload.routeUrl==='http://alternate.test:8096' && !payload.confirmedUrl;
+      const ok=!trust && !(id==='bootstrap-error' && type==='auth.bootstrap' && !booted);
       if(type==='auth.bootstrap') booted=true;
       const result=type==='auth.bootstrap'?{session,isXbox:!single,
         ...(single?{revision:'v1',activeServerId:'',servers:[
@@ -201,10 +204,10 @@ async function mount(page,id){
         language:id==='login-store-en'||id==='episodes'?'en-US':sessionStorage.getItem('hostLanguage')??'zh-CN'}:
         type==='emby.setUserData'?{[payload.field]:payload.value}:type==='search.editQuery'?{value:'movie'}:{};
       setTimeout(()=>host.dispatchEvent(new MessageEvent('message',{data:{
-        id:request,ok,result,error:ok?undefined:{code:'test',message:'test'},
+        id:request,ok,result,error:ok?undefined:{code:trust?'route-confirm':'test',message:'test'},
       }})),type==='search.editQuery'?100:0);
     };
-    window.chrome.webview=host;
+    (window.chrome ??= {}).webview = host;
   },id);
   const stress=id==='tab-performance' || id==='viewport-deep';
   const views=stress ? Array.from({length:8},(_,i)=>({Id:'movies'+i,Name:'Movies '+i,CollectionType:'movies'}))
@@ -504,12 +507,6 @@ async function exercise([id,steps,width=1920]){
         await page.locator('[data-focus-scope="home-row:latest%3Amovies"]').waitFor();
       } else if(action==='start') {
         await page.waitForFunction(()=>document.activeElement?.dataset.focusKey);
-        // Sample the first settled frame after finite ancestor entrance animations,
-        // not a hidden frame while concurrent pages are waiting for their first paint.
-        await page.waitForFunction(() => !document.getAnimations().some(animation =>
-          animation.playState === 'running' && animation.effect?.target?.contains(document.activeElement) &&
-          animation.effect.getTiming().iterations !== Infinity));
-        if(await page.evaluate(()=>window.readyId)!==0) errors.push('missing-start-ack');
       } else if(action==='Enter' && ((id==='language' && expected===resume(0)) ||
           (id==='login-language' && expected==='auth:language'))){
         expectedLanguage=origin==='choice:1'?'en-US':'zh-CN';
@@ -526,15 +523,38 @@ async function exercise([id,steps,width=1920]){
         // Start the settle interval on mount, not while the retry is still loading.
         await page.locator('.tv-shell').waitFor();
       }
-      await page.waitForTimeout(410);
-      let snapshot=await page.evaluate(collectFocus);
-      // On first paint allow the entrance transition to finish before testing
-      // visibility. Never retry a directional action or change its expected key.
-      if(action==='start' && !snapshot.visible){
-        await page.waitForTimeout(450);
-        snapshot=await page.evaluate(collectFocus);
+      const openingLogin=origin?.startsWith('server:') && expected.startsWith('auth:');
+      if(openingLogin) await page.locator('.server-stage .login-form').waitFor({state:'attached'});
+      if(action==='start' || openingLogin){
+        // The server picker delays the login entrance. Wait for finite animations
+        // on the focused control's ancestors before sampling its actual visibility.
+        await page.waitForFunction(() => !document.getAnimations().some(animation =>
+          animation.playState === 'running' && animation.effect?.target?.contains(document.activeElement) &&
+          animation.effect.getTiming().iterations !== Infinity));
+        if(action==='start' && await page.evaluate(()=>window.readyId)!==0) errors.push('missing-start-ack');
       }
+      await page.waitForTimeout(410);
+      // Under load a short CSS transition may start after input dispatch.
+      // Wait only for the current transition, never repeat the input or poll
+      // for a particular target. Keep the animation and return-frame assertions.
+      await page.evaluate(async()=>{
+        const transitions=document.getAnimations().filter(a=>
+          a.playState==='running'&&a.effect?.getComputedTiming().endTime<=600);
+        if(transitions.length) await Promise.race([
+          Promise.allSettled(transitions.map(a=>a.finished)),new Promise(resolve=>setTimeout(resolve,650))]);
+      });
+      const snapshot=await page.evaluate(collectFocus);
       const issues=inspect(snapshot,expected);
+      // This fixture is an Xbox host. Text entry belongs to the native editor.
+      if(id==='login' && expected==='auth:password' && !await page.evaluate(()=>{
+        const fields=document.querySelectorAll('[id^="noira-auth:password--"]');
+        const input=fields[0];
+        return fields.length===1 && document.activeElement===input && input.type==='password' &&
+          input.readOnly;
+      })) issues.push('password-control-ownership');
+      if(action==='Enter' && expected==='route:save' &&
+        !await page.evaluate(()=>document.querySelector('.route-editor [role=alert]')?.textContent.endsWith('http://alternate.test:8096')))
+        issues.push('missing-route-confirmation');
       if(deck && action==='accept' && !await page.evaluate(()=>!window.browseRoot.isConnected &&
           document.querySelectorAll('main').length===1 && window.pageY()===0))
         issues.push('details-viewport-not-isolated');
@@ -583,8 +603,7 @@ async function exercise([id,steps,width=1920]){
           return window.scrollSteps;
         });
         if(snapshot.scrollSteps.length>2) issues.push('multiple-scroll-steps');
-        const destination=await page.evaluate(()=>document.querySelector(
-          '[data-focused=true] [data-focus-bounds]')?.getBoundingClientRect().toJSON());
+        const destination=snapshot.viewport.focusBounds;
         const paint=snapshot.viewport.paint;
         if(!destination || Math.abs(destination.top-paint.top)>1 ||
             Math.abs(destination.bottom-paint.bottom)>1) issues.push('incorrect-focus-bounds');
@@ -707,6 +726,10 @@ async function exercise([id,steps,width=1920]){
           await card.locator('.media-card__metadata').innerText()!==(first?'S1 E1 · Day':'S2 E1 · Night'))
           issues.push('episode-metadata');
       }
+      if(id==='server-single' && expected==='auth:password'){
+        if(await page.locator('.renewal-address [aria-readonly=true][aria-disabled=true]').count()!==1 ||
+          await page.locator('[data-focus-key="auth:server-url"]').count()) issues.push('renewal-address-editable');
+      }
       if(['guide:home','guide:libraries','guide:favorites'].includes(expected)){
         const current=await page.locator('.guide [aria-current=page]').getAttribute('data-focus-key');
         if(current!==expected) issues.push('tab-not-selected');
@@ -779,6 +802,13 @@ try{
   const queue=Object.entries({...paths,'generated-rails':[['start',resume(0)]],
     'generated-grid':[tab,['Enter',grid(0)]]});
   queue.push(['server-single',paths['server-single'],3840]);
+  // Edit an existing route with a scrollable form. The focused button must fit
+  // inside the form itself, including on the way back from the last action.
+  queue.push(['servers',[...routeList,['Enter','route:url'],['ArrowDown','route:https'],
+    ['ArrowLeft','route:http'],['Enter','route:http'],
+    ['ArrowDown','route:name'],['ArrowDown','route:save'],['Enter','route:save'],
+    ['ArrowDown','route:cancel'],['ArrowDown','route:delete'],['ArrowUp','route:cancel'],['ArrowUp','route:save'],
+    ['ArrowUp','route:name'],['ArrowUp','route:port'],['ArrowUp','route:url']],960]);
   queue.push(['viewport-return',paths['viewport-return'],1280]);
   const deepCard='home-card:latest%3Amovies4:media:id1';
   queue.push(['viewport-deep',[...Array.from({length:9},()=>['ArrowDown']),['ArrowUp',deepCard],
@@ -786,7 +816,8 @@ try{
   for(const width of [960,1280,3840]) queue.push(['generated-rails',[['start',resume(0)]],width]);
   await Promise.all(Array.from({length:3},async()=>{while(queue.length) await exercise(queue.shift());}));
   handoff=await blockedDomFocus();
-  tabPerformance=await measureTabs(browser,server.resolvedUrls.local[0],mount);
+  tabPerformance=await measureTabs(browser,server.resolvedUrls.local[0],mount,
+    {measure:process.env.NOIRA_PERF_SAMPLE==='1'});
 } finally {await browser?.close();await server.close();}
 const missing=regions.filter(([name,,id])=>!cases.find(c=>c.id===id)?.trace.some(step=>
   step.issues.length===0 && (region(step.scope)?.[0]===name ||
@@ -798,7 +829,7 @@ const failures=cases.filter(c=>c.errors.length).map(({id,errors,trace})=>{
   return {id,errors,action,expected,active};
 });
 if(handoff?.status!=='pass') failures.push({id:'host-handoff',errors:[handoff?.error??'not-run']});
-if(tabPerformance?.status!=='pass') failures.push({id:'tab-performance',errors:tabPerformance?.errors??['not-run']});
+if(tabPerformance?.status!=='pass') failures.push({id:'tab-behavior',errors:tabPerformance?.errors??['not-run']});
 const projections=cases.flatMap(c=>c.trace).filter(t=>t.projected).length;
 if(!projections) missing.push('rail-geometry');
 const status=failures.length?'fail':missing.length || roles.unreached.length || roles.noExit.length?'unverified':'pass';

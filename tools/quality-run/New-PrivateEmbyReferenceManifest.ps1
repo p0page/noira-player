@@ -1,12 +1,10 @@
-﻿param(
-    [string]$ServerUrl = $env:NOIRAPLAYER_QA_SERVER_URL,
-    [string]$UserName = $env:NOIRAPLAYER_QA_USERNAME,
-    [string]$Password = $env:NOIRAPLAYER_QA_PASSWORD,
+﻿# Offline metadata conversion only. Use discover.mjs --target qa for real media.
+[CmdletBinding()]
+param(
     [string]$ItemsJsonPath = '',
     [string]$PlaybackInfoJsonDirectory = '',
     [string]$OutputPath = '',
-    [string]$SearchTerm = '',
-    [int]$Limit = 300,
+    [switch]$DisableDv5,
     [int]$MinBufferingBitrate = 40000000
 )
 
@@ -23,10 +21,6 @@ function Normalize-String([object]$Value) {
     }
 
     return ([string]$Value).Trim()
-}
-
-function Normalize-ServerUrl([string]$Value) {
-    (Normalize-String $Value).TrimEnd('/')
 }
 
 function Get-Array([object]$Value) {
@@ -123,12 +117,8 @@ function Get-DolbyVisionCompatibilityId([string]$Combined, [Nullable[int]]$Profi
         }
     }
 
-    if ($Combined -match '(?i)(?:compat|compatibility)\s*(?:id)?\s*[:=]?\s*1') {
-        return 1
-    }
-
-    if ($Combined -match '(?i)(?:compat|compatibility)\s*(?:id)?\s*[:=]?\s*4') {
-        return 4
+    if ($Combined -match '(?i)(?:compat|compatibility)\s*(?:id)?\s*[:=]?\s*(\d+)\b') {
+        return Get-NullableInt $Matches[1]
     }
 
     if ($Profile -eq 8 -and (Test-ContainsAny $Combined @('hdr10'))) {
@@ -222,10 +212,18 @@ function Get-HdrProfile([object]$VideoStream) {
             $hasHlg = $true
         }
 
-        if ($dvProfile -eq 5 -and -not $hasHdr10 -and -not $hasHlg) {
-            $profile.kind = 'DolbyVisionUnsupported'
-            $profile.strategy = 'Dolby Vision unsupported'
-            $profile.isDirectPlayable = $false
+        if ($dvProfile -eq 5) {
+            # PQ transfer and BT.2020 primaries alone do not establish a compatible base layer.
+            if (($null -ne $compat -and $compat -ne 0) -or $hasHlg -or
+                (Test-ContainsAny $videoRange @('hdr10')) -or $codec -notmatch '^(?:hevc|h265|dvhe|dvh1)(?:\.|$)') {
+                $profile.kind = 'UnknownHdr'
+                $profile.strategy = 'Unknown HDR'
+                $profile.isDirectPlayable = $false
+                return [pscustomobject]$profile
+            }
+            $profile.kind = 'DolbyVisionProfile5'
+            $profile.strategy = 'Dolby Vision Profile 5 via system extension'
+            $profile.dolbyVisionCompatibilityId = 0
             return [pscustomobject]$profile
         }
 
@@ -245,6 +243,7 @@ function Get-HdrProfile([object]$VideoStream) {
 
         $profile.kind = 'UnknownHdr'
         $profile.strategy = 'Unknown HDR'
+        $profile.isDirectPlayable = $false
         return [pscustomobject]$profile
     }
 
@@ -363,7 +362,26 @@ function New-Expected(
         $expected.hasHlgBaseLayer = [bool]$HdrProfile.hasHlgBaseLayer
     }
 
-    if ($HdrProfile.isHdr -and $HdrProfile.isDirectPlayable) {
+    if ($HdrProfile.kind -eq 'DolbyVisionProfile5') {
+        # The native decoder reports the codec and the output of the system effect.
+        $expected.codec = 'hevc'
+        $expected.videoRange = 'Dolby Vision'
+        if ($DisableDv5) {
+            $expected.hdrKind = 'DolbyVisionUnsupported'
+            $expected.hdrPlaybackStrategy = 'Dolby Vision unsupported'
+            $expected.isDirectPlayable = $false
+            return [pscustomobject]$expected
+        }
+        $expected.dxgiInput = 'RGB_FULL_G2084_NONE_P2020'
+        $expected.sdrDisplayFallback = [ordered]@{
+            hdrOutput = 'Sdr'
+            dxgiInputAnyOf = @('RGB_FULL_G22_NONE_P709')
+            dxgiOutput = 'RGB_FULL_G22_NONE_P709'
+            requireValidatedConversion = $true
+            requiredConversionStatus = 'validated'
+        }
+    }
+    elseif ($HdrProfile.isHdr -and $HdrProfile.isDirectPlayable) {
         $expected.sdrDisplayFallback = [ordered]@{
             hdrOutput = 'Sdr'
             dxgiInputAnyOf = @(
@@ -402,6 +420,7 @@ function New-ReferenceCase(
     $severity = if (($Purpose -contains 'sdr-smoke') -or
         ($Purpose -contains 'hdr-output') -or
         ($Purpose -contains 'hdr-force-sdr') -or
+        ($Purpose -contains 'dv5') -or
         ($Purpose -contains 'dv-fallback') -or
         ($Purpose -contains 'cadence-23.976') -or
         ($Purpose -contains 'timeline') -or
@@ -532,14 +551,14 @@ function ConvertTo-Candidates([object[]]$Items) {
     $candidates = @()
     foreach ($item in $Items) {
         $itemId = Normalize-String $item.Id
-        if ([string]::IsNullOrWhiteSpace($itemId)) {
+        if ($itemId -notmatch '^[a-zA-Z0-9_.-]+$') {
             continue
         }
 
         foreach ($source in (Get-Array $item.MediaSources)) {
             $sourceId = Normalize-String $source.Id
             $video = Get-VideoStream $source
-            if ($null -eq $video -or [string]::IsNullOrWhiteSpace($sourceId)) {
+            if ($null -eq $video -or $sourceId -notmatch '^[a-zA-Z0-9_.-]+$') {
                 continue
             }
 
@@ -605,7 +624,7 @@ function Expand-ItemsWithPlaybackInfoFiles([object[]]$Items, [string]$Directory)
         }
 
         $itemId = Normalize-String $item.Id
-        if ([string]::IsNullOrWhiteSpace($itemId)) {
+        if ($itemId -notmatch '^[a-zA-Z0-9_.-]+$') {
             $expanded += $item
             continue
         }
@@ -623,39 +642,6 @@ function Expand-ItemsWithPlaybackInfoFiles([object[]]$Items, [string]$Directory)
     $expanded
 }
 
-function Expand-ItemsWithPlaybackInfoFromEmby(
-    [object[]]$Items,
-    [string]$UserId,
-    [string]$AccessToken
-) {
-    $expanded = @()
-    foreach ($item in $Items) {
-        if (Test-ItemHasMediaSources $item) {
-            $expanded += $item
-            continue
-        }
-
-        $itemId = Normalize-String $item.Id
-        if ([string]::IsNullOrWhiteSpace($itemId)) {
-            $expanded += $item
-            continue
-        }
-
-        try {
-            $path = 'Items/{0}/PlaybackInfo?UserId={1}' -f
-                [Uri]::EscapeDataString($itemId),
-                [Uri]::EscapeDataString($UserId)
-            $playbackInfo = Invoke-EmbyJson -Method 'Get' -Path $path -UserId $UserId -AccessToken $AccessToken
-            $expanded += Set-ItemMediaSources $item @(Get-Array $playbackInfo.MediaSources)
-        }
-        catch {
-            $expanded += $item
-        }
-    }
-
-    $expanded
-}
-
 function Select-FirstCandidate([object[]]$Candidates, [scriptblock]$Predicate, [scriptblock]$SortExpression) {
     $Candidates |
         Where-Object -FilterScript $Predicate |
@@ -664,7 +650,9 @@ function Select-FirstCandidate([object[]]$Candidates, [scriptblock]$Predicate, [
 }
 
 function New-ReferenceManifest([object[]]$Items) {
-    $candidates = @(ConvertTo-Candidates $Items)
+    $all = @(ConvertTo-Candidates $Items)
+    # Keep conditional DV5 playback out of the generic bitrate, cadence and interaction slots.
+    $candidates = @($all | Where-Object { $_.HdrProfile.kind -ne 'DolbyVisionProfile5' })
     $cases = @()
 
     $sdr = Select-FirstCandidate $candidates { $_.HdrProfile.kind -eq 'Sdr' } { $_.Bitrate }
@@ -742,9 +730,14 @@ function New-ReferenceManifest([object[]]$Items) {
         $cases += New-ReferenceCase $buffering 'buffering' @('buffering') 3 $false $false
     }
 
-    $dvReject = Select-FirstCandidate $candidates { $_.HdrProfile.kind -eq 'DolbyVisionUnsupported' } { $_.Bitrate }
-    if ($null -ne $dvReject) {
-        $cases += New-ReferenceCase $dvReject 'dv-reject' @('dv-reject', 'unsupported-source') 3 $false $false
+    $dv5 = Select-FirstCandidate $all { $_.HdrProfile.kind -eq 'DolbyVisionProfile5' } { $_.Bitrate }
+    if ($null -ne $dv5) {
+        if ($DisableDv5) {
+            $cases += New-ReferenceCase $dv5 'dv-reject' @('dv-reject', 'unsupported-source') 3 $false $false
+        }
+        else {
+            $cases += New-ReferenceCase $dv5 'dv5' @('dv5') 3 $false $false
+        }
     }
 
     $dvFallback = Select-FirstCandidate $candidates { $_.HdrProfile.kind -eq 'DolbyVisionWithHdr10Fallback' } { $_.Bitrate }
@@ -767,106 +760,11 @@ function New-ReferenceManifest([object[]]$Items) {
     }
 }
 
-function New-EmbyAuthorizationHeader([string]$UserId) {
-    $identity = 'Client="Noira QA", Device="Codex", DeviceId="noira-player-qa", Version="0.1.0"'
-    if ([string]::IsNullOrWhiteSpace($UserId)) {
-        return 'Emby ' + $identity
-    }
-
-    return 'Emby UserId="' + $UserId + '", ' + $identity
+if ([string]::IsNullOrWhiteSpace($ItemsJsonPath)) {
+    throw 'Offline metadata requires -ItemsJsonPath. For real media use node tools/harness/discover.mjs --target qa.'
 }
-
-function Invoke-EmbyJson(
-    [string]$Method,
-    [string]$Path,
-    [object]$Body = $null,
-    [string]$UserId = '',
-    [string]$AccessToken = ''
-) {
-    $headers = @{
-        Authorization = New-EmbyAuthorizationHeader $UserId
-    }
-    if (-not [string]::IsNullOrWhiteSpace($AccessToken)) {
-        $headers['X-Emby-Token'] = $AccessToken
-    }
-
-    $uri = (Normalize-ServerUrl $ServerUrl) + '/' + $Path.TrimStart('/')
-    if ($null -eq $Body) {
-        return Invoke-RestMethod -Method $Method -Uri $uri -Headers $headers -MaximumRedirection 0
-    }
-
-    $json = $Body | ConvertTo-Json -Depth 8
-    return Invoke-RestMethod -Method $Method -Uri $uri -Headers $headers -Body $json -ContentType 'application/json' -MaximumRedirection 0
-}
-
-function Add-QueryParameter([System.Collections.Generic.List[string]]$Parameters, [string]$Name, [object]$Value) {
-    $text = Normalize-String $Value
-    if ([string]::IsNullOrWhiteSpace($text)) {
-        return
-    }
-
-    $Parameters.Add($Name + '=' + [Uri]::EscapeDataString($text))
-}
-
-function Read-ItemsFromEmby() {
-    $normalizedServerUrl = Normalize-ServerUrl $ServerUrl
-    if ([string]::IsNullOrWhiteSpace($normalizedServerUrl) -or
-        [string]::IsNullOrWhiteSpace($UserName) -or
-        [string]::IsNullOrWhiteSpace($Password)) {
-        throw 'Set NOIRAPLAYER_QA_SERVER_URL, NOIRAPLAYER_QA_USERNAME, and NOIRAPLAYER_QA_PASSWORD, or pass -ItemsJsonPath for offline generation.'
-    }
-
-    $auth = Invoke-EmbyJson `
-        -Method 'Post' `
-        -Path 'Users/AuthenticateByName' `
-        -Body ([pscustomobject]@{ Username = $UserName; Pw = $Password })
-    $userId = Normalize-String $auth.User.Id
-    $token = Normalize-String $auth.AccessToken
-    if ([string]::IsNullOrWhiteSpace($userId) -or [string]::IsNullOrWhiteSpace($token)) {
-        throw 'Emby authentication succeeded but did not return user id and access token.'
-    }
-
-    $items = @()
-    $maxItems = [math]::Max(1, $Limit)
-    $batchSize = [math]::Min(100, $maxItems)
-    $startIndex = 0
-    while ($items.Count -lt $maxItems) {
-        $currentLimit = [math]::Min($batchSize, $maxItems - $items.Count)
-        $parameters = [System.Collections.Generic.List[string]]::new()
-        Add-QueryParameter $parameters 'Recursive' 'true'
-        Add-QueryParameter $parameters 'IncludeItemTypes' 'Movie,Episode'
-        Add-QueryParameter $parameters 'Fields' 'MediaSources,MediaStreams'
-        Add-QueryParameter $parameters 'StartIndex' $startIndex
-        Add-QueryParameter $parameters 'Limit' $currentLimit
-        Add-QueryParameter $parameters 'SearchTerm' $SearchTerm
-
-        $path = 'Users/{0}/Items?{1}' -f
-            [Uri]::EscapeDataString($userId),
-            ($parameters -join '&')
-        $itemsDocument = Invoke-EmbyJson -Method 'Get' -Path $path -UserId $userId -AccessToken $token
-        $batch = @(Get-Array $itemsDocument.Items)
-        if ($batch.Count -eq 0) {
-            break
-        }
-
-        $items += $batch
-        $startIndex += $batch.Count
-        if ($batch.Count -lt $currentLimit) {
-            break
-        }
-    }
-
-    @(Expand-ItemsWithPlaybackInfoFromEmby $items $userId $token)
-}
-
-if (-not [string]::IsNullOrWhiteSpace($ItemsJsonPath)) {
-    $itemsDocument = Get-Content -Raw -LiteralPath $ItemsJsonPath | ConvertFrom-Json
-    $items = @(Get-Array $itemsDocument.Items)
-    $items = @(Expand-ItemsWithPlaybackInfoFiles $items $PlaybackInfoJsonDirectory)
-}
-else {
-    $items = @(Read-ItemsFromEmby)
-}
+$itemsDocument = Get-Content -Raw -Encoding UTF8 -LiteralPath $ItemsJsonPath | ConvertFrom-Json
+$items = @(Expand-ItemsWithPlaybackInfoFiles @(Get-Array $itemsDocument.Items) $PlaybackInfoJsonDirectory)
 
 $manifest = New-ReferenceManifest $items
 $outputDirectory = Split-Path -Parent $OutputPath

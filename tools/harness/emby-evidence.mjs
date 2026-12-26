@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { digest } from './identity.mjs';
 import { recoveryWindows, stability } from './emby-endurance.mjs';
-import { continuityLimits } from './remote-evidence.mjs';
+import { continuityLimits } from './baseline.mjs';
 
 export const fields=[
   'decodedVideoFrames','renderedVideoFrames','submittedAudioFrames','droppedVideoFrames',
@@ -95,7 +95,7 @@ function evaluate(evidence,windows) {
      tail.frames>=m.renderedVideoFrames || tail.audioTicks>=m.audioClockTicks ||
      tail.videoTicks>=m.videoPositionTicks) return 'stopped-advancing';
   if(m.maxConsecutiveReadErrors>10 || m.readRecoveryCount>m.readRetryCount) return 'invalid-recovery';
-  if(profile.expect==='continuous' && !continuous(m,duration))
+  if(profile.expect==='continuous' && Math.min(m.videoPositionTicks,m.audioClockTicks)/10000<duration*1000-1000)
     return 'control-degraded';
   return 'ok';
 }

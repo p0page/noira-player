@@ -5,6 +5,19 @@ import type { MediaItem } from '../types';
 
 const movie: MediaItem = { id:'id', type:'Movie', name:'Fixture', artwork:{} };
 
+it.each(['parental-control', 'access-denied'])('evicts cached rows after a host %s', async code => {
+  const cache = new BrowseCache();
+  const snapshot = {items:[movie], nextStart:1, exhausted:false};
+  cache.saveLibrary('restricted', snapshot);
+  await cache.loadFavorites(async () => [movie]);
+  const error = Object.assign(new Error('refused'), {code});
+  const deny = async () => { throw error; };
+  await expect(cache.page('restricted',1,deny)).rejects.toBe(error);
+  await expect(cache.loadFavorites(deny)).rejects.toBe(error);
+  expect(cache.library('restricted')).toBeUndefined();
+  expect(cache.favoriteItems).toBeUndefined();
+});
+
 it.each([403,503])('handles %s after leaving a tab without relying on mounted pages', async status => {
   const cache = new BrowseCache();
   const snapshot = { items:[movie], nextStart:50, exhausted:false };

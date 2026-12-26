@@ -4,7 +4,7 @@
 
 ## Modern .NET / VS2026
 
-常规编译、发布与注册默认包含 Dolby Vision Profile 5 支持，输出至 `bin/Dv5`。运行关闭对照时，直接给 `Build-NoiraModernUwp.ps1` 和 `Register-NoiraModernUwp.ps1` 传 `-DisableDv5`。商店候选包保留关闭配置。详见 [DV5 构建隔离](../tools/experiments/dv5/Xbox.md#隔离方式)。
+常规编译、发布、注册和商店候选包默认包含 Dolby Vision Profile 5 支持，输出至 `bin/Dv5`。仅在明确需要审核预案时给 `Build-NoiraModernUwp.ps1` 传 `-DisableDv5`。
 
 使用 .NET SDK 10、Visual Studio 2026 和 `NoiraPlayer.sln`。在仓库根目录运行 PowerShell。只编译时用 `Build`，需要在本机调试时再发布并注册 Debug 包。
 
@@ -13,7 +13,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\Build-Noira.ps1 -Targe
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\Register-NoiraModernUwp.ps1 -Configuration Debug -Platform x64 -Launch
 ```
 
-注册会替换当前用户的同标识应用，可能关闭正在运行的实例。多工作树共享注册位置，验证前确认启动的是目标构建。只检查现有发布布局时，用 `-SkipBuild -ValidateOnly` 替换 `-Launch`。
+注册可能替换当前用户的同标识应用。如有 Noira 实例正在运行，脚本会拒绝注册。多工作树共享注册位置，验证前确认启动的是目标构建。用 `-SkipBuild -ValidateOnly` 可从已有发布产物新建一次性布局并校验。此操作不注册应用，也不覆盖现有布局。
 
 单独更新已注册的 Debug 包里的 Web 页面时，在目标目录内创建临时文件再替换，避免从其他目录移入文件时丢失应用的读取权限。检查 `WebCode/index.html` 和新资源是否继承了安装目录的应用包权限。冷启动后，确认本次启动的 `LocalState/input-diagnostics.log` 出现 `web input transport ready`，再在客户端窗口确认目标页面可见，并实际进入子页面后返回。进程存活和文件内容一致都不能证明页面已加载。
 
@@ -28,33 +28,29 @@ WebBridge 请求、应答、事件、嵌套结构，以及双方读取的 Emby �
 ```powershell
 Set-Location -LiteralPath (git rev-parse --show-toplevel)
 node tools/contracts/run.mjs generate
-node tools/contracts/run.mjs check --web
-node --test tools/contracts/guard.test.mjs
-dotnet test tests/NoiraPlayer.Core.Tests
-npm --prefix src/NoiraPlayer.Web run typecheck
-npm --prefix src/NoiraPlayer.Web test
+node tools/harness/run.mjs --module core
 ```
 
 `contracts/v1.json` 是单独审阅的历史兼容快照。生成命令不会改写它。删除、改名、缩窄字段、更改枚举或增加必填项需要独立版本和新旧互通测试。新增可选字段通过验收后再纳入保护范围。结构检查可以拦截常见手写副本和绕过收发入口的调用，无法判断全部语义等价关系。评审时检查新增解析器、类型断言和跨端调用，并保留授权、路径和会话校验。
 
 ## 选择检查范围
 
-| 目标 | 覆盖范围 |
+`Build-Noira.ps1` 只负责编译和发布。使用 `-Target Publish -Configuration Release` 发布常规应用时，Native AOT 裁剪或编译警告（IL2xxx、IL3xxx）会阻止发布。安装、注册与自动化验证分别执行。
+
+在仓库根目录使用 [统一测试入口](../tools/harness/README.md)。先用 `--plan` 预览变更影响，也可追加到任一功能命令中检查即将执行的用例。
+
+| 验证目标 | 命令 |
 | --- | --- |
-| `Check` | 按配置检查构建、Native AOT 发布、注册与启动。发布时处理 IL2xxx、IL3xxx 警告 |
-| `PlaybackCheck` | 单一播放专项诊断，需要可用会话与样本，不能签收整包 |
-| `CutoverCheck` | 先检查 Release，再检查并保留 Debug 包，调用统一 Harness 深测一次 |
+| Core、Native、Web 单测，脚本、类型和共享协议 | `node tools/harness/run.mjs --module core` |
+| 浏览器焦点、布局和原生输入 | `node tools/harness/run.mjs --module focus` |
+| 真实账号的多线路、重启恢复与播放切线 | `node tools/harness/run.mjs --module routes --target qa` |
+| 单独复核 DV5 首播与续播 | `node tools/harness/run.mjs --case remote-dv5 --target qa` |
+| 完整 Windows 功能回归 | `node tools/harness/run.mjs --full --target qa` |
+| 单独比较 Web 切页性能 | `node tools/harness/run.mjs --perf --case focus-web` |
 
-日常验收只用 `node tools/harness/run.mjs`（`--plan` 预览，`--full` 强制深测）。合并前 CutoverCheck 复用同一判定，不另做选片和重试。先确认可用的开发包与固定测试片单；默认会真实播放并产生进度。见[统一入口与证据边界](../tools/harness/README.md)、[UI 变更完成条件](qa/design-conformance-checklist.md#ui-变更完成条件)。
+应用回归使用已安装且与当前代码匹配的普通 Release 包，脚本从外部操作界面，不替换应用。真实播放会更新测试账号的观看记录。完整回归还需要[本地 Emby 实验](qa/local-emby-lab.md)。功能回归与性能比较分别报告。另见 [UI 变更完成条件](qa/design-conformance-checklist.md#ui-变更完成条件)和 [Xbox 显示与播放](native-playback-smoke-tests.md)。
 
-按需要选一条执行。桌面检查通过后，仍需单独核对 [Xbox 显示与播放](native-playback-smoke-tests.md)。
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\Build-Noira.ps1 -Target Check -Configuration Debug -Platform x64
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\Build-Noira.ps1 -Target Check -Configuration Release -Platform x64
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\Build-Noira.ps1 -Target PlaybackCheck -Configuration Debug -Platform x64
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\Build-Noira.ps1 -Target CutoverCheck -Platform x64
-```
+需要跳过选片步骤定位播放器问题时，使用[单个场景采集](qa/playback-core-quality-validation.md)中的 Debug 指令。保存 `Write-AppQualityRunCommand.ps1 -SummaryPath` 生成的指令摘要，将它交给 `Export-AppQualityRunReports.ps1 -CommandSummaryPath` 并指定空输出目录。导出工具核对应用包、采集时间、片源和运行样本。`-RequireQualityPass` 在质量结果未通过时保留报告并返回错误。此类诊断只能说明目标场景，主页导航、选片和续播仍通过 Release 界面验证。
 
 ## 定位播放回归
 

@@ -14,6 +14,7 @@ interface WebViewHost {
 
 interface BridgeRequestOptions {
   timeoutMs?: number;
+  onRequestId?: (id: string) => void;
 }
 
 interface PendingBridgeRequest {
@@ -75,6 +76,7 @@ export async function requestBridge<K extends BridgeCommandType>(
   }
 
   const request = createBridgeRequest(type, payload);
+  options.onRequestId?.(request.id);
   const timeoutMs = options.timeoutMs ?? 20000;
   const state = getBridgeState(webview);
   return await new Promise<TResult>((resolve, reject) => {
@@ -253,7 +255,8 @@ function isHostLifecycleEvent(value: unknown): value is HostLifecycleEvent {
   return (
     isRecord(value) &&
     value.type === 'host.lifecycle' &&
-    (value.event === 'activated-home' || value.event === 'memory-pressure' || value.event === 'playback-returned' ||
+    ((value.event === 'session-expired' && typeof value.serverId === 'string' && typeof value.scope === 'string') ||
+      value.event === 'activated-home' || value.event === 'memory-pressure' || value.event === 'playback-returned' ||
       (value.event === 'playback-report-result' && typeof value.playbackId === 'string' &&
         typeof value.outcome === 'string' && ['accepted','denied','rejected','unknown'].includes(value.outcome)) ||
       (value.event === 'gamepad-presence' && typeof value.connected === 'boolean'))

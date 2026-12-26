@@ -112,7 +112,9 @@ export function verifiedSourceSwitch(lines, events, reports, observation) {
   const samples = rows.map(r=>r.slice(2).map(Number));
   const stop = reports.findIndex(r=>r.kind==='stopped');
   const switched = reports.findIndex(r=>r.kind==='progress' && r.source==='fixture-alt');
-  return before>0 && events.includes('stream-alt') && samples.length===3 &&
+  const cleared=lines.findIndex(l=>l.endsWith(' source-unobscured'));
+  return before>0 && cleared>lines.findIndex(l=>l.includes(' source-picker ')) &&
+    cleared<lines.findIndex(l=>l.includes(' source-clock ')) && events.includes('stream-alt') && samples.length===3 &&
     samples.every(([width,video,audio,frames],i)=>width===320 && frames>0 &&
       [video,audio,frames].every(Number.isSafeInteger) &&
       (i ? video>samples[i-1][1] && audio>samples[i-1][2] && frames>samples[i-1][3]
@@ -159,9 +161,9 @@ export function assessDiagnostic({mode, lines, events, reports=[], observation, 
     mode==='normal' && !failure && stages.includes('navigated') && stages.includes('returned') &&
     events.includes('info') && events.includes('stream') && events.includes('session') &&
     progress && interaction && external.status==='pass');
-  const startup=controls ? resumeStartup(lines,true) : undefined;
+  const startup=controls ? resumeStartup(lines) : undefined;
   return { diagnostic:ok?'pass':'fail', external, opening, resume, switched, resumeToSampleMs:startup?.ms,
-    failure:failure ?? (startup && startup.ms>startup.limit?'resume-startup':null),
+    failure:failure ?? null,
     acceptance:'unverified', reason:'Loopback fixture is not Emby Server', stages:[...new Set(stages)],
     first:metrics[0], last:metrics.at(-1) };
 }

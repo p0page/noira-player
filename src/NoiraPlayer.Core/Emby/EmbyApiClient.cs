@@ -26,17 +26,18 @@ namespace NoiraPlayer.Core.Emby
             _http.BaseAddress = new Uri(options.ServerUrl.TrimEnd('/') + "/");
         }
 
-        // Never attach account headers to a candidate endpoint before matching its server identity.
+        // Public identity checks are anonymous, even when the server omits its ID.
         public static async Task<(string Id, string Name)> PublicIdentityAsync(
             HttpClient client, string url, System.Threading.CancellationToken cancellation)
         {
             using var response = await client.GetAsync(url.TrimEnd('/') + "/System/Info/Public", cancellation)
                 .ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
+            EmbyResponse.EnsureSuccess(response);
             var info = await JsonSerializer.DeserializeAsync(
                 await response.Content.ReadAsStreamAsync(cancellation).ConfigureAwait(false),
                 EmbyApiJsonContext.Default.PublicServerDto, cancellation).ConfigureAwait(false);
-            return (info?.Id?.Trim() ?? "", info?.ServerName?.Trim() ?? "");
+            if (info == null) throw new JsonException("Missing server information.");
+            return (info.Id?.Trim() ?? "", info.ServerName?.Trim() ?? "");
         }
 
         public async Task<EmbySession> AuthenticateAsync(string username, string password, System.Threading.CancellationToken cancellation = default)
@@ -49,7 +50,7 @@ namespace NoiraPlayer.Core.Emby
             request.Content = new StringContent(json, Encoding.UTF8, "application/json");
 
             using var response = await _http.SendAsync(request, cancellation).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
+            EmbyResponse.EnsureSuccess(response);
             var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             var dto = JsonSerializer.Deserialize(body, EmbyApiJsonContext.Default.AuthResponseDto)
                 ?? throw new InvalidOperationException("Emby authentication response was empty.");
@@ -57,7 +58,7 @@ namespace NoiraPlayer.Core.Emby
             return new EmbySession
             {
                 ServerUrl = _options.ServerUrl.TrimEnd('/'),
-                ServerId = dto.ServerId ?? "",
+                EmbyServerId = dto.ServerId ?? "",
                 UserId = dto.User.Id,
                 UserName = dto.User.Name,
                 AccessToken = dto.AccessToken
@@ -78,7 +79,7 @@ namespace NoiraPlayer.Core.Emby
             EmbyAuthorization.Apply(request, _options, session);
 
             using var response = await _http.SendAsync(request).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
+            EmbyResponse.EnsureSuccess(response);
             var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             var dto = JsonSerializer.Deserialize(body, EmbyApiJsonContext.Default.ItemDtoList) ?? new List<ItemDto>();
             return dto.Select(MapItem).ToList();
@@ -103,7 +104,7 @@ namespace NoiraPlayer.Core.Emby
             EmbyAuthorization.Apply(request, _options, session);
 
             using var response = await _http.SendAsync(request).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
+            EmbyResponse.EnsureSuccess(response);
             var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             var dto = JsonSerializer.Deserialize(body, EmbyApiJsonContext.Default.ItemDtoList) ?? new List<ItemDto>();
             return dto.Select(MapItem).ToList();
@@ -123,7 +124,7 @@ namespace NoiraPlayer.Core.Emby
             EmbyAuthorization.Apply(request, _options, session);
 
             using var response = await _http.SendAsync(request).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
+            EmbyResponse.EnsureSuccess(response);
             var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             var dto = JsonSerializer.Deserialize(body, EmbyApiJsonContext.Default.ItemDtoItemList) ?? new ItemListDto<ItemDto>();
             return (dto.Items ?? new List<ItemDto>()).Select(MapItem).ToList();
@@ -141,7 +142,7 @@ namespace NoiraPlayer.Core.Emby
             EmbyAuthorization.Apply(request, _options, session);
 
             using var response = await _http.SendAsync(request, cancellation).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
+            EmbyResponse.EnsureSuccess(response);
             var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             // An empty library is valid. An absent Items property must not inherit the DTO default.
             if (requireItems)
@@ -168,7 +169,7 @@ namespace NoiraPlayer.Core.Emby
             EmbyAuthorization.Apply(request, _options, session);
 
             using var response = await _http.SendAsync(request).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
+            EmbyResponse.EnsureSuccess(response);
             var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             var dto = JsonSerializer.Deserialize(body, EmbyApiJsonContext.Default.HomeSectionDtoList) ?? new List<HomeSectionDto>();
             return dto.Select(MapHomeSection).ToList();
@@ -190,7 +191,7 @@ namespace NoiraPlayer.Core.Emby
             EmbyAuthorization.Apply(request, _options, session);
 
             using var response = await _http.SendAsync(request).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
+            EmbyResponse.EnsureSuccess(response);
             var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             var dto = JsonSerializer.Deserialize(body, EmbyApiJsonContext.Default.ItemDtoItemList) ?? new ItemListDto<ItemDto>();
             return (dto.Items ?? new List<ItemDto>()).Select(MapItem).ToList();
@@ -213,7 +214,7 @@ namespace NoiraPlayer.Core.Emby
             EmbyAuthorization.Apply(request, _options, session);
 
             using var response = await _http.SendAsync(request).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
+            EmbyResponse.EnsureSuccess(response);
             var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             var dto = JsonSerializer.Deserialize(body, EmbyApiJsonContext.Default.ItemDtoItemList) ?? new ItemListDto<ItemDto>();
             return (dto.Items ?? new List<ItemDto>()).Select(MapItem).ToList();
@@ -225,7 +226,7 @@ namespace NoiraPlayer.Core.Emby
             EmbyAuthorization.Apply(request, _options, session);
 
             using var response = await _http.SendAsync(request).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
+            EmbyResponse.EnsureSuccess(response);
             var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             var dto = JsonSerializer.Deserialize(body, EmbyApiJsonContext.Default.LiveTvInfoDto) ?? new LiveTvInfoDto();
             return new EmbyLiveTvInfo
@@ -251,7 +252,7 @@ namespace NoiraPlayer.Core.Emby
             EmbyAuthorization.Apply(request, _options, session);
 
             using var response = await _http.SendAsync(request).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
+            EmbyResponse.EnsureSuccess(response);
             var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             var dto = JsonSerializer.Deserialize(body, EmbyApiJsonContext.Default.LiveTvChannelDtoItemList) ?? new ItemListDto<LiveTvChannelDto>();
             return (dto.Items ?? new List<LiveTvChannelDto>()).Select(MapLiveTvChannel).ToList();
@@ -274,7 +275,7 @@ namespace NoiraPlayer.Core.Emby
             EmbyAuthorization.Apply(request, _options, session);
 
             using var response = await _http.SendAsync(request).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
+            EmbyResponse.EnsureSuccess(response);
             var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             var dto = JsonSerializer.Deserialize(body, EmbyApiJsonContext.Default.LiveTvProgramDtoItemList) ?? new ItemListDto<LiveTvProgramDto>();
             return (dto.Items ?? new List<LiveTvProgramDto>()).Select(MapLiveTvProgram).ToList();
@@ -294,7 +295,7 @@ namespace NoiraPlayer.Core.Emby
             EmbyAuthorization.Apply(request, _options, session);
 
             using var response = await _http.SendAsync(request).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
+            EmbyResponse.EnsureSuccess(response);
             var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             var dto = JsonSerializer.Deserialize(body, EmbyApiJsonContext.Default.ItemDtoItemList) ?? new ItemListDto<ItemDto>();
             return (dto.Items ?? new List<ItemDto>()).Select(MapItem).ToList();
@@ -331,7 +332,7 @@ namespace NoiraPlayer.Core.Emby
             EmbyAuthorization.Apply(request, _options, session);
 
             using var response = await _http.SendAsync(request).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
+            EmbyResponse.EnsureSuccess(response);
             var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             var dto = JsonSerializer.Deserialize(body, EmbyApiJsonContext.Default.ItemDtoItemList) ?? new ItemListDto<ItemDto>();
             return (dto.Items ?? new List<ItemDto>()).Select(MapItem).ToList();
@@ -356,7 +357,7 @@ namespace NoiraPlayer.Core.Emby
             EmbyAuthorization.Apply(request, _options, session);
 
             using var response = await _http.SendAsync(request).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
+            EmbyResponse.EnsureSuccess(response);
             var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             var dto = JsonSerializer.Deserialize(body, EmbyApiJsonContext.Default.ItemDtoItemList) ?? new ItemListDto<ItemDto>();
             return (dto.Items ?? new List<ItemDto>()).Select(MapItem).ToList();
@@ -373,7 +374,7 @@ namespace NoiraPlayer.Core.Emby
             EmbyAuthorization.Apply(request, _options, session);
 
             using var response = await _http.SendAsync(request).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
+            EmbyResponse.EnsureSuccess(response);
             var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             var dto = JsonSerializer.Deserialize(body, EmbyApiJsonContext.Default.ItemDtoItemList) ?? new ItemListDto<ItemDto>();
             return (dto.Items ?? new List<ItemDto>()).Select(MapItem).ToList();
@@ -396,7 +397,7 @@ namespace NoiraPlayer.Core.Emby
             EmbyAuthorization.Apply(request, _options, session);
 
             using var response = await _http.SendAsync(request).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
+            EmbyResponse.EnsureSuccess(response);
             var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             var dto = JsonSerializer.Deserialize(body, EmbyApiJsonContext.Default.ItemDtoItemList) ?? new ItemListDto<ItemDto>();
             return (dto.Items ?? new List<ItemDto>()).Select(MapItem).ToList();
@@ -415,7 +416,7 @@ namespace NoiraPlayer.Core.Emby
             EmbyAuthorization.Apply(request, _options, session);
 
             using var response = await _http.SendAsync(request).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
+            EmbyResponse.EnsureSuccess(response);
             var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             var dto = JsonSerializer.Deserialize(body, EmbyApiJsonContext.Default.ItemDtoList) ?? new List<ItemDto>();
             return dto.Select(MapItem).ToList();
@@ -435,7 +436,7 @@ namespace NoiraPlayer.Core.Emby
             EmbyAuthorization.Apply(request, _options, session);
 
             using var response = await _http.SendAsync(request).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
+            EmbyResponse.EnsureSuccess(response);
         }
 
         public async Task<EmbyAddToPlaylistResult> AddItemToPlaylistAsync(
@@ -453,7 +454,7 @@ namespace NoiraPlayer.Core.Emby
             EmbyAuthorization.Apply(request, _options, session);
 
             using var response = await _http.SendAsync(request).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
+            EmbyResponse.EnsureSuccess(response);
             var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             var dto = JsonSerializer.Deserialize(body, EmbyApiJsonContext.Default.AddToPlaylistResultDto) ?? new AddToPlaylistResultDto();
             return new EmbyAddToPlaylistResult
@@ -490,7 +491,7 @@ namespace NoiraPlayer.Core.Emby
             EmbyAuthorization.Apply(request, _options, session);
 
             using var response = await _http.SendAsync(request).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
+            EmbyResponse.EnsureSuccess(response);
             var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             var dto = JsonSerializer.Deserialize(body, EmbyApiJsonContext.Default.ItemDto)
                 ?? throw new InvalidOperationException("Emby item response was empty.");
@@ -506,7 +507,8 @@ namespace NoiraPlayer.Core.Emby
         public async Task<IReadOnlyList<EmbyMediaSource>> GetPlaybackInfoAsync(
             EmbySession session,
             string itemId,
-            string mediaSourceId = "")
+            string mediaSourceId = "",
+            System.Threading.CancellationToken cancellation = default)
         {
             var parameters = new List<string>();
             AddQueryParameter(parameters, "UserId", session.UserId);
@@ -517,9 +519,9 @@ namespace NoiraPlayer.Core.Emby
                 $"Items/{EscapeUriComponent(itemId)}/PlaybackInfo?{string.Join("&", parameters)}");
             EmbyAuthorization.Apply(request, _options, session);
 
-            using var response = await _http.SendAsync(request).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
-            var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            using var response = await _http.SendAsync(request, cancellation).ConfigureAwait(false);
+            EmbyResponse.EnsureSuccess(response);
+            var body = await response.Content.ReadAsStringAsync(cancellation).ConfigureAwait(false);
             return ParsePlaybackInfo(session, itemId, body);
         }
 
@@ -537,14 +539,16 @@ namespace NoiraPlayer.Core.Emby
         private volatile SubtitleBuffer? _lastSubtitle;
 
         public async Task<string> GetSubtitleTextAsync(EmbySession session, string itemId, string sourceId, int index,
-            string language = "", string displayTitle = "", int codePage = SubtitleEncoding.Auto, bool reuseCurrent = false)
+            string language = "", string displayTitle = "", int codePage = SubtitleEncoding.Auto, bool reuseCurrent = false,
+            System.Threading.CancellationToken cancellation = default)
         {
             if (index < 0) throw new ArgumentOutOfRangeException(nameof(index));
             var key = new SubtitleKey(session.ServerUrl, session.UserId, itemId, sourceId, index);
             var buffer = _lastSubtitle;
             if (!reuseCurrent || buffer?.Key != key)
             {
-                buffer = await DownloadSubtitleAsync(session, itemId, sourceId, index, key).ConfigureAwait(false);
+                buffer = await DownloadSubtitleAsync(session, itemId, sourceId, index, key, cancellation).ConfigureAwait(false);
+                cancellation.ThrowIfCancellationRequested();
                 _lastSubtitle = buffer;
             }
             return codePage == SubtitleEncoding.Auto
@@ -553,15 +557,16 @@ namespace NoiraPlayer.Core.Emby
         }
 
         private async Task<SubtitleBuffer> DownloadSubtitleAsync(
-            EmbySession session, string itemId, string sourceId, int index, SubtitleKey key)
+            EmbySession session, string itemId, string sourceId, int index, SubtitleKey key, System.Threading.CancellationToken cancellation)
         {
-            using var timeout = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var timeout = System.Threading.CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            timeout.CancelAfter(TimeSpan.FromSeconds(5));
             using var request = new HttpRequestMessage(HttpMethod.Get,
                 $"Videos/{EscapeUriComponent(itemId)}/{EscapeUriComponent(sourceId)}/Subtitles/{index}/Stream.srt");
             EmbyAuthorization.Apply(request, _options, session);
             using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)
                 .ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
+            EmbyResponse.EnsureSuccess(response);
             await response.Content.LoadIntoBufferAsync(4 * 1024 * 1024, timeout.Token).ConfigureAwait(false);
             var bytes = await response.Content.ReadAsByteArrayAsync(timeout.Token).ConfigureAwait(false);
             return new SubtitleBuffer(key, bytes, response.Content.Headers.ContentType?.CharSet);
@@ -632,7 +637,7 @@ namespace NoiraPlayer.Core.Emby
             EmbyAuthorization.Apply(request, options, session);
 
             using var response = await http.SendAsync(request).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
+            EmbyResponse.EnsureSuccess(response);
             var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(body))
             {
@@ -684,7 +689,7 @@ namespace NoiraPlayer.Core.Emby
 
             using var deadline = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(4));
             using var response = await _http.SendAsync(request, deadline.Token).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
+            EmbyResponse.EnsureSuccess(response);
         }
 
         private static string BuildItemsPath(EmbySession session, EmbyItemsQuery query)

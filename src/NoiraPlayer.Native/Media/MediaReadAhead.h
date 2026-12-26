@@ -66,12 +66,29 @@ namespace winrt::NoiraPlayer::Native::implementation
             ReadAheadBlocks Blocks;
             bool Direct{};
             bool Running{false};
+            Stream ResumeStream{nullptr};
             bool Stopped{false};
+            bool Reading{false}; // Includes the interval before ReadAsync gives us a cancellable operation.
             std::atomic_bool Failed{false};
             Windows::Foundation::IAsyncInfo Pending{nullptr};
         };
 
         std::shared_ptr<State> m_state;
+
+        static void Restart(std::weak_ptr<State> pending)
+        {
+            auto state = pending.lock();
+            if (!state) return;
+            Stream stream{nullptr};
+            {
+                std::lock_guard lock(state->Mutex);
+                stream = std::move(state->ResumeStream);
+                if (!stream || state->Stopped || state->Running || state->Failed || !state->Left) return;
+                state->Direct = false;
+                state->Running = true;
+            }
+            Fill(state, std::move(stream));
+        }
 
         static winrt::fire_and_forget Fill(std::shared_ptr<State> state, Stream stream)
         {
@@ -98,8 +115,16 @@ namespace winrt::NoiraPlayer::Native::implementation
                             state->Running = false;
                             co_return;
                         }
+                        // A manually paused consumer may not release another
+                        // block. Resume this producer without retaining a closed
+                        // response, polling in the background or starting playback.
+                        if (ReadAheadSignals::Suspended &&
+                            ReadAheadSignals::WhenResumed([weak = std::weak_ptr{state}] { Restart(weak); }))
+                        {
+                            state->ResumeStream = std::move(stream);
+                            target = 0;
+                        }
                         state->Target = target;
-                        if (state->Signals->Paused) target = 0;
                         count = state->Blocks.Reserve(static_cast<uint32_t>((std::min<int64_t>)(Chunk, state->Left)),
                             target, target, state->Left);
                         if (!count)
@@ -109,6 +134,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                             state->Ready.notify_one();
                             co_return;
                         }
+                        state->Reading = true;
                     }
                     auto started = std::chrono::steady_clock::now();
                     auto read = stream.ReadAsync(buffer, count, Windows::Storage::Streams::InputStreamOptions::Partial);
@@ -118,9 +144,8 @@ namespace winrt::NoiraPlayer::Native::implementation
                         {
                             lock.unlock();
                             read.Cancel();
-                            co_return;
                         }
-                        state->Pending = read.as<Windows::Foundation::IAsyncInfo>();
+                        else state->Pending = read.as<Windows::Foundation::IAsyncInfo>();
                     }
                     auto part = co_await read;
                     uint32_t delay{};
@@ -129,7 +154,12 @@ namespace winrt::NoiraPlayer::Native::implementation
                     {
                         std::lock_guard lock(state->Mutex);
                         state->Pending = nullptr;
-                        if (state->Stopped) co_return;
+                        state->Reading = false;
+                        if (state->Stopped)
+                        {
+                            state->Ready.notify_one();
+                            co_return;
+                        }
                         state->Blocks.Commit(part.data(), n);
                         state->Left -= n;
                         state->Downloaded += n;
@@ -185,6 +215,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             {
                 std::lock_guard lock(state->Mutex);
                 state->Pending = nullptr;
+                state->Reading = false;
                 if (!state->Stopped) state->Signals->Refill = false;
                 state->Failed = true;
                 state->Ready.notify_one();
@@ -202,6 +233,18 @@ namespace winrt::NoiraPlayer::Native::implementation
             uint32_t Target, Allocated, Peak, Available;
             uint64_t Downloaded, DelayedMs;
         };
+#ifdef NOIRA_BUFFER_TEST
+        bool HasPendingRead() const
+        {
+            std::lock_guard lock(m_state->Mutex);
+            return m_state->Pending != nullptr;
+        }
+        bool AwaitingDirectRead() const
+        {
+            std::lock_guard lock(m_state->Mutex);
+            return m_state->Direct;
+        }
+#endif
         uint32_t FailedTail() const noexcept
         {
             if (!m_state->Failed) return 0;
@@ -214,7 +257,14 @@ namespace winrt::NoiraPlayer::Native::implementation
             return {m_state->Target, m_state->Blocks.Allocated(), m_state->Peak,
                 m_state->Blocks.Used(), m_state->Downloaded, m_state->DelayedMs};
         }
-        ~MediaReadAhead() { Stop(); }
+        ~MediaReadAhead()
+        {
+            Stop();
+            // A late completion owns its private Buffer, not a pointer into Blocks.
+            // Return the budget now. Stop alone still preserves the frozen seek prefix.
+            std::lock_guard lock(m_state->Mutex);
+            m_state->Blocks.Clear();
+        }
 
         // Only bytes committed under Mutex before Stop may cross the probe.
         // The cancelled read still owns its own buffer and cannot publish.
@@ -230,11 +280,19 @@ namespace winrt::NoiraPlayer::Native::implementation
             Windows::Foundation::IAsyncInfo pending{nullptr};
             {
                 std::lock_guard lock(m_state->Mutex);
+                if (m_state->Stopped) return;
                 m_state->Stopped = true;
+                m_state->ResumeStream = nullptr;
                 m_state->Signals->Refill = false;
                 pending = std::move(m_state->Pending);
             }
+            // Cancel is asynchronous. Wait only for the in-flight read, outside
+            // the producer lock, before closing the response and reusing the client.
+            // A stuck Windows operation cannot hold up Stop or a superseding seek.
             if (pending) try { pending.Cancel(); } catch (...) {}
+            std::unique_lock lock(m_state->Mutex);
+            if (m_state->Reading)
+                m_state->Ready.wait_for(lock, std::chrono::milliseconds(25), [&] { return !m_state->Reading; });
         }
 
         // Called only with the seek clock still frozen, immediately before
@@ -273,7 +331,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             auto& s = *m_state;
             {
                 std::lock_guard lock(s.Mutex);
-                if (s.Stopped || s.Failed || s.Running || !s.Left || s.Signals->Paused) return;
+                if (s.Stopped || s.Failed || s.Running || !s.Left || ReadAheadSignals::Suspended) return;
                 // The old queue may still own the entire budget. Try again
                 // only when another block can be reserved for the new body.
                 if (s.Direct && !s.Target) return;
@@ -299,7 +357,13 @@ namespace winrt::NoiraPlayer::Native::implementation
             std::unique_lock lock(state.Mutex);
             while (!state.Blocks.Used())
             {
-                if (state.Direct) return DirectRead;
+                if (state.Direct)
+                {
+                    // A consumer can claim an empty response during suspension.
+                    // Revoke the pending restart before releasing the same lock.
+                    state.ResumeStream = nullptr;
+                    return DirectRead;
+                }
                 if (!state.Running && !state.Failed && state.Left)
                 {
                     state.Running = true;
@@ -341,7 +405,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                     }
                 }
             }
-            if (!state.Running && !state.Failed && state.Left && !state.Signals->Paused &&
+            if (!state.Running && !state.Failed && state.Left && !ReadAheadSignals::Suspended &&
                 (before != state.Blocks.Allocated() || !state.Blocks.Used()))
             {
                 state.Running = true;

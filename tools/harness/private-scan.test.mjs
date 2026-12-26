@@ -1,0 +1,45 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs';
+import {scanPrivate} from './private-scan.mjs';
+
+test('QA privacy scan covers tracked, unignored QA, build files and alternate lines without disclosing inputs',t=>{
+  const root=mkdtempSync(join(tmpdir(),'noira-private-check-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const account={username:'test-account',password:'test-private',lines:new Map([
+    ['main','https://primary.example'],['backup','https://alternate.example']])};
+  const git=(...args)=>execFileSync('git',args,{cwd:root});
+  const put=(name,data)=>writeFileSync(join(root,name),data);
+  git('init','-q');
+  put('.gitignore','*.local.json\n');
+  put('tracked','safe');
+  git('add','.gitignore','tracked');
+  mkdirSync(join(root,'docs/qa'),{recursive:true});
+  mkdirSync(join(root,'test-dist'));
+  put('docs/qa/x.local.json',account.username);
+  const run=()=>scanPrivate(root,account,join(root,'test-dist'));
+  assert.equal(scanPrivate(root).status,'unverified');
+  assert.equal(run().status,'pass');
+  mkdirSync(join(root,'docs/qa/private'));
+  put('docs/qa/private/ignored.local.json',account.username);
+  put('docs/qa/private/config.template.json',account.password);
+  assert.equal(run().findings,1);
+  put('docs/qa/private/config.template.json','safe');
+  put('tracked',account.password);
+  git('add','tracked');
+  put('tracked','safe');
+  assert.equal(run().findings,1);
+  git('add','tracked');
+  put('tracked',Buffer.from(account.password,'utf16le').swap16());
+  put('docs/qa/test.md',account.lines.get('backup'));
+  put('test-dist/bundle',Buffer.from(account.username,'utf16le'));
+  const result=run();
+  assert.equal(result.status,'fail');
+  assert.equal(result.findings,3);
+  assert.doesNotMatch(JSON.stringify(result),/test-private|test-account|alternate|bundle|tracked/);
+  rmSync(join(root,'tracked'));
+  assert.notEqual(run().status,'pass');
+});

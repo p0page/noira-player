@@ -58,7 +58,7 @@ function checkFocusBoundary(name,program){
 const registrations={
   'components/AuthViews':7,'components/ServerPicker':9,'components/ServerRoutes':3,'components/Guide':5,'components/MediaCard':1,'components/MediaRow':1,
   'components/OrbitAction':1,'pages/LibraryPage':1,'pages/FavoritesPage':1,
-  'pages/SearchPage':2,'pages/DetailsPage':10,'pages/DetailsPanel':4,
+  'pages/SearchPage':2,'pages/DetailsPage':11,'pages/DetailsPanel':4,
 };
 export function scan(file,source){
   const {program,errors}=parseSync(file,source);

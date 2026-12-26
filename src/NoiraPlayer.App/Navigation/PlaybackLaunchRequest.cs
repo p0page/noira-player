@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using NoiraPlayer.Core.Diagnostics;
 using NoiraPlayer.Core.Emby;
+using NoiraPlayer.Core.Playback;
 using NoiraPlayer.Core.PlaybackQuality;
 
 namespace NoiraPlayer.App.Navigation
@@ -59,7 +60,8 @@ namespace NoiraPlayer.App.Navigation
             string subtitleLanguage = "",
             string? playbackId = null,
             IReadOnlyList<EmbyMediaSource>? preview = null,
-            PlaybackInfoHandoff? playbackInfo = null)
+            PlaybackInfoHandoff? playbackInfo = null,
+            bool requireMediaSource = false)
         {
             Preview = preview ?? Array.Empty<EmbyMediaSource>();
             PlaybackInfo = playbackInfo;
@@ -68,6 +70,7 @@ namespace NoiraPlayer.App.Navigation
             ItemName = itemName ?? "";
             StartPositionTicks = startPositionTicks < 0 ? 0 : startPositionTicks;
             MediaSourceId = mediaSourceId ?? "";
+            RequireMediaSource = requireMediaSource;
             AudioStreamIndex = audioStreamIndex;
             SubtitleStreamIndex = subtitleStreamIndex;
             SubtitleLanguage = subtitleLanguage;
@@ -107,6 +110,7 @@ namespace NoiraPlayer.App.Navigation
         public long StartPositionTicks { get; }
 
         public string MediaSourceId { get; }
+        public bool RequireMediaSource { get; }
 
         public int? AudioStreamIndex { get; }
 
@@ -136,6 +140,19 @@ namespace NoiraPlayer.App.Navigation
         public PlaybackQualityExpected? QualityExpected { get; }
 
         public DateTimeOffset QualityCommandReceivedAtUtc { get; }
+
+        // A retry keeps the browse handoff identity, never the old PlaybackInfo or signed URLs.
+        internal PlaybackLaunchRequest ForRetry(long ticks, PlaybackDescriptor? selection = null) =>
+            new PlaybackLaunchRequest(ItemId, ItemName, ticks, selection?.MediaSource.Id ?? MediaSourceId,
+                RuntimeTicks, ForceSdrOutput,
+                audioStreamIndex: selection == null ? AudioStreamIndex : selection.AudioStreamIndex,
+                subtitleStreamIndex: selection == null ? SubtitleStreamIndex : selection.SubtitleStreamIndex ?? -1,
+                subtitleLanguage: SubtitleLanguage, playbackId: PlaybackId);
+
+        internal PlaybackLaunchRequest WithSource(string sourceId) =>
+            sourceId == MediaSourceId ? this : new PlaybackLaunchRequest(ItemId, ItemName, StartPositionTicks,
+                sourceId, RuntimeTicks, ForceSdrOutput, subtitleStreamIndex: SubtitleStreamIndex == -1 ? -1 : null,
+                subtitleLanguage: SubtitleLanguage, playbackId: PlaybackId);
 
         public bool IsQualityRun => !string.IsNullOrWhiteSpace(QualityRunId);
 

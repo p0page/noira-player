@@ -1,7 +1,4 @@
 ﻿#include "pch.h"
-#ifdef NOIRA_SEEK_PROBE
-#include "../../../tools/experiments/dv5/SeekProbe.h"
-#endif
 #include "PlaybackGraph.h"
 #include "FramePacing.h"
 #include "SubtitleSwitchTransaction.h"
@@ -108,7 +105,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             AppendNativePlaybackDiagnostic(
                 L"PlaybackGraph.Open MediaSource.Open begin urlLength=" +
                 std::to_wstring(request.DirectStreamUrl.size()));
-            m_mediaSource.Open(request.DirectStreamUrl);
+            m_mediaSource.Open(request.DirectStreamUrl, request.OpenCancelled);
             m_lastVideoSourceSnapshot = m_mediaSource.BestVideoStreamSnapshot();
             auto sourceTracks = m_mediaSource.StreamSnapshots();
             std::vector<int32_t> switchCacheStreams;
@@ -297,6 +294,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                 : L"PlaybackGraph.Open first presentation pending");
             StartVideoDecodeWorkerOrFallback();
             AppendNativePlaybackDiagnostic(L"PlaybackGraph.Open StartRenderLoop begin");
+            if (request.OpenCancelled && request.OpenCancelled->load()) throw winrt::hresult_canceled();
             StartRenderLoop();
             AppendNativePlaybackDiagnostic(L"PlaybackGraph.Open StartRenderLoop end");
             AppendNativePlaybackDiagnostic(L"PlaybackGraph.Open AudioRenderer.Start begin");
@@ -344,13 +342,15 @@ namespace winrt::NoiraPlayer::Native::implementation
     void PlaybackGraph::Resume()
     {
         std::lock_guard lock(m_graphMutex);
-        if (m_open)
+        if (m_open && m_paused)
         {
+            // Switching tracks while paused replaces the voice. Start handles
+            // both a previously stopped voice and one that has never run.
+            m_audioRenderer.Start();
             m_paused = false;
             m_mediaSource.SetReadPaused(false);
             m_renderIntervalTracker.BreakContinuity();
             ResetVideoClock();
-            m_audioRenderer.Resume();
             m_stateChanged.notify_all();
         }
     }
@@ -438,22 +438,11 @@ namespace winrt::NoiraPlayer::Native::implementation
         timing.DependentDecoderFlushDurationMs = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - dependentDecoderFlushStartedAt).count();
 
-#ifdef NOIRA_SEEK_PROBE
-        noira::seekprobe::Sample sample;
-        auto const ioBefore = m_mediaSource.TransportCallSnapshot();
-        noira::seekprobe::current = &sample;
-        ScopeExit clearSample([] { noira::seekprobe::current = nullptr; });
-#endif
         auto const prerollRenderStartedAt = std::chrono::steady_clock::now();
         SetVideoPrerollTarget(positionTicks);
         RenderNextFrame(true);
         timing.PrerollRenderDurationMs = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - prerollRenderStartedAt).count();
-#ifdef NOIRA_SEEK_PROBE
-        noira::seekprobe::current = nullptr;
-        auto const ioAfter = m_mediaSource.TransportCallSnapshot();
-        sample.Write(positionTicks, timing.PrerollRenderDurationMs, ioAfter.ReadWaitMs - ioBefore.ReadWaitMs, ioAfter.EvidenceAvailable);
-#endif
         m_stateChanged.notify_all();
     }
 
@@ -1206,29 +1195,16 @@ namespace winrt::NoiraPlayer::Native::implementation
     {
         ++m_renderPassCount;
         ++m_qualityMetrics.RenderPasses;
-#ifdef NOIRA_SEEK_PROBE
-        auto* probe = noira::seekprobe::current;
-#endif
         auto primeAudio = [&]
         {
-#ifdef NOIRA_SEEK_PROBE
-            auto audioStart = noira::seekprobe::Clock::now();
-#endif
             DecodeNextAudioFrame();
-#ifdef NOIRA_SEEK_PROBE
-            if (probe) probe->audio += noira::seekprobe::Ms(audioStart);
-#endif
         };
         // Seek resets the pass counter and holds the audio clock. Feed the HEVC
         // device while the same demuxer queues audio. Prime in full before the
         // landing frame, on EOF, or after bounded video work for a very long GOP.
         // Keep normal playback, subtitle redraws, startup and packet replay unchanged.
-#if defined(NOIRA_SEEK_PROBE) && defined(NOIRA_SEEK_BASELINE)
-        auto const hardwareSeek = false;
-#else
         auto const hardwareSeek = synchronousPreroll && m_renderPassCount == 1 &&
             m_videoPrerollTargetTicks && !m_lastSeekReplaySnapshot.Hit && m_videoDecoder.UsesHardwareHevc();
-#endif
         auto pendingAudio = hardwareSeek;
         // Keep one extra tolerance window before the earliest presentable PTS.
         auto const discardBeforeTicks = hardwareSeek
@@ -1293,17 +1269,6 @@ namespace winrt::NoiraPlayer::Native::implementation
                     return workerWaitingForFrame || hasQueuedAudio;
                 }
 
-#ifdef NOIRA_SEEK_PROBE
-                if (probe)
-                {
-                    ++probe->frames;
-                    probe->decode += decodeDurationMs;
-                    probe->packet += frame->DecodePacketReadDurationMs;
-                    probe->send += frame->DecodeSendPacketDurationMs;
-                    probe->receive += frame->DecodeReceiveFrameDurationMs;
-                    probe->material += frame->DecodeFrameMaterializeDurationMs;
-                }
-#endif
                 m_qualityMetrics.RecordVideoDecodeDurationMs(decodeDurationMs);
                 m_qualityMetrics.RecordVideoDecodePacketReadDurationMs(frame->DecodePacketReadDurationMs);
                 m_qualityMetrics.RecordVideoDecodeSendPacketDurationMs(frame->DecodeSendPacketDurationMs);
@@ -1435,9 +1400,6 @@ namespace winrt::NoiraPlayer::Native::implementation
                 }
             }
 
-#ifdef NOIRA_SEEK_PROBE
-            auto waitStart = noira::seekprobe::Clock::now();
-#endif
             if (!m_videoDecoder.WaitForFrame(frame))
             {
                 throw winrt::hresult_error(
@@ -1445,9 +1407,6 @@ namespace winrt::NoiraPlayer::Native::implementation
                     L"Synchronization of an independent D3D11VA frame failed.");
             }
 
-#ifdef NOIRA_SEEK_PROBE
-            if (probe) probe->wait += noira::seekprobe::Ms(waitStart);
-#endif
             EnsureHdrOutputForFrame(frame);
             auto renderStartedAt = std::chrono::steady_clock::now();
             auto const renderSample = m_videoRenderer.Render(frame, m_hdrOutputActive);
@@ -1466,13 +1425,6 @@ namespace winrt::NoiraPlayer::Native::implementation
             auto presentStartedAt = std::chrono::steady_clock::now();
             auto presented = m_deviceResources.Present();
             auto renderedAt = std::chrono::steady_clock::now();
-#ifdef NOIRA_SEEK_PROBE
-            if (probe)
-            {
-                probe->render += std::chrono::duration<double, std::milli>(renderEndedAt - renderStartedAt).count();
-                probe->present += noira::seekprobe::Ms(presentStartedAt);
-            }
-#endif
             if (presented)
             {
                 auto presentDuration = std::chrono::duration<double, std::milli>(

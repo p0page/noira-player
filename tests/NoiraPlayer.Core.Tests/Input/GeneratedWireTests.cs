@@ -9,6 +9,55 @@ namespace NoiraPlayer.Core.Tests.Input;
 public class GeneratedWireTests
 {
     [Fact]
+    public void Local_seek_target_preserves_order_and_64_bit_ticks()
+    {
+        var path = System.IO.Path.Combine(System.AppContext.BaseDirectory, "Contracts", "local-seek-target.json");
+        var target = JsonSerializer.Deserialize(System.IO.File.ReadAllBytes(path), BridgeJson.Default.LocalSeekTarget)!;
+        Assert.Equal("fixture-movie", target.ItemId);
+        Assert.Equal("fixture-cut", target.SourceId);
+        Assert.Equal("Test clip", target.Name);
+        Assert.Equal(new[] { 320_000_000L, 6_000_000_000L, 190_000_000L }, target.SeekTargets);
+    }
+
+    [Theory]
+    [InlineData("""{"itemId":"a","sourceId":"b","name":"Test clip"}""")]
+    [InlineData("""{"itemId":"a","sourceId":"b","name":"Test clip","seekTargets":[1,"2"]}""")]
+    [InlineData("""{"itemId":"a","sourceId":"b","name":"Test clip","seekTargets":[1,2.5]}""")]
+    public void Local_seek_target_requires_an_integer_seek_plan(string json)
+    {
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize(json, BridgeJson.Default.LocalSeekTarget));
+    }
+
+    [Fact]
+    public void First_login_accepts_the_omitted_save_only_flag()
+    {
+        var path = System.IO.Path.Combine(System.AppContext.BaseDirectory, "Contracts", "login-first.json");
+        using var doc = JsonDocument.Parse(System.IO.File.ReadAllText(path));
+        var login = Wire.ReadLoginPayload(doc.RootElement);
+        Assert.Null(login.SaveOnly);
+        Assert.Equal("viewer", login.Username);
+        Assert.Equal("", login.Password);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Explicit_save_only_is_preserved(bool saveOnly)
+    {
+        var doc = JsonSerializer.SerializeToElement(new { payload = new { saveOnly } });
+        Assert.Equal(saveOnly, Wire.ReadLoginPayload(doc).SaveOnly);
+    }
+
+    [Fact]
+    public void Malformed_save_only_and_missing_required_update_flag_are_rejected()
+    {
+        using var bad = JsonDocument.Parse("""{"payload":{"saveOnly":"true"}}""");
+        using var missing = JsonDocument.Parse("""{"payload":{}}""");
+        Assert.Throws<JsonException>(() => Wire.ReadLoginPayload(bad.RootElement));
+        Assert.Throws<JsonException>(() => Wire.ReadUpdatePayload(missing.RootElement));
+    }
+
+    [Fact]
     public void MemoryPressureCarriesNoSessionData()
     {
         Assert.Equal("""{"type":"host.lifecycle","event":"memory-pressure"}""", Wire.Serialize(new Wire.HostMemoryPressureEvent()));
@@ -44,6 +93,7 @@ public class GeneratedWireTests
         using var fixture = JsonDocument.Parse("""{"payload":{"itemId":"example","playbackId":"run-1"}}""");
         using var legacy = JsonDocument.Parse("""{"payload":{"itemId":"example"}}""");
         Assert.Equal("", Wire.ReadPlayPayload(legacy.RootElement).PlaybackId);
+        Assert.Null(Wire.ReadPlayPayload(legacy.RootElement).RequireMediaSource);
         var id = Wire.ReadPlayPayload(fixture.RootElement).PlaybackId;
         Assert.Equal("run-1", id);
         var message = new Wire.HostPlaybackReturnedEvent { PlaybackId = id, MediaSourceId = "source-b",

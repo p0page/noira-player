@@ -26,6 +26,12 @@ public sealed class AppHostedQualityCaptureContractTests
         Assert.Contains("play.ItemName", webBridge, StringComparison.Ordinal);
         Assert.Contains("play.StartPositionTicks", webBridge, StringComparison.Ordinal);
         Assert.Contains("play.MediaSourceId", webBridge, StringComparison.Ordinal);
+        // A diagnostic pin must check what arrived from the details page. Filtering
+        // PlaybackInfo to the expected ID here would conceal a lost selection.
+        Assert.Contains("launch.ItemId!=HarnessSession.Item||launch.MediaSourceId!=HarnessSession.Source",
+            new string(mainPage.Where(c => !char.IsWhiteSpace(c)).ToArray()), StringComparison.Ordinal);
+        Assert.DoesNotContain("sources.Where(s => s.Id == HarnessSession.Source)", playbackPage, StringComparison.Ordinal);
+        Assert.Contains("descriptor.MediaSource.Id != HarnessSession.Source", playbackPage, StringComparison.Ordinal);
         Assert.Contains("play.RuntimeTicks", webBridge, StringComparison.Ordinal);
         Assert.DoesNotContain("playback.getDirectStream", webBridge, StringComparison.Ordinal);
         Assert.DoesNotContain("<video", File.ReadAllText(Path.Combine(root, "src", "NoiraPlayer.Web", "src", "App.tsx")), StringComparison.Ordinal);
@@ -209,9 +215,10 @@ public sealed class AppHostedQualityCaptureContractTests
         Assert.Contains("playbackInfoItemId", startItemPlaybackMethod, StringComparison.Ordinal);
         var compactMethod = new string(startItemPlaybackMethod.Where(value => !char.IsWhiteSpace(value)).ToArray());
         Assert.Contains(
-            "playbackInfoClient.GetPlaybackInfoAsync(playbackInfoSession,playbackInfoItemId,request.IsQualityRun?request.MediaSourceId:string.Empty)",
+            "playbackInfoClient.GetPlaybackInfoAsync(playbackInfoSession,playbackInfoItemId,request.IsQualityRun?request.MediaSourceId:string.Empty,cancellation)",
             compactMethod,
             StringComparison.Ordinal);
+        Assert.Contains("varcancellation=_playback.OpenToken;", compactMethod, StringComparison.Ordinal);
         Assert.Contains("_orchestrator.StartAsync(request.ItemId,sources,request.StartPositionTicks,request.MediaSourceId,", compactMethod, StringComparison.Ordinal);
         Assert.Contains("EmbyRequestTimeoutPolicy.InteractiveRequestTimeout", startItemPlaybackMethod, StringComparison.Ordinal);
     }

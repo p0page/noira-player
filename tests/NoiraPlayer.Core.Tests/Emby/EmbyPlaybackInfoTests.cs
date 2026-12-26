@@ -1,6 +1,8 @@
-﻿using System.Linq;
+﻿using System;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Threading;
 using System.Threading.Tasks;
 using NoiraPlayer.Core.Emby;
 using NoiraPlayer.Core.Playback;
@@ -872,6 +874,47 @@ public sealed class EmbyPlaybackInfoTests
         var sources = await client.GetPlaybackInfoAsync(Session(), "movie-1");
 
         Assert.Empty(sources);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Changing_routes_cancels_the_in_flight_media_request_and_allows_a_fresh_one(bool subtitle)
+    {
+        var handler = new BlockFirstMediaRequest();
+        using var http = new HttpClient(handler);
+        using var cancellation = new CancellationTokenSource();
+        var client = CreateClient(http);
+        Task interrupted = subtitle
+            ? client.GetSubtitleTextAsync(Session(), "movie", "cut", 9, cancellation: cancellation.Token)
+            : client.GetPlaybackInfoAsync(Session(), "movie", cancellation: cancellation.Token);
+        var uri = await handler.Received.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.EndsWith(subtitle ? "/Subtitles/9/Stream.srt" : "/PlaybackInfo", uri.AbsolutePath);
+        Assert.DoesNotContain("MediaSourceId=", uri.Query);
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => interrupted.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.True(handler.Cancelled);
+        var fresh = await client.GetPlaybackInfoAsync(Session(), "movie");
+        Assert.Equal("fresh", Assert.Single(fresh).Id);
+        Assert.Equal(2, handler.Calls);
+    }
+
+    private sealed class BlockFirstMediaRequest : HttpMessageHandler
+    {
+        internal readonly TaskCompletionSource<Uri> Received = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal int Calls;
+        internal bool Cancelled;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            if (++Calls == 1)
+            {
+                Received.SetResult(request.RequestUri!);
+                try { await Task.Delay(TimeSpan.FromSeconds(5), token); }
+                finally { Cancelled = token.IsCancellationRequested; }
+            }
+            return TestHttpMessageHandler.Json(HttpStatusCode.OK, """{"MediaSources":[{"Id":"fresh"}]}""");
+        }
     }
 
     private static EmbyApiClient CreateClient(HttpClient http) => new EmbyApiClient(http, new EmbyClientOptions

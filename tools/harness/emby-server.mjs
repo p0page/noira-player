@@ -1,5 +1,5 @@
 import { spawn, execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync, existsSync, statSync, openSync, readSync, closeSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, existsSync, statSync, openSync, readSync, closeSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -8,11 +8,17 @@ import { once } from 'node:events';
 export const lab = fileURLToPath(new URL('../../.private/emby/', import.meta.url));
 export const configPath = join(lab, 'lab.local.json');
 const version = '4.10.3.0';
-const ps = script => execFileSync('pwsh.exe', ['-NoProfile','-NonInteractive','-Command',script],
-  {cwd: lab, encoding:'utf8', windowsHide:true, stdio:'pipe', timeout:15000}).trim();
+const ps = (cwd,script) => execFileSync('pwsh.exe', ['-NoProfile','-NonInteractive','-Command',script],
+  {cwd, encoding:'utf8', windowsHide:true, stdio:'pipe', timeout:15000}).trim();
 
-function prepare(port, initialize) {
-  const file = join(lab, 'data/config/system.xml');
+function readPassword(root, file) {
+  const password=ps(root,'$s=Get-Content -Raw '+file+'; [Net.NetworkCredential]::new("",(ConvertTo-SecureString $s.Trim())).Password');
+  if(!/^[A-F0-9]{64}$/.test(password)) throw Error('invalid-secret');
+  return password;
+}
+
+function prepare(root, port, initialize) {
+  const file = join(root, 'data/config/system.xml');
   if (!Number.isInteger(port) || port<1024 || port>65534) throw Error('invalid-port');
   if (!existsSync(file) && initialize) writeFileSync(file, [
     '<ServerConfiguration>',
@@ -36,19 +42,44 @@ function prepare(port, initialize) {
   return ready;
 }
 
-export async function withServer(config, action, initialize=false) {
+export function seekLab(session) {
+  if (typeof session!=='string'||!/^seek-[a-f0-9]{32}$/.test(session)) throw Error('invalid-seek-session');
+  return join(lab,'../integration',session);
+}
+
+export async function ensureLibraries(api, movies, media) {
+  const folders=await api('/Library/VirtualFolders');
+  async function ensureLibrary(name, type, path) {
+    const existing=folders.find(f=>f.Name===name);
+    if(existing) {
+      if(existing.CollectionType?.toLowerCase()!==type || existing.Locations?.length!==1 ||
+         existing.Locations[0].toLowerCase()!==path.toLowerCase()) throw Error('unexpected-library');
+      return;
+    }
+    await api('/Library/VirtualFolders?Name='+name+'&CollectionType='+type+'&RefreshLibrary=true',{
+      LibraryOptions:{PathInfos:[{Path:path}],EnableRealtimeMonitor:false,EnableInternetProviders:false,
+        SaveLocalMetadata:false,DownloadImagesInAdvance:false}
+    });
+  }
+  if(media) await ensureLibrary('NoiraLab','homevideos',media);
+  await ensureLibrary('NoiraMovies','movies',movies);
+}
+
+export async function withServer(config, action, initialize=false, seekSession, {appLogin=false}={}) {
+  const root = seekSession ? seekLab(seekSession) : lab;
   const {port,sample} = config;
   if (config.version!==version || !/^[A-F0-9]{64}$/.test(sample)) throw Error('invalid-pin');
-  const media = join(lab,'media'), file = join(media,sample+'.mkv');
+  const media = join(root,'media'), movies = join(root,'movies');
+  const file = join(seekSession ? movies : media,sample+'.mkv');
   const size = statSync(file).size;
-  const ready = prepare(port, initialize);
-  if(ps('[Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port -contains '+port)!=='False')
+  const ready = prepare(root, port, initialize);
+  if(ps(root,'[Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port -contains '+port)!=='False')
     throw Error('emby-port-in-use');
   const exe = join(process.env.LOCALAPPDATA,'NoiraEmbyLab',version,'system/EmbyServer.exe');
   const base = 'http://127.0.0.1:'+port+'/emby';
   const headers = {'X-Emby-Authorization':'MediaBrowser Client="NoiraLab", Device="Windows", DeviceId="noira-lab", Version="1"'};
   let stage='launch', verified=false;
-  const child=spawn(exe,['-programdata',join(lab,'data'),'-service','-noautoupdate','-nowebclient'],
+  const child=spawn(exe,['-programdata',join(root,'data'),'-service','-noautoupdate','-nowebclient'],
     {windowsHide:true,stdio:'ignore'});
   const stop=()=>{ if(child.exitCode===null) child.kill(); };
   process.once('exit',stop);
@@ -68,12 +99,14 @@ export async function withServer(config, action, initialize=false) {
       if(server) break;
     }
     if(server?.ServerName!=='NoiraLab' || server.Version!==version || !child.pid ||
-       ps('Get-NetTCPConnection -State Listen -LocalPort '+port+' | Select-Object -ExpandProperty OwningProcess')!==String(child.pid))
+       ps(root,'Get-NetTCPConnection -State Listen -LocalPort '+port+' | Select-Object -ExpandProperty OwningProcess')!==String(child.pid))
       throw Error('wrong-instance');
     verified=true;
     stage='credential';
-    const password=ps('$s=Get-Content -Raw password.dpapi; [Net.NetworkCredential]::new("",(ConvertTo-SecureString $s.Trim())).Password');
-    if(!/^[A-F0-9]{64}$/.test(password)) throw Error('invalid-secret');
+    const password=readPassword(root,'password.dpapi');
+    // The isolated seek fixture always signs in with its own non-admin viewer.
+    const credentials = seekSession ? {username:'NoiraXbox',password:readPassword(root,'viewer.dpapi')} :
+      appLogin && !initialize ? {username:'NoiraLab',password} : undefined;
     if(!ready) {
       stage='wizard';
       await api('/Startup/User',{Name:'NoiraLab',Password:password});
@@ -85,18 +118,13 @@ export async function withServer(config, action, initialize=false) {
     if(!login?.AccessToken) throw Error('missing-session');
     headers['X-Emby-Token']=login.AccessToken;
     stage='library';
-    const folders=await api('/Library/VirtualFolders');
-    if(!folders.length && initialize) {
-      await api('/Library/VirtualFolders?Name=NoiraLab&CollectionType=homevideos&RefreshLibrary=true',{
-        LibraryOptions:{PathInfos:[{Path:media}],EnableRealtimeMonitor:false,EnableInternetProviders:false,
-          SaveLocalMetadata:false,DownloadImagesInAdvance:false}
-      });
-    }
+    mkdirSync(movies,{recursive:true});
+    await ensureLibraries(api, movies, seekSession ? null : media);
     stage='scan';
     if(initialize) await api('/Library/Refresh',{});
     let item;
     for(let i=0;i<(initialize?90:5);i++) {
-      const result=await api('/Items?Recursive=true&Fields=Path&IncludeItemTypes=Video&SearchTerm='+sample);
+      const result=await api('/Items?Recursive=true&Fields=Path&IncludeItemTypes='+(seekSession?'Movie':'Video')+'&SearchTerm='+sample);
       item=result.Items.find(x=>x.Path?.toLowerCase()===file.toLowerCase());
       if(item) break;
       await sleep(500);
@@ -115,7 +143,7 @@ export async function withServer(config, action, initialize=false) {
       if(readSync(fd,prefix)!==prefix.length || !chunk.equals(prefix)) throw Error('bad-range');
     } finally { closeSync(fd); }
     stage='playback';
-    return await action({url,headers,size,file,version});
+    return await action({url,headers,size,file,version,api,base,login,movies},credentials);
   } catch(e) {
     if(stage==='playback') throw e;
     throw Error('emby-'+stage+(/^http-\d+$/.test(e.message)?'-'+e.message:''));

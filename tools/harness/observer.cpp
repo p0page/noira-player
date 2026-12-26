@@ -71,11 +71,49 @@ BOOL CALLBACK visit(HWND window, LPARAM arg) {
     return !reinterpret_cast<Target*>(arg)->window;
 }
 
+// Only the synthetic tracks fixture has a blank lower band. Count bright
+// pixels in its centre and in two side gutters. Never persist a frame.
+void readSubtitleBand(ID3D11Device* device, ID3D11DeviceContext* context,
+    ID3D11Texture2D* texture, D3D11_TEXTURE2D_DESC d, com_ptr<ID3D11Texture2D>& band,
+    long long stamp) {
+    if (d.Width < 320 || d.Height < 180) return;
+    const UINT y = d.Height/2 + static_cast<UINT>(80*std::min(d.Width/640.,d.Height/360.));
+    const D3D11_BOX box{d.Width/10,y,0,d.Width*9/10,d.Height*98/100,1};
+    d.Width = box.right-box.left;
+    d.Height = box.bottom-box.top;
+    if (!band) {
+        d.Usage = D3D11_USAGE_STAGING;
+        d.BindFlags = d.MiscFlags = 0;
+        d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        check_hresult(device->CreateTexture2D(&d, nullptr, band.put()));
+    }
+    context->CopySubresourceRegion(band.get(),0,0,0,0,texture,0,&box);
+    D3D11_MAPPED_SUBRESOURCE data{};
+    check_hresult(context->Map(band.get(),0,D3D11_MAP_READ,0,&data));
+    unsigned centre=0, sides=0;
+    for (UINT row=0;row<d.Height;row+=2) {
+        auto pixels = static_cast<const BYTE*>(data.pData) + data.RowPitch*row;
+        for (UINT x=0;x<d.Width;x+=2) {
+            auto p = pixels + x*4;
+            if (p[0]>175 && p[1]>175 && p[2]>175) {
+                if (x>=d.Width/4 && x<d.Width*3/4) ++centre;
+                else ++sides;
+            }
+        }
+    }
+    context->Unmap(band.get(),0);
+    const double scale = 800000./d.Width/d.Height;
+    printf("s %lld %.2f %.2f\n", stamp,centre*scale,sides*scale);
+}
+
 int main(int argc, char** argv) try {
-    const bool natural = argc == 3 && strcmp(argv[2], "natural") == 0;
-    const bool fp16 = argc == 3 && strcmp(argv[2], "pq") == 0;
+    const bool soak = argc == 3 && strcmp(argv[2], "soak") == 0;
+    const bool marked = argc == 3 && (strcmp(argv[2], "marked") == 0 || strcmp(argv[2], "marked-pq") == 0);
+    const bool tracks = argc == 3 && strcmp(argv[2], "tracks") == 0;
+    const bool natural = soak || tracks || (argc == 3 && strcmp(argv[2], "natural") == 0);
+    const bool fp16 = argc == 3 && (strcmp(argv[2], "pq") == 0 || strcmp(argv[2], "marked-pq") == 0);
     const bool controls = argc == 3 && strcmp(argv[2], "controls") == 0;
-    if (argc != 2 && !natural && !fp16 && !controls) return 2;
+    if (argc != 2 && !natural && !fp16 && !controls && !marked) return 2;
     init_apartment();
     Target target{static_cast<DWORD>(strtoul(argv[1], nullptr, 10))};
     for (int i=0; i<100 && !target.window; ++i) {
@@ -102,9 +140,11 @@ int main(int argc, char** argv) try {
     session.IsCursorCaptureEnabled(false);
     session.StartCapture();
     check_hresult(client->Start());
-    com_ptr<ID3D11Texture2D> sample;
+    com_ptr<ID3D11Texture2D> sample, band;
+    UINT captureWidth{}, captureHeight{};
+    long long nextBand{};
     const auto start = GetTickCount64();
-    if (natural || controls) {
+    if (natural || controls || marked) {
         FILETIME utc{};
         LARGE_INTEGER counter{}, frequency{};
         QueryPerformanceFrequency(&frequency);
@@ -116,7 +156,7 @@ int main(int argc, char** argv) try {
         printf("t %.3f %.3f\n", counter.QuadPart*1000.0/frequency.QuadPart,
             (fileTime.QuadPart-116444736000000000ull)/10000.0);
     }
-    while (GetTickCount64()-start < (natural ? 185000u : controls ? 36000u : 18000u) && IsWindow(target.window)) {
+    while (GetTickCount64()-start < (soak ? 820000u : (natural || marked) ? 185000u : controls ? 36000u : 18000u) && IsWindow(target.window)) {
         UINT32 count{};
         check_hresult(audio->GetNextPacketSize(&count));
         while (count) {
@@ -146,7 +186,18 @@ int main(int argc, char** argv) try {
             D3D11_TEXTURE2D_DESC d{};
             texture->GetDesc(&d);
             const auto w = d.Width, h = d.Height;
+            if (sample && (w!=captureWidth || h!=captureHeight)) {
+                fprintf(stderr, "window-resized\n");
+                return 2;
+            }
+            if (tracks && frame.SystemRelativeTime().count()>=nextBand) {
+                const auto stamp=frame.SystemRelativeTime().count();
+                readSubtitleBand(device.get(),context.get(),texture.get(),d,band,stamp);
+                nextBand=stamp+1000000; // 100 ms
+            }
             if (!sample) {
+                captureWidth=w;
+                captureHeight=h;
                 d.Height = 2; d.Usage = D3D11_USAGE_STAGING; d.BindFlags = 0;
                 d.MiscFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
                 check_hresult(device->CreateTexture2D(&d, nullptr, sample.put()));

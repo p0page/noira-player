@@ -52,6 +52,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         bool EnableSwitchPacketCache{true};
         bool EnableSeekPacketCache{true};
         winrt::hstring ExternalSubtitleText;
+        std::shared_ptr<std::atomic_bool> OpenCancelled;
     };
 
     struct HdrOutputDecision

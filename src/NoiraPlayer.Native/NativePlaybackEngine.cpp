@@ -1,4 +1,6 @@
 ﻿#include "pch.h"
+#include "Media/ReadAheadPolicy.h"
+#include <winrt/Windows.ApplicationModel.Core.h>
 #include "NativePlaybackEngine.h"
 #include "NativePlaybackDiagnostics.h"
 #include "NativePlaybackQualityMetrics.h"
@@ -123,6 +125,12 @@ namespace winrt::NoiraPlayer::Native::implementation
                   return OnGraphHdrOutputChanged(desiredHdrOutput, preferredRefreshRate);
               }))
     {
+        // Register once for the process, without capturing a graph or engine.
+        using Windows::ApplicationModel::Core::CoreApplication;
+        static const auto suspending = CoreApplication::Suspending(
+            [](auto const&, auto const&) { ReadAheadSignals::Suspended = true; });
+        static const auto resuming = CoreApplication::Resuming(
+            [](auto const&, auto const&) { ReadAheadSignals::Resume(); });
         UpdateDisplayStatus(m_hdr.Probe());
     }
 
@@ -459,10 +467,14 @@ namespace winrt::NoiraPlayer::Native::implementation
         NoiraPlayer::Native::NativePlaybackOpenRequest request)
     {
         auto lifetime = get_strong();
+        auto cancelled = std::make_shared<std::atomic_bool>(false);
         try
         {
+            auto cancellation = co_await winrt::get_cancellation_token();
+            cancellation.callback([cancelled]() noexcept { cancelled->store(true); });
             AppendNativePlaybackDiagnostic(L"NativePlaybackEngine.OpenAsync enter");
             auto graphRequest = CreatePlaybackGraphOpenRequest(request);
+            graphRequest.OpenCancelled = cancelled;
             auto videoFrameRate = graphRequest.VideoFrameRate;
             AppendNativePlaybackDiagnostic(L"NativePlaybackEngine.OpenAsync request videoFrameRate=" + std::to_wstring(videoFrameRate));
             UpdateDisplayStatus(m_hdr.Probe());
@@ -470,7 +482,13 @@ namespace winrt::NoiraPlayer::Native::implementation
 
             AppendNativePlaybackDiagnostic(L"NativePlaybackEngine.OpenAsync graph Open begin");
             ResetLastInteractionTiming();
+            if (cancelled->load()) co_return;
             m_graph->Open(graphRequest);
+            if (cancelled->load())
+            {
+                m_graph->Stop();
+                co_return;
+            }
             AppendNativePlaybackDiagnostic(L"NativePlaybackEngine.OpenAsync graph Open end");
             m_positionTicks = m_graph->CurrentPositionTicks();
             AppendNativePlaybackDiagnostic(L"NativePlaybackEngine.OpenAsync CurrentPositionTicks read");
@@ -482,11 +500,13 @@ namespace winrt::NoiraPlayer::Native::implementation
         }
         catch (winrt::hresult_error const& error)
         {
+            if (cancelled->load()) co_return;
             AppendNativePlaybackDiagnostic(L"NativePlaybackEngine.OpenAsync hresult exception " + std::wstring(error.message().c_str()));
             RaiseFailed(error);
         }
         catch (std::exception const& error)
         {
+            if (cancelled->load()) co_return;
             AppendNativePlaybackDiagnostic(
                 L"NativePlaybackEngine.OpenAsync std exception " +
                 std::wstring(winrt::to_hstring(error.what()).c_str()));

@@ -99,6 +99,7 @@ public sealed class PlaybackQualityReferenceManifestTests
         Assert.Contains(3, result.Tiers);
         Assert.Contains("hdr-output", result.Purposes);
         Assert.Contains("dv-reject", result.Purposes);
+        Assert.Contains("dv5", result.Coverage.MissingPurposes);
         Assert.Contains(result.Cases, referenceCase =>
             referenceCase.CaseId == "netflix/chimera-4k-2398-hdr-pq" &&
             referenceCase.Uri == "https://example.invalid/netflix/chimera-4k-2398-hdr-pq.mp4" &&
@@ -453,7 +454,7 @@ public sealed class PlaybackQualityReferenceManifestTests
         manifest.Cases.Add(CreateCase(
             "dv/profile5",
             tier: 2,
-            purpose: "dv-reject"));
+            purpose: "dv5"));
         manifest.Cases.Add(CreateCase(
             "dv/profile8-hdr10",
             tier: 2,

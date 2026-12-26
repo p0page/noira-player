@@ -98,6 +98,161 @@ afterEach(() => {
 });
 
 describe('App native playback handoff', () => {
+  it.each([
+    { resumeAfterLogin:false, missing:false },
+    { resumeAfterLogin:true, missing:false },
+    { resumeAfterLogin:true, missing:true },
+  ])('honors the post-login resume choice only with the original cut: %j', async ({resumeAfterLogin, missing}) => {
+    const {session} = bootstrapResult();
+    const profile = {id:'profile', serverUrl:session.serverUrl, userName:session.userName, iconSeed:1, alias:'', expired:false};
+    const signed = {session:{...session, scope:'old'}, servers:[profile], activeServerId:profile.id, revision:'r1'};
+    mockBridge().mockResolvedValueOnce(signed).mockResolvedValueOnce({ started:true });
+    render(<FocusProvider><App /></FocusProvider>);
+    fireEvent.click(await screen.findByRole('button', { name:'打开 Playback details item anonymous' }));
+    fireEvent.click(await screen.findByRole('button', { name:'继续播放' }));
+    const expired = {type:'host.lifecycle', event:'session-expired', serverId:profile.id, scope:'old'} as const;
+    act(() => { for (const notify of [...lifecycleListeners]) notify(expired); });
+    expect(mockBridge()).toHaveBeenCalledTimes(2);
+    expect(document.querySelector('.session-renewal')).toBeNull();
+    mockBridge().mockResolvedValueOnce({ session:null, servers:[{...profile, expired:true}], activeServerId:'', revision:'r2' })
+      .mockResolvedValueOnce({ ...signed, session:{...session, scope:'fresh'}, revision:'r3' })
+      .mockResolvedValueOnce({started:true});
+    act(() => {
+      for(const notify of [...lifecycleListeners]) {
+        notify({type:'host.lifecycle', event:'playback-returned', itemId:'playback-details-item-anonymous',
+          resumeAfterLogin, positionTicks:2300000000,
+          mediaSourceId:missing ? 'removed-cut' : 'media-source-anonymous'});
+      }
+    });
+    const submit = await screen.findByRole('button', { name:'登录 Emby' });
+    fireEvent.click(submit);
+    await waitFor(() => expect(document.querySelector('.session-renewal')).toBeNull());
+    const plays = () => mockBridge().mock.calls.filter(call => call[0] === 'playback.nativePlayItem');
+    if (missing) await screen.findByText('原片源已不可用，请重新选择片源。');
+    await waitFor(() => expect(plays()).toHaveLength(resumeAfterLogin && !missing ? 2 : 1));
+    if (resumeAfterLogin && !missing) expect(plays()[1][1]).toMatchObject({
+      scope:'fresh', mediaSourceId:'media-source-anonymous', requireMediaSource:true, startPositionTicks:2300000000,
+    });
+  });
+
+  it('binds the local resume button to the cut that recorded the stop', async () => {
+    const {session} = bootstrapResult();
+    const stop = {itemId:'playback-details-item-anonymous', positionTicks:2300000000, stoppedAt:Date.now(),
+      mediaSourceId:'media-source-anonymous', completed:false};
+    mockBridge().mockResolvedValueOnce({session:{...session, scope:'fresh', localStop:stop}})
+      .mockResolvedValueOnce({started:true});
+    render(<FocusProvider><App /></FocusProvider>);
+    fireEvent.click(await screen.findByRole('button', {name:'打开 Playback details item anonymous'}));
+    fireEvent.click(await screen.findByRole('button', {name:/从本机 .* 分钟继续/}));
+    const plays = mockBridge().mock.calls.filter(([type]) => type === 'playback.nativePlayItem');
+    expect(plays).toHaveLength(1);
+    expect(plays[0][1]).toMatchObject({
+      scope:'fresh', mediaSourceId:stop.mediaSourceId, startPositionTicks:stop.positionTicks, requireMediaSource:true,
+    });
+  });
+
+  it('drops a pending resume when bootstrap fails and another account later signs in', async () => {
+    const {session} = bootstrapResult();
+    const a = {id:'a', serverUrl:session.serverUrl, userName:session.userName, iconSeed:1, alias:'Alpha', expired:false};
+    const b = {...a, id:'b', alias:'Beta', iconSeed:2, serverUrl:'https://b.invalid'};
+    const first = {session:{...session, scope:'one'}, servers:[a,b], activeServerId:a.id, revision:'r1'};
+    const second = {session:{...session, serverUrl:b.serverUrl, scope:'two'}, servers:[a,b], activeServerId:b.id, revision:'r2'};
+    const send = (event: HostLifecycleEvent) => act(() => { for (const notify of [...lifecycleListeners]) notify(event); });
+    const target = (key: string) => document.querySelector('[data-focus-key="' + key + '"]');
+    mockBridge().mockResolvedValueOnce(first).mockResolvedValueOnce({started:true}).mockRejectedValueOnce(new Error('snapshot lost'));
+    render(<FocusProvider><App /></FocusProvider>);
+    fireEvent.click(await screen.findByRole('button', {name:'打开 Playback details item anonymous'}));
+    fireEvent.click(await screen.findByRole('button', {name:'继续播放'}));
+    send({type:'host.lifecycle', event:'session-expired', serverId:a.id, scope:'one'});
+    send({type:'host.lifecycle', event:'playback-returned', itemId:'playback-details-item-anonymous',
+      mediaSourceId:'media-source-anonymous', positionTicks:2300000000, resumeAfterLogin:true});
+    await screen.findByRole('alert');
+    expect(document.querySelector('.session-renewal')).toBeNull();
+    fireEvent.keyDown(document.activeElement!, {key:'Escape', keyCode:27});
+    await screen.findByRole('button', {name:'打开 Playback details item anonymous'});
+    fireEvent.click(target('guide:logout')!);
+    await waitFor(() => expect(document.activeElement).toBe(target('server:select')));
+    fireEvent.keyDown(document.activeElement!, {key:'ArrowRight'});
+    await waitFor(() => expect(target('server:select')?.textContent).toContain('Beta'));
+    mockBridge().mockResolvedValueOnce(second);
+    fireEvent.click(target('server:select')!);
+    await waitFor(() => expect(target('guide:logout')?.textContent).toContain('Beta'));
+    mockBridge().mockResolvedValueOnce({session:null, servers:[a,{...b, expired:true}], activeServerId:'', revision:'r3'})
+      .mockResolvedValueOnce({...second, session:{...second.session, scope:'renewed'}, revision:'r4'});
+    send({type:'host.lifecycle', event:'session-expired', serverId:b.id, scope:'two'});
+    fireEvent.click(await screen.findByRole('button', {name:'登录 Emby'}));
+    await waitFor(() => expect(loadHomeCatalog).toHaveBeenCalledTimes(3));
+    expect(mockBridge().mock.calls.filter(([type]) => type === 'playback.nativePlayItem')).toHaveLength(1);
+    expect(document.querySelector('.session-renewal')).toBeNull();
+  });
+
+  it('consumes a single expiry notice received during a failed native launch', async () => {
+    const {session} = bootstrapResult();
+    const profile = {id:'profile', serverUrl:session.serverUrl, userName:session.userName, iconSeed:1, alias:'', expired:false};
+    let rejectLaunch!: (error: Error) => void;
+    mockBridge().mockResolvedValueOnce({session:{...session, scope:'old'}, servers:[profile], activeServerId:'profile', revision:'r1'})
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectLaunch = reject; }))
+      .mockResolvedValueOnce({session:null, servers:[{...profile, expired:true}], activeServerId:'', revision:'r2'});
+    render(<FocusProvider><App /></FocusProvider>);
+    fireEvent.click(await screen.findByRole('button', {name:'打开 Playback details item anonymous'}));
+    fireEvent.click(await screen.findByRole('button', {name:'继续播放'}));
+    act(() => {
+      for (const notify of lifecycleListeners)
+        notify({type:'host.lifecycle', event:'session-expired', serverId:'profile', scope:'old'});
+    });
+    expect(mockBridge()).toHaveBeenCalledTimes(2);
+    expect(document.querySelector('.session-renewal')).toBeNull();
+    await act(async () => rejectLaunch(new Error('navigation failed')));
+    await screen.findByRole('button', {name:'登录 Emby'});
+    expect(mockBridge()).toHaveBeenCalledTimes(3);
+    expect(mockBridge().mock.calls[2][0]).toBe('auth.bootstrap');
+  });
+
+  it('retains expiry across a switched route and abandons resume when Back races a committed login', async () => {
+    const {session} = bootstrapResult();
+    const profile = {id:'profile', serverUrl:session.serverUrl, userName:session.userName, iconSeed:1, alias:'', expired:false};
+    const signed = {session:{...session, scope:'old'}, servers:[profile], activeServerId:profile.id, revision:'r1'};
+    mockBridge().mockResolvedValueOnce(signed).mockResolvedValueOnce({started:true});
+    render(<FocusProvider><App /></FocusProvider>);
+    fireEvent.click(await screen.findByRole('button', {name:'打开 Playback details item anonymous'}));
+    fireEvent.click(await screen.findByRole('button', {name:'继续播放'}));
+    const serverUrl = 'https://backup.invalid';
+    const expired = {...profile, serverUrl, expired:true};
+    await act(async () => {
+      for (const notify of [...lifecycleListeners])
+        notify({type:'host.lifecycle', event:'playback-returned', itemId:'playback-details-item-anonymous',
+          positionTicks:2300000000, resumeAfterLogin:true,
+          routeDirectory:{...signed, session:{...signed.session, serverUrl}, activeServerId:'', servers:[expired]}});
+    });
+    mockBridge().mockResolvedValueOnce({session:null, servers:[expired], activeServerId:'', revision:'r2'});
+    act(() => {
+      for (const notify of [...lifecycleListeners])
+        notify({type:'host.lifecycle', event:'session-expired', serverId:profile.id, scope:'old'});
+    });
+    const submit = await screen.findByRole('button', {name:'登录 Emby'});
+    expect(document.querySelector('.renewal-address')?.textContent).toContain(serverUrl);
+    const fresh = {...signed, servers:[{...profile, serverUrl}], session:{...session, serverUrl, scope:'fresh'}, revision:'r3'};
+    let finish!: (value: unknown) => void;
+    mockBridge().mockImplementationOnce((_type, _payload, options) => {
+      options?.onRequestId?.('login-38');
+      return new Promise(resolve => { finish = resolve; });
+    });
+    let confirmCancel!: (value: unknown) => void;
+    mockBridge().mockImplementationOnce(() => new Promise(resolve => { confirmCancel = resolve; }));
+    fireEvent.click(submit);
+    expect(mockBridge().mock.calls.at(-1)?.[1]).toMatchObject({serverId:'profile', serverUrl, saveOnly:false});
+    const close = document.querySelector('[data-focus-key="auth:close"]')!;
+    fireEvent.click(close);
+    fireEvent.click(close);
+    expect(mockBridge().mock.calls.filter(call => call[0] === 'servers.change')).toHaveLength(1);
+    await act(async () => confirmCancel(fresh));
+    await waitFor(() => expect(document.querySelector('.session-renewal')).toBeNull());
+    expect(mockBridge().mock.calls.at(-1)?.[1]).toMatchObject({action:'cancel',cancelRequestId:'login-38'});
+    await act(async () => finish(fresh));
+    expect(vi.mocked(createEmbyFetchTransport).mock.calls.at(-1)?.[0]).toMatchObject({scope:'fresh',serverUrl});
+    expect(mockBridge().mock.calls.filter(call => call[0] === 'playback.nativePlayItem')).toHaveLength(1);
+  });
+
   it('finishes loading episode choices across a quick play and return on the same details page', async () => {
     mockBridge().mockResolvedValueOnce(bootstrapResult()).mockResolvedValue({started:true});
     let finish!: (r: Response) => void;

@@ -124,11 +124,14 @@ function ensureVisible(el: HTMLElement, policy: FocusNavigationPolicy) {
   const inRail = mode === 'rail' || (mode === 'control' && !!el.closest('[data-focus-track]'));
   if (inRail) alignRail(el, scope, policy);
   const box = verticalBounds(el);
-  if (mode === 'dialog') {
-    const panel = el.closest<HTMLElement>('[role=dialog]');
-    if (!panel || el.closest('header')) return;
+  // A short viewport can make the form its own scroll container. Focus uses
+  // preventScroll, so reveal the control inside that frame without moving the page.
+  const form = mode === 'control' ? el.closest('form') : null;
+  if (mode === 'dialog' || (form && form.scrollHeight > form.clientHeight)) {
+    const panel = form ?? el.closest<HTMLElement>('[role=dialog]');
+    if (!panel || (!form && el.closest('header'))) return;
     const frame = panel.getBoundingClientRect();
-    const edge = panel.querySelector('header')?.getBoundingClientRect().bottom ?? frame.top;
+    const edge = form ? frame.top : panel.querySelector('header')?.getBoundingClientRect().bottom ?? frame.top;
     // Match the control's CSS scroll margin, yielding glow before clipping the control.
     const margin = parseFloat(getComputedStyle(el).scrollMarginTop) || 0;
     const bleed = Math.min(margin, Math.max(0, (frame.bottom - edge - (box.bottom - box.top)) / 2));

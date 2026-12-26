@@ -1,6 +1,7 @@
 ﻿#include "pch.h"
 #include "NativePlaybackDiagnostics.h"
 
+#include <winrt/Windows.ApplicationModel.h>
 #include <winrt/Windows.Storage.h>
 
 #include <string>

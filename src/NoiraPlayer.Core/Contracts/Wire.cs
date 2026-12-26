@@ -48,5 +48,14 @@ public static partial class Wire
         root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number &&
         value.TryGetInt32(out var size) ? size : 0;
 
-    private static bool Flag(JsonElement root, string name) => Field(root, name).GetBoolean();
+    private static bool? OptionalFlag(JsonElement root, string name) => Field(root, name).ValueKind switch
+    {
+        JsonValueKind.Undefined => null,
+        JsonValueKind.True => true,
+        JsonValueKind.False => false,
+        _ => throw new JsonException("Invalid boolean " + name)
+    };
+
+    private static bool Flag(JsonElement root, string name) =>
+        OptionalFlag(root, name) ?? throw new JsonException("Missing boolean " + name);
 }

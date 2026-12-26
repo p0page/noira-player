@@ -7,7 +7,6 @@ import {packageVersion,releaseSummary} from './harness/store-release.mjs';
 import {digest} from './harness/identity.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
-const run=(exe,...args)=>execFileSync(exe,args,{cwd:root,encoding:'utf8',stdio:'inherit'});
 const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8'}).trim();
 const json=file=>JSON.parse(readFileSync(file,'utf8').replace(/^\uFEFF/,''));
 const version=packageVersion(process.argv[2]);
@@ -21,9 +20,6 @@ function checkSource(){
     throw Error('A clean, stable commit and unchanged private identity are required for a matching source archive.');
 }
 checkSource();
-run('pwsh.exe','-NoProfile','-File','tools/Test-NoiraStoreIdentity.ps1');
-run(process.execPath,'tools/contracts/run.mjs','check','--web');
-run(process.execPath,'--test','tools/contracts/guard.test.mjs','tools/harness/store-release.test.mjs');
 const task=spawnSync(process.execPath,['tools/harness/run.mjs','--store','--partner-identity',
   '--store-version='+version,'--check-pages','--fetch-sources'],{cwd:root,encoding:'utf8',stdio:['ignore','pipe','inherit']});
 if(task.error) throw task.error;

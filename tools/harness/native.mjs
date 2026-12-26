@@ -1,6 +1,7 @@
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
+import {nativeScenarios} from './policy.mjs';
 
 // A valid report can describe failed playback. Treat the original validator as
 // an identity/shape check, then check each observation against the manifest.
@@ -61,11 +62,13 @@ export function runNative(root,revision) {
     result.status='fail';
   }
   const extra = {};
-  for (const test of ['deep-resume','stalled-playback','burst-playback','slow-playback','surround-playback','mkv-recovery']) {
+  for (const test of nativeScenarios) {
     const run = spawnSync(process.execPath,['tools/harness/'+test+'.mjs',join(root,'artifacts','quality-run',folder),
       ...(test==='mkv-recovery'?[revision]:[])],
       {cwd:root,encoding:'utf8',timeout:test==='mkv-recovery'?390000:120000});
     extra[test] = {exit:run.status, output:run.stdout?.slice(-3000)};
+    const rows=(run.stdout??'').split(/\r?\n/).filter(line=>line.startsWith('measure '));
+    if(run.status===0 && rows.length===1) extra[test].measure=JSON.parse(rows[0].slice(8));
     if (run.status!==0) {
       extra[test].error=run.error?.code??run.stderr?.slice(-800);
       result.issues.push(test);

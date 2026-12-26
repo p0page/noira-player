@@ -66,6 +66,7 @@ namespace NoiraPlayer.Core.Emby
                 request,
                 HttpCompletionOption.ResponseHeadersRead,
                 deadline.Token).ConfigureAwait(false);
+            if (EmbyResponse.IsParentalControl(response)) throw new ParentalControlException();
             await response.Content.LoadIntoBufferAsync(16 * 1024 * 1024, deadline.Token).ConfigureAwait(false);
             var body = await response.Content.ReadAsStringAsync(deadline.Token).ConfigureAwait(false);
             var elapsed = Stopwatch.GetElapsedTime(startedAt);
@@ -105,7 +106,7 @@ namespace NoiraPlayer.Core.Emby
             using var deadline = new CancellationTokenSource(EmbyRequestTimeoutPolicy.InteractiveRequestTimeout);
             using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead,
                 deadline.Token).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
+            EmbyResponse.EnsureSuccess(response);
             var mime = response.Content.Headers.ContentType?.MediaType?.ToLowerInvariant();
             if (mime is not ("image/jpeg" or "image/png" or "image/webp" or "image/avif" or "image/gif"))
                 throw new System.IO.InvalidDataException("Invalid artwork format.");

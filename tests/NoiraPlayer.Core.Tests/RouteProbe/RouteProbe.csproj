@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- The same internal Core APIs as the portable tests, in a separate process. -->
+    <AssemblyName>NoiraPlayer.Core.Tests</AssemblyName>
+    <AppSource>../../../src/NoiraPlayer.App</AppSource>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/NoiraPlayer.Core/NoiraPlayer.Core.csproj" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Compile Include="../Storage/SessionPlatformFakes.cs" />
+    <Compile Include="$(AppSource)/Web/NoiraWebBridge.cs" />
+    <Compile Include="$(AppSource)/Web/NoiraWebBridgeResult.cs" />
+    <Compile Include="$(AppSource)/Storage/ApplicationDataSessionStore.cs" />
+    <Compile Include="$(AppSource)/Storage/SessionRecovery.cs" />
+    <Compile Include="$(AppSource)/Services/SessionValidation.cs" />
+    <Compile Include="$(AppSource)/Services/PlaybackEvents.cs" />
+    <Compile Include="$(AppSource)/Services/EmbyClientFactory.cs" />
+    <Compile Include="$(AppSource)/Navigation/PlaybackLaunchRequest.cs" />
+    <Compile Include="$(AppSource)/ViewModels/LoginViewModel.cs" />
+  </ItemGroup>
+</Project>

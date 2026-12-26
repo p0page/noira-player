@@ -29,8 +29,7 @@ namespace NoiraPlayer.App.ViewModels
         public LoginViewModel(ISessionStore sessionStore)
             : this(
                 sessionStore,
-                options => new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
-                { Timeout = EmbyRequestTimeoutPolicy.InteractiveRequestTimeout },
+                _ => Services.EmbyClientFactory.CreateValidationClient(),
                 new ApplicationDataDeviceIdProvider().GetOrCreate)
         {
         }
@@ -131,11 +130,19 @@ namespace NoiraPlayer.App.ViewModels
                 Status = "Enter a valid Emby server URL.";
                 return false;
             }
+            catch (NoiraPlayer.Core.Emby.ParentalControlException)
+            {
+                ErrorCode = "parental-control";
+                return false;
+            }
             catch (HttpRequestException ex)
             {
-                ErrorCode = ex.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden
-                    ? "login-credentials"
-                    : ex.HttpRequestError == HttpRequestError.SecureConnectionError ? "login-tls" : "login-connection";
+                ErrorCode = ex.StatusCode switch
+                {
+                    System.Net.HttpStatusCode.Unauthorized => "login-credentials",
+                    System.Net.HttpStatusCode.Forbidden => "access-denied",
+                    _ => ex.HttpRequestError == HttpRequestError.SecureConnectionError ? "login-tls" : "login-connection"
+                };
                 Status = "Unable to connect. Check the server URL and credentials.";
                 return false;
             }

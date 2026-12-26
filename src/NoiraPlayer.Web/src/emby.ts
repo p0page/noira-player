@@ -1,8 +1,8 @@
 import { PlaybackProgress } from './catalog/playbackProgress';
 import { PersonLookup } from './publicPerson';
 import { BrowseCache } from './catalog/browseCache';
-import { ArtworkCache } from './artworkCache';
-import { EmbyRequestError } from './embyError';
+import { ArtworkCache, hostArtwork } from './artworkCache';
+import { accessDenied, EmbyRequestError } from './embyError';
 export { EmbyRequestError } from './embyError';
 import type {
   ItemPage,
@@ -85,7 +85,7 @@ export class EmbyProtocolError extends Error {
 }
 
 export class EmbyWebClient {
-  readonly artwork = new ArtworkCache();
+  readonly artwork: ArtworkCache;
   readonly publicPeople = new PersonLookup();
   readonly browse = new BrowseCache();
   readonly progress = new PlaybackProgress((id, patch) => this.browse.patchLists(id, patch));
@@ -96,6 +96,7 @@ export class EmbyWebClient {
     private readonly session: SessionBootstrap,
     fetcher: FetchLike = fetch,
   ) {
+    this.artwork = new ArtworkCache(session.nativeTransport ? session.scope : undefined);
     this.serverUrl = session.serverUrl.trim().replace(/\/+$/, '');
     this.fetcher = (input, init) => fetcher(input, init);
   }
@@ -412,7 +413,7 @@ export class EmbyWebClient {
       ...(this.session.nativeTransport ? {} : { api_key: this.session.accessToken ?? '' }),
     });
     const path = `Items/${encodeURIComponent(itemId)}/Images/${encodeURIComponent(imageType)}?${query}`;
-    return this.session.nativeTransport ? 'https://art.noira.local/' + (this.scope ? this.scope + '/' : '') + path : this.createUrl(path);
+    return this.session.nativeTransport ? hostArtwork + path : this.createUrl(path);
   }
 
   private addImageQueryParameters(query: URLSearchParams): void {
@@ -529,7 +530,8 @@ async function optionalLatest<T>(request: () => Promise<T>): Promise<T | undefin
   try {
     return await request();
   } catch (error) {
-    if (error instanceof EmbyRequestError && [401, 403].includes(error.status)) throw error;
+    if (accessDenied(error) || (error instanceof EmbyRequestError && error.status === 401) ||
+        (error instanceof Error && 'code' in error && error.code === 'server-expired')) throw error;
     return undefined;
   }
 }

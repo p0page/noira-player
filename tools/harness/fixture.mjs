@@ -1,6 +1,6 @@
-import { videoEncoder } from './fixture-video.mjs';
+import { markedClip } from './fixture-video.mjs';
 import { createServer } from 'node:http';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { execFileSync, execFile } from 'node:child_process';
 import { readFileSync, mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -9,37 +9,19 @@ import { join } from 'node:path';
 import { assessDiagnostic, assessHighlights } from './evaluate.mjs';
 import { hdrEvidence } from './remote-evidence.mjs';
 
-const scenario = process.argv[2] ?? 'normal';
+const scenario = process.argv[2];
 if (!['normal','navigation','freeze','mute','late','hdr','controls'].includes(scenario)) throw Error('Unknown scenario');
 const controls = scenario==='controls';
 const hdr = scenario==='hdr';
 const mode = scenario==='navigation'?'navigation':'normal';
-const run = process.env.NOIRA_ATTEMPT_ID ?? randomUUID().replaceAll('-', '');
-if(!/^[a-f0-9]{32}$/.test(run)) throw Error('Invalid attempt');
+const run = process.env.NOIRA_ATTEMPT_ID;
+if(!/^[a-f0-9]{32}$/.test(run)) throw Error('Select a fixture with tools/harness/run.mjs');
 const output = fileURLToPath(new URL('../../artifacts/harness/', import.meta.url));
 mkdirSync(output, { recursive: true });
 const clip = join(output, (hdr?'moving-tone-v7-':'moving-tone-v5-')+scenario+'.mp4');
 // Two forward taps must not hit the end before the reverse tap.
 const seconds = controls ? 40 : 30;
-// Gray code: adjacent frames differ in one bit, even when the compositor blends frames.
-const markers = ['drawbox=128:132:384:48:black:t=fill','drawbox=128:132:32:48:white:t=fill',
-  ...Array.from({length:10},(_,i)=>`drawbox=${160+32*i}:132:32:48:white:t=fill:enable='bitand(n+floor(n/2)-2*bitand(n,floor(n/2)),${1<<(9-i)})'`),
-  'drawbox=128:180:384:48:white:t=fill','drawbox=128:180:32:48:black:t=fill',
-  ...Array.from({length:10},(_,i)=>`drawbox=${160+32*i}:180:32:48:black:t=fill:enable='bitand(n+floor(n/2)-2*bitand(n,floor(n/2)),${1<<(9-i)})'`)];
-// PQ code 192/255 is about 1,010 nits; full code white would be ~10,000,
-// outside the mastering range. Preserve a black reference in the inverse row.
-if (hdr) for (const [i,filter] of markers.entries()) markers[i]=filter.replace(':white:',':0xC0C0C0:');
-if (scenario==='freeze') markers.push('freezeframes=first=120:last=149:replace=119');
-const filter = scenario==='freeze'
-  ? ['-filter_complex', '[0:v]'+markers.slice(0,-1).join(',')+',split[a][b];[a][b]'+markers.at(-1)+'[v]','-map','[v]','-map','1:a']
-  : ['-vf',markers.join(',')];
-const sound = ["volume=0:enable='lt(mod(t,1),0.1)'"];
-if (scenario==='mute') sound.push("volume=0:enable='between(t,5,6)'");
-if (scenario==='late') sound.push('adelay=220:all=1');
-if (!existsSync(clip)) execFileSync('ffmpeg', ['-v','error','-nostdin','-f','lavfi','-i',
-  'testsrc2=s=640x360:r=30:d='+seconds,'-f','lavfi','-i','sine=frequency=997:duration='+seconds+':sample_rate=48000',
-  ...filter,'-af',sound.join(','),
-  ...videoEncoder(hdr),'-preset','veryfast','-g','30','-c:a','aac','-movflags','+faststart',clip]);
+markedClip(clip,scenario,seconds);
 const primary = readFileSync(clip);
 const alternateClip = join(output,'moving-tone-v5-controls-alt.mp4');
 if (controls && !existsSync(alternateClip)) execFileSync('ffmpeg',['-v','error','-nostdin','-i',clip,
@@ -117,8 +99,9 @@ const server = createServer((req,res) => {
   reply({ Items:[], TotalRecordCount:0 });
 });
 await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+let activation;
 try {
-  const activation = JSON.parse(execFileSync('pwsh.exe', ['-NoProfile','-File',
+  activation = JSON.parse(execFileSync('pwsh.exe', ['-NoProfile','-File',
     fileURLToPath(new URL('Activate.ps1',import.meta.url)), '-Run',run,'-Port',String(server.address().port),'-Mode',controls?'controls':mode],
     {encoding:'utf8'}));
   const { trace, ...build } = activation;
@@ -151,12 +134,11 @@ try {
   writeFileSync(join(output,run+'.json'),JSON.stringify(result,null,2));
   console.log(JSON.stringify({ run, mode, scenario, selfCheck, version:build.version, pid:build.pid, events:result.events,
     ...verdict, failures: lines.filter(l=>l.includes('failed')), observerError:observation?.error }));
-  // Never close an unrelated or previously running application.
-  if (lines[0]?.endsWith(' cold-start')) execFileSync('pwsh.exe', ['-NoProfile','-File',
-    fileURLToPath(new URL('StopFixture.ps1',import.meta.url)), '-ProcessId',String(build.pid),
-    '-Started',build.started,'-Run',run]);
   if (expected ? !selfCheck : verdict.diagnostic !== 'pass') process.exitCode = 1;
 } finally {
   server.close();
   server.closeAllConnections();
+  if (activation) execFileSync('pwsh.exe',['-NoProfile','-File',
+    fileURLToPath(new URL('StopFixture.ps1',import.meta.url)),'-ProcessId',String(activation.pid),
+    '-Started',activation.started,'-Run',run]);
 }

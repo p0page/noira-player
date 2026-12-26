@@ -82,6 +82,32 @@ public sealed class PlaybackSeekGestureTests
     }
 
     [Fact]
+    public void Right_Right_Left_Uses_One_Origin_And_Commits_Once_While_Clock_Advances()
+    {
+        const long origin = 100 * Second;
+        const long duration = 200 * Second;
+        var directions = new[] { 1, 1, -1 };
+        for (int i = 0; i < directions.Length; i++)
+        {
+            long press = 150 * i;
+            long clock = origin + press * TimeSpan.TicksPerMillisecond;
+            // The player records seek-origin only on the first press without a pending target.
+            Assert.Equal(i != 0, _gesture.HasPendingTarget);
+            _gesture.Handle(directions[i], InputPhase.Pressed, press, clock, duration);
+            _gesture.Handle(directions[i], InputPhase.Released, press + 50, clock + Second / 20, duration);
+            Assert.Equal(origin + (i == 1 ? 20 : 10) * Second, _gesture.TargetTicks);
+            Assert.Equal(SeekPreviewDecisionKind.None, _gesture.TakeDue(press + 149, false).Kind);
+        }
+
+        Assert.Equal(SeekPreviewDecisionKind.None, _gesture.TakeDue(849, false).Kind);
+        var commit = _gesture.TakeDue(850, false);
+        Assert.Equal(SeekPreviewDecisionKind.Commit, commit.Kind);
+        Assert.Equal(10 * Second, commit.PositionTicks - origin);
+        Assert.False(_gesture.HasPendingTarget);
+        Assert.Equal(SeekPreviewDecisionKind.None, _gesture.TakeDue(1000, false).Kind);
+    }
+
+    [Fact]
     public void Busy_Seek_Retains_Only_Latest_Target_And_Accepts_Reversals()
     {
         _gesture.Tap(1, 0, 100 * Second, 200 * Second);

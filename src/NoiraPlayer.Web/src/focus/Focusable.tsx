@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { controlId } from './controlId';
 import { useFocusNavigationPolicy, useNoiraFocusRegistry, useNoiraFocusScope } from './FocusProvider';
 import type { Member } from './focusRuntime';
 
@@ -16,6 +17,7 @@ type NativeButtonProps = Omit<
 >;
 
 export interface FocusableProps extends NativeButtonProps {
+  'data-source-id'?: string;
   children: ReactNode;
   className?: string;
   focusKey: string;
@@ -66,8 +68,11 @@ export function Focusable({
 }: FocusableProps) {
   const policy = useFocusNavigationPolicy();
   const ref = useMember<HTMLButtonElement>(focusKey, !!disabled, { accept: onSelect, details: onDetails });
+  const suffix = useId();
+  const key = controlId(focusKey, buttonProps['data-source-id']);
   return (
     <button
+      id={key ? `noira-${key}--${suffix}` : undefined}
       {...buttonProps}
       ref={ref}
       className={className}
@@ -93,6 +98,7 @@ export function useFocusableInput(focusKey: string, editor: {
   onCommit: (value: string) => void;
 }) {
   const { disabled = false, engaged, onBegin, onCommit, reserveVertical } = editor;
+  const suffix = useId();
   const policy = useFocusNavigationPolicy();
   const registry = useNoiraFocusRegistry();
   const ref = useMember<HTMLInputElement>(focusKey, disabled, {
@@ -105,6 +111,7 @@ export function useFocusableInput(focusKey: string, editor: {
   return {
     focusKey, ref,
     inputProps: {
+      id: `noira-${focusKey}--${suffix}`,
       readOnly: !engaged,
       onClick: () => {
         if (disabled || policy.isPaused()) return;

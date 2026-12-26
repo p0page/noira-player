@@ -1,13 +1,26 @@
-param([int]$ProcessId, [long]$Started, [guid]$Run)
+#Requires -Version 7.0
+param(
+    [Parameter(Mandatory)][int]$ProcessId,
+    [Parameter(Mandatory)][long]$Started,
+    [Parameter(Mandatory)][guid]$Run
+)
 $ErrorActionPreference = 'Stop'
-$package = if ($env:NOIRA_DV5_INTEGRATION -eq '1') { Get-AppxPackage -Name Noira.DV5.Integration } else { Get-AppxPackage -Name NoiraPlayer.App }
-$target = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
-if (!$target) { return }
+. "$PSScriptRoot\integration\FixturePackage.ps1"
+$package = Get-FixturePackage
 $trace = Join-Path $env:LOCALAPPDATA "Packages\$($package.PackageFamilyName)\LocalState\fixture-$($Run.ToString('N')).log"
-if ($target.StartTime.ToFileTimeUtc() -ne $Started -or
-    $target.Path -ne (Join-Path $package.InstallLocation 'NoiraPlayer.App.exe') -or
-    (Get-Content -LiteralPath $trace -First 1) -notmatch '^\d+ cold-start$') {
-    throw 'Cannot prove ownership of diagnostic process'
+$target = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+if ($target) {
+    $first = Get-Content -LiteralPath $trace -First 1
+    if ($target.StartTime.ToFileTimeUtc() -ne $Started -or
+        $target.Path -ine (Join-Path $package.InstallLocation 'NoiraPlayer.App.exe') -or
+        $first -notmatch '^(\d+) cold-start$' -or
+        [long]$Matches[1] -lt [DateTimeOffset]::FromFileTime($Started).ToUnixTimeMilliseconds()) {
+        throw 'Cannot prove ownership of diagnostic process.'
+    }
+    $target.Kill()
+    if (!$target.WaitForExit(5000)) { throw 'Diagnostic process did not exit.' }
 }
-Stop-Process -InputObject $target
-if (!$target.WaitForExit(5000)) { throw 'Diagnostic process did not exit' }
+foreach ($extension in 'login','target.json') {
+    $path = [IO.Path]::ChangeExtension($trace, $extension)
+    if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force }
+}

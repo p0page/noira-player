@@ -631,7 +631,7 @@ h2 {
 
 .login-field:has([data-focused="true"]) { color: var(--detail-focus); }
 .login-field:has([data-focused="true"]) svg { color: var(--violet-soft); }
-.login-form input, .login-form button { transition: none; }
+.login-form input, .login-form button { transition: none; scroll-margin-block: .65em; }
 .login-field:has([data-focused="true"]) input {
   outline: max(2px, .1em) solid var(--violet);
   outline-offset: max(-3px, -.1em);
@@ -697,7 +697,7 @@ h2 {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .app-root > .tv-shell { animation: auth-light var(--motion-settle); }
+  .app-root > .session-background > .tv-shell { animation: auth-light var(--motion-settle); }
 }
 
 @media (forced-colors: active) {

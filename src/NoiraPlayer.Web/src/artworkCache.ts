@@ -2,6 +2,7 @@ type Priority = 'high' | 'auto' | 'low';
 export type DecodedArt = { image: HTMLImageElement; expires: number };
 type Result = DecodedArt | 'missing' | 'transient';
 
+export const hostArtwork = 'https://art.noira.local/';
 const maxBytes = 16 * 1024 * 1024;
 const maxEntries = 64;
 const freshFor = 300_000;
@@ -11,6 +12,8 @@ const maxReturnSlots = 36;
 // Compressed bytes are shared by URL. Hand off detached images separately:
 // a node has exactly one owner, even for two cards showing the same movie.
 export class ArtworkCache {
+  constructor(private readonly scope?: string) {}
+
   private readonly returns = new Map<string, DecodedArt>();
   private readonly pending = new Map<string, Promise<Blob | 'missing' | 'transient'>>();
   private readonly ready = new Map<string, { blob: Blob | 'missing'; expires: number }>();
@@ -99,7 +102,11 @@ export class ArtworkCache {
 
   async resolve(urls: string[], portrait: boolean, priority: Priority = 'auto'): Promise<Result> {
     let expires = Infinity;
-    for (const url of urls) {
+    for (const candidate of urls) {
+      // Cards can outlive a sign-in. Only the current client's cache attaches
+      // the session scope, and only to local Emby image paths.
+      const url = this.scope && candidate.startsWith(hostArtwork + 'Items/')
+        ? hostArtwork + this.scope + '/' + candidate.slice(hostArtwork.length) : candidate;
       const blob = await this.get(url, priority);
       // Fallback art must not prolong the negative cache of a preferred URL.
       expires = Math.min(expires, this.ready.get(url)?.expires ?? Date.now());

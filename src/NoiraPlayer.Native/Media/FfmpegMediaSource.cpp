@@ -385,6 +385,7 @@ namespace
 
     bool IsInstrumentedAvioEnabled() noexcept
     {
+#ifdef NOIRA_HEADLESS_MEDIA_TEST
         char* value = nullptr;
         size_t valueLength = 0;
         if (_dupenv_s(&value, &valueLength, "NOIRAPLAYER_NATIVE_INSTRUMENTED_AVIO") != 0)
@@ -395,10 +396,14 @@ namespace
         auto enabled = value == nullptr || std::string_view(value) != "0";
         std::free(value);
         return enabled;
+#else
+        return true;
+#endif
     }
 
     bool IsDemuxReadRecoveryEnabled() noexcept
     {
+#ifdef NOIRA_HEADLESS_MEDIA_TEST
         char* value = nullptr;
         size_t valueLength = 0;
         if (_dupenv_s(&value, &valueLength, "NOIRAPLAYER_QA_DISABLE_DEMUX_READ_RECOVERY") != 0)
@@ -409,6 +414,9 @@ namespace
         auto disabled = value != nullptr && std::string_view(value) == "1";
         std::free(value);
         return !disabled;
+#else
+        return true;
+#endif
     }
 
     void SetFfmpegOption(AVDictionary** options, char const* name, char const* value)
@@ -503,7 +511,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         return result;
     }
 
-    void FfmpegMediaSource::Open(winrt::hstring const& url)
+    void FfmpegMediaSource::Open(winrt::hstring const& url, std::shared_ptr<std::atomic_bool> cancelled)
     {
         HttpMediaInput::ValidateUrl(url);
 
@@ -514,6 +522,8 @@ namespace winrt::NoiraPlayer::Native::implementation
         m_readRecoveryStartedNanoseconds = 0;
         m_isHttpSource = false;
         m_readRecoveryEnabled = IsDemuxReadRecoveryEnabled();
+        m_openCancelled = std::move(cancelled);
+        if (m_openCancelled && m_openCancelled->load()) throw winrt::hresult_canceled();
         m_interruptRequested.store(false, std::memory_order_release);
         m_seekWaiting.store(false);
         m_seekInterruptedRead = false;
@@ -816,7 +826,8 @@ namespace winrt::NoiraPlayer::Native::implementation
             return 0;
         }
 
-        if (source->m_interruptRequested.load(std::memory_order_acquire))
+        if (source->m_interruptRequested.load(std::memory_order_acquire) ||
+            (source->m_openCancelled && source->m_openCancelled->load(std::memory_order_relaxed)))
         {
             return 1;
         }

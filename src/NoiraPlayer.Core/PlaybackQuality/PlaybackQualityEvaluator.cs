@@ -213,9 +213,16 @@ namespace NoiraPlayer.Core.PlaybackQuality
             CheckExpectedTenBitSwapChain(report, expectedTenBitSwapChain);
             CheckMatchedRefreshRate(report, expected);
 
-            var requireValidatedConversion =
-                fallback?.RequireValidatedConversion ?? expected.RequireValidatedConversion;
+            // A headless observation is evaluated once before its reference manifest is applied.
+            var profile5 = expected.HdrKind == "DolbyVisionProfile5" || report.Source.HdrKind == "DolbyVisionProfile5";
+            var requireValidatedConversion = profile5 ||
+                (fallback?.RequireValidatedConversion ?? expected.RequireValidatedConversion);
             var requiredConversionToken = fallback?.RequiredConversionStatus ?? "";
+            if (profile5 && report.ColorPipeline.ConversionStatus == "rgb-shader-scale" &&
+                (requiredConversionToken == "" || requiredConversionToken == "validated"))
+            {
+                requiredConversionToken = "rgb-shader-scale";
+            }
             if (requireValidatedConversion &&
                 string.IsNullOrWhiteSpace(report.ColorPipeline.ConversionStatus))
             {
@@ -233,15 +240,14 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 });
                 AddRelevantSignal(report, "colorPipeline.conversionStatus");
             }
-            else if (requireValidatedConversion &&
-                !HasRequiredConversionStatus(
-                    report.ColorPipeline.ConversionStatus,
-                    requiredConversionToken))
+            else if (requireValidatedConversion && !HasRequiredConversionStatus(report, profile5, requiredConversionToken))
             {
-                var message = string.IsNullOrWhiteSpace(requiredConversionToken)
-                    ? "ConversionStatus " + report.ColorPipeline.ConversionStatus + " is not validated."
-                    : "ConversionStatus requires " + requiredConversionToken +
-                        " token " + requiredConversionToken + ".";
+                var message = profile5
+                    ? "Profile 5 requires observed same-space RGB with a validated processor or shader scaling."
+                    : string.IsNullOrWhiteSpace(requiredConversionToken)
+                        ? "ConversionStatus " + report.ColorPipeline.ConversionStatus + " is not validated."
+                        : "ConversionStatus requires " + requiredConversionToken +
+                            " token " + requiredConversionToken + ".";
                 report.FailureReasons.Add(message);
                 report.Checks.Add(new PlaybackQualityCheck
                 {
@@ -2109,8 +2115,37 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 !report.Display.IsHdrOutputActive));
         }
 
-        private static bool HasRequiredConversionStatus(string actual, string requiredToken)
+        private static bool HasValidatedProfile5Conversion(PlaybackQualityReport report, string requiredToken)
         {
+            var source = report.Source;
+            var color = report.ColorPipeline;
+            var space = color.ActualHdrOutput == "Sdr" ? "RGB_FULL_G22_NONE_P709" :
+                color.ActualHdrOutput == "Hdr10" ? "RGB_FULL_G2084_NONE_P2020" : "";
+            if (space == "" || source.HdrKind != "DolbyVisionProfile5" ||
+                source.VideoMetadataProvider != "native-playback" || source.VideoMetadataStatus != "observed" ||
+                !source.IsDolbyVision || source.DolbyVisionProfile != 5 || source.DolbyVisionCompatibilityId != 0 ||
+                source.HasHdr10BaseLayer || source.HasHlgBaseLayer ||
+                color.DxgiInput != space || color.DxgiOutput != space)
+            {
+                return false;
+            }
+
+            // A failed processor conversion may still start with "validated;".
+            // The shader scales encoded RGB without a validated processor blit.
+            return requiredToken == "rgb-shader-scale"
+                ? color.ConversionStatus == "rgb-shader-scale" && !color.IsVideoProcessorColorSpaceValidated
+                : (requiredToken == "" || requiredToken == "validated") &&
+                    color.ConversionStatus == "validated" && color.IsVideoProcessorColorSpaceValidated;
+        }
+
+        private static bool HasRequiredConversionStatus(PlaybackQualityReport report, bool profile5, string requiredToken)
+        {
+            if (profile5)
+            {
+                return HasValidatedProfile5Conversion(report, requiredToken);
+            }
+
+            var actual = report.ColorPipeline.ConversionStatus;
             if (string.IsNullOrWhiteSpace(requiredToken))
             {
                 return actual == "validated" || actual == "validated;tone-mapped-hable";

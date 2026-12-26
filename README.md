@@ -66,7 +66,7 @@ The following commands target a local x64 Windows PC. Xbox deployment is a separ
 - Visual Studio 2026 with UWP development tools, MSVC v145, and Windows SDK 10.0.26100.0
 - .NET SDK 10, Node.js 22.12 or later, and npm
 
-From the repository root, run this command in PowerShell to publish a Debug build, register it for the current user, and launch Noira. Registration can close a running copy of the app.
+For local debugging, close Noira first. The following PowerShell command publishes, registers and starts a Debug build. Registration can replace an existing installation for the current user. Run it from the repository root only when you intend to switch builds.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Register-NoiraModernUwp.ps1 -Configuration Debug -Platform x64 -Launch
@@ -93,27 +93,27 @@ The React and TypeScript interface runs in WebView2. When you press play, the UW
 
 ## Development
 
-Run the core and web tests from the repository root.
+Use the [test harness](tools/harness/README.md) from the repository root with Node 24 and PowerShell 7. Restore dependencies once, then run the core module for .NET, native and web tests, scripts, TypeScript and shared contracts.
 
 ```powershell
-dotnet test .\tests\NoiraPlayer.Core.Tests
+dotnet restore .\tests\NoiraPlayer.Core.Tests
+pwsh -NoProfile -File .\tools\quality-run\Restore-NativePackages.ps1 -Configuration Release
 npm --prefix .\src\NoiraPlayer.Web ci
-npm --prefix .\src\NoiraPlayer.Web test
+node tools/harness/run.mjs --module core
 ```
 
-The [development workflow](docs/development-workflow.md) covers Native AOT publishing, app registration, and the Debug and Release checks. For changes to decoding, rendering, or synchronization, see [playback quality validation](docs/qa/playback-core-quality-validation.md).
+Preview the checks for your changes with `--plan`. Run `--module focus` for browser navigation or `--module routes` for local multi-route checks.
 
 <details>
-<summary>Local release checks</summary>
+<summary>Full Windows regression</summary>
 
-Use `node tools/harness/run.mjs` for [unified acceptance](tools/harness/README.md). CutoverCheck checks Release then Debug and calls the same runner with `--full`. PlaybackCheck is a diagnostic only. These commands can register and launch the app and play pinned media on the configured session, updating progress. Publishing treats Native AOT/trimming warnings as blockers (IL2xxx and IL3xxx).
+Follow the [setup instructions](tools/harness/README.md) for a matching installed Release build, local lab and QA account. The harness drives the app externally and leaves installation to you. The full run plays pinned media, including Dolby Vision Profile 5, and updates watch history.
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Noira.ps1 -Target Check -Configuration Debug -Platform x64
-powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Noira.ps1 -Target Check -Configuration Release -Platform x64
-powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Noira.ps1 -Target PlaybackCheck -Configuration Debug -Platform x64
-powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Noira.ps1 -Target CutoverCheck -Platform x64
+node tools/harness/run.mjs --full --target qa
 ```
+
+Use `--perf` separately for performance comparisons. The [development workflow](docs/development-workflow.md) covers publishing, registration and [targeted playback diagnostics](docs/qa/playback-core-quality-validation.md). Publishing treats Native AOT/trimming warnings as blockers (IL2xxx and IL3xxx).
 
 </details>
 

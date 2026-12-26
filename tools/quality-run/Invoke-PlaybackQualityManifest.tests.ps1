@@ -15,13 +15,15 @@ try {
     $invocationLog = Join-Path $tempRoot 'invocations.txt'
     $revisionLog = Join-Path $tempRoot 'revisions.txt'
     $fakeHarness = Join-Path $tempRoot 'fake-harness.ps1'
-    $fakeResolver = Join-Path $tempRoot 'fake-resolver.ps1'
-    $resolverState = Join-Path $tempRoot 'resolver-state.txt'
     $runtimeSourceMapPath = Join-Path $tempRoot 'runtime-source-map.json'
     $fakeHelper = Join-Path $tempRoot 'fake-helper.exe'
     Set-Content -LiteralPath $fakeHelper -Value '' -Encoding ASCII
-    @{ 'runner/second-runs' = 'http://127.0.0.1:54321/runtime-media.mp4' } |
-        ConvertTo-Json | Set-Content -LiteralPath $runtimeSourceMapPath -Encoding UTF8
+    @{
+        'runner/second-runs' = 'http://127.0.0.1:54321/runtime-media.mp4'
+        'runner/emby-mapped' = 'file:///C:/fixtures/item.mp4'
+        'runner/fault-mapped' = 'http://127.0.0.1:54321/windows-media.mp4'
+        'runner/public-mapped' = 'https://media.invalid/anonymous.mp4'
+    } | ConvertTo-Json | Set-Content -LiteralPath $runtimeSourceMapPath -Encoding UTF8
 
     @'
 {
@@ -65,7 +67,7 @@ try {
       }
     },
     {
-      "caseId": "runner/emby-resolved",
+      "caseId": "runner/emby-mapped",
       "category": "stable",
       "severity": "high",
       "stability": "stable",
@@ -190,13 +192,11 @@ try {
       }
     },
     {
-      "caseId": "runner/emby-delayed-recovery",
+      "caseId": "runner/fault-mapped",
       "category": "challenge",
       "severity": "high",
       "stability": "variable",
-      "uri": "emby://items/delayed-item",
-      "itemId": "delayed-item",
-      "mediaSourceId": "delayed-source",
+      "uri": "local-fault://interrupted-stream",
       "executionRequirement": { "minimumEvidenceLevel": "native-playback", "scenario": "playback" },
       "purpose": [ "network-recovery" ],
       "expected": {
@@ -209,7 +209,7 @@ try {
       }
     },
     {
-      "caseId": "runner/emby-cache-reuse",
+      "caseId": "runner/public-mapped",
       "category": "stable",
       "severity": "high",
       "stability": "stable",
@@ -217,7 +217,7 @@ try {
       "itemId": "private-item",
       "mediaSourceId": "private-source",
       "executionRequirement": { "minimumEvidenceLevel": "native-playback", "scenario": "playback" },
-      "purpose": [ "source-resolution-cache" ],
+      "purpose": [ "source-mapping" ],
       "expected": {
         "codec": "h264",
         "width": 320,
@@ -276,6 +276,9 @@ $referenceCase = if ([string]::IsNullOrWhiteSpace($referenceCaseBase64)) {
 } else {
     [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($referenceCaseBase64)) | ConvertFrom-Json
 }
+if ($referenceCase.uri -or $referenceCase.itemId -or $referenceCase.mediaSourceId -or $referenceCase.directStreamUrl) {
+    throw 'Raw source metadata reached the helper.'
+}
 $seekPacketCacheEnabled = [Array]::IndexOf($Arguments, '--enable-seek-packet-cache') -ge 0
 $referenceEvidence = if ($null -eq $referenceCase) {
     'reference=missing'
@@ -313,41 +316,33 @@ if ($caseId -like '*first-fails') {
 exit 0
 '@ | Set-Content -LiteralPath $fakeHarness -Encoding UTF8
 
-    @'
-param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Arguments)
-$itemIdIndex = [Array]::IndexOf($Arguments, '--item-id')
-$itemId = if ($itemIdIndex -ge 0 -and $itemIdIndex + 1 -lt $Arguments.Count) {
-    $Arguments[$itemIdIndex + 1]
-} else {
-    ''
-}
-$statePath = $env:NOIRAPLAYER_MANIFEST_RESOLVER_TEST_STATE
-if ($itemId -in @('private-item', 'delayed-item')) {
-    $priorAttempts = if (Test-Path -LiteralPath $statePath) {
-        @(Get-Content -LiteralPath $statePath | Where-Object { $_ -eq $itemId }).Count
-    } else {
-        0
-    }
-    Add-Content -LiteralPath $statePath -Value $itemId
-    $requiredFailures = if ($itemId -eq 'delayed-item') { 3 } else { 1 }
-    if ($priorAttempts -lt $requiredFailures) {
-        Write-Error 'resolver-error:transient-request-failed'
-        exit 2
-    }
-}
-if ($itemId -eq 'missing-item') {
-    Write-Error 'resolver-error:media-source-not-found'
-    exit 2
-}
-$resolved = 'https://resolved.invalid/media.mp4?api_key=private-token'
-$encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($resolved))
-Write-Output ('resolved-source-base64:' + $encoded)
-exit 0
-'@ | Set-Content -LiteralPath $fakeResolver -Encoding UTF8
-
     $env:NOIRAPLAYER_MANIFEST_RUNNER_TEST_LOG = $invocationLog
     $env:NOIRAPLAYER_MANIFEST_RUNNER_TEST_REVISION_LOG = $revisionLog
-    $env:NOIRAPLAYER_MANIFEST_RESOLVER_TEST_STATE = $resolverState
+    Import-Module (Join-Path $PSScriptRoot 'NativeHeadlessHarness.psm1') -Force
+    foreach ($invalid in @('https://user:fixture@media.invalid/file','https://media.invalid/media?api_key=fixture',
+            'http://127.0.0.1:9876/file#fixture','file://server/share/file','file:///C:/test?key=fixture',
+            'emby://items/logical','local-fault://logical','ftp://media.invalid/file','','relative.mp4')) {
+        if (Test-PlaybackQualitySource $invalid) { throw 'A non-direct or private source was accepted.' }
+    }
+    # Validate the entire mapping, including unselected entries. A safe override
+    # must not hide a signed original in the manifest validation sidecar.
+    $blockedManifest = Join-Path $tempRoot 'blocked-manifest.json'
+    $blockedMap = Join-Path $tempRoot 'blocked-map.json'
+    $blockedSummary = Join-Path $tempRoot 'blocked-summary.json'
+    $original = Get-Content -LiteralPath $manifestPath -Raw
+    $original.Replace('second.mp4','second.mp4?api_key=private-token') | Set-Content -LiteralPath $blockedManifest -Encoding UTF8
+    @{unused='http://127.0.0.1:54321/data?sig=private-token'} | ConvertTo-Json | Set-Content -LiteralPath $blockedMap -Encoding UTF8
+    foreach ($invalid in @(
+        @{ManifestPath=$blockedManifest; RuntimeSourceMapPath=$runtimeSourceMapPath},
+        @{ManifestPath=$manifestPath; RuntimeSourceMapPath=$blockedMap}
+    )) {
+        $rejected = $false
+        try { & $runner @invalid -ReportsDir $reportsDir -NativeHelperExe $fakeHelper -HarnessScriptPath $fakeHarness -SummaryPath $blockedSummary }
+        catch { $rejected = $_.Exception.Message -like '*without credentials, query or fragment.' }
+        if (!$rejected -or (Test-Path ($blockedSummary + '.manifest-validation.json')) -or (Test-Path $invocationLog)) {
+            throw 'Unsafe sources must be rejected before validation artifacts or helper invocations.'
+        }
+    }
     $staleReportPath = Join-Path $reportsDir 'runner\stale-pass-must-not-survive.json'
     New-Item -ItemType Directory -Path (Split-Path -Parent $staleReportPath) -Force | Out-Null
     @{
@@ -365,7 +360,6 @@ exit 0
         -ReportsDir $reportsDir `
         -NativeHelperExe $fakeHelper `
         -HarnessScriptPath $fakeHarness `
-        -SourceResolverScriptPath $fakeResolver `
         -RuntimeSourceMapPath $runtimeSourceMapPath `
         -EnableSeekPacketCache `
         -SourceRevision 'runner-test-revision' `
@@ -394,13 +388,13 @@ exit 0
     if ($invocations.Count -ne 9 -or
         $invocations[1] -ne ('runner/second-runs|pause=|start=20000000|seek=900000000|scenario=timeline|stream=http://127.0.0.1:54321/runtime-media.mp4|locator=' + $secondLocatorHash + '|seekCache=true|reference=runner/second-runs,challenge,medium,variable,Hdr10') -or
         $invocations[0] -notmatch '^runner/first-fails\|pause=1\|start=0\|seek=\|scenario=pause-resume\|.*\|seekCache=true\|reference=runner/first-fails,stable,high,stable,Sdr$' -or
-        $invocations[2] -notmatch '^runner/emby-resolved\|pause=\|start=0\|seek=\|scenario=playback\|.*\|seekCache=true\|reference=runner/emby-resolved,stable,high,stable,Sdr$' -or
+        $invocations[2] -notmatch '^runner/emby-mapped\|pause=\|start=0\|seek=\|scenario=playback\|.*\|seekCache=true\|reference=runner/emby-mapped,stable,high,stable,Sdr$' -or
         $invocations[3] -notmatch '^runner/audio-switch\|pause=\|start=0\|seek=\|scenario=audio-switch\|.*\|seekCache=true\|reference=runner/audio-switch,stable,high,stable,Sdr$' -or
         $invocations[4] -notmatch '^runner/subtitle-switch\|pause=\|start=600000000\|seek=\|scenario=subtitle-switch\|.*\|seekCache=true\|reference=runner/subtitle-switch,stable,high,stable,Sdr$' -or
         $invocations[5] -notmatch '^runner/stale-pass-must-not-survive\|pause=\|start=0\|seek=\|scenario=playback\|.*\|seekCache=true\|reference=runner/stale-pass-must-not-survive,stable,critical,stable,Sdr$' -or
         $invocations[6] -notmatch '^runner/mismatched-attempt-must-not-pass\|pause=\|start=0\|seek=\|scenario=playback\|.*\|seekCache=true\|reference=runner/mismatched-attempt-must-not-pass,stable,critical,stable,Sdr$' -or
-        $invocations[7] -notmatch '^runner/emby-delayed-recovery\|pause=\|start=0\|seek=\|scenario=playback\|.*\|seekCache=true\|reference=runner/emby-delayed-recovery,challenge,high,variable,Sdr$' -or
-        $invocations[8] -notmatch '^runner/emby-cache-reuse\|pause=\|start=0\|seek=\|scenario=playback\|.*\|seekCache=true\|reference=runner/emby-cache-reuse,stable,high,stable,Sdr$') {
+        $invocations[7] -notmatch '^runner/fault-mapped\|pause=\|start=0\|seek=\|scenario=playback\|.*\|seekCache=true\|reference=runner/fault-mapped,challenge,high,variable,Sdr$' -or
+        $invocations[8] -notmatch '^runner/public-mapped\|pause=\|start=0\|seek=\|scenario=playback\|.*\|seekCache=true\|reference=runner/public-mapped,stable,high,stable,Sdr$') {
         throw 'Manifest runner must invoke each selected stable/challenge case exactly once and preserve order.'
     }
 
@@ -414,14 +408,14 @@ exit 0
     foreach ($caseId in @(
         'runner/first-fails',
         'runner/second-runs',
-        'runner/emby-resolved',
+        'runner/emby-mapped',
         'runner/audio-switch',
         'runner/subtitle-switch',
         'runner/mismatched-attempt-must-not-pass',
         'runner/emby-unresolved',
         'runner/runtime-source-required',
-        'runner/emby-delayed-recovery',
-        'runner/emby-cache-reuse')) {
+        'runner/fault-mapped',
+        'runner/public-mapped')) {
         $reportPath = Join-Path $reportsDir ($caseId.Replace('/', [System.IO.Path]::DirectorySeparatorChar) + '.json')
         if (-not (Test-Path -LiteralPath $reportPath)) {
             throw ('Manifest runner did not preserve a per-case report for ' + $caseId)
@@ -457,7 +451,7 @@ exit 0
     }
 
     $summary = Get-Content -LiteralPath $summaryPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($summary.runnerVersion -ne 'native-manifest-runner-v0.4' -or
+    if ($summary.runnerVersion -ne 'native-manifest-runner-v0.5' -or
         $summary.sourceRevision -ne 'runner-test-revision' -or
         $summary.selectedCaseCount -ne 11 -or
         $summary.attemptedCaseCount -ne 9 -or
@@ -468,34 +462,20 @@ exit 0
         $summary.nonPassReportCount -ne 4 -or
         $summary.unknownReportCount -ne 1 -or
         $summary.unresolvedSourceCount -ne 2 -or
-        $summary.resolvedSourceCount -ne 3 -or
-        $summary.uniqueSourceResolutionCount -ne 3 -or
-        $summary.uniqueResolvedSourceCount -ne 2 -or
-        $summary.sourceResolutionCacheHitCount -ne 1 -or
         $summary.unattributedReportCount -ne 1 -or
         $summary.missingReportCount -ne 1 -or
         $summary.seekPacketCacheEnabled -ne $true) {
         throw ('Manifest runner summary did not preserve selected/attempted/report/failure counts: ' +
             ($summary | ConvertTo-Json -Depth 8 -Compress))
     }
-    $resolvedAttempt = @($summary.attempts | Where-Object caseId -eq 'runner/emby-resolved')[0]
     $unresolvedAttempt = @($summary.attempts | Where-Object caseId -eq 'runner/emby-unresolved')[0]
-    $delayedRecoveryAttempt = @($summary.attempts | Where-Object caseId -eq 'runner/emby-delayed-recovery')[0]
-    $cacheReuseAttempt = @($summary.attempts | Where-Object caseId -eq 'runner/emby-cache-reuse')[0]
     $secondAttempt = @($summary.attempts | Where-Object caseId -eq 'runner/second-runs')[0]
     $mismatchedAttempt = @($summary.attempts | Where-Object caseId -eq 'runner/mismatched-attempt-must-not-pass')[0]
-    if ($resolvedAttempt.sourceResolutionAttemptCount -ne 2 -or
-        $resolvedAttempt.sourceResolutionCacheHit -ne $false -or
-        $unresolvedAttempt.sourceResolutionAttemptCount -ne 1 -or
-        $delayedRecoveryAttempt.sourceResolutionAttemptCount -ne 4 -or
-        $cacheReuseAttempt.sourceResolutionAttemptCount -ne 2 -or
-        $cacheReuseAttempt.sourceResolutionCacheHit -ne $true) {
-        throw 'Manifest runner must preserve bounded source-resolution retry evidence.'
-    }
-    $resolverAttempts = @(Get-Content -LiteralPath $resolverState)
-    if (@($resolverAttempts | Where-Object { $_ -eq 'private-item' }).Count -ne 2 -or
-        @($resolverAttempts | Where-Object { $_ -eq 'delayed-item' }).Count -ne 4) {
-        throw 'Manifest runner must resolve each unique Emby source once and reuse it without re-authenticating.'
+    if ($unresolvedAttempt.errorCode -ne 'emby-source-map-required' -or
+        $invocations[2] -notlike '*|stream=file:///C:/fixtures/item.mp4|*' -or
+        $invocations[7] -notlike '*|stream=http://127.0.0.1:54321/windows-media.mp4|*' -or
+        $invocations[8] -notlike '*|stream=https://media.invalid/anonymous.mp4|*') {
+        throw 'Only explicit direct mappings may replace a logical source.'
     }
     if ($secondAttempt.runnerAttemptId -notmatch '^[0-9a-f]{32}$' -or
         $secondAttempt.reportAttemptId -ne $secondAttempt.runnerAttemptId -or
@@ -509,7 +489,7 @@ exit 0
     }
 
     $summaryText = Get-Content -LiteralPath $summaryPath -Raw -Encoding UTF8
-    if ($summaryText.Contains('resolved.invalid') -or $summaryText.Contains('private-token')) {
+    if ($summaryText.Contains('media.invalid') -or $summaryText.Contains('private-token')) {
         throw 'Manifest runner summary must not persist resolved Emby URLs or tokens.'
     }
 
@@ -534,8 +514,7 @@ exit 0
     exit 0
 }
 finally {
-    Remove-Item Env:NOIRAPLAYER_MANIFEST_RUNNER_TEST_LOG -ErrorAction SilentlyContinue
-    Remove-Item Env:NOIRAPLAYER_MANIFEST_RESOLVER_TEST_STATE -ErrorAction SilentlyContinue
+    Remove-Item Env:NOIRAPLAYER_MANIFEST_RUNNER_TEST_LOG, Env:NOIRAPLAYER_MANIFEST_RUNNER_TEST_REVISION_LOG -ErrorAction SilentlyContinue
     if (Test-Path -LiteralPath $tempRoot) {
         Remove-Item -LiteralPath $tempRoot -Recurse -Force
     }

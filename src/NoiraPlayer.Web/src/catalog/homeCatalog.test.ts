@@ -37,6 +37,17 @@ describe('loadHomeCatalog', () => {
     expect(created[0].items).toEqual([{...night,startPositionTicks:42}]);
     expect(afterPlayback(created,night,0)).toEqual([]);
   });
+  it('distinguishes parental restrictions returned by the bridge from offline rows', async () => {
+    const denied = (code: string) => async () => { throw Object.assign(new Error('refused'), {code}); };
+    const client: HomeCatalogClient = {
+      getViews: denied('access-denied'), getResumeItems: denied('parental-control'),
+      getNextUpItems: async () => [], getLatestItems: denied('session-timeout'),
+    };
+    expect(await loadHomeCatalog(client)).toEqual({
+      rows: [], failedKinds:['latest'], deniedKinds:['resume','libraries'], parentalControl:true,
+    });
+  });
+
   it('retains only transient failures for cache fallback, not explicit access denials', async () => {
     const client: HomeCatalogClient = {
       getViews: async () => { throw new EmbyRequestError(403, 'private'); },

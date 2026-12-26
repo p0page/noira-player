@@ -1108,6 +1108,15 @@ internal static class NativeHeadlessHarness
         return true;
     }
 
+    // Read canonical helper tokens directly. Missing or malformed flags must never default to zero.
+    private static bool HasPureProfile5Source(Dictionary<string, string> values) =>
+        GetString(values, "sourceCodec") == "hevc" &&
+        GetString(values, "sourceIsDolbyVision") == "1" &&
+        GetString(values, "sourceDolbyVisionProfile") == "5" &&
+        GetString(values, "sourceDolbyVisionCompatibilityId") == "0" &&
+        GetString(values, "sourceHasHdr10BaseLayer") == "0" &&
+        GetString(values, "sourceHasHlgBaseLayer") == "0";
+
     private static bool TryParseUnsupportedSource(
         string stdout,
         out NativeHeadlessSourceInfo source,
@@ -1132,8 +1141,7 @@ internal static class NativeHeadlessHarness
                 unsupportedCode,
                 "dolby-vision-profile5-no-fallback",
                 StringComparison.Ordinal) ||
-            GetInt32(values, "sourceIsDolbyVision") == 0 ||
-            GetInt32(values, "sourceDolbyVisionProfile") != 5)
+            !HasPureProfile5Source(values))
         {
             return false;
         }
@@ -1162,9 +1170,7 @@ internal static class NativeHeadlessHarness
             source.Width > 0 &&
             source.Height > 0 &&
             source.FrameRate > 0.0 &&
-            string.Equals(source.HdrKind, "DolbyVisionUnsupported", StringComparison.OrdinalIgnoreCase) &&
-            !source.HasHdr10BaseLayer &&
-            !source.HasHlgBaseLayer;
+            string.Equals(source.HdrKind, "DolbyVisionUnsupported", StringComparison.OrdinalIgnoreCase);
     }
 
     private static string DecodeSourceToken(string value)
@@ -1443,14 +1449,48 @@ internal static class NativeHeadlessHarness
             return false;
         }
 
-        return ValidateVideoRenderPhaseMetrics(metrics, out error);
+        return ValidateVideoRenderPhaseMetrics(values, metrics, out error);
     }
 
     private static bool ValidateVideoRenderPhaseMetrics(
+        Dictionary<string, string> values,
         PlaybackQualityMetricsSnapshot metrics,
         out string error)
     {
+        if (!TryGetRequiredUInt64(values, "videoRenderRgbShaderFrameCount", out var shaderFrames, out error))
+        {
+            return false;
+        }
+
         var processorFrames = metrics.VideoRenderVideoProcessorFrameCount;
+        var conversion = GetString(values, "conversionStatus");
+        var shaderOutput = conversion == "rgb-shader-scale";
+        if ((shaderFrames > 0) != shaderOutput)
+        {
+            error = "Native metric videoRenderRgbShaderFrameCount contradicts conversionStatus.";
+            return false;
+        }
+
+        // Both Profile 5 render paths consume encoded RGB on the offscreen SDR swap chain.
+        var isProfile5 = GetString(values, "sourceHdrKind") == "DolbyVisionProfile5";
+        if (shaderOutput || isProfile5 || GetInt32(values, "sourceDolbyVisionProfile") == 5)
+        {
+            if (!isProfile5 || !HasPureProfile5Source(values))
+            {
+                error = "Missing or contradictory native Profile 5 source metadata.";
+                return false;
+            }
+
+            if (GetString(values, "dxgiInput") != "RGB_FULL_G22_NONE_P709" ||
+                GetString(values, "dxgiOutput") != "RGB_FULL_G22_NONE_P709" ||
+                GetString(values, "isVideoProcessorColorSpaceValidated") != (shaderOutput ? "0" : "1") ||
+                (!shaderOutput && (conversion != "validated" || processorFrames == 0)))
+            {
+                error = "Invalid native Profile 5 conversionStatus, RGB output or isVideoProcessorColorSpaceValidated.";
+                return false;
+            }
+        }
+
         if (metrics.VideoProcessorSetupCpuSampleCount != processorFrames ||
             metrics.VideoProcessorViewTargetCpuSampleCount != processorFrames ||
             metrics.VideoProcessorClearCpuSampleCount != processorFrames ||
@@ -1460,8 +1500,8 @@ internal static class NativeHeadlessHarness
             return false;
         }
 
-        if (metrics.VideoRenderPostProcessFrameCount > processorFrames ||
-            metrics.VideoProcessorPostProcessCpuSampleCount != metrics.VideoRenderPostProcessFrameCount)
+        if (metrics.VideoProcessorPostProcessCpuSampleCount > processorFrames ||
+            (decimal)metrics.VideoProcessorPostProcessCpuSampleCount + shaderFrames != metrics.VideoRenderPostProcessFrameCount)
         {
             error = "Native metric videoProcessorPostProcessCpuSampleCount contradicts videoRenderPostProcessFrameCount.";
             return false;
@@ -1470,7 +1510,8 @@ internal static class NativeHeadlessHarness
         var renderedPathCount =
             (decimal)metrics.VideoRenderDirectCopyFrameCount +
             metrics.VideoRenderVideoProcessorFrameCount +
-            metrics.VideoRenderBgraFrameCount;
+            metrics.VideoRenderBgraFrameCount +
+            shaderFrames;
         if (renderedPathCount < metrics.RenderedVideoFrames)
         {
             error = "Native metric videoRenderVideoProcessorFrameCount leaves fewer successful render paths than renderedVideoFrames.";
@@ -2393,6 +2434,12 @@ internal static class NativeHeadlessHarness
                 ColorTransfer = sourceInfo.ColorTransfer,
                 ColorSpace = sourceInfo.ColorSpace
             };
+        }
+        else if (string.Equals(sourceInfo.HdrKind, "DolbyVisionProfile5", StringComparison.OrdinalIgnoreCase))
+        {
+            // Descriptor metadata alone cannot promise the extension. ApplyObservedVideoSource
+            // supplies the actual renderer strategy and output classification from the helper.
+            source.HdrProfile.Kind = HdrPlaybackKind.UnknownHdr;
         }
         else if (string.Equals(sourceInfo.HdrKind, "DolbyVisionUnsupported", StringComparison.OrdinalIgnoreCase))
         {

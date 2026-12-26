@@ -75,6 +75,11 @@ namespace NoiraPlayer.App.Views
         private string _menuSource = "";
         private bool _refreshAfterPopup;
         private bool _openingInteraction;
+        private string? _pendingEncodingReset;
+        private bool _retryAvailable;
+        private bool _retryRequiresLogin;
+        private IReadOnlyList<EmbyMediaSource> _recoverySources = Array.Empty<EmbyMediaSource>();
+        private bool _retrying;
         private PlaybackDescriptor? MenuDescriptor => _opening?.Menu ?? _orchestrator.CurrentDescriptor;
         private bool _updatingProgressSlider;
         private uint? _progressPointer;
@@ -93,6 +98,23 @@ namespace NoiraPlayer.App.Views
         internal PlaybackSessionRequest? ReturnProgress => _playback.ReturnProgress;
         internal Task<string> StopReport { get; private set; } = Task.FromResult("unknown");
         internal string? PlaybackId => _launchRequest?.PlaybackId;
+        internal bool ResumeAfterLogin { get; private set; }
+
+        private void OnSessionExpired(string accountId)
+        {
+            _ = Dispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
+            {
+                if (_leaving || _session?.LocalAccountId != accountId || !SessionRecovery.Shared.IsExpired(accountId)) return;
+                SessionNotice.Text = AppLanguage.Text("登录已失效，进度暂未同步。退出播放后可重新登录。",
+                    "Sign-in expired. Progress is not synced. Sign in again after leaving playback.");
+                SessionNotice.Visibility = Visibility.Visible;
+                _retryRequiresLogin = true;
+                RetryLabel.Text = AppLanguage.Text("重新登录并继续", "Sign in and resume");
+                ToolTipService.SetToolTip(RetryButton, RetryLabel.Text);
+                Windows.UI.Xaml.Automation.AutomationProperties.SetName(RetryButton, RetryLabel.Text);
+            });
+        }
+
         internal bool PlaybackCompleted => _playback.Completed;
         private string _lastPlaybackFailureMessage = "";
         private ManualDirectStreamInitialFocusTarget? _pendingManualDirectStreamFocusTarget;
@@ -121,8 +143,12 @@ namespace NoiraPlayer.App.Views
             }
             PreviewKeyDown += (_, args) =>
             {
-                if (_routeMenuOpen) return;
                 var key = args.OriginalKey;
+                if (_routeMenuOpen)
+                {
+                    if (IsRouteMenuKey(key) || IsGamepadVirtualKey(key)) args.Handled = true;
+                    return;
+                }
                 if (OwnsTransportDirection(key) ||
                     (_moreVisible && key == VirtualKey.GamepadA && !IsAnyMoreDrawerComboBoxOpen()) ||
                     (OnTimeline && TryMapPlaybackShortcut(key) is PlaybackOverlayShortcut.Accept or PlaybackOverlayShortcut.Cancel) ||
@@ -192,7 +218,7 @@ namespace NoiraPlayer.App.Views
             }
 
             _orchestrator = new PlaybackOrchestrator(_backend, LoadPlaybackSubtitleAsync);
-            _reports = new PlaybackReportQueue(message => PlaybackDiagnosticsLog.WriteLine(message), _previousReports);
+            _reports = new PlaybackReportQueue(message => PlaybackDiagnosticsLog.WriteLine(message), _previousReports, PlaybackEvents.Current);
             _playback = new PlaybackSessionCoordinator(_orchestrator, () => _backend.CurrentPositionTicks, _reports);
             _orchestrator.StateChanged += Orchestrator_OnStateChanged;
             _progressTimer = new DispatcherTimer
@@ -235,6 +261,7 @@ namespace NoiraPlayer.App.Views
             Windows.UI.Xaml.Automation.AutomationProperties.SetHelpText(ProgressSlider,
                 "Seek with Left and Right. Press Down to return to playback controls.");
             Label(RouteButton, "Switch route");
+            Label(CloseRouteMenuButton, "Close routes");
             Label(SourceButton, "Change source");
             Label(AudioButton, "Change audio");
             Label(SubtitleButton, "Change subtitles");
@@ -242,6 +269,8 @@ namespace NoiraPlayer.App.Views
             Label(SeekForwardButton, "Forward 10 seconds");
             Label(PauseButton, "Pause");
             Label(ResumeButton, "Resume");
+            Label(RetryButton, "Retry playback");
+            RetryLabel.Text = "Retry";
             Label(MoreButton, "Playback options");
             Label(CloseOptionsButton, "Close");
             Label(InfoButton, "Playback info");
@@ -260,6 +289,7 @@ namespace NoiraPlayer.App.Views
 
         private void PlaybackPage_OnLoaded(object sender, RoutedEventArgs e)
         {
+            SessionRecovery.Shared.Expired += OnSessionExpired;
             _manualDirectStreamPageLoaded = true;
             PlaybackDiagnosticsLog.WriteLine(
                 "Playback page loaded surface=" + NativeSurface.ActualWidth + "x" + NativeSurface.ActualHeight);
@@ -331,7 +361,7 @@ namespace NoiraPlayer.App.Views
 
             if (!IsNativeSurfaceReady())
             {
-                await _nativeSurfaceReadySource.Task;
+                await _nativeSurfaceReadySource.Task.WaitAsync(_playback.OpenToken);
             }
 
             AttachNativeSurface();
@@ -409,15 +439,10 @@ namespace NoiraPlayer.App.Views
             StreamUrlBox.IsEnabled = false;
             if (!_launchRequest.IsQualityRun && !_launchRequest.HasDirectStreamUrl)
             {
-                _opening = new PlaybackOpeningSelection(_launchRequest.ItemId, _launchRequest.StartPositionTicks,
-                    _launchRequest.MediaSourceId, _launchRequest.AudioStreamIndex, _launchRequest.SubtitleStreamIndex,
-                    _launchRequest.SubtitleLanguage, _launchRequest.Preview);
-                UpdateStatus(CorePlaybackState.Opening);
-                UpdateStreamControls();
-                UpdateControlStates();
-                ShowOverlay();
+                _playback.PrepareItem(_launchRequest);
+                PrepareOpening(_launchRequest);
             }
-            _ = RunPlaybackCommandAsync(() => StartLaunchRequestPlaybackAsync(_launchRequest));
+            _ = RunPlaybackCommandAsync(() => StartLaunchRequestPlaybackAsync(_launchRequest), opening: true);
         }
 
         private async void Start_OnClick(object sender, RoutedEventArgs e)
@@ -433,6 +458,53 @@ namespace NoiraPlayer.App.Views
         private async void Resume_OnClick(object sender, RoutedEventArgs e)
         {
             await RunPlaybackCommandAsync(ResumePlaybackAsync);
+        }
+
+        private void PrepareOpening(PlaybackLaunchRequest request)
+        {
+            _openingInteraction = false;
+            _opening = new PlaybackOpeningSelection(request.ItemId, request.StartPositionTicks,
+                request.MediaSourceId, request.AudioStreamIndex, request.SubtitleStreamIndex,
+                request.SubtitleLanguage, request.Preview, request.RequireMediaSource);
+            UpdateStatus(CorePlaybackState.Opening);
+            UpdateStreamControls();
+            UpdateControlStates();
+            ShowOverlay(false);
+        }
+
+        private async void Retry_OnClick(object sender, RoutedEventArgs e)
+        {
+            await RetryPlaybackAsync();
+        }
+
+        private Task RetryPlaybackAsync(string? sourceId = null)
+        {
+            if (!_retryAvailable) return Task.CompletedTask;
+            if (_session != null && SessionRecovery.Shared.IsExpired(_session.LocalAccountId))
+            {
+                if (sourceId != null || !_retryRequiresLogin)
+                {
+                    OfferRenewal(PlaybackTransportFocusTarget.Retry);
+                    return Task.CompletedTask;
+                }
+                ResumeAfterLogin = true;
+                return StopAndReturnAsync();
+            }
+            return RunPlaybackCommandAsync(() => RetryItemAsync(sourceId), opening: true);
+        }
+
+        private async Task RetryItemAsync(string? sourceId)
+        {
+            var request = _playback.PrepareRetry(sourceId);
+            if (request == null) return;
+            _retrying = true;
+            try
+            {
+                if (_moreVisible) CloseMoreDrawer();
+                PrepareOpening(request);
+                await StartLaunchRequestPlaybackAsync(request);
+            }
+            finally { _retrying = false; }
         }
 
         private async void Stop_OnClick(object sender, RoutedEventArgs e)
@@ -455,6 +527,7 @@ namespace NoiraPlayer.App.Views
         {
             if (TryGetTransportTarget(sender, out var target))
             {
+                if (target == PlaybackTransportFocusTarget.Source && OfferRenewal(target)) return;
                 ShowOverlay(true, false, target);
             }
         }
@@ -618,10 +691,18 @@ namespace NoiraPlayer.App.Views
 
         private async void PlaybackPage_OnCoreWindowKeyDown(CoreWindow sender, Windows.UI.Core.KeyEventArgs args)
         {
-            if (_routeMenuOpen || (_moreVisible && IsAnyMoreDrawerComboBoxOpen())) return;
+            if (_moreVisible && IsAnyMoreDrawerComboBoxOpen()) return;
             if (IsGamepadVirtualKey(args.VirtualKey))
             {
                 args.Handled = true;
+                return;
+            }
+
+            if (_routeMenuOpen && IsRouteMenuKey(args.VirtualKey))
+            {
+                args.Handled = true;
+                var menuPhase = args.KeyStatus.WasKeyDown ? InputPhase.Repeated : InputPhase.Pressed;
+                await HandleGamepadInputAsync(args.VirtualKey, menuPhase);
                 return;
             }
 
@@ -783,7 +864,9 @@ namespace NoiraPlayer.App.Views
         private void QueueSkip(int direction)
         {
             if (!IsPlaybackSeekable() || _seekGesture.IsPreviewing) return;
-            _seekGesture.Tap(direction, Environment.TickCount64, _seekingTo ?? GetCurrentPositionTicks(), _durationTicks);
+            var origin = _seekingTo ?? GetCurrentPositionTicks();
+            if (!_seekGesture.HasPendingTarget) PlaybackEvents.Current?.Emit(ObservedOpen, "seek-origin " + origin);
+            _seekGesture.Tap(direction, Environment.TickCount64, origin, _durationTicks);
             RefreshScrub();
         }
 
@@ -876,7 +959,21 @@ namespace NoiraPlayer.App.Views
 
         private async Task<bool> HandlePlaybackKeyAsync(VirtualKey key, bool previewModifierDown, InputPhase phase)
         {
-            if (_routeMenuOpen) return false;
+            if (_routeMenuOpen)
+            {
+                await HandleRouteMenuKeyAsync(key, phase);
+                return true;
+            }
+            if ((_retryAvailable || _retrying) && !_moreVisible &&
+                key is VirtualKey.GamepadB or VirtualKey.Escape or VirtualKey.GoBack)
+            {
+                if (phase == InputPhase.Pressed) await StopAndReturnAsync();
+                return true;
+            }
+            // While reconnecting the fallback focus may be Stop. A second confirm must not exit.
+            if (_retrying && !_openingInteraction && !_moreVisible &&
+                _transportNavigation.Current != PlaybackTransportFocusTarget.Route &&
+                key is VirtualKey.GamepadA or VirtualKey.Enter or VirtualKey.Space) return true;
             if (_opening != null && phase == InputPhase.Pressed) _openingInteraction = true;
             if (!PlaybackOverlayInputPolicy.CanHandlePageInput(_moreVisible, IsAnyMoreDrawerComboBoxOpen()))
                 return false;
@@ -993,8 +1090,10 @@ namespace NoiraPlayer.App.Views
         private void HandleSeek(int direction, InputPhase phase, SeekProfile profile, bool previewOnly = false)
         {
             if (_suspended || _leaving || !IsPlaybackSeekable() || _progressPointer.HasValue) return;
-            _seekGesture.Handle(direction, phase, Environment.TickCount64,
-                _seekingTo ?? GetCurrentPositionTicks(), _durationTicks, previewOnly, profile);
+            var origin = _seekingTo ?? GetCurrentPositionTicks();
+            if (phase == InputPhase.Pressed && !_seekGesture.HasPendingTarget)
+                PlaybackEvents.Current?.Emit(ObservedOpen, "seek-origin " + origin);
+            _seekGesture.Handle(direction, phase, Environment.TickCount64, origin, _durationTicks, previewOnly, profile);
             RefreshScrub();
         }
 
@@ -1032,7 +1131,7 @@ namespace NoiraPlayer.App.Views
                     StopButton.IsEnabled,
                     SourceButton.IsEnabled,
                     AudioButton.IsEnabled,
-                    SubtitleButton.IsEnabled, RouteButton.IsEnabled)
+                    SubtitleButton.IsEnabled, RouteButton.IsEnabled, RetryButton.IsEnabled)
                 : GetDefaultTransportFocusTarget();
 
             FocusTransportTarget(nextTarget);
@@ -1224,6 +1323,7 @@ namespace NoiraPlayer.App.Views
 
         private async void Page_OnPointerPressed(object sender, PointerRoutedEventArgs e)
         {
+            if (_routeMenuOpen) return;
             if (_moreVisible && !IsAnyMoreDrawerComboBoxOpen())
             {
                 var point = e.GetCurrentPoint(MoreDrawer).Position;
@@ -1299,7 +1399,11 @@ namespace NoiraPlayer.App.Views
             switch (action)
             {
                 case PlaybackOverlayInputAction.TogglePlayback:
-                    if (ResumeButton.IsEnabled)
+                    if (_retryAvailable)
+                    {
+                        await RetryPlaybackAsync();
+                    }
+                    else if (ResumeButton.IsEnabled)
                     {
                         await RunPlaybackCommandAsync(ResumePlaybackAsync);
                     }
@@ -1404,10 +1508,12 @@ namespace NoiraPlayer.App.Views
 
         private async void Orchestrator_OnStateChanged(object? sender, PlaybackStateChangedEventArgs args)
         {
+            // An endpoint handoff owns its tentative open and any rollback.
+            if (_replacingRoute || _playback.OpenToken.IsCancellationRequested) return;
             var generation = _playback.Generation;
             await Dispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
             {
-                if (_leaving || generation != _playback.Generation) return;
+                if (_leaving || _replacingRoute || _playback.OpenToken.IsCancellationRequested || generation != _playback.Generation) return;
                 if (args.PositionTicks.HasValue)
                 {
                     _playback.Observe(args.PositionTicks.Value);
@@ -1448,8 +1554,14 @@ namespace NoiraPlayer.App.Views
 
         private async void PlaybackPage_OnUnloaded(object sender, RoutedEventArgs e)
         {
+            SessionRecovery.Shared.Expired -= OnSessionExpired;
             if (!_playback.BeginTeardown()) return;
-            _routeLifetime.Cancel();
+            if (_sampling != null)
+            {
+                _sampling.Stop();
+                _sampling.Tick -= ObservePlayback;
+            }
+            _nativeSurfaceReadySource.TrySetCanceled();
             DetachPlaybackInput();
             DetachPlaybackKeyHandler();
             _seekTimer.Tick -= SeekTimer_OnTick;
@@ -1468,6 +1580,7 @@ namespace NoiraPlayer.App.Views
             PlaybackSessionRequest? stoppedRequest = null;
             try
             {
+                if (_playback.OpenToken.CanBeCanceled) await _playback.CommandFinished;
                 try { stoppedRequest = _playback.CreateStoppedSessionRequest(); }
                 catch (Exception ex) { PlaybackDiagnosticsLog.WriteLine("Stop snapshot failed " + ex.GetType().Name); }
                 await PlaybackDiagnosticsLog.WriteLineAsync("Playback page unloaded stop begin");
@@ -1511,21 +1624,37 @@ namespace NoiraPlayer.App.Views
                 return;
             }
 
+            // The popup can still contain preview rows while PlaybackInfo has
+            // already replaced the menu. Do not disturb the active graph.
+            var choices = MenuDescriptor is { } menu
+                ? PlaybackOrchestrator.SelectableSources(menu.AvailableSources) : _recoverySources;
+            if (!choices.Any(source => source.Id == option.Id))
+            {
+                SourceBox.IsDropDownOpen = false;
+                UpdateStreamControls();
+                StatusBlock.Text = AppLanguage.Text("片源列表已更新，请重新选择。", "Versions changed. Select a version again.");
+                StatusBlock.Visibility = Visibility.Visible;
+                return;
+            }
+            if (OfferRenewal(PlaybackTransportFocusTarget.Source))
+            {
+                UpdateStreamControls();
+                return;
+            }
             if (_opening != null)
             {
+                _openingInteraction = true;
                 _opening.SelectSource(option.Id);
                 UpdateStreamControls();
                 UpdateTrackSummary();
                 return;
             }
-            await RunPlaybackCommandAsync(async () =>
+            if (_retryAvailable)
             {
-                await _orchestrator.SwitchMediaSourceAsync(option.Id);
-                RefreshTimelineDuration();
-                _playback.ReportProgress(PlaybackProgressEvent.QualityChange);
-                UpdateStreamControls();
-                UpdateProgressSlider();
-            });
+                await RetryPlaybackAsync(option.Id);
+                return;
+            }
+            await RunPlaybackCommandAsync(() => SwitchSourceAsync(option.Id), opening: true);
         }
 
         private async void AudioStreamBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -1543,13 +1672,17 @@ namespace NoiraPlayer.App.Views
 
             if (_opening != null)
             {
+                _openingInteraction = true;
                 _opening.SelectTrack(_menuSource, EmbyStreamKind.Audio, option.StreamIndex);
+                if (_opening.Menu is { } menu) _playback.RememberSelection(menu);
                 UpdateTrackSummary();
                 return;
             }
             await RunPlaybackCommandAsync(async () =>
             {
                 await _orchestrator.SwitchAudioStreamAsync(option.StreamIndex);
+                if (_orchestrator.CurrentDescriptor is { } active)
+                    PlaybackEvents.Current?.Emit(ObservedOpen, "audio-switch " + (active.AudioStreamIndex ?? -1));
                 _playback.ReportProgress(PlaybackProgressEvent.AudioTrackChange);
                 UpdateStreamControls();
             });
@@ -1557,21 +1690,25 @@ namespace NoiraPlayer.App.Views
 
         private async Task<string> LoadPlaybackSubtitleAsync(string item, string source, EmbyMediaStream track, int? requested)
         {
-            var session = _session ?? throw new InvalidOperationException("Emby session is unavailable.");
-            var client = _embyClient ?? throw new InvalidOperationException("Emby client is unavailable.");
+            var session = _openingRoute?.Session ?? _session ?? throw new InvalidOperationException("Emby session is unavailable.");
+            var client = _openingRoute?.Client ?? _embyClient ?? throw new InvalidOperationException("Emby client is unavailable.");
+            var cancellation = _playback.OpenToken;
             var key = SubtitleEncoding.PreferenceKey(session, item, source, track.Index);
             int page = requested ?? _playbackPreferences.ReadSubtitleEncoding(key);
             try
             {
                 return await client.GetSubtitleTextAsync(session, item, source, track.Index, track.Language,
-                    track.DisplayTitle, page, reuseCurrent: requested.HasValue);
+                    track.DisplayTitle, page, reuseCurrent: requested.HasValue, cancellation: cancellation);
             }
             catch (System.IO.InvalidDataException) when (!requested.HasValue && page != SubtitleEncoding.Auto)
             {
                 // The server may have replaced the file with a different encoding.
                 var text = await client.GetSubtitleTextAsync(session, item, source, track.Index,
-                    track.Language, track.DisplayTitle, reuseCurrent: true);
-                _playbackPreferences.SaveSubtitleEncoding(key, SubtitleEncoding.Auto);
+                    track.Language, track.DisplayTitle, reuseCurrent: true, cancellation: cancellation);
+                cancellation.ThrowIfCancellationRequested();
+                // Loading subtitles precedes the actual native open. Only the
+                // final, successfully selected track may update preferences.
+                _pendingEncodingReset = key;
                 return text;
             }
         }
@@ -1625,7 +1762,7 @@ namespace NoiraPlayer.App.Views
                 }
                 finally
                 {
-                    if (!_leaving) UpdateStreamControls();
+                    if (!_leaving && !_playback.OpenToken.IsCancellationRequested) UpdateStreamControls();
                 }
             });
         }
@@ -1645,7 +1782,9 @@ namespace NoiraPlayer.App.Views
 
             if (_opening != null)
             {
+                _openingInteraction = true;
                 _opening.SelectTrack(_menuSource, EmbyStreamKind.Subtitle, option.StreamIndex);
+                if (_opening.Menu is { } menu) _playback.RememberSelection(menu);
                 UpdateTrackSummary();
                 return;
             }
@@ -1654,6 +1793,8 @@ namespace NoiraPlayer.App.Views
                 try
                 {
                     await _orchestrator.SwitchSubtitleStreamAsync(option.StreamIndex);
+                    if (_orchestrator.CurrentDescriptor is { } active)
+                        PlaybackEvents.Current?.Emit(ObservedOpen, "subtitle-switch " + (active.SubtitleStreamIndex ?? -1));
                 }
                 catch (Exception ex)
                 {
@@ -1762,6 +1903,8 @@ namespace NoiraPlayer.App.Views
             if (_opening == null) ShowOverlay();
             await Task.Yield();
 
+            var cancellation = _playback.OpenToken;
+            cancellation.ThrowIfCancellationRequested();
             var playbackInfoItemId = request.ItemId;
             var playbackInfoClient = _embyClient;
             var playbackInfoSession = _session;
@@ -1786,18 +1929,19 @@ namespace NoiraPlayer.App.Views
                         "PlaybackInfo request factory begin item=" + playbackInfoItemId).ConfigureAwait(false);
                     if (!request.IsQualityRun && request.PlaybackInfo is { } handoff &&
                         await handoff.ResolveAsync(playbackInfoSession, playbackInfoItemId, request.Preview,
-                            request.MediaSourceId).ConfigureAwait(false) is { } reused)
+                            request.MediaSourceId).WaitAsync(cancellation).ConfigureAwait(false) is { } reused)
                         return reused;
                     // Interactive playback needs the full picker. A preferred source is not a filter.
                     var playbackInfoSources = await playbackInfoClient.GetPlaybackInfoAsync(
                         playbackInfoSession,
                         playbackInfoItemId,
-                        request.IsQualityRun ? request.MediaSourceId : string.Empty).ConfigureAwait(false);
+                        request.IsQualityRun ? request.MediaSourceId : string.Empty, cancellation).ConfigureAwait(false);
                     await PlaybackDiagnosticsLog.WriteLineAsync(
                         "PlaybackInfo request factory end count=" + playbackInfoSources.Count).ConfigureAwait(false);
                     return playbackInfoSources;
                 },
-                EmbyRequestTimeoutPolicy.InteractiveRequestTimeout);
+                EmbyRequestTimeoutPolicy.InteractiveRequestTimeout).WaitAsync(cancellation);
+            cancellation.ThrowIfCancellationRequested();
 #if DEBUG
             var playbackInfoCompletedAtUtc = DateTimeOffset.UtcNow;
             AddQualityRunStartupStage(
@@ -1807,10 +1951,18 @@ namespace NoiraPlayer.App.Views
                 playbackInfoCompletedAtUtc);
 #endif
             await PlaybackDiagnosticsLog.WriteLineAsync("PlaybackInfo source count=" + sources.Count);
+            cancellation.ThrowIfCancellationRequested();
+            _recoverySources = PlaybackOrchestrator.SelectableSources(sources);
 #if DEBUG
-            if (HarnessSession.Remote)
-                sources = sources.Where(s => s.Id == HarnessSession.Source).ToList();
+            // Check the pin without modifying the sources that production selection sees.
+            if (HarnessSession.LocalSeek && !_recoverySources.Any(s => s.Id == HarnessSession.Source))
+            {
+                HarnessSession.Mark("selection-failed");
+                throw new InvalidOperationException("The pinned source is missing or ambiguous.");
+            }
 #endif
+            if (_retrying && request.MediaSourceId.Length > 0 && !_recoverySources.Any(s => s.Id == request.MediaSourceId))
+                throw new InvalidOperationException("The requested media source is unavailable.");
             if (sources.Count == 0)
             {
                 throw new InvalidOperationException("No playable media source was returned by Emby.");
@@ -1858,14 +2010,15 @@ namespace NoiraPlayer.App.Views
                 nativeOpenStartedAtUtc);
 #endif
             if (_leaving) return;
-            _playback.BeginOpen();
+            cancellation.ThrowIfCancellationRequested();
+            _playback.BeginOpen(request.StartPositionTicks);
             if (_opening is { } opening)
             {
                 await opening.OpenAsync(_orchestrator, sources, () =>
                 {
                     UpdateStreamControls();
                     UpdateControlStates();
-                }, () => _leaving);
+                }, () => _leaving || cancellation.IsCancellationRequested);
                 _opening = null;
             }
             else
@@ -1875,6 +2028,7 @@ namespace NoiraPlayer.App.Views
                     request.AudioStreamIndex, request.IsQualityRun ? request.SubtitleStreamIndex ?? -1 : request.SubtitleStreamIndex,
                     request.SubtitleLanguage);
             }
+            cancellation.ThrowIfCancellationRequested();
             if (_leaving) return;
             RefreshTimelineDuration();
 #if DEBUG
@@ -1891,6 +2045,7 @@ namespace NoiraPlayer.App.Views
                 " currentSource=" + (_orchestrator.CurrentMediaSource == null ? "" : _orchestrator.CurrentMediaSource.Id));
             if (_orchestrator.CurrentDescriptor == null)
             {
+                ObserveOpenFailure();
                 _progressTimer.Stop();
                 _hasPlaybackContext = false;
                 UpdateStreamControls();
@@ -1910,6 +2065,8 @@ namespace NoiraPlayer.App.Views
             if (!_moreVisible && !_openingInteraction) ShowOverlay();
             if (!_suspended) _progressTimer.Start();
             _playback.QueuePlaybackStart();
+            if (_orchestrator.CurrentDescriptor is { } opened)
+                ObserveOpen(PlaybackEvents.Current?.NextOpen() ?? 0, opened);
             if (_suspended) await PauseForSuspensionAsync();
 #if DEBUG
             ScheduleQualityRunCapture(request, qualityStartup);
@@ -2436,6 +2593,11 @@ namespace NoiraPlayer.App.Views
         {
             if (TryReadQualityRunMetrics(out var m))
                 HarnessSession.Mark($"stream {m.ObservedVideoCodec} {m.ObservedVideoWidth}x{m.ObservedVideoHeight} range={m.ObservedHdrKind} dv={m.ObservedIsDolbyVision} profile={m.ObservedDolbyVisionProfile} compatibility={m.ObservedDolbyVisionCompatibilityId} hdr10base={m.ObservedHasHdr10BaseLayer}");
+            // Preserve the reason without forwarding a native error that may contain a private URL.
+            if (_lastPlaybackFailureMessage.Contains("Dolby Vision Profile 5 requires a compatible system video extension.", StringComparison.Ordinal))
+                HarnessSession.Mark("dv5-extension-unavailable");
+            else if (_lastPlaybackFailureMessage.Contains("Dolby Vision Profile 5 without HDR10 or HLG fallback is not supported by the native renderer.", StringComparison.Ordinal))
+                HarnessSession.Mark("dv5-disabled");
             HarnessSession.Mark("open-failed " + _orchestrator.State);
         }
 
@@ -2524,6 +2686,13 @@ namespace NoiraPlayer.App.Views
             if (descriptor?.MediaSource.Id != "fixture-alt" || descriptor.AvailableSources.Count != 2 ||
                 Math.Abs(descriptor.StartPositionTicks - before) > TimeSpan.TicksPerSecond)
                 throw new InvalidOperationException("Switch failed");
+            // Return to unobscured playback before comparing captured frame markers.
+            // B is handled on press only. Sending it with no overlay would exit.
+            if (_moreVisible && (!await HandlePlaybackKeyAsync(VirtualKey.GamepadB, false, InputPhase.Pressed) || _moreVisible))
+                throw new InvalidOperationException("Source drawer did not close");
+            if (_overlayVisible && (!await HandlePlaybackKeyAsync(VirtualKey.GamepadB, false, InputPhase.Pressed) || _overlayVisible))
+                throw new InvalidOperationException("Transport did not close");
+            HarnessSession.Mark("source-unobscured");
             for (var i = 0; i < 3; ++i)
             {
                 await Task.Delay(450);
@@ -2535,6 +2704,9 @@ namespace NoiraPlayer.App.Views
         private async Task ObserveSeekComparisonAsync()
         {
             await Task.Delay(3000);
+            var descriptor = _orchestrator.CurrentDescriptor;
+            if (descriptor == null || descriptor.ItemId != HarnessSession.Item || descriptor.MediaSource.Id != HarnessSession.Source)
+                throw new InvalidOperationException("Invalid comparison source");
             if (!IsPlaybackSeekable() || !TryReadQualityRunMetrics(out var initial) || initial.RenderedVideoFrames < 10)
                 throw new InvalidOperationException("Seek comparison needs active playback");
             HarnessSession.Mark(FormattableString.Invariant($"seek-source codec={initial.ObservedVideoCodec} width={initial.ObservedVideoWidth} height={initial.ObservedVideoHeight} rate={initial.ObservedVideoFrameRate:F3} range={initial.ObservedHdrKind} profile={initial.ObservedDolbyVisionProfile} transfer={initial.ObservedColorTransfer}"));
@@ -2566,7 +2738,6 @@ namespace NoiraPlayer.App.Views
                     await ObserveSeekComparisonAsync();
                     return;
                 }
-                var remote = HarnessSession.Remote;
                 var controls = HarnessSession.Controls;
                 if (HarnessSession.Replaying)
                 {
@@ -2574,16 +2745,18 @@ namespace NoiraPlayer.App.Views
                     {
                         await Task.Delay(500);
                         if (TryReadQualityRunMetrics(out var replay))
+                        {
                             HarnessSession.Mark($"replay-clock {replay.VideoPositionTicks} {replay.AudioClockTicks} {replay.RenderedVideoFrames}");
+                        }
                     }
                     if (controls)
                         await VerifyScrubRoutingAsync();
                     if (Frame != null && ReferenceEquals(Frame.Content, this) && Frame.CanGoBack) Frame.GoBack();
                     return;
                 }
-                var pauseAt = controls ? 23 : 69;
-                var seekAt = controls ? 26 : 93;
-                for (var i = 0; i < (remote ? 124 : controls ? 34 : 24) && ReferenceEquals(Frame?.Content, this); i++)
+                var pauseAt = -1;
+                var seekAt = 34;
+                for (var i = 0; i < (controls ? seekAt + 8 : 24) && ReferenceEquals(Frame?.Content, this); i++)
                 {
                     await Task.Delay(500);
                     if (_orchestrator.State == CorePlaybackState.Failed || _orchestrator.State == CorePlaybackState.Stopped)
@@ -2594,16 +2767,15 @@ namespace NoiraPlayer.App.Views
                     if (TryReadQualityRunMetrics(out var metrics))
                     {
                         HarnessSession.Mark($"metrics {metrics.RenderedVideoFrames} {metrics.SubmittedAudioFrames} {metrics.AudioClockTicks}");
-                        if (remote) HarnessSession.Mark(FormattableString.Invariant($"quality {metrics.VideoPositionTicks} {metrics.DroppedVideoFrames} {metrics.SeekPrerollDroppedFrames} {metrics.HardwareDecodedVideoFrames} {metrics.SoftwareDecodedVideoFrames} {metrics.MaxFrameGapMs:F1} {metrics.RenderIntervalMsP99:F1} {metrics.AudioStarvedPasses} {metrics.VideoStarvedPasses} {_orchestrator.State}"));
                         if (i % 10 == 3 && _backend is IPlaybackBackendDiagnostics diagnostics)
+                            ObservePipeline(metrics, diagnostics.DisplayStatus, HarnessSession.Mark);
+                        // Allow the numbered clip to play through the capture window after the picker closes.
+                        if (controls && pauseAt < 0 && metrics.AudioClockTicks >= TimeSpan.FromMilliseconds(11500).Ticks)
                         {
-                            var d = diagnostics.DisplayStatus;
-                            HarnessSession.Mark(FormattableString.Invariant($"stream {metrics.ObservedVideoCodec} {metrics.ObservedVideoWidth}x{metrics.ObservedVideoHeight} {metrics.ObservedVideoFrameRate:F3} range={metrics.ObservedHdrKind} primaries={metrics.ObservedColorPrimaries} transfer={metrics.ObservedColorTransfer} dv={metrics.ObservedIsDolbyVision} profile={metrics.ObservedDolbyVisionProfile} compatibility={metrics.ObservedDolbyVisionCompatibilityId} hdr10base={metrics.ObservedHasHdr10BaseLayer}"));
-                            HarnessSession.Mark($"display status={d.HdrStatus} available={d.IsHdrDisplayAvailable} active={d.IsHdrOutputActive} tenBit={d.IsTenBitSwapChain} format={d.SwapChainFormat} swap={d.SwapChainColorSpace} input={d.VideoProcessorInputColorSpace} output={d.VideoProcessorOutputColorSpace} validated={d.IsVideoProcessorColorSpaceValidated}");
-                            if (d.VideoProcessorConversionStatus == "rgb-shader-scale")
-                                HarnessSession.Mark("rgb-shader-scale");
+                            pauseAt = i;
+                            seekAt = i + 3;
                         }
-                        if (i == pauseAt)
+                        if (controls && i == pauseAt)
                         {
                             HarnessSession.Mark("pause");
                             if (!await RouteHarnessKeyAsync(VirtualKey.GamepadA, "pause")) return;
@@ -2660,14 +2832,6 @@ namespace NoiraPlayer.App.Views
                 if (Frame != null && ReferenceEquals(Frame.Content, this) && Frame.CanGoBack) Frame.GoBack();
             }
             catch (Exception ex) { HarnessSession.Mark("observe-failed " + ex.GetType().Name); }
-        }
-
-        private bool TryReadQualityRunMetrics(out PlaybackQualityMetricsSnapshot metrics)
-        {
-            metrics = new PlaybackQualityMetricsSnapshot();
-            return _backend is IPlaybackQualityMetricsProvider provider &&
-                provider.TryGetQualityMetrics(out metrics) &&
-                metrics != null;
         }
 
         private async Task<PlaybackQualityInteractionEvidence?> RunQualityRunSubtitleSwitchScenarioAsync(
@@ -3650,11 +3814,13 @@ namespace NoiraPlayer.App.Views
         private async Task PausePlaybackAsync()
         {
             await _playback.PauseAsync();
+            ObserveClock("paused", CorePlaybackState.Paused);
         }
 
         internal async Task SuspendPlaybackAsync(DateTimeOffset deadline)
         {
             _suspended = true;
+            _playback.SuspendRoute();
             CancelScrub();
             _progressTimer.Stop();
             if (_leaving) return;
@@ -3667,7 +3833,7 @@ namespace NoiraPlayer.App.Views
         {
             try
             {
-                if (_orchestrator.State is CorePlaybackState.Playing or CorePlaybackState.Buffering)
+                if (!_replacingRoute && _orchestrator.State is CorePlaybackState.Playing or CorePlaybackState.Buffering)
                     await PausePlaybackAsync();
                 await _playback.Pending;
             }
@@ -3680,7 +3846,7 @@ namespace NoiraPlayer.App.Views
         internal void ReturnFromSuspension()
         {
             _suspended = false;
-            if (_leaving || !_hasPlaybackContext) return;
+            if (_leaving || _replacingRoute || !_hasPlaybackContext) return;
             _progressTimer.Start();
             UpdateStatus(_orchestrator.State);
             UpdateProgressSlider();
@@ -3690,29 +3856,55 @@ namespace NoiraPlayer.App.Views
         private async Task ResumePlaybackAsync()
         {
             await _playback.ResumeAsync();
+            ObserveClock("resume", CorePlaybackState.Playing);
         }
 
-        private async Task RunPlaybackCommandAsync(Func<Task> command)
+        private async Task RunPlaybackCommandAsync(Func<Task> command, bool opening = false, bool route = false)
         {
-            if (!_playback.TryEnter())
-            {
+            if (route ? !await _playback.EnterRouteAsync() : !_playback.TryEnter(opening))
                 return;
-            }
 
+            _pendingEncodingReset = null;
+            var cancellation = _playback.OpenToken;
+            if (_nativeEngine != null) _nativeEngine.OpenCancellation = cancellation;
             _overlayIdle.Reset();
             try
             {
+                UpdateStreamControlStates();
                 PlaybackDiagnosticsLog.WriteLine("Playback command begin");
                 if (!_leaving) await command();
+                if (!_leaving && !cancellation.IsCancellationRequested && !_replacingRoute &&
+                    _pendingEncodingReset is { } key && ActiveSubtitleKey() == key)
+                {
+                    try { _playbackPreferences.SaveSubtitleEncoding(key, SubtitleEncoding.Auto); }
+                    catch (Exception error) { PlaybackDiagnosticsLog.WriteLine("Subtitle preference reset failed " + error.GetType().Name); }
+                }
                 PlaybackDiagnosticsLog.WriteLine("Playback command end");
+            }
+            catch (Exception) when (cancellation.IsCancellationRequested)
+            {
+                // Do not stop the committed stream during a cancelled network probe.
+                // Drain an actual provisional open before the next owner touches the graph.
+                if (!_leaving && (opening || _replacingRoute))
+                {
+                    _progressTimer.Stop();
+                    try { await _orchestrator.StopAsync(); }
+                    catch (Exception stopError)
+                    {
+                        PlaybackDiagnosticsLog.WriteLine("Interrupted open cleanup failed " + stopError.GetType().Name);
+                    }
+                    _hasPlaybackContext = false;
+                    if (opening && !_replacingRoute) _retryAvailable = _playback.CanRetry;
+                }
             }
             catch (Exception ex)
             {
-                await PlaybackDiagnosticsLog.WriteLineAsync("Playback command exception " + ex.GetType().FullName + " " + ex.Message);
+                await PlaybackDiagnosticsLog.WriteLineAsync("Playback command exception " + ex.GetType().FullName);
 #if DEBUG
                 HarnessSession.Mark("command-failed " + ex.GetType().Name + " " + ex.HResult.ToString("X8"));
                 await WriteQualityRunErrorReportAsync(ex);
 #endif
+                if (_leaving) return;
                 _hasPlaybackContext = _orchestrator.CurrentDescriptor != null;
                 UpdateStatus(CorePlaybackState.Failed, ex.Message);
                 ShowOverlay();
@@ -3726,7 +3918,18 @@ namespace NoiraPlayer.App.Views
             finally
             {
                 _overlayIdle.Restart();
+                _pendingEncodingReset = null;
+                if (_nativeEngine != null) _nativeEngine.OpenCancellation = default;
                 _playback.Exit();
+                if (!_leaving && !cancellation.IsCancellationRequested)
+                {
+                    if (_retryAvailable)
+                    {
+                        UpdateStreamControls();
+                        UpdateControlStates();
+                    }
+                    else UpdateStreamControlStates();
+                }
                 PlaybackDiagnosticsLog.WriteLine("Playback command finally");
             }
         }
@@ -3876,6 +4079,10 @@ namespace NoiraPlayer.App.Views
 
         private void UpdateStreamControls()
         {
+            if (_replacingRoute || _playback.OpenToken.IsCancellationRequested) return;
+            var descriptor = MenuDescriptor;
+            if (descriptor != null && (_opening == null || _openingInteraction))
+                _playback.RememberSelection(descriptor);
             // Don't replace the collection XAML is currently navigating.
             _refreshAfterPopup = IsAnyMoreDrawerComboBoxOpen();
             if (_refreshAfterPopup) return;
@@ -3886,26 +4093,29 @@ namespace NoiraPlayer.App.Views
                 AudioStreamBox.Items.Clear();
                 SubtitleStreamBox.Items.Clear();
 
-                var descriptor = MenuDescriptor;
-                _menuSource = descriptor?.MediaSource.Id ?? "";
-                if (descriptor == null)
+                if (descriptor != null) _recoverySources = PlaybackOrchestrator.SelectableSources(descriptor.AvailableSources);
+                _menuSource = descriptor?.MediaSource.Id ?? _playback.RecoveryRequest?.MediaSourceId ?? "";
+                if (descriptor == null && !_retryAvailable)
                 {
                     UpdateStreamControlStates();
                     return;
                 }
 
-                foreach (var source in descriptor.AvailableSources)
+                foreach (var source in _recoverySources)
                 {
                     var option = new SourceOption(source.Id, CreateSourceLabel(source));
                     SourceBox.Items.Add(option);
-                    if (string.Equals(source.Id, descriptor.MediaSource.Id, StringComparison.Ordinal))
+                    if (string.Equals(source.Id, _menuSource, StringComparison.Ordinal))
                     {
                         SourceBox.SelectedItem = option;
                     }
                 }
 
-                AddAudioOptions(descriptor);
-                AddSubtitleOptions(descriptor);
+                if (descriptor != null)
+                {
+                    AddAudioOptions(descriptor);
+                    AddSubtitleOptions(descriptor);
+                }
                 UpdateStreamControlStates();
             }
             finally
@@ -3951,15 +4161,16 @@ namespace NoiraPlayer.App.Views
         private void UpdateStreamControlStates()
         {
             var state = _orchestrator.State;
-            var hasActivePlayback = _opening?.Menu != null ||
-                (_hasPlaybackContext && state != CorePlaybackState.Failed && state != CorePlaybackState.Stopped);
+            var canEdit = !_leaving && (!_playback.Busy || _opening?.Menu != null && !_playback.OpenToken.IsCancellationRequested);
+            var hasActivePlayback = canEdit && (_opening?.Menu != null ||
+                _hasPlaybackContext && state != CorePlaybackState.Failed && state != CorePlaybackState.Stopped);
 
-            SourceBox.IsEnabled = hasActivePlayback && SourceBox.Items.Count > 1;
-            bool routes = _routeServer?.Routes?.Count > 1 && _opening == null;
+            SourceBox.IsEnabled = canEdit && (_retryAvailable || hasActivePlayback) &&
+                SourceBox.Items.OfType<SourceOption>().Any(option => option.Id != _menuSource);
+            bool routes = _routeServer?.Routes?.Count > 1;
             RouteButton.Visibility = routes ? Visibility.Visible : Visibility.Collapsed;
-            RouteButton.IsEnabled = routes && hasActivePlayback;
-            SourceButton.Visibility = routes ? Visibility.Collapsed : Visibility.Visible;
-            SourceButton.IsEnabled = !routes && SourceBox.IsEnabled;
+            RouteButton.IsEnabled = routes && !_leaving;
+            SourceButton.IsEnabled = SourceBox.IsEnabled;
             Grid.SetColumn(AudioButton, routes ? 6 : 2);
             Grid.SetColumn(SubtitleButton, routes ? 7 : 6);
             Grid.SetColumn(MoreButton, routes ? 8 : 7);
@@ -4017,6 +4228,11 @@ namespace NoiraPlayer.App.Views
             _nativeEngine?.SetSubtitleBottomInset((float)inset);
         }
 
+        // Late reports from a previous client must never trigger verification
+        // against a replacement session, even with nested URL prefixes.
+        private HttpClient CreatePlaybackHttpClient(EmbySession owner) =>
+            new(new PlaybackSessionHandler(() => ReferenceEquals(_session, owner) ? owner : null, _sessionStore));
+
         private async Task EnsureEmbyClientAsync()
         {
             if (_embyClient != null && _session != null)
@@ -4030,10 +4246,11 @@ namespace NoiraPlayer.App.Views
                 return;
             }
 
-            _httpClient = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
+            _httpClient = CreatePlaybackHttpClient(_session);
             _embyClient = EmbyClientFactory.Create(_httpClient, _session);
             _playback.Bind(_embyClient, _session);
             LoadRoutes();
+            UpdateStreamControlStates();
         }
 
         private void TimelineTimer_OnTick(object? sender, object e)
@@ -4053,7 +4270,7 @@ namespace NoiraPlayer.App.Views
                 return;
             }
 
-            if (_hasPlaybackContext && !_seekGesture.IsPreviewing)
+            if (_hasPlaybackContext && !_replacingRoute && !_seekGesture.IsPreviewing)
             {
                 UpdateProgressSlider();
             }
@@ -4061,7 +4278,7 @@ namespace NoiraPlayer.App.Views
 
         private void ProgressTimer_OnTick(object? sender, object e)
         {
-            if (_seekingTo.HasValue) return;
+            if (_seekingTo.HasValue || _replacingRoute) return;
             _playback.ReportProgress(PlaybackProgressEvent.TimeUpdate);
             RefreshTimelineDuration();
             UpdateProgressSlider();
@@ -4097,10 +4314,19 @@ namespace NoiraPlayer.App.Views
 
         private void UpdateStatus(CorePlaybackState state, string message = "")
         {
+            var failed = state == CorePlaybackState.Failed && _playback.CanRetry;
+            if (failed && !_retryAvailable)
+            {
+                _retryAvailable = true;
+                if (_moreVisible) CloseMoreDrawer();
+                UpdateStreamControls();
+            }
+            _retryAvailable = failed;
             UpdatePlaybackBadge();
             StatusBlock.Text = state switch
             {
                 CorePlaybackState.Failed => PlaybackFailureText(message),
+                CorePlaybackState.Opening when _retrying => AppLanguage.Text("正在重试…", "Retrying…"),
                 CorePlaybackState.Opening => AppLanguage.Text("正在加载…", "Loading…"),
                 CorePlaybackState.Buffering => AppLanguage.Text("正在缓冲…", "Buffering…"),
                 CorePlaybackState.Stopped => AppLanguage.Text("已停止", "Stopped"),
@@ -4115,11 +4341,15 @@ namespace NoiraPlayer.App.Views
             if (message.Contains("Dolby Vision", StringComparison.OrdinalIgnoreCase))
                 return AppLanguage.Text("此杜比视界片源不受支持，请返回选择其他版本。",
                     "Unsupported Dolby Vision source. Go back and select another version.");
+            if (message.Contains("ParentalControl", StringComparison.OrdinalIgnoreCase))
+                return AppLanguage.Text("家长控制限制了访问。", "Access restricted by parental controls.");
             if (message.Contains("401") || message.Contains("403"))
                 return AppLanguage.Text("没有播放权限。请返回检查账户或重新登录。",
                     "Playback denied. Check your account or sign in again.");
-            return AppLanguage.Text("播放失败。请检查连接，返回重试或更换片源。",
-                "Playback failed. Check your connection, then go back and retry or change source.");
+            if (message.Contains("requested media source is unavailable", StringComparison.OrdinalIgnoreCase))
+                return AppLanguage.Text("当前片源不可用，请选择其他片源或切换线路。", "Source unavailable. Change source or route.");
+            return AppLanguage.Text("播放失败，请检查连接后重试。",
+                "Playback failed. Check your connection and retry.");
         }
 
         private void ShowOverlay()
@@ -4226,11 +4456,12 @@ namespace NoiraPlayer.App.Views
                 StopButton.IsEnabled,
                 SourceButton.IsEnabled,
                 AudioButton.IsEnabled,
-                SubtitleButton.IsEnabled, RouteButton.IsEnabled);
+                SubtitleButton.IsEnabled, RouteButton.IsEnabled, RetryButton.IsEnabled);
         }
 
         private void FocusTransportTarget(PlaybackTransportFocusTarget target)
         {
+            if (_routeMenuOpen) return;
             if (!IsTransportTargetEnabled(target))
             {
                 target = GetDefaultTransportFocusTarget();
@@ -4252,6 +4483,7 @@ namespace NoiraPlayer.App.Views
             PlaybackTransportFocusTarget.Timeline => ProgressSlider,
             PlaybackTransportFocusTarget.Pause => PauseButton,
             PlaybackTransportFocusTarget.Resume => ResumeButton,
+            PlaybackTransportFocusTarget.Retry => RetryButton,
             PlaybackTransportFocusTarget.SeekBack => SeekBackButton,
             PlaybackTransportFocusTarget.SeekForward => SeekForwardButton,
             PlaybackTransportFocusTarget.Route => RouteButton,
@@ -4273,7 +4505,7 @@ namespace NoiraPlayer.App.Views
                 var button = TransportControl(item);
                 var state = item != target || _moreVisible || !button.IsEnabled ? "Rest" : item switch
                 {
-                    PlaybackTransportFocusTarget.Route => "Pill",
+                    PlaybackTransportFocusTarget.Retry => "Pill",
                     PlaybackTransportFocusTarget.SeekBack or PlaybackTransportFocusTarget.SeekForward => "Pill",
                     _ => "Disc"
                 };
@@ -4324,6 +4556,10 @@ namespace NoiraPlayer.App.Views
                     await RunPlaybackCommandAsync(PausePlaybackAsync);
                     return;
 
+                case PlaybackTransportFocusTarget.Retry:
+                    await RetryPlaybackAsync();
+                    return;
+
                 case PlaybackTransportFocusTarget.Resume:
                     await RunPlaybackCommandAsync(ResumePlaybackAsync);
                     return;
@@ -4341,6 +4577,8 @@ namespace NoiraPlayer.App.Views
                     return;
 
                 case PlaybackTransportFocusTarget.Source:
+                    if (!OfferRenewal(target)) ShowOverlay(true, false, target);
+                    return;
                 case PlaybackTransportFocusTarget.Audio:
                 case PlaybackTransportFocusTarget.Subtitles:
                 case PlaybackTransportFocusTarget.More:
@@ -4480,7 +4718,7 @@ namespace NoiraPlayer.App.Views
 
         private void HideOverlay()
         {
-            if (!_overlayVisible || _moreVisible)
+            if (!_overlayVisible || _moreVisible || _retryAvailable || _routeMenuOpen)
             {
                 return;
             }
@@ -4507,8 +4745,11 @@ namespace NoiraPlayer.App.Views
             var dispatchMs = Environment.TickCount64 - acceptedMs;
             HarnessSession.Mark("seek-start " + positionTicks);
 #endif
+            PlaybackEvents.Current?.Emit(ObservedOpen, "seek-start " + positionTicks);
             await _playback.SeekAsync(positionTicks);
             if (!_keyHandlerAttached || !IsPlaybackSeekable()) return;
+            _observedSeek = positionTicks;
+            PlaybackEvents.Current?.Emit(ObservedOpen, "seek-complete");
 #if DEBUG
             HarnessSession.Mark("seek-complete");
             HarnessSession.Mark("seek-dispatch-ms " + dispatchMs);
@@ -4531,7 +4772,7 @@ namespace NoiraPlayer.App.Views
         private bool IsPlaybackSeekable()
         {
             var state = _orchestrator.State;
-            return _opening == null && _orchestrator.CurrentDescriptor != null &&
+            return !_replacingRoute && _opening == null && _orchestrator.CurrentDescriptor != null &&
                 state != CorePlaybackState.Stopped &&
                 state != CorePlaybackState.Failed &&
                 state != CorePlaybackState.Opening;
@@ -4597,7 +4838,7 @@ namespace NoiraPlayer.App.Views
 
         private bool PlaybackNeedsAttention()
         {
-            return _orchestrator.State == CorePlaybackState.Failed;
+            return _retryAvailable || (!_retrying && _orchestrator.State == CorePlaybackState.Failed);
         }
 
         private void UpdateControlStates()
@@ -4609,17 +4850,27 @@ namespace NoiraPlayer.App.Views
             var showResume = hasActivePlayback && state == CorePlaybackState.Paused;
 
             ManualStartButton.IsEnabled = _launchRequest == null && IsSupportedDirectStreamUrl(StreamUrlBox.Text);
-            PauseButton.Visibility = showResume ? Visibility.Collapsed : Visibility.Visible;
+            var focusRetry = !_routeMenuOpen && _retryAvailable && !_playback.Busy && !RetryButton.IsEnabled;
+            RetryButton.Visibility = _retryAvailable ? Visibility.Visible : Visibility.Collapsed;
+            RetryButton.IsEnabled = _retryAvailable && !_playback.Busy;
+            PauseButton.Visibility = showResume || _retryAvailable ? Visibility.Collapsed : Visibility.Visible;
             ResumeButton.Visibility = showResume ? Visibility.Visible : Visibility.Collapsed;
             PauseButton.IsEnabled = hasActivePlayback && state != CorePlaybackState.Paused;
             ResumeButton.IsEnabled = hasActivePlayback && state == CorePlaybackState.Paused;
             StopButton.IsEnabled = hasActivePlayback || (_launchRequest != null && Frame?.CanGoBack == true);
             ProgressSlider.IsEnabled = hasActivePlayback && IsPlaybackSeekable();
             SeekBackButton.IsEnabled = SeekForwardButton.IsEnabled = ProgressSlider.IsEnabled;
+            SeekBackButton.Visibility = SeekForwardButton.Visibility = _retryAvailable ? Visibility.Collapsed : Visibility.Visible;
             MoreButton.IsEnabled = true;
             InfoButton.IsEnabled = true;
             UpdateTrackSummary();
 
+            if (focusRetry)
+            {
+                ShowOverlay(false);
+                FocusTransportTarget(PlaybackTransportFocusTarget.Retry);
+                return;
+            }
             if (_overlayVisible && !_moreVisible)
             {
                 if (!_transportNavigation.Current.HasValue ||

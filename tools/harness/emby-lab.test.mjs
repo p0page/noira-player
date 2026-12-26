@@ -60,7 +60,7 @@ test('lab plans cannot satisfy application or native matrix coverage',()=>{
   assert.equal(check(plan,r),'pass');
   assert.equal(check(plan,{...r,attempts:r.attempts.slice(1)}),'unverified');
   assert.equal(check(plan,{...r,intact:false}),'unverified');
-  assert.equal(check(select([],{native:true}),r),'unverified');
+  assert.equal(check(select([],{module:'native'}),r),'unverified');
   assert.equal(check(select([],{full:true}),r),'unverified');
 });
 

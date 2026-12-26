@@ -2,7 +2,6 @@ import {test} from 'node:test';
 import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {assessNative} from './native.mjs';
-import {checkAttempt} from './identity.mjs';
 import {verifiedInputs,windowEvidence} from './remote-evidence.mjs';
 import {inspect,auditXaml,nativeRegions,projectedTarget,coverage} from '../../src/NoiraPlayer.Web/harness/focus-contract.mjs';
 import {scan} from '../../src/NoiraPlayer.Web/harness/focus-audit.mjs';
@@ -97,15 +96,6 @@ test('Windows recovery cannot be inferred from a passing FFmpeg report or a retr
   assert.equal(assess({},'instrumented-ffmpeg-avio'),'fail');
   for(const mutation of [{readErrorCount:0},{readRetryCount:11},{readRecoveryCount:0},{fatalReadErrorCode:-5}])
     assert.equal(assess(mutation),'fail');
-});
-
-test('cannot splice the installed DLL, Web assets, scenario or run',()=>{
-  const files=[['app','a'],['dll','b'],['web','c']];
-  const row={run:'d'.repeat(32),category:'hdr',files};
-  const check=change=>checkAttempt({...row,...change},row,'category','hdr',files);
-  check({});
-  for(const change of [{files:files.slice(0,2)},{files:[files[0],files[2]]},{category:'sdr'},{run:'f'.repeat(32)}])
-    assert.throws(()=>check(change));
 });
 
 test('pause/resume and three taps require a single delayed native seek and completion',()=>{

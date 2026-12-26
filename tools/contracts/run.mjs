@@ -21,6 +21,8 @@ const dto = json('emby/models.schema.json').$defs;
 const bridge = json('bridge/messages.schema.json').$defs;
 const groups = { bridge, emby: dto };
 compatible(json('v1.json'), inventory(manifest, groups));
+assert.equal(manifest.fixtures.localSeekTarget, 'LocalSeekTarget');
+for (const fixture of Object.values(manifest.fixtures)) assert(Object.hasOwn(bridge, fixture), 'Missing fixture '+fixture);
 const rpc = Object.entries(manifest.rpc);
 const commands = rpc.map(([name])=>name);
 const types = new Set(Object.keys({...dto,...bridge}));
@@ -107,7 +109,9 @@ const readers = [...new Set(rpc.map(([,p])=>p[0]))].filter(n=>n!=='Empty').map(n
       case 'string': value='Text(root, '+field+')'; break;
       case 'integer': value=p.format==='int64'?'Number(root, '+field+')':
         'Int32Value(root, '+field+')'; break;
-      case 'boolean': value='Flag(root, '+field+')'; break;
+      case 'boolean':
+        value=(bridge[n].required.includes(key)?'Flag':'OptionalFlag')+'(root, '+field+')';
+        break;
       case 'array': {
         assert(p.items.$ref && !bridge[n].required.includes(key));
         const model = ident(p.items.$ref.slice(8));

@@ -364,8 +364,12 @@ namespace NoiraPlayer.App.Playback
             PlaybackDiagnosticsLog.WriteLine("Native attach surface end " + FormatDisplayStatus(DisplayStatus));
         }
 
+        internal System.Threading.CancellationToken OpenCancellation { get; set; }
+
         public async Task OpenAsync(CoreNativePlaybackOpenRequest request)
         {
+            var cancellation = OpenCancellation;
+            cancellation.ThrowIfCancellationRequested();
             if (request == null)
             {
                 throw new ArgumentNullException(nameof(request));
@@ -423,7 +427,10 @@ namespace NoiraPlayer.App.Playback
             await PlaybackDiagnosticsLog.WriteLineAsync("Native open status before " + FormatDisplayStatus(DisplayStatus));
             try
             {
-                await _engine.OpenAsync(nativeRequest).AsTask();
+                cancellation.ThrowIfCancellationRequested();
+                // Cancel the WinRT action, then await its actual completion before reusing the graph.
+                await _engine.OpenAsync(nativeRequest).AsTask(cancellation);
+                cancellation.ThrowIfCancellationRequested();
                 PlaybackDiagnosticsLog.WriteLine("Native open end " + FormatDisplayStatus(DisplayStatus));
             }
             catch (Exception ex)

@@ -34,62 +34,65 @@ public sealed class ModernUwpToolchainScriptTests
     }
 
     [Fact]
-    public void Modern_Verification_Script_Builds_Registers_Launches_And_Captures_Page()
+    public void Modern_Validation_And_Store_Candidates_Only_Stage_In_Fresh_Layouts()
     {
-        var script = ReadToolScript("Test-NoiraModernUwp.ps1");
+        var script = ReadToolScript("Register-NoiraModernUwp.ps1");
 
-        Assert.Contains("Build-NoiraModernUwp.ps1", script, StringComparison.Ordinal);
-        Assert.Contains("'Publish'", script, StringComparison.Ordinal);
-        Assert.Contains("Register-NoiraModernUwp.ps1", script, StringComparison.Ordinal);
-        Assert.Contains("-SkipBuild", script, StringComparison.Ordinal);
-        Assert.Contains("dev-command.json", script, StringComparison.Ordinal);
-        Assert.Contains("dev-command-result.txt", script, StringComparison.Ordinal);
-        Assert.Contains("Start-Process \"shell:AppsFolder\\$appUserModelId\"", script, StringComparison.Ordinal);
-        Assert.Contains("Get-Process NoiraPlayer.App", script, StringComparison.Ordinal);
-        Assert.Contains("System.Windows.Forms", script, StringComparison.Ordinal);
-        Assert.Contains("CopyFromScreen", script, StringComparison.Ordinal);
-        Assert.Contains("screenshotPath", script, StringComparison.Ordinal);
-        Assert.Contains("Get-ScreenshotEvidence", script, StringComparison.Ordinal);
-        Assert.Contains("screenshotLengthBytes", script, StringComparison.Ordinal);
-        Assert.Contains("captureMode = 'desktop-screenshot'", script, StringComparison.Ordinal);
-        Assert.Contains("$screenshotFile.Length -le 0", script, StringComparison.Ordinal);
-        Assert.Contains("[int]$PostLaunchDelaySeconds = 45", script, StringComparison.Ordinal);
-        Assert.Contains("[int]$ScreenshotStabilizationSeconds = 2", script, StringComparison.Ordinal);
-        Assert.Contains("PostLaunchDelaySeconds must be greater than zero", script, StringComparison.Ordinal);
-        Assert.Contains("ScreenshotStabilizationSeconds must not be negative", script, StringComparison.Ordinal);
-        Assert.Contains("postLaunchDelaySeconds = $PostLaunchDelaySeconds", script, StringComparison.Ordinal);
-        Assert.Contains("screenshotStabilizationSeconds = $ScreenshotStabilizationSeconds", script, StringComparison.Ordinal);
-        Assert.Contains("Start-Sleep -Seconds $ScreenshotStabilizationSeconds", script, StringComparison.Ordinal);
-        Assert.Contains("pageEvidence", script, StringComparison.Ordinal);
-        Assert.Contains("home-page-evidence.json", script, StringComparison.Ordinal);
-        Assert.Contains("Remove-HomePageEvidenceFile", script, StringComparison.Ordinal);
-        Assert.Contains("Wait-ForHomePageSemanticEvidence", script, StringComparison.Ordinal);
-        Assert.Contains("renderStage", script, StringComparison.Ordinal);
-        Assert.Contains("'supplemental'", script, StringComparison.Ordinal);
-        Assert.Contains("libraryCount", script, StringComparison.Ordinal);
-        Assert.Contains("rowCount", script, StringComparison.Ordinal);
-        Assert.Contains("semanticEvidence", script, StringComparison.Ordinal);
-        Assert.Contains("semanticEvidenceStatus", script, StringComparison.Ordinal);
+        Assert.Contains("$useDefaultLayout = !$PSBoundParameters.ContainsKey('LayoutDirectory')", script, StringComparison.Ordinal);
+        Assert.Contains("$Candidate -and ($Configuration -ne 'Release' -or !$ValidateOnly -or $useDefaultLayout)", script, StringComparison.Ordinal);
+        Assert.Contains("$prefix = if ($ValidateOnly) { 'Validate' }", script, StringComparison.Ordinal);
+        Assert.Contains("Join-Path $layoutRoot \"$prefix-$([guid]::NewGuid().ToString('N'))\"", script, StringComparison.Ordinal);
+        Assert.Contains("if (Test-Path -LiteralPath $LayoutDirectory)", script, StringComparison.Ordinal);
+        Assert.Contains("throw \"Layout directory already exists:", script, StringComparison.Ordinal);
+        Assert.Contains("New-Item -ItemType Directory -Path $LayoutDirectory | Out-Null", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("Remove-DirectoryInsideRoot", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("Remove-Item -LiteralPath $LayoutDirectory", script, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void Modern_Verification_Script_Cleans_Up_App_Process_On_Failure()
+    public void Modern_Registration_Guards_The_Default_Layout_And_Package_Changes()
     {
-        var script = ReadToolScript("Test-NoiraModernUwp.ps1");
+        var script = ReadToolScript("Register-NoiraModernUwp.ps1");
 
-        Assert.Contains("function Stop-NoiraAppProcess", script, StringComparison.Ordinal);
-        Assert.True(
-            script.IndexOf("Stop-NoiraAppProcess", StringComparison.Ordinal) <
-            script.IndexOf("$registerOutput = & powershell @registerArguments", StringComparison.Ordinal),
-            "The verification gate should stop a stale app process before registration restages the loose AppX layout.");
-        Assert.Contains("try", script, StringComparison.Ordinal);
-        Assert.Contains("finally", script, StringComparison.Ordinal);
-        Assert.Contains("if (-not $KeepRunning)", script, StringComparison.Ordinal);
-        Assert.Contains("Stop-NoiraAppProcess", script.Substring(script.IndexOf("finally", StringComparison.Ordinal)), StringComparison.Ordinal);
+        Assert.Contains("Get-Process -Name 'NoiraPlayer.App'", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("Stop-Process", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("Remove-AppxPackage", script, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(@"bin\$flavor\AppxLayouts\$Configuration\$Platform", script, StringComparison.Ordinal);
+        Assert.Contains("[IO.FileAttributes]::ReparsePoint", script, StringComparison.Ordinal);
+        Assert.Contains("$previous.Package.Identity.Name -cne 'NoiraPlayer.App'", script, StringComparison.Ordinal);
+        Assert.Single(script.Split('\n'), line => line.TrimStart().StartsWith("Remove-Item ", StringComparison.Ordinal));
+
+        var offset = 0;
+        foreach (var step in new[]
+        {
+            "if (!$ValidateOnly) { Assert-NoiraStopped }",
+            "Required staged package file not found",
+            "$report.registrationAction = 'validated'",
+            "return",
+            "if ($useDefaultLayout)",
+            "$registeredLayout = Join-Path $layoutRoot 'NativeAot'",
+            "Assert-NoiraLayout $registeredLayout",
+            "Assert-NoiraStopped",
+            "[IO.Directory]::Move($registeredLayout, $backup)",
+            "[IO.Directory]::Move($staged, $registeredLayout)",
+            "Assert-NoiraStopped",
+            "Add-AppxPackage -Register",
+            "[IO.Directory]::Move($backup, $registeredLayout)",
+            "([version]$_.Version) -eq $packageVersion",
+            @"$_.InstallLocation.TrimEnd('\') -ieq $report.layoutDirectory.TrimEnd('\')",
+            "Assert-NoiraLayout $backup",
+            "Remove-Item -LiteralPath $backup -Recurse -Force",
+            "$report.registered = $true",
+        })
+        {
+            var index = script.IndexOf(step, offset, StringComparison.Ordinal);
+            Assert.True(index >= 0, $"Registration step missing or out of order: {step}");
+            offset = index + step.Length;
+        }
     }
 
     [Fact]
-    public void Home_Page_Writes_Privacy_Safe_Semantic_Evidence_For_Modern_Page_Gate()
+    public void Home_Page_Writes_Privacy_Safe_Semantic_Diagnostics()
     {
         var homePage = ReadAppSource("Views", "HomePage.xaml.cs");
 
