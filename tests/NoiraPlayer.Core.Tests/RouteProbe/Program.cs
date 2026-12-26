@@ -79,7 +79,7 @@ try
             {
                 "login-tls" or "route-tls" or "session-tls" => "tls",
                 "login-timeout" or "route-identity-timeout" or "route-account-timeout" or "session-timeout" => "timeout",
-                "route-mismatch" or "route-confirm" => "identity",
+                "server-mismatch" or "route-mismatch" or "route-confirm" => "identity",
                 "login-credentials" or "route-account-denied" or "access-denied" or "parental-control" => "denied",
                 "server-expired" => "expired",
                 "route-redirect" => "redirect",
