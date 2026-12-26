@@ -3,8 +3,11 @@
 ## Worktrees and reviews
 
 - Keep the primary checkout on `main`. Fetch `origin` and start each task from `origin/main` in one linked worktree under the primary checkout’s ignored `.worktrees/<task>`. Check `git worktree list` first. Reuse the task’s worktree across sessions. Do not create sibling checkouts, nested repositories or extra clones.
+- Name new branches `<type>/<short-kebab-case-description>`. Use a conventional prefix such as `feat/`, `fix/`, `docs/`, `test/`, `refactor/`, `perf/`, `build/`, `ci/` or `chore/`. Never prefix a branch with `codex/`.
 - Review the diff and test results yourself and obtain an independent review before merging. Push only the task branch and use a pull request into `main`. Resolve review findings and required checks. Never push directly to `main`, force-update it or bypass protection.
-- After confirming the merge on GitHub, fast-forward the clean primary checkout. Check the task worktree for local changes, untracked and ignored data, active processes and installed app layouts. Preserve unique work and evidence locally. If ownership or safety is unclear, leave it intact and report the blocker. Remove only the finished worktree with `git worktree remove` and verify the remaining list.
+- After confirming the merge on GitHub, fast-forward the clean primary checkout. Keep the task worktree until the user explicitly says the task is finished or authorizes cleanup. A passing test, commit or merged PR alone does not authorize removal.
+- Once authorized, check for unmerged commits, local changes, untracked and ignored files, active processes and installed app layouts. Preserve unique work and evidence locally. If ownership or safety is unclear, leave the worktree intact and report the blocker. Otherwise remove only that task’s worktree with `git worktree remove` and verify the remaining list. No second confirmation is needed.
+- For temporary research checkouts, keep reusable findings and links pinned to upstream revisions in the relevant guide. After verifying the references and checking for unique local work, clean up redundant source copies and archives within the authorized scope.
 
 ## Shared contracts
 

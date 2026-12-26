@@ -16,6 +16,8 @@
 
 ## 选择显示模式
 
+排查 HDR 时分别核对 HDMI 模式请求、交换链色彩空间和电视实际信号。可对照 Kodi 的 [HDMI 模式选择与 EOTF 请求](https://github.com/xbmc/xbmc/blob/f0232910490189b97717bc5d309aec2e5751d6d3/xbmc/windowing/win10/WinSystemWin10.cpp#L317-L361)和 [DXGI 色彩空间设置](https://github.com/xbmc/xbmc/blob/f0232910490189b97717bc5d309aec2e5751d6d3/xbmc/rendering/dx/DeviceResources.cpp#L1330-L1351)。前一个调用成功，仍需检查后两项。
+
 - 根据实际流和解码帧的色彩信息判断输出。Emby 结构化元数据可用于打开前提示。文件名、片源名称和展示标题不能决定显示模式。
 - 只从系统返回的 HDMI 模式中选择。HDR10 同时要求 BT.2020 和 ST 2084。优先保持当前输出分辨率，再按帧率匹配刷新率。仅在同分辨率无可用模式时考虑其他分辨率。
 - 电视拒绝电影刷新率时，用原刷新率重试 HDR10。切换前保留完整显示模式。首帧重新判断 HDR 状态，停止或异常退出时恢复。
