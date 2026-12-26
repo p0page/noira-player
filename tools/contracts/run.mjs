@@ -107,7 +107,9 @@ const readers = [...new Set(rpc.map(([,p])=>p[0]))].filter(n=>n!=='Empty').map(n
       case 'string': value='Text(root, '+field+')'; break;
       case 'integer': value=p.format==='int64'?'Number(root, '+field+')':
         'Int32Value(root, '+field+')'; break;
-      case 'boolean': value='Flag(root, '+field+')'; break;
+      case 'boolean':
+        value=(bridge[n].required.includes(key)?'Flag':'OptionalFlag')+'(root, '+field+')';
+        break;
       case 'array': {
         assert(p.items.$ref && !bridge[n].required.includes(key));
         const model = ident(p.items.$ref.slice(8));

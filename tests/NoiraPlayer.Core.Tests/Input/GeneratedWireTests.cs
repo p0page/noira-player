@@ -9,6 +9,35 @@ namespace NoiraPlayer.Core.Tests.Input;
 public class GeneratedWireTests
 {
     [Fact]
+    public void First_login_accepts_the_omitted_save_only_flag()
+    {
+        var path = System.IO.Path.Combine(System.AppContext.BaseDirectory, "Contracts", "login-first.json");
+        using var doc = JsonDocument.Parse(System.IO.File.ReadAllText(path));
+        var login = Wire.ReadLoginPayload(doc.RootElement);
+        Assert.Null(login.SaveOnly);
+        Assert.Equal("viewer", login.Username);
+        Assert.Equal("", login.Password);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Explicit_save_only_is_preserved(bool saveOnly)
+    {
+        var doc = JsonSerializer.SerializeToElement(new { payload = new { saveOnly } });
+        Assert.Equal(saveOnly, Wire.ReadLoginPayload(doc).SaveOnly);
+    }
+
+    [Fact]
+    public void Malformed_save_only_and_missing_required_update_flag_are_rejected()
+    {
+        using var bad = JsonDocument.Parse("""{"payload":{"saveOnly":"true"}}""");
+        using var missing = JsonDocument.Parse("""{"payload":{}}""");
+        Assert.Throws<JsonException>(() => Wire.ReadLoginPayload(bad.RootElement));
+        Assert.Throws<JsonException>(() => Wire.ReadUpdatePayload(missing.RootElement));
+    }
+
+    [Fact]
     public void MemoryPressureCarriesNoSessionData()
     {
         Assert.Equal("""{"type":"host.lifecycle","event":"memory-pressure"}""", Wire.Serialize(new Wire.HostMemoryPressureEvent()));
