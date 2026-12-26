@@ -96,6 +96,7 @@ if(store || plan.cases.includes('native-matrix')) {
   record('media-transport',()=>{
     const output=command(root,'pwsh.exe',['-NoProfile','-File','tools/quality-run/run-http-media-input-test.ps1']);
     if(!output.includes('AudioOutputTests passed.') || !output.includes('stall-permanent passed') ||
+       !output.includes('seek-index passed') || !output.includes('seek-index-stall passed') ||
        !output.includes('seek-stress passed') || !output.includes('stall-cancel passed') || !output.includes('stall-changed passed') ||
        !output.includes('Rejected 80072f0d') || !output.includes('HttpMediaInputTests passed.') ||
        !output.includes('Media segments, validators and interrupted read passed.'))

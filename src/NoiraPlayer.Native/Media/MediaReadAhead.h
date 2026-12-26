@@ -68,6 +68,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             bool Running{false};
             Stream ResumeStream{nullptr};
             bool Stopped{false};
+            bool Reading{false}; // Includes the interval before ReadAsync gives us a cancellable operation.
             std::atomic_bool Failed{false};
             Windows::Foundation::IAsyncInfo Pending{nullptr};
         };
@@ -133,6 +134,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                             state->Ready.notify_one();
                             co_return;
                         }
+                        state->Reading = true;
                     }
                     auto started = std::chrono::steady_clock::now();
                     auto read = stream.ReadAsync(buffer, count, Windows::Storage::Streams::InputStreamOptions::Partial);
@@ -142,9 +144,8 @@ namespace winrt::NoiraPlayer::Native::implementation
                         {
                             lock.unlock();
                             read.Cancel();
-                            co_return;
                         }
-                        state->Pending = read.as<Windows::Foundation::IAsyncInfo>();
+                        else state->Pending = read.as<Windows::Foundation::IAsyncInfo>();
                     }
                     auto part = co_await read;
                     uint32_t delay{};
@@ -153,7 +154,12 @@ namespace winrt::NoiraPlayer::Native::implementation
                     {
                         std::lock_guard lock(state->Mutex);
                         state->Pending = nullptr;
-                        if (state->Stopped) co_return;
+                        state->Reading = false;
+                        if (state->Stopped)
+                        {
+                            state->Ready.notify_one();
+                            co_return;
+                        }
                         state->Blocks.Commit(part.data(), n);
                         state->Left -= n;
                         state->Downloaded += n;
@@ -209,6 +215,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             {
                 std::lock_guard lock(state->Mutex);
                 state->Pending = nullptr;
+                state->Reading = false;
                 if (!state->Stopped) state->Signals->Refill = false;
                 state->Failed = true;
                 state->Ready.notify_one();
@@ -245,7 +252,14 @@ namespace winrt::NoiraPlayer::Native::implementation
             return {m_state->Target, m_state->Blocks.Allocated(), m_state->Peak,
                 m_state->Blocks.Used(), m_state->Downloaded, m_state->DelayedMs};
         }
-        ~MediaReadAhead() { Stop(); }
+        ~MediaReadAhead()
+        {
+            Stop();
+            // A late completion owns its private Buffer, not a pointer into Blocks.
+            // Return the budget now. Stop alone still preserves the frozen seek prefix.
+            std::lock_guard lock(m_state->Mutex);
+            m_state->Blocks.Clear();
+        }
 
         // Only bytes committed under Mutex before Stop may cross the probe.
         // The cancelled read still owns its own buffer and cannot publish.
@@ -261,12 +275,19 @@ namespace winrt::NoiraPlayer::Native::implementation
             Windows::Foundation::IAsyncInfo pending{nullptr};
             {
                 std::lock_guard lock(m_state->Mutex);
+                if (m_state->Stopped) return;
                 m_state->Stopped = true;
                 m_state->ResumeStream = nullptr;
                 m_state->Signals->Refill = false;
                 pending = std::move(m_state->Pending);
             }
+            // Cancel is asynchronous. Wait only for the in-flight read, outside
+            // the producer lock, before closing the response and reusing the client.
+            // A stuck Windows operation cannot hold up Stop or a superseding seek.
             if (pending) try { pending.Cancel(); } catch (...) {}
+            std::unique_lock lock(m_state->Mutex);
+            if (m_state->Reading)
+                m_state->Ready.wait_for(lock, std::chrono::milliseconds(25), [&] { return !m_state->Reading; });
         }
 
         // Called only with the seek clock still frozen, immediately before

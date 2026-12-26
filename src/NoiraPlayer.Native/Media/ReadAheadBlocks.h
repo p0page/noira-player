@@ -34,10 +34,13 @@ namespace winrt::NoiraPlayer::Native::implementation
         ReadAheadBlocks() = default;
         ReadAheadBlocks(ReadAheadBlocks const&) = delete;
         ReadAheadBlocks& operator=(ReadAheadBlocks const&) = delete;
-        ~ReadAheadBlocks()
+        ~ReadAheadBlocks() { Clear(); }
+
+        void Clear() noexcept
         {
             m_blocks.clear();
             s_total.fetch_sub(m_allocated);
+            m_allocated = m_bytes = m_pending = 0;
         }
 
         uint32_t Used() const noexcept { return m_bytes; }
