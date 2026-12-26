@@ -2539,11 +2539,24 @@ namespace NoiraPlayer.App.Views
 
         private async Task SelectHarnessOptionAsync(PlaybackTransportFocusTarget origin, int selected, int desired)
         {
-            for (var i = 0; i < 30 && _drawer.FocusedIndex == null; i++) await Task.Delay(50);
+            // An unloaded glow can mask a stretched row until the next layout.
+            bool GlowsLoaded() => _drawer.Rows.All(row =>
+                row.Layer.Source is Windows.UI.Xaml.Media.Imaging.BitmapImage { PixelWidth: > 0 });
+            for (var i = 0; i < 30 && (_drawer.FocusedIndex == null || !GlowsLoaded()); i++) await Task.Delay(50);
+            MoreDrawer.UpdateLayout();
             if (_transportNavigation.DrawerOrigin != origin || _choicePage != ChoicePage.Tracks ||
                 PlaybackSettings.Visibility != Visibility.Collapsed || _drawer.Editing ||
                 _drawer.FocusedIndex != selected || !_drawer.Rows[selected].Selected)
                 throw new InvalidOperationException("Shortcut did not open its current option.");
+
+            if (!GlowsLoaded()) throw new InvalidOperationException("Shortcut glow did not load.");
+            foreach (var row in _drawer.Rows)
+            {
+                var button = row.Control;
+                if (button.ActualHeight <= 0 || Math.Abs(button.ActualHeight - button.DesiredSize.Height) > 1)
+                    throw new InvalidOperationException($"Shortcut height {button.ActualHeight} differs from requested {button.DesiredSize.Height}.");
+            }
+
             var key = desired > selected ? VirtualKey.GamepadDPadDown : VirtualKey.GamepadDPadUp;
             if (!await HandlePlaybackKeyAsync(key, false, InputPhase.Pressed) || _drawer.FocusedIndex != desired ||
                 !await HandlePlaybackKeyAsync(VirtualKey.GamepadA, false, InputPhase.Pressed) || _moreVisible)
