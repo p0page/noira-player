@@ -6,11 +6,12 @@ export const nativeRegions = {
   launch:['StreamUrlBox','ManualStartButton'], header:['StopButton'], timeline:['ProgressSlider'],
   transport:['RouteButton','RetryButton','SourceButton','AudioButton','SeekBackButton','PauseButton','ResumeButton','SeekForwardButton','SubtitleButton','MoreButton'],
   drawer:['SourceBox','AudioStreamBox','SubtitleStreamBox','SubtitleEncodingBox','InfoButton'],
+  // A pointer alternative to Back, outside the directional row sequence.
+  drawerPointer:['CloseOptionsButton'],
 };
 export function auditXaml(xaml) {
   const required=new Set(Object.values(nativeRegions).flat()), issues=[];
   for(const [tag] of xaml.replace(/<!--[\s\S]*?-->/g,'').matchAll(/<(?:\w+:)?(?:\w*Button|Slider|ComboBox|ListView|GridView|ToggleSwitch|TextBox|PasswordBox|ListBox)\b[^>]*>/g)) {
-    if(/IsTabStop="False"/.test(tag) && /Click="More_OnClick"/.test(tag) && /Name="关闭"/.test(tag)) continue;
     const name=tag.match(/\bx:Name="([^"]+)"/)?.[1];
     if(!required.delete(name)) issues.push('unmapped-native:'+(name??tag.split(/\s/)[0]));
   }

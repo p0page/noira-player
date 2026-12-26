@@ -51,7 +51,10 @@ public sealed class PlaybackMoreDrawerFocusPolicyTests
         Assert.Same(Named("PlaybackSettings").Parent, Named("ChoiceRows").Parent);
         foreach (var name in new[] { "RouteButton", "SourceButton", "AudioButton", "SubtitleButton", "MoreButton" })
             Assert.Equal("Option_OnClick", Named(name).Attribute("Click")!.Value);
-        Assert.Equal("CloseOptions_OnClick", Named("CloseOptionsButton").Attribute("Click")!.Value);
+        var close = Named("CloseOptionsButton");
+        Assert.Equal("CloseOptions_OnClick", close.Attribute("Click")!.Value);
+        Assert.Equal("False", close.Attribute("IsTabStop")!.Value);
+        Assert.Equal("关闭", close.Attribute("AutomationProperties.Name")!.Value);
         Assert.Equal("Collapsed", Named("ChoiceRows").Attribute("Visibility")!.Value);
         Assert.Equal("Wrap", Named("ChoiceDescription").Attribute("TextWrapping")!.Value);
         Assert.Null(viewport.Attribute("Padding"));
