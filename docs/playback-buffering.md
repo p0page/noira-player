@@ -1,13 +1,15 @@
 # 播放器职责、弱网预读与即时续播
 
-**实现与验收，改造前基线 `cdcd376`。** 用户按返回后应能立即按原位置继续，网络停顿时应能用已读数据维持播放，内存紧张时也能随时停止或跳转。保留现有 React、UWP、Core 和 C++/WinRT 技术栈。
+[文档首页](README.md) · [播放回归与历史对照](qa/playback-regressions.md) · [会话恢复](qa/session-recovery.md) · [验收矩阵](#6-验收矩阵)
+
+按返回后应能立即从原位置继续。网络停顿时用已读数据维持播放，内存紧张时也能随时停止或跳转。改造前的基线为 `cdcd376`。
 
 ## 已实现的范围
 
 - [播放协调器](../src/NoiraPlayer.App/Playback/PlaybackSessionCoordinator.cs)管理代次、忙碌状态、退出和最后可信位置。[上报队列](../src/NoiraPlayer.App/Playback/PlaybackReportQueue.cs)串行发送并限制上一页收尾等待。页面仍负责 XAML、菜单、选轨与定时器。Core 负责播放决策。
 - [播放进度](../src/NoiraPlayer.Web/src/catalog/playbackProgress.ts)在同一登录客户端最多保留 24 条停止快照，独立于页面缓存。正常返回不再因 120 秒到期而退回旧值；只有旧宿主沿用 30 秒兼容窗口。登出和认证失效时清理。
 - Windows 读取路径已启用[分块队列](../src/NoiraPlayer.Native/Media/ReadAheadBlocks.h)、[预算采样](../src/NoiraPlayer.Native/Media/ReadAheadMemory.h)与[水位策略](../src/NoiraPlayer.Native/Media/ReadAheadPolicy.h)。[已验证的 Xbox Series X](qa/xbox-read-ahead.md) 最高 256 MiB，桌面最高 128 MiB。其他 Xbox 正式包和预算未知的设备最高 32 MiB，压力大时继续降档。普通 HTTP 仍用原有 FFmpeg 路径。
-- 第 6 节列出验收目标。实际完成的测量与未验证项见[验证记录](store/verification.md)。未做跨响应提前拼接、用户行为预测、自动降画质或持久化本地进度。
+- 第 6 节列出验收目标。桌面测量见[三档码率对照](qa/playback-regressions.md#三档码率对照)。未做跨响应提前拼接、用户行为预测、自动降画质或持久化本地进度。
 
 ## 1. 改造前的路径与限制
 
@@ -20,7 +22,7 @@
 | [MainPage](../src/NoiraPlayer.App/MainPage.xaml.cs) 与 [App.tsx](../src/NoiraPlayer.Web/src/App.tsx) | 在后端释放后发送 `playback-returned`，有正位置才附带条目和 ticks。导航无需等待最终 HTTP 报告，页面随后最多等 6.5 秒再释放客户端 | 无有效位置、真正回到零和自然结束无法单凭正数区分。返回消息未包含实际媒体源 |
 | [BrowseCache](../src/NoiraPlayer.Web/src/catalog/browseCache.ts) | 每个登录客户端已有 24 条、30 秒的内存记录。写回首页、详情、分集、搜索及部分缓存，在映射和重载时覆盖滞后数据 | 最终发起播放直接读取传入卡片。已写入列表的旧值不会因 Map 到期自动消失。相同条目的不同版本可能混用 |
 
-历史基线见[网络与播放验收](qa/surround-people-network.md)。40 Mbit/s 的 3.8 秒突发停发用例已有改善。另一个约 12 MiB 的短片在 10 MiB 处完全停发，仍出现约 4.9 秒画面间隔。后者需要验证恢复时机，扩大单个缓冲无法产生服务器还没发出的字节。
+历史基线见[断流与恢复](qa/playback-regressions.md#断流与恢复)。40 Mbit/s 的 3.8 秒突发停发用例已有改善。另一个约 12 MiB 的短片在 10 MiB 处完全停发，仍出现约 4.9 秒画面间隔。后者需要验证恢复时机，扩大单个缓冲无法产生服务器还没发出的字节。
 
 ## 2. 先拆职责，保持行为
 
@@ -206,18 +208,21 @@ Windows 路径对带强 ETag 的可定位请求最多等待 3 秒响应头。超
 
 新 Web 接旧宿主时，只在唯一在途项目、匹配条目且位置有效时降级使用当前短窗口。旧 Web 接新宿主时继续识别现有字段。新增结构、适配器、生成物和脱敏样本同次提交，历史兼容快照不随生成重写。
 
-## 5. 实施顺序与回退
+## 5. 读取恢复的实现对照
 
-每一行独立提交。功能开关在开发配置中控制，普通用户不需要选择缓存大小。禁用动态策略时仍保留已经验证过的 Range 校验、取消和超时保护。
+读取失败时，要先区分到达片尾、用户取消和暂时没有数据。下表链接固定在当时查阅的源码版本，供排查解封装行为时比较。三者均为研究资料，不参与 Noira 的构建。
 
-| 顺序 | 可交付内容 | 进入下一步的条件 | 回退 |
-|---|---|---|---|
-| 0 | 给现有读取器和播放返回补观测，录下固定样本的基线 | 同一故障时间表可重复，能区分预读、解码、音频和呈现停顿 | 关闭采样 |
-| 1 | 从页面抽离快照与上报队列，再抽会话协调。保持 10 秒上报、30 秒本地覆盖和固定 32 MiB | 同一输入的后端调用、上报顺序、返回次数、焦点、显示模式均等价 | 逐项回退抽取提交 |
-| 2 | Web 统一续播起点，分离本地覆盖与原始值。随后单独扩展返回契约、跨会话上报顺序和读回核对 | 通过版本兼容、乱序、从头、章节、登出和完播用例 | 独立关闭读回核对及新协议消费，保留旧字段 |
-| 3 | Native 固定 32 MiB 分块存储，策略先旁路计算，记录建议容量，不改变读取节奏 | 与原环形数组字节一致，无泄漏、重复取段或误报 EOF | 恢复原环形数组 |
-| 4 | 逐档验证 64、128、256 MiB。桌面最高 128 MiB，仅已验证的 Xbox Series X 在高码率且预算充足时可升至 256 MiB。单独验证按水位限速 | 相同片源 A/B 对照显示停顿减少，首帧、跳转、取消和内存均过线 | 先关限速，再锁定 32 MiB |
-| 5 | 仅在证据显示短响应是瓶颈时做跨段衔接 | 资源版本变化、短读和取消反例全部通过 | 保持单响应预读 |
+| 实现 | 读包失败时的处理 |
+| --- | --- |
+| [mpv 的 FFmpeg 解封装器](https://github.com/mpv-player/mpv/blob/e5486b96d7d06dd148337899bfdc46bf25101663/demux/demux_lavf.c#L1675-L1689) | 片尾或取消时退出。其他错误允许连续重试十次，成功读包后清零 |
+| [Kodi 的 FFmpeg 解封装器](https://github.com/xbmc/xbmc/blob/f0232910490189b97717bc5d309aec2e5751d6d3/xbmc/cores/VideoPlayer/DVDDemuxers/DVDDemuxFFmpeg.cpp#L1010-L1019) | `EINTR` 和 `EAGAIN` 时返回空包，另行处理片尾 |
+| [VLC 的 avformat 模块](https://github.com/videolan/vlc/blob/8e476d86cfbbb00833dfd9deb2f5324b074f3ca0/modules/demux/avformat/demux.c#L820-L828) | `EAGAIN` 时允许继续，在该分支把其他读帧错误当作片尾 |
+
+Noira 的[读包恢复状态](../src/NoiraPlayer.Native/Media/FfmpegReadRecovery.h)单独处理片尾和中断。开启恢复且仍有预算时，暂时性错误或符合条件的 HTTP 读包错误最多连续重试十次，成功读包后清零。
+
+[媒体源](../src/NoiraPlayer.Native/Media/FfmpegMediaSource.cpp)限制单包恢复总预算为 24 秒。`ETIMEDOUT` 不进入读包重试。HTTP 读取器已接管重试时，外层仅对 `EAGAIN` 和 `EINTR` 这样的暂时性错误再试。FFmpeg 协议层的 `reconnect_max_retries=3` 属于另一层，不能把两个次数相乘来预测播放等待时间。
+
+### 设备验证边界
 
 [Series X 实机对照](qa/xbox-read-ahead.md)覆盖了 32、64、128 和 256 MiB。实机自动选档测试使用当时上限为 128 MiB 的版本，256 MiB 实测使用手动设档的集成包。当前 256 MiB 自动选档由[原生回归测试](../tests/NoiraPlayer.Native.Tests/HttpMediaInputTests.cpp)覆盖，仍需用发行包在实机复测。其他 Xbox 正式包上限保持 32 MiB。普通 HTTP 及其他播放后端不随 HTTPS 策略切换，分别记录覆盖范围。
 
@@ -242,10 +247,10 @@ Windows 路径对带强 ETag 的可定位请求最多等待 3 秒响应头。超
 
 **长片复测。** 在原生矩阵生成的隔离目录中运行以下命令。将示例目录替换为实际目录。使用 FFmpeg 本地生成的 120 秒 H.264 样片，不访问个人媒体库。
 
-~~~powershell
+```powershell
 node tools/quality-run/long-buffer.mjs "artifacts/quality-run/native-headless-smoke-<id>" 80 adaptive simulated
 node tools/quality-run/long-buffer.mjs "artifacts/quality-run/native-headless-smoke-<id>" 80 adaptive simulated slow
-~~~
+```
 
 - 码率取 40、80、120。第二个选项取 fixed、capacity、adaptive，分别表示固定 32 MiB 上限、只调整容量、调整容量并按水位限速。三组使用同一套超时和版本校验。
 - simulated 仅在独立测试程序里注入 1,536 MiB 配额、512 MiB 基础占用和 128 MiB 设备上限。省略该参数则采用 Windows 报告的值。桌面无打包进程可能报告 0，此时不扩容。日志中的 budget 是注入前的观测值。

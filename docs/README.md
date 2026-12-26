@@ -6,12 +6,15 @@ Noira 正在开发 1.0。首次使用请按[中文入门](../README.zh-CN.md)或
 
 | 我要做什么 | 入口 |
 | --- | --- |
+| 开始任务、提交 PR、清理工作树 | [工作树与合并](development-workflow.md#工作树与合并) |
 | 编译、注册、检查本机构建 | [Windows 开发与验证](development-workflow.md) |
 | 验证焦点、布局、播放返回或界面卡死 | [界面验收](qa/design-conformance-checklist.md) |
 | 检查登录失效、取消、切线与续播 | [会话恢复验收](qa/session-recovery.md) |
 | 增加真实样本，运行回归或比较两个版本 | [准备样本](qa/private/README.md) · [播放验证](qa/playback-core-quality-validation.md) |
-| 检查 Xbox 直放、字幕、音频和显示模式 | [实机检查](native-playback-smoke-tests.md) |
-| 检查 1.0 候选包、审核要求与未验证项 | [商店提交准备](store/README.md) |
+| 排查音轨切换、断流、预读和画面停顿 | [播放回归与历史对照](qa/playback-regressions.md) · [本地 Emby 实验](qa/local-emby-lab.md) |
+| 复现外挂字幕乱码、切换编码 | [字幕编码与样本矩阵](qa/subtitle-encoding/README.md) |
+| 检查 Xbox 直放、字幕、音频和显示模式 | [实机检查](qa/xbox-playback.md) · [Series X 预读](qa/xbox-read-ahead.md) · [HDR 开播停顿](qa/xbox-hdr-startup.md) |
+| 检查 1.0 候选包、审核要求与未验证项 | [商店提交准备](store/README.md) · [候选验证记录](store/verification.md) |
 
 ## 参考资料
 

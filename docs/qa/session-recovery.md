@@ -1,5 +1,7 @@
 # 会话恢复验收
 
+[文档首页](../README.md) · [界面与手柄](design-conformance-checklist.md) · [播放验证](playback-core-quality-validation.md)
+
 ## 并发如何判定
 
 宿主在发出请求前记录本地账号、当前会话和复核轮次。每次换令牌、切换账号、切换当前线路或删除账号，原会话的凭据复核资格随之失效。即使从 A 切到 B 又切回 A，第一轮 A 的结果也不能改变第二轮 A。

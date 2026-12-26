@@ -2,6 +2,30 @@
 
 [文档首页](README.md) · [安装环境与首次启动](../README.zh-CN.md#在-windows-上构建和运行) · [播放验证](qa/playback-core-quality-validation.md)
 
+## 工作树与合并
+
+主目录保留在 `main`。先在主目录运行 `git worktree list`，已有任务工作树时直接复用。新任务从 `origin/main` 开始，下例用 `fix-audio` 作为任务名。
+
+```powershell
+git fetch origin
+git worktree add --no-track -b fix-audio .worktrees/fix-audio origin/main
+Set-Location -LiteralPath .worktrees/fix-audio
+node tools/harness/run.mjs --plan
+```
+
+需要真实账号时按[样本配置](qa/private/README.md)设置 `NOIRA_QA_CONFIG`，只传主目录中配置文件的绝对路径。按[评审规则](../AGENTS.md#worktrees-and-reviews)自查改动和测试结果，完成独立评审。只推送任务分支，通过 PR 合入 `main`。
+
+在 GitHub 确认 PR 已合并后，回到主目录，用 `git status --short --branch` 确认仍在 `main` 且工作区干净。先同步，再核对任务目录和安装位置。
+
+```powershell
+git fetch origin
+git merge --ff-only origin/main
+git -C .worktrees/fix-audio status --short --ignored
+Get-AppxPackage -Name '*Noira*' | Select-Object Name, InstallLocation
+```
+
+确认没有进程或已注册的应用使用该目录，先保留独有的改动、未跟踪文件和本机验证记录。有疑问就保留工作树。确认安全后执行 `git worktree remove .worktrees/fix-audio`，再用 `git worktree list` 核对。
+
 ## Modern .NET / VS2026
 
 常规编译、发布、注册和商店候选包默认包含 Dolby Vision Profile 5 支持，输出至 `bin/Dv5`。仅在明确需要审核预案时给 `Build-NoiraModernUwp.ps1` 传 `-DisableDv5`。
@@ -48,7 +72,7 @@ node tools/harness/run.mjs --module core
 | 完整 Windows 功能回归 | `node tools/harness/run.mjs --full --target qa` |
 | 单独比较 Web 切页性能 | `node tools/harness/run.mjs --perf --case focus-web` |
 
-应用回归使用已安装且与当前代码匹配的普通 Release 包，脚本从外部操作界面，不替换应用。真实播放会更新测试账号的观看记录。完整回归还需要[本地 Emby 实验](qa/local-emby-lab.md)。功能回归与性能比较分别报告。另见 [UI 变更完成条件](qa/design-conformance-checklist.md#ui-变更完成条件)和 [Xbox 显示与播放](native-playback-smoke-tests.md)。
+应用回归使用已安装且与当前代码匹配的普通 Release 包，脚本从外部操作界面，不替换应用。真实播放会更新测试账号的观看记录。完整回归还需要[本地 Emby 实验](qa/local-emby-lab.md)。功能回归与性能比较分别报告。另见 [UI 变更完成条件](qa/design-conformance-checklist.md#ui-变更完成条件)和 [Xbox 显示与播放](qa/xbox-playback.md)。
 
 需要跳过选片步骤定位播放器问题时，使用[单个场景采集](qa/playback-core-quality-validation.md)中的 Debug 指令。保存 `Write-AppQualityRunCommand.ps1 -SummaryPath` 生成的指令摘要，将它交给 `Export-AppQualityRunReports.ps1 -CommandSummaryPath` 并指定空输出目录。导出工具核对应用包、采集时间、片源和运行样本。`-RequireQualityPass` 在质量结果未通过时保留报告并返回错误。此类诊断只能说明目标场景，主页导航、选片和续播仍通过 Release 界面验证。
 
