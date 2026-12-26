@@ -54,6 +54,20 @@ describe('host input adapter', () => {
     }
   });
 
+  it.each([[220, true], [221, false]] as const)(
+    'measures the Xbox Back echo window from release, with a second input %i ms later',
+    (elapsed, echo) => {
+      let now = 0;
+      const deduper = new HostInputKeyDeduper(() => now, undefined, () => true);
+      const key = { key: 'Escape', isTrusted: true };
+      expect(deduper.shouldSuppressNativeEvent({ ...key, type: 'keydown' })).toBe(false);
+      now += 350;
+      deduper.shouldSuppressNativeEvent({ ...key, type: 'keyup' });
+      now += elapsed;
+      expect(deduper.shouldSuppressHostInput(createInput('back', 'pressed', 'gamepad'))).toBe(echo);
+    },
+  );
+
   it('a missing DOM keyup from a paired Back cannot swallow the next physical B', () => {
     const deduper = new HostInputKeyDeduper(() => 100, undefined, () => true);
     const down = createInput('back', 'pressed', 'gamepad');

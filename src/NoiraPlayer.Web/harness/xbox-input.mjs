@@ -427,8 +427,11 @@ try {
     await focused(favorite);
     await press('rightShoulder');
     await checkResume(0);
-    await press('leftShoulder');
+    // Check the first action while held. Playwright's focus checks can take
+    // longer than the gap between the 150 ms replay and the echo deadline.
+    await send('leftShoulder', 'pressed');
     await focused(favorite);
+    await send('leftShoulder', 'released');
     await page.waitForTimeout(150);
     await page.keyboard.press('PageUp'); // delayed LB echo
     await focused(favorite);
@@ -521,8 +524,10 @@ try {
     await focused(info);
     await press('accept');
     await focused(closePanel);
-    await page.keyboard.press('Escape');
+    // Same release-relative timing with the DOM channel arriving first.
+    await page.keyboard.down('Escape');
     await focused(info);
+    await page.keyboard.up('Escape');
     await page.waitForTimeout(150);
     await press('back');
     await focused(info);
