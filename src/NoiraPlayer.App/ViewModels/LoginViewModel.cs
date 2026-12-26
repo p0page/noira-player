@@ -131,6 +131,11 @@ namespace NoiraPlayer.App.ViewModels
                 Status = "Enter a valid Emby server URL.";
                 return false;
             }
+            catch (NoiraPlayer.Core.Emby.ParentalControlException)
+            {
+                ErrorCode = "parental-control";
+                return false;
+            }
             catch (HttpRequestException ex)
             {
                 ErrorCode = ex.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pencil, Plus, Route, Server, Trash2 } from 'lucide-react';
 import { requestBridge, type BootstrapResult, type SavedServer, type ServerChange, type ServerRoute } from '../bridge';
 import { bilingual as b } from '../i18n';
@@ -32,21 +32,37 @@ interface Props {
   initial: 'home' | 'switch' | 'list';
   close: () => void;
   openServers?: () => void;
+  onExpired?: (id: string) => void;
   onResult: (result: BootstrapResult) => Promise<void>;
 }
 
-export function ServerRoutes({ server, directory, xbox, initial, close, openServers, onResult }: Props) {
+export function ServerRoutes({ server, directory, xbox, initial, close, openServers, onResult, onExpired }: Props) {
   const [view, setView] = useState<View>(initial);
   const [target, setTarget] = useState<ServerRoute>();
   const [error, setError] = useState('');
+  const [confirmation, confirm] = useState('');
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
+  const generation = useRef(0);
+  const requestId = useRef('');
+  function cancel() {
+    generation.current++;
+    if (lock.current) {
+      lock.current = false;
+      void requestBridge('servers.change', { action: 'cancel', revision: directory.revision!, serverId: server.id, cancelRequestId:requestId.current }).catch(() => {});
+    }
+  }
+  useEffect(() => cancel, []);
   const routes = server.routes ?? [];
   const multi = routes.length > 1;
   const title = serverName(server, directory.servers);
-  function show(next: View) { setError(''); setView(next); }
+  function show(next: View) { confirm(''); setError(''); setView(next); }
   function back() {
-    if (lock.current) return;
+    if (lock.current) {
+      cancel();
+      setBusy(false);
+      return;
+    }
     if (view === 'form') show('list');
     else if (view === 'remove' || view === 'replace') show('form');
     else if (view === 'list' && initial !== 'list' && (initial !== 'switch' || multi)) show(initial);
@@ -54,35 +70,79 @@ export function ServerRoutes({ server, directory, xbox, initial, close, openServ
   }
   useRoutePanelInput(view !== 'form', busy, back);
 
+  function selectedRoute(result: BootstrapResult, routeId?: string) {
+    const saved = result.servers?.find(entry => entry.id === server.id);
+    return !!saved?.routes?.some(route => route.id === routeId && route.url === saved.serverUrl);
+  }
+
   async function change(data: Omit<ServerChange, 'revision' | 'serverId'>) {
     if (lock.current) return;
+    const destination = data.routeUrl || routes.find(r => r.id === (data.replacementId || data.routeId))?.url;
+    const confirmed = confirmation && destination === confirmation ? { confirmedUrl: confirmation } : {};
+    confirm('');
+    const operation = ++generation.current;
     lock.current = true;
     setBusy(true);
     setError('');
     try {
       const result = await requestBridge('servers.change', {
-        ...data, revision: directory.revision!, serverId: server.id,
-      }, { timeoutMs: 60000 });
+        ...data, ...confirmed, revision: directory.revision!, serverId: server.id,
+      }, { timeoutMs: 60000, onRequestId: id => { requestId.current = id; } });
+      if (operation !== generation.current) return;
       await onResult(result);
-      if (data.action === 'route-select') close();
-      else show('list');
+      if (operation !== generation.current) return;
+      if (data.action !== 'route-select') show('list');
+      else if (selectedRoute(result, data.routeId)) close();
+      else setError(b('未确认切换成功，请检查当前线路后重试。', 'Switch not confirmed. Check the selected route and retry.'));
     } catch (cause) {
+      if (operation !== generation.current) return;
       const code = cause instanceof Error && 'code' in cause ? cause.code : '';
+      if (code === 'route-confirm' && destination) {
+        confirm(destination);
+        setError(b('服务器未提供完整标识。再次确认将向以下地址发送当前登录令牌，仅在信任该地址时继续。',
+          'Server ID missing. Confirm again only if you trust this address with your sign-in token.') + ' ' + destination);
+        return;
+      }
+      if (code === 'server-expired' && onExpired) {
+        setError(b('线路尚未更改。登录后请再次确认。', 'Route unchanged. Confirm again after signing in.'));
+        onExpired(server.id);
+        return;
+      }
+      if (!code && requestId.current && cause instanceof Error && /timed out/i.test(cause.message)) void requestBridge('servers.change', {action:'cancel', revision:directory.revision!,
+        cancelRequestId:requestId.current}).catch(() => {});
       if (code === 'server-changed' || !code || code === 'bridge-failed') {
         try {
-          await onResult(await requestBridge('auth.bootstrap'));
-          close();
-          return;
-        } catch { /* Keep the error visible if the host is unavailable. */ }
+          const updated = await requestBridge('auth.bootstrap');
+          if (operation !== generation.current) return;
+          await onResult(updated);
+          if (data.action === 'route-select' && selectedRoute(updated, data.routeId)) {
+            close();
+            return;
+          }
+        } catch { /* The operation is still unconfirmed. */ }
+        setError(code === 'server-changed'
+          ? b('线路列表已更新，请重新选择后重试。', 'Routes changed. Check your selection and try again.')
+          : b('未确认操作结果，请检查当前线路后重试。', 'Change not confirmed. Check the selected route and retry.'));
+        return;
       }
-      setError(code === 'route-duplicate' ? b('该地址已添加。', 'This address is already saved.')
+      setError(code === 'parental-control' ? b('家长控制限制了访问。', 'Access restricted by parental controls.')
+        : code === 'access-denied' ? b('当前账号无权访问。', 'Access denied.')
+        : code === 'session-unavailable' ? b('暂时无法验证当前线路，原线路未变，请重试。', 'Could not verify the current route. Try again.')
+        : code === 'route-duplicate' ? b('该地址已添加。', 'This address is already saved.')
         : code === 'route-address' ? b('请填写有效的 HTTP 或 HTTPS 地址。', 'Enter a valid HTTP or HTTPS address.')
         : code === 'route-mismatch' ? b('无法确认是同一台服务器，已保留原线路。', 'Could not match the server. Original route kept.')
-        : code === 'server-expired' ? b('请重新登录。', 'Sign in again.')
+        : code === 'route-current-identity' ? b('缺少服务器标识，请恢复原线路后重试，或单独添加服务器。', 'Missing server ID. Restore the original route and retry, or add a separate server.')
+        : code === 'route-identity-timeout' ? b('验证目标线路超时，请重试。', 'Route verification timed out. Try again.')
+        : code === 'route-identity' ? b('无法读取目标线路的 Emby 服务器信息，请检查地址。', 'Could not read Emby server information on this route. Check its address.')
+        : code === 'route-redirect' ? b('线路地址发生重定向，请填写最终的 Emby 地址。', 'The route redirects. Enter the final Emby address.')
+        : code === 'route-account-timeout' ? b('目标线路的账户验证超时，请重试。', 'Account verification timed out on this route. Try again.')
+        : code === 'route-account-denied' ? b('目标线路拒绝了当前账户，原线路登录有效。请检查目标地址。', 'This route rejected the current account. Check your sign-in.')
+        : code === 'route-account' ? b('无法通过目标线路访问媒体库，请检查代理或网络。', 'Could not access the library on this route. Check its proxy or network.')
+        : code === 'server-busy' ? b('请等当前操作结束后再试。', 'Wait for the current operation to finish and try again.')
+        : code === 'server-expired' ? b('请在切换服务器页选择「… → 重新登录」。', 'Sign in again from the server menu.')
         : b('操作失败，原线路已保留。请检查地址后重试。', 'Route unchanged. Check the address and retry.'));
     } finally {
-      lock.current = false;
-      setBusy(false);
+      if (operation === generation.current) { lock.current = false; setBusy(false); }
     }
   }
 
@@ -96,7 +156,7 @@ export function ServerRoutes({ server, directory, xbox, initial, close, openServ
     return { title, detail: showAddress ? r.url : undefined, keepOpen: true, selected: active(r), choose };
   };
   if (view === 'form') return <RouteEditor {...{ xbox, target, feedback, busy, back }}
-    onClearError={() => setError('')} current={!!target && active(target)} remove={multi && target
+    onClearError={() => { setError(''); confirm(''); }} current={!!target && active(target)} remove={multi && target
       ? () => show(active(target) ? 'replace' : 'remove') : undefined}
     save={(routeUrl, alias) => void change({ action: target ? 'route-edit' : 'route-add',
       routeId: target?.id, routeUrl, alias })} />;

@@ -5,11 +5,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { keepAlive } from './navigation/browseTabs';
 import { FocusProvider } from './focus/FocusProvider';
-import { requestBridge } from './bridge';
+import { requestBridge, subscribeHostLifecycle } from './bridge';
 import { loadHomeCatalog, loadLibraryLatestCatalog } from './catalog/homeCatalog';
 import { createEmbyFetchTransport } from './transport';
 
-vi.mock('./bridge', async original => ({ ...await original<typeof import('./bridge')>(), requestBridge: vi.fn() }));
+vi.mock('./bridge', async original => ({ ...await original<typeof import('./bridge')>(), requestBridge: vi.fn(), subscribeHostLifecycle: vi.fn(() => () => {}) }));
 vi.mock('./catalog/homeCatalog', async original => ({
   ...await original<typeof import('./catalog/homeCatalog')>(), loadHomeCatalog: vi.fn(), loadLibraryLatestCatalog: vi.fn(),
 }));
@@ -96,6 +96,72 @@ describe('route handoff without measured layout', () => {
       servers: [{ ...servers[0], serverUrl: routes[index].url, routes, alias: '', number: 3 }] };
   }
 
+  const expired = () => ({ ...withRoutes(), activeServerId: '', session: null, revision: 'expired',
+    servers: withRoutes().servers.map(s => ({...s, expired:true})) });
+  const notify = (scope = 'alpha') => vi.mocked(subscribeHostLifecycle).mock.calls.slice(-2).forEach(([listener]) => listener({
+    type: 'host.lifecycle', event: 'session-expired', scope, serverId: 'alpha',
+  }));
+
+  it('coalesces expiry notices, ignores stale scopes and allows Back without signing in', async () => {
+    setup(false, withRoutes());
+    await active(resume(0));
+    act(() => notify('old'));
+    expect(requestBridge).toHaveBeenCalledTimes(1);
+    mockBridge().mockResolvedValueOnce(expired());
+    act(() => { for (let n=0;n<10;n++) notify(); });
+    await active('auth:password');
+    expect(requestBridge).toHaveBeenCalledTimes(2);
+    expect(target('auth:server-url')).toBeNull();
+    expect(document.querySelector('.renewal-address [aria-disabled=true]')?.textContent).toBe('https://alpha.invalid');
+    expect(document.querySelector('.renewal-address')?.textContent).toContain('添加服务器');
+    press('Escape');
+    await active('server:select');
+    expect(requestBridge).toHaveBeenCalledTimes(2);
+  });
+
+  it('cancels an in-flight login and ignores a late success', async () => {
+    setup(false, withRoutes());
+    await active(resume(0));
+    mockBridge().mockResolvedValueOnce(expired());
+    act(() => notify());
+    await active('auth:password');
+    let finish!: (value: unknown) => void;
+    mockBridge().mockImplementationOnce(() => new Promise(resolve => {finish = resolve;}))
+      .mockResolvedValueOnce(expired());
+    await open('auth:submit');
+    await waitFor(() => expect(mockBridge().mock.calls.at(-1)?.[0]).toBe('auth.login'));
+    press('Escape');
+    await active('server:select');
+    expect(mockBridge().mock.calls.at(-1)?.[1]).toMatchObject({action:'cancel'});
+    await act(async () => finish(withRoutes()));
+    expect(target('server:select')).toBeTruthy();
+    expect(loadHomeCatalog).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a route draft through renewal and does not replay a write', async () => {
+    setup(false, withRoutes());
+    await active(resume(0));
+    await open('guide:logout');
+    await open('choice:2');
+    await waitFor(() => expect(document.querySelector('.route-list')).toBeTruthy());
+    await open('choice:2');
+    await active('route:url');
+    fireEvent.change(target('route:url')!, { target: { value: 'third.invalid' } });
+    mockBridge().mockRejectedValueOnce(Object.assign(new Error('expired'), { code: 'server-expired' }))
+      .mockResolvedValueOnce(expired());
+    await open('route:save');
+    await active('auth:password');
+    mockBridge().mockResolvedValueOnce({ ...withRoutes(), revision: 'renewed',
+      session: {...withRoutes().session, scope:'new'} });
+    await open('auth:submit');
+    await waitFor(() => expect(target('auth:password')).toBeNull());
+    expect((target('route:url') as HTMLInputElement).value).toContain('third.invalid');
+    expect(mockBridge().mock.calls.filter(call => call[0] === 'servers.change')).toHaveLength(1);
+    press('Escape');
+    await waitFor(() => expect(document.querySelector('.route-list')).toBeTruthy());
+    expect(mockBridge().mock.calls.filter(call => call[0] === 'servers.change')).toHaveLength(1);
+  });
+
   it('switches trusted routes without changing the planet name, home position or account', async () => {
     setup(false, withRoutes());
     await active(resume(0));
@@ -129,6 +195,50 @@ describe('route handoff without measured layout', () => {
     await active('choice:1');
     press('Escape');
     await active('server:routes');
+  });
+
+  it('keeps the route menu open after refreshing an unconfirmed selection', async () => {
+    setup(false, withRoutes());
+    await active(resume(0));
+    await open('guide:logout');
+    await active('choice:0');
+    mockBridge().mockRejectedValueOnce(Object.assign(new Error('stale'), { code: 'server-changed' }))
+      .mockResolvedValueOnce({ ...withRoutes(), revision: 'refreshed' });
+    await open('choice:1');
+    await waitFor(() => expect(document.querySelector('.route-panel [role="alert"]')?.textContent)
+      .toContain('线路列表已更新'));
+    expect(target('choice:0')?.getAttribute('aria-pressed')).toBe('true');
+    mockBridge().mockResolvedValueOnce(withRoutes(1));
+    await open('choice:1');
+    await active('guide:logout');
+    expect(requestBridge).toHaveBeenCalledWith('servers.change',
+      { action: 'route-select', revision: 'refreshed', serverId: 'alpha', routeId: 'b' }, expect.anything());
+  });
+
+  it('closes the route menu when a refreshed directory confirms the requested change', async () => {
+    setup(false, withRoutes());
+    await active(resume(0));
+    await open('guide:logout');
+    await active('choice:0');
+    mockBridge().mockRejectedValueOnce(new Error('response lost')).mockResolvedValueOnce(withRoutes(1));
+    await open('choice:1');
+    await active('guide:logout');
+    expect(document.querySelector('.route-panel')).toBeNull();
+    await open('guide:logout');
+    await active('choice:1');
+    expect(target('choice:1')?.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('distinguishes target account rejection from a connection failure', async () => {
+    setup(false, withRoutes());
+    await active(resume(0));
+    await open('guide:logout');
+    await active('choice:0');
+    mockBridge().mockRejectedValueOnce(Object.assign(new Error('denied'), { code: 'route-account-denied' }));
+    await open('choice:1');
+    await waitFor(() => expect(document.querySelector('.route-panel [role="alert"]')?.textContent)
+      .toContain('拒绝了当前账户'));
+    expect(target('choice:0')?.getAttribute('aria-pressed')).toBe('true');
   });
 
   it('adds a second endpoint without a server name field or a redundant enter button', async () => {

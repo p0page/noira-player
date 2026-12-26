@@ -6,6 +6,7 @@ using Microsoft.Web.WebView2.Core;
 using NoiraPlayer.App.Input;
 using NoiraPlayer.App.Navigation;
 using NoiraPlayer.App.Services;
+using NoiraPlayer.App.Storage;
 using NoiraPlayer.App.Web;
 using NoiraPlayer.App.Views;
 using NoiraPlayer.Core.Diagnostics;
@@ -101,8 +102,29 @@ namespace NoiraPlayer.App
             TryPostHomeNavigationRequested();
         }
 
+        private string? _notifiedScope;
+
+        private void OnSessionExpired(string id)
+        {
+            _ = Dispatcher.RunAsync(CoreDispatcherPriority.Normal, NotifySessionExpired);
+        }
+
+        private void NotifySessionExpired()
+        {
+            if (_playbackLaunchInFlight || _playbackNavigationPending || !IsLoaded ||
+                _webBridge.PendingExpiry() is not { } message || message.Scope == _notifiedScope ||
+                ShellWebView.CoreWebView2 is not { } core) return;
+            try
+            {
+                core.PostWebMessageAsJson(Wire.Serialize(message));
+                _notifiedScope = message.Scope;
+            }
+            catch (Exception) { InputDiagnosticsLog.Write("Session notice deferred."); }
+        }
+
         private async void MainPage_OnLoaded(object sender, RoutedEventArgs e)
         {
+            SessionRecovery.Shared.Expired += OnSessionExpired;
             EnsureBrowseInputRegistration();
             if (RecoveryPanel.Visibility == Visibility.Visible)
             {
@@ -178,6 +200,7 @@ namespace NoiraPlayer.App
 
         private void MainPage_OnUnloaded(object sender, RoutedEventArgs e)
         {
+            SessionRecovery.Shared.Expired -= OnSessionExpired;
             MarkWebInputNotReady();
             _browseInputRegistration?.Dispose();
             _browseInputRegistration = null;
@@ -748,6 +771,7 @@ namespace NoiraPlayer.App
             finally
             {
                 _playbackLaunchInFlight = false;
+                NotifySessionExpired();
             }
 
             if (!_playbackNavigationPending)
@@ -815,6 +839,7 @@ namespace NoiraPlayer.App
             if (sender is PlaybackPage page)
             {
                 _returnMessage.PlaybackId = page.PlaybackId;
+                if (page.ResumeAfterLogin) _returnMessage.ResumeAfterLogin = true;
                 if (page.ChangedRoute is { } session)
                     _returnMessage.RouteDirectory = _webBridge.RefreshRoute(session);
                 if (page.ReturnProgress is { } progress)
@@ -827,6 +852,7 @@ namespace NoiraPlayer.App
                     _returnMessage.MediaSourceId = progress.MediaSourceId;
                     _returnMessage.PositionTicks = progress.PositionTicks;
                     _returnMessage.Completed = page.PlaybackCompleted;
+                    _ = _webBridge.RememberStopAsync(_returnMessage, page.StopReport);
                     if (page.PlaybackId is { Length: > 0 } id)
                         _ = PublishReportResultAsync(page.StopReport, id, _document);
                 }
@@ -892,6 +918,7 @@ namespace NoiraPlayer.App
                             _returnMessage));
                         _returnMessage = new();
                         _playbackNavigationPending = false;
+                        NotifySessionExpired();
                         _playbackReturnObserved = false;
                         _playbackTeardownCompleted = false;
                         ShellWebView.Focus(FocusState.Programmatic);

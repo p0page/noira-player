@@ -146,6 +146,11 @@ namespace NoiraPlayer.App.Navigation
                 subtitleStreamIndex: selection == null ? SubtitleStreamIndex : selection.SubtitleStreamIndex ?? -1,
                 subtitleLanguage: SubtitleLanguage, playbackId: PlaybackId);
 
+        internal PlaybackLaunchRequest WithSource(string sourceId) =>
+            sourceId == MediaSourceId ? this : new PlaybackLaunchRequest(ItemId, ItemName, StartPositionTicks,
+                sourceId, RuntimeTicks, ForceSdrOutput, subtitleStreamIndex: SubtitleStreamIndex == -1 ? -1 : null,
+                subtitleLanguage: SubtitleLanguage, playbackId: PlaybackId);
+
         public bool IsQualityRun => !string.IsNullOrWhiteSpace(QualityRunId);
 
         public bool HasDirectStreamUrl => !string.IsNullOrWhiteSpace(DirectStreamUrl);

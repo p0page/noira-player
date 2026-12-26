@@ -22,6 +22,19 @@ public sealed class PlaybackTransportFocusPolicyTests
     }
 
     [Fact]
+    public void Login_required_keeps_retry_and_route_reachable_without_moving_focus_to_a_notice()
+    {
+        var retry = PlaybackTransportFocusTarget.Retry;
+        var route = PlaybackTransportFocusTarget.Route;
+        PlaybackTransportFocusTarget Move(PlaybackTransportFocusTarget from, PlaybackTransportFocusDirection direction) =>
+            PlaybackTransportFocusPolicy.Move(from, direction, false, false, false, false, true, true,
+                routeEnabled: true, retryEnabled: true);
+        Assert.Equal(route, Move(retry, PlaybackTransportFocusDirection.Left));
+        Assert.Equal(retry, Move(route, PlaybackTransportFocusDirection.Right));
+        Assert.Equal(PlaybackTransportFocusTarget.Stop, Move(route, PlaybackTransportFocusDirection.Left));
+    }
+
+    [Fact]
     public void Multiple_routes_keep_transport_centered_and_reachable_in_both_directions()
     {
         var order = new[] { PlaybackTransportFocusTarget.Stop, PlaybackTransportFocusTarget.Route,

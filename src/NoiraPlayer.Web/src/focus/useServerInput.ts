@@ -2,8 +2,7 @@ import { useGlobalInputHandler, useNoiraFocusRegistry } from './FocusProvider';
 
 export function useRoutePanelInput(enabled: boolean, busy: boolean, back: () => void) {
   useGlobalInputHandler(input => {
-    if (busy) return true;
-    if (input.command !== 'back') return false;
+    if (input.command !== 'back') return busy;
     if (input.phase === 'pressed') back();
     return true;
   }, enabled);

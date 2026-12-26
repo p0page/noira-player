@@ -13,6 +13,8 @@ namespace winrt::NoiraPlayer::Native::implementation
     struct ReadAheadSignals
     {
         std::atomic<bool> Presented{}, Paused{};
+        // Suspension is process-wide. A user pause only stops consumption.
+        inline static std::atomic<bool> Suspended{};
         std::atomic<uint64_t> BitRate{};
         // Set only when the consumer is about to run dry on sustained low
         // supply. The current producer releases the hold on fill or failure.

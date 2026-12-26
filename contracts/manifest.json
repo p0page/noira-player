@@ -49,6 +49,7 @@
     "HostActivatedHomeEvent",
     "HostPlaybackReturnedEvent",
     "HostPresenceEvent",
+    "HostSessionExpiredEvent",
     "HostPlaybackReportEvent",
     "HostMemoryPressureEvent"
   ],

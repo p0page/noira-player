@@ -1,3 +1,14 @@
+.server-stage.session-renewal { z-index: 130; }
+.renewal-address [role="textbox"] {
+  padding: .7em 1.15em;
+  overflow-wrap: anywhere;
+  background: var(--auth-glass);
+  border-radius: .68em;
+  box-shadow: var(--surface-edge);
+}
+.session-background { display: contents; }
+.session-background[inert] { visibility: hidden; }
+
 .server-stage {
   position: fixed;
   inset: 0;

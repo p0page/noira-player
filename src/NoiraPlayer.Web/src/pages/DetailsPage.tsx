@@ -21,7 +21,19 @@ import {
   type TrackSelection,
 } from './mediaChoices';
 
+import type { LocalPlaybackStop } from '../bridge';
+
+export function localPosition(item: MediaItem, stop?: LocalPlaybackStop, source?: string) {
+  if (!stop || stop.itemId !== item.id || stop.completed || item.unavailable ||
+      !Number.isSafeInteger(stop.positionTicks) || stop.positionTicks <= 0 ||
+      (stop.mediaSourceId && stop.mediaSourceId !== (source || item.mediaSourceId)) ||
+      (item.lastPlayedAt && item.lastPlayedAt > stop.stoppedAt) ||
+      stop.positionTicks === (item.resumeBase ? item.resumeBase.ticks : item.startPositionTicks)) return;
+  return stop.positionTicks;
+}
+
 export interface DetailsPageProps {
+  localStop?: LocalPlaybackStop;
   peopleClient?: PeopleClient;
   initialCast?: CastReturn & { selection: TrackSelection };
   onWork?: (id: string, snapshot: CastReturn & { selection: TrackSelection }, signal: AbortSignal) => Promise<boolean>;
@@ -59,7 +71,7 @@ export function resolveDetailsAtmosphereUrl(artwork: MediaArtwork) {
 
 export function DetailsPage({
   episodes = [], onEpisode, peopleClient, initialCast, onWork,
-  item, busy = false, restoreRequest, onPlay, resolvePosition, onUpdate, onBack, onLayerChange,
+  item, localStop, busy = false, restoreRequest, onPlay, resolvePosition, onUpdate, onBack, onLayerChange,
 }: DetailsPageProps) {
   const panelTitles = getPanelTitles();
   const [selection, setSelection] = useState<TrackSelection>(initialCast?.selection ?? {});
@@ -84,6 +96,7 @@ export function DetailsPage({
     resolveSelection(item, selection);
   const versions = item.versions ?? [];
   const position = resolvePosition?.(item, source?.id) ?? item.startPositionTicks ?? 0;
+  const local = localPosition(item, localStop, source?.id);
   const resume = position > 0 && (!runtime || position < runtime);
   const atmosphere = resolveDetailsAtmosphereUrl(item.artwork);
   const images = artworkCandidates(item, 'wide');
@@ -103,7 +116,7 @@ export function DetailsPage({
   ].filter(option => !!option);
   const hasChapters = !!item.chapters?.length && !item.unavailable;
   const keys = [
-    'play', ...(showEpisodes ? ['episodes'] : []), ...(resume ? ['restart'] : []), ...(onUpdate ? ['favorite', 'played'] : []),
+    'play', ...(local ? ['local'] : []), ...(showEpisodes ? ['episodes'] : []), ...(resume ? ['restart'] : []), ...(onUpdate ? ['favorite', 'played'] : []),
     ...(hasChapters ? ['chapters'] : []), ...options.map(option => option.key), 'info',
     ...(onBack ? ['back'] : []),
   ].map(actionKey).concat(credits.map((_, index) => castKey(index)));
@@ -217,6 +230,10 @@ export function DetailsPage({
                 disabled={busy || item.unavailable} onSelect={() => onPlay(playback(resume ? position : 0))}>
                 {item.unavailable ? t('暂无片源') : resume ? t('继续播放') : t('播放')}
               </OrbitAction>
+              {local && <Focusable focusKey={actionKey('local')} disabled={busy}
+                onSelect={() => onPlay(playback(local), true)}>
+                {bilingual('从本机 ' + minutes(local) + ' 分钟继续', 'Resume locally at ' + minutes(local) + ' min')}
+              </Focusable>}
               {showEpisodes && <Focusable focusKey={actionKey('episodes')} aria-haspopup="dialog"
                 onSelect={() => { setSeason(seasonKey(item)); setPanel('episodes'); }}>
                 <ListVideo />{t('选集')}

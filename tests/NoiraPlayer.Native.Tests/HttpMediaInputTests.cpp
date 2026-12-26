@@ -318,6 +318,8 @@ int main(int argc, char** argv)
                     for (int i = 0; i < count; ++i) assert(buffer[i] == (pos+i)%251);
                 };
                 check();
+                const auto pausedAt = stream.Position();
+                signals->Paused = true;
                 auto until = std::chrono::steady_clock::now() + std::chrono::seconds(8);
                 while (stream.BufferSnapshot().Available < minimum &&
                     std::chrono::steady_clock::now() < until)
@@ -326,7 +328,8 @@ int main(int argc, char** argv)
                 assert(sample.Target == cap*mb && sample.Peak <= sample.Target);
                 assert(sample.Available >= minimum);
                 std::cout << "capacity " << cap << " bytes " << sample.Available << std::endl;
-                signals->Paused = true;
+                assert(stream.Position() == pausedAt);
+                signals->Paused = false;
                 while (stream.Position() < stream.Size()) check();
                 assert(stream.Read(buffer.data(), 1) == AVERROR_EOF);
             };

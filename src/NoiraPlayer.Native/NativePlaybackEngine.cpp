@@ -1,4 +1,6 @@
 ﻿#include "pch.h"
+#include "Media/ReadAheadPolicy.h"
+#include <winrt/Windows.ApplicationModel.Core.h>
 #include "NativePlaybackEngine.h"
 #include "NativePlaybackDiagnostics.h"
 #include "NativePlaybackQualityMetrics.h"
@@ -123,6 +125,12 @@ namespace winrt::NoiraPlayer::Native::implementation
                   return OnGraphHdrOutputChanged(desiredHdrOutput, preferredRefreshRate);
               }))
     {
+        // Register once for the process, without capturing a graph or engine.
+        using Windows::ApplicationModel::Core::CoreApplication;
+        static const auto suspending = CoreApplication::Suspending(
+            [](auto const&, auto const&) { ReadAheadSignals::Suspended = true; });
+        static const auto resuming = CoreApplication::Resuming(
+            [](auto const&, auto const&) { ReadAheadSignals::Suspended = false; });
         UpdateDisplayStatus(m_hdr.Probe());
     }
 

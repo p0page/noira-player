@@ -17,6 +17,7 @@
     <Compile Include="..\..\src\NoiraPlayer.App\Web\WebHostInputMessageSerializer.cs" Link="Input\WebHostInputMessageSerializer.cs" />
     <Compile Include="..\..\src\NoiraPlayer.App\Web\WebInputSession.cs" Link="Input\WebInputSession.cs" />
     <Compile Include="..\..\src\NoiraPlayer.App\Web\WebHostControlMessage.cs" Link="Input\WebHostControlMessage.cs" />
+    <Compile Include="..\..\src\NoiraPlayer.App\Storage\SessionRecovery.cs" Link="Storage\SessionRecovery.cs" />
     <Compile Include="..\..\src\NoiraPlayer.App\Storage\ApplicationDataSessionStore.cs" Link="Storage\ApplicationDataSessionStore.cs" />
     <Compile Include="..\..\src\NoiraPlayer.App\Storage\PlaybackPreferenceStore.cs" Link="Storage\PlaybackPreferenceStore.cs" />
   </ItemGroup>

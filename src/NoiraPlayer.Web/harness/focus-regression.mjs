@@ -19,7 +19,7 @@ const tab=['rightShoulder',library], play='details-action:play';
 // Never use click(), focus() or the app's own "nearest" function to obtain an expected key.
 const paths={
   'server-single':[['start','server:select'],['ArrowRight','server:add'],['ArrowLeft','server:select'],
-    ['Enter','auth:password'],['Escape','server:select'],['moveRight','server:add'],['accept','auth:server-url'],
+    ['Enter','auth:password'],['ArrowDown','auth:submit'],['ArrowUp','auth:password'],['Escape','server:select'],['moveRight','server:add'],['accept','auth:server-url'],
     ['back','server:select']],
   servers:[...search,['ArrowRight','guide:logout'],['Enter','choice:0'],
     ['ArrowDown','choice:1'],['ArrowDown','choice:2'],['Enter','choice:0'],
@@ -706,6 +706,10 @@ async function exercise([id,steps,width=1920]){
           snapshot.episode!==(first?'id0':'id1') || snapshot.progress!==(first?'3':'25') ||
           await card.locator('.media-card__metadata').innerText()!==(first?'S1 E1 · Day':'S2 E1 · Night'))
           issues.push('episode-metadata');
+      }
+      if(id==='server-single' && expected==='auth:password'){
+        if(await page.locator('.renewal-address [aria-readonly=true][aria-disabled=true]').count()!==1 ||
+          await page.locator('[data-focus-key="auth:server-url"]').count()) issues.push('renewal-address-editable');
       }
       if(['guide:home','guide:libraries','guide:favorites'].includes(expected)){
         const current=await page.locator('.guide [aria-current=page]').getAttribute('data-focus-key');

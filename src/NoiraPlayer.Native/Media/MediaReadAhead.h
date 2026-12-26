@@ -99,7 +99,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                             co_return;
                         }
                         state->Target = target;
-                        if (state->Signals->Paused) target = 0;
+                        if (ReadAheadSignals::Suspended) target = 0;
                         count = state->Blocks.Reserve(static_cast<uint32_t>((std::min<int64_t>)(Chunk, state->Left)),
                             target, target, state->Left);
                         if (!count)
@@ -273,7 +273,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             auto& s = *m_state;
             {
                 std::lock_guard lock(s.Mutex);
-                if (s.Stopped || s.Failed || s.Running || !s.Left || s.Signals->Paused) return;
+                if (s.Stopped || s.Failed || s.Running || !s.Left || ReadAheadSignals::Suspended) return;
                 // The old queue may still own the entire budget. Try again
                 // only when another block can be reserved for the new body.
                 if (s.Direct && !s.Target) return;
@@ -341,7 +341,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                     }
                 }
             }
-            if (!state.Running && !state.Failed && state.Left && !state.Signals->Paused &&
+            if (!state.Running && !state.Failed && state.Left && !ReadAheadSignals::Suspended &&
                 (before != state.Blocks.Allocated() || !state.Blocks.Used()))
             {
                 state.Running = true;

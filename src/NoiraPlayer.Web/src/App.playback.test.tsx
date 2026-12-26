@@ -98,6 +98,36 @@ afterEach(() => {
 });
 
 describe('App native playback handoff', () => {
+  it.each([false, true])('does not interrupt native playback, then honors an explicit resume choice: %s', async resumeAfterLogin => {
+    const {session} = bootstrapResult();
+    const profile = {id:'profile', serverUrl:session.serverUrl, userName:session.userName, iconSeed:1, alias:'', expired:false};
+    const signed = {session:{...session, scope:'old'}, servers:[profile], activeServerId:profile.id, revision:'r1'};
+    mockBridge().mockResolvedValueOnce(signed).mockResolvedValueOnce({ started:true });
+    render(<FocusProvider><App /></FocusProvider>);
+    fireEvent.click(await screen.findByRole('button', { name:'打开 Playback details item anonymous' }));
+    fireEvent.click(await screen.findByRole('button', { name:'继续播放' }));
+    const expired = {type:'host.lifecycle', event:'session-expired', serverId:profile.id, scope:'old'} as const;
+    act(() => { for (const notify of [...lifecycleListeners]) notify(expired); });
+    expect(mockBridge()).toHaveBeenCalledTimes(2);
+    expect(document.querySelector('.session-renewal')).toBeNull();
+    mockBridge().mockResolvedValueOnce({ session:null, servers:[{...profile, expired:true}], activeServerId:'', revision:'r2' })
+      .mockResolvedValueOnce({ ...signed, session:{...session, scope:'fresh'}, revision:'r3' })
+      .mockResolvedValueOnce({started:true});
+    act(() => {
+      for(const notify of [...lifecycleListeners]) {
+        notify({type:'host.lifecycle', event:'playback-returned', itemId:'playback-details-item-anonymous',
+          resumeAfterLogin, positionTicks:2300000000});
+        notify(expired);
+      }
+    });
+    const submit = await screen.findByRole('button', { name:'登录 Emby' });
+    fireEvent.click(submit);
+    await waitFor(() => expect(document.querySelector('.session-renewal')).toBeNull());
+    const plays = () => mockBridge().mock.calls.filter(call => call[0] === 'playback.nativePlayItem');
+    await waitFor(() => expect(plays()).toHaveLength(resumeAfterLogin ? 2 : 1));
+    if (resumeAfterLogin) expect(plays()[1][1]).toMatchObject({scope:'fresh',startPositionTicks:2300000000});
+  });
+
   it('finishes loading episode choices across a quick play and return on the same details page', async () => {
     mockBridge().mockResolvedValueOnce(bootstrapResult()).mockResolvedValue({started:true});
     let finish!: (r: Response) => void;

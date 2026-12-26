@@ -39,9 +39,22 @@
         "routeId": {"type": "string"},
         "routeUrl": {"type": "string"},
         "replacementId": {"type": "string"},
+        "confirmedUrl": {"type": "string"},
+        "cancelRequestId": {"type": "string"},
         "alias": {"type": "string"}
       },
       "required": ["action", "revision"]
+    },
+    "LocalPlaybackStop": {
+      "type": "object",
+      "properties": {
+        "itemId": {"type": "string"},
+        "mediaSourceId": {"type": "string"},
+        "positionTicks": {"type": "integer", "format": "int64"},
+        "stoppedAt": {"type": "integer", "format": "int64"},
+        "completed": {"type": "boolean"}
+      },
+      "required": ["itemId", "mediaSourceId", "positionTicks", "stoppedAt", "completed"]
     },
     "SessionBootstrap": {
       "type": "object",
@@ -56,6 +69,7 @@
           "type": "string"
         },
         "scope": {"type": "string"},
+        "localStop": {"$ref": "#/$defs/LocalPlaybackStop"},
         "nativeTransport": {
           "type": "boolean"
         }
@@ -524,6 +538,16 @@
         "event"
       ]
     },
+    "HostSessionExpiredEvent": {
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "const": "host.lifecycle" },
+        "event": { "type": "string", "const": "session-expired" },
+        "serverId": { "type": "string" },
+        "scope": { "type": "string" }
+      },
+      "required": ["type", "event", "serverId", "scope"]
+    },
     "HostPlaybackReportEvent": {
       "type": "object",
       "properties": {
@@ -538,6 +562,7 @@
       "type": "object",
       "properties": {
         "routeDirectory": {"$ref": "#/$defs/BootstrapResult"},
+        "resumeAfterLogin": {"type": "boolean"},
         "type": {
           "type": "string",
           "const": "host.lifecycle"

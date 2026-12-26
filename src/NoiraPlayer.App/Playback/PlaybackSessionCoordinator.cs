@@ -73,11 +73,14 @@ namespace NoiraPlayer.App.Playback
                 _retry = _retry.ForRetry(_lastPosition, descriptor);
         }
 
-        internal PlaybackLaunchRequest? PrepareRetry()
+        internal PlaybackLaunchRequest? RecoveryRequest => _retry?.ForRetry(CurrentPosition());
+
+        internal PlaybackLaunchRequest? PrepareRetry(string? sourceId = null)
         {
             if (!Busy || !CanRetry) return null;
             QueuePlaybackStop();
             Generation++; // Ignore queued terminal callbacks during the new PlaybackInfo request.
+            if (sourceId != null) _retry = _retry!.WithSource(sourceId);
             return _retry!.ForRetry(_lastPosition);
         }
 
@@ -143,6 +146,7 @@ namespace NoiraPlayer.App.Playback
                 Observe(progress.PositionTicks);
                 progress.PositionTicks = _lastPosition;
                 _lastPlaybackSessionRequest = CloneSessionRequest(progress);
+                if (Storage.SessionRecovery.Shared.IsExpired(_session.LocalAccountId)) return;
                 var client = _embyClient;
                 var session = _session;
                 _reports.Enqueue(() => client.ReportProgressAsync(session, progress),
@@ -177,6 +181,7 @@ namespace NoiraPlayer.App.Playback
             if (request == null) return;
             _stopQueued = true;
             ReturnProgress = CloneSessionRequest(request);
+            if (Storage.SessionRecovery.Shared.IsExpired(session.LocalAccountId)) return;
             _reports.Enqueue(() => client.ReportPlaybackStoppedAsync(session, request), stop: true);
         }
 

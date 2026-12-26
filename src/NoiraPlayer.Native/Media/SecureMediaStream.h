@@ -214,7 +214,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         int64_t MissingOffset() const noexcept
         {
             if (m_historyRemaining || !m_ahead || m_preparedOffset >= 0 || m_responseEnd != m_size || !CanResume() ||
-                !m_signals->Presented || m_signals->Paused) return -1;
+                !m_signals->Presented || ReadAheadSignals::Suspended) return -1;
             auto const left = m_ahead->FailedTail();
             return left >= 128 * 1024 && left < m_size - m_position ? m_position + left : -1;
         }
@@ -232,7 +232,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         // process cap. No byte crosses into AVIO until the normal retry at EIO.
         void PumpPrepared() noexcept
         {
-            if (m_preparedOffset < 0 || m_rejected || m_signals->Paused ||
+            if (m_preparedOffset < 0 || m_rejected || ReadAheadSignals::Suspended ||
                 (m_interrupt.callback && m_interrupt.callback(m_interrupt.opaque))) return;
             try
             {
@@ -362,7 +362,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                     // deadline, Stop and Seek interrupt both waits.
                     auto timeout = std::chrono::seconds(!CanResume() ? 20 :
                         (retry && m_signals->Presented ? 12 : 4));
-                    if (!m_ahead && !m_signals->Paused && m_responseEnd - m_position >= 512 * 1024 &&
+                    if (!m_ahead && !ReadAheadSignals::Suspended && m_responseEnd - m_position >= 512 * 1024 &&
                         std::chrono::steady_clock::now() >= m_retry)
                         m_ahead = std::make_unique<MediaReadAhead>(m_responseEnd - m_position, m_signals, m_memory);
                     if (m_ahead)

@@ -35,13 +35,22 @@ const lanes = [
 
 interface Props {
   directory: BootstrapResult;
+  renewId?: string;
+  saveRenewalOnly?: boolean;
+  onExpired?: (id: string) => void;
   xbox: boolean;
   onClose: (enter?: boolean) => void;
   onSettings: () => void;
   onResult: (next: BootstrapResult, enter?: boolean) => Promise<void>;
 }
-function failure(code: string) {
+export function failure(code: string) {
   switch (code) {
+    case 'parental-control':
+      return b('家长控制限制了访问。', 'Access restricted by parental controls.');
+    case 'access-denied':
+      return b('此账号无权访问。', 'Access denied.');
+    case 'session-unavailable':
+      return b('暂时无法验证当前账号，请重试。', 'Could not verify this account. Try again.');
     case 'server-expired':
     case 'login-credentials':
       return b('登录已失效或凭据有误，请重新登录。', 'Check your credentials and sign in again.');
@@ -66,7 +75,7 @@ function failure(code: string) {
       return b('操作未完成，请重试。', 'Could not complete the operation. Try again.');
   }
 }
-export function ServerPicker({ directory, xbox, onClose, onResult, onSettings }: Props) {
+export function ServerPicker({ directory, xbox, onClose, onResult, onSettings, renewId, saveRenewalOnly, onExpired }: Props) {
   const list = directory.servers!;
   const single = list.length === 1;
   const narrow = useMemo(() => window.matchMedia?.('(max-width: 680px)'), []);
@@ -77,22 +86,28 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings }:
     return () => narrow?.removeEventListener('change', resize);
   }, [narrow]);
   const active = list.find((s) => s.id === directory.activeServerId);
-  const [focusId, select] = useState(active?.id ?? list[0]?.id);
+  const [focusId, select] = useState(renewId ?? active?.id ?? list[0]?.id);
   const current = list.find((s) => s.id === focusId) ?? list[0];
   const index = list.indexOf(current);
   const routes = current.routes ?? [];
   const route = routes.find(r => r.url === current.serverUrl);
   const multiple = routes.length > 1 && !!route;
   const returnKey = useRef('server:select');
-  const [panel, setPanel] = useState<Panel>('orbit');
+  const [panel, setPanel] = useState<Panel>(renewId ? 'renew' : 'orbit');
   const routing = panel === 'routes' || panel === 'list';
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [errorId, bump] = useState(0);
   const [badPassword, credential] = useState(false);
   const [retrySync, resync] = useState(false);
-  const [loginId, setLoginId] = useState<string>();
+  const [loginId, setLoginId] = useState<string | undefined>(renewId);
   const running = useRef(false);
+  const attempt = useRef(0);
+  const requestId = useRef('');
+  const onRequestId = (id: string) => { requestId.current = id; };
+  function cancelWrite() {
+    void requestBridge('servers.change', { action:'cancel', revision, cancelRequestId:requestId.current }).catch(() => {});
+  }
   const mounted = useRef(false);
   const entry = useMemo(
     () => createFocusRestoreRequest({ scopeKey: orbitScope, focusKey: returnKey.current }),
@@ -105,6 +120,8 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings }:
     mounted.current = true;
     return () => {
       mounted.current = false;
+      attempt.current++;
+      if (running.current) cancelWrite();
     };
   }, []);
   const go = (p: Panel) => {
@@ -119,9 +136,15 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings }:
   }
   function back() {
     if (running.current) {
-      void requestBridge('servers.change', { action: 'cancel', revision }).catch(() => {});
+      attempt.current++;
+      running.current = false;
+      setPending(false);
+      if (renewId) onClose();
+      else if (form) go('orbit');
+      cancelWrite();
       return;
     }
+    if (renewId) { onClose(); return; }
     if (retrySync) {
       void update('refresh');
       return;
@@ -135,38 +158,41 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings }:
   async function update(action: ServerChange['action'], alias?: string, login?: LoginPayload) {
     if (running.current) return;
     running.current = true;
+    const operation = ++attempt.current;
     setPending(true);
     setError('');
     const refresh = () => requestBridge('auth.bootstrap', {}, { timeoutMs: 65000 });
     try {
       const next = login
-        ? await requestBridge('auth.login', login, { timeoutMs: 65000 })
+        ? await requestBridge('auth.login', login, { timeoutMs: 65000, onRequestId })
         : action === 'refresh'
           ? await refresh()
           : await requestBridge(
               'servers.change',
               { action, serverId: current.id, revision, alias },
-              { timeoutMs: 45000 },
+              { timeoutMs: 45000, onRequestId },
             );
-      if (!mounted.current) return;
+      if (!mounted.current || operation !== attempt.current) return;
       resync(false);
       if (action === 'remove') select(next.servers?.[Math.min(index, next.servers.length - 1)]?.id ?? '');
       if (login?.saveOnly)
         select(next.servers?.find((s) => !list.some((old) => old.id === s.id))?.id ?? current.id);
-      if (action !== 'select') go('orbit');
+      if (!renewId && action !== 'select') go('orbit');
       await onResult(next, action === 'select');
     } catch (cause) {
-      if (!mounted.current) return;
+      if (!mounted.current || operation !== attempt.current) return;
       const code = cause instanceof Error && 'code' in cause ? String(cause.code) : '';
+      if (!code && requestId.current && cause instanceof Error && /timed out/i.test(cause.message)) cancelWrite();
+      if (renewId && (code === 'server-changed' || code === 'server-cancelled')) { onClose(); return; }
       if (code === 'server-expired') {
         setLoginId(current.id);
         setPanel('renew');
       }
       if (code === 'server-changed') go('orbit');
-      if (code === 'server-expired' || code === 'server-changed' || !code || code === 'bridge-failed') {
+      if (!renewId && (code === 'server-expired' || code === 'server-changed' || !code || code === 'bridge-failed')) {
         try {
           const next = await refresh();
-          if (!mounted.current) return;
+          if (!mounted.current || operation !== attempt.current) return;
           if (!next.servers?.some(s => s.id === current.id)) go('orbit');
           await onResult(next);
         } catch {
@@ -178,8 +204,10 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings }:
       setError(failure(code));
       bump((i) => i + 1);
     } finally {
-      running.current = false;
-      if (mounted.current) setPending(false);
+      if (operation === attempt.current) {
+        running.current = false;
+        if (mounted.current) setPending(false);
+      }
     }
   }
   function activate() {
@@ -255,7 +283,7 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings }:
     <section
       data-single={single || undefined}
       data-pair={total === 2 || undefined}
-      className={'server-stage' + (form ? ' adding' : '')}
+      className={'server-stage' + (form ? ' adding' : '') + (renewId ? ' session-renewal' : '')}
       role="dialog"
       aria-modal="true"
       aria-label={b('切换服务器', 'Switch server')}
@@ -330,26 +358,26 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings }:
           initialAccount={panel === 'renew' ? current : undefined}
           busy={pending}
           onBack={back}
-          error={error}
+          error={error || (renewId ? b('登录已失效，请重新登录。', 'Your session expired. Sign in again.') : '')}
           errorRequestId={errorId}
-          credentialError={badPassword}
+          credentialError={badPassword || !!renewId}
           onClearError={() => setError('')}
           onSubmit={(e, address, saveOnly) => {
             if (!address) return;
             const data = new FormData(e.currentTarget);
             void update('login', undefined, {
-              serverUrl: address.url,
+              serverUrl: panel === 'renew' ? current.serverUrl : address.url,
               username: String(data.get('username') || '').trim(),
               password: String(data.get('password') || ''),
               alias: String(data.get('alias') || ''),
               revision,
               serverId: panel === 'renew' ? loginId : undefined,
-              saveOnly: !!saveOnly,
+              saveOnly: renewId ? !!saveRenewalOnly : !!saveOnly,
             });
           }}
         />
       )}
-      {routing && <ServerRoutes server={current} directory={directory} xbox={xbox}
+      {routing && <ServerRoutes onExpired={onExpired} server={current} directory={directory} xbox={xbox}
         initial={panel === 'routes' ? 'switch' : 'list'} onResult={onResult}
         close={() => go(panel === 'list' ? 'manage' : 'orbit')} />}
       {dialog && (
