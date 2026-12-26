@@ -229,7 +229,7 @@ namespace
                 auto scenario = std::wstring{argv[++index]};
                 if (scenario == L"stall-seek" || scenario == L"stall-stop" || scenario == L"playback" ||
                     scenario == L"timeline" || scenario == L"cancel-open" ||
-                    scenario == L"audio-switch" ||
+                    scenario == L"audio-switch" || scenario == L"paused-audio-switch" ||
                     scenario == L"subtitle-switch" || scenario == L"subtitle-reload" ||
                     scenario == L"pause-resume" ||
                     scenario == L"end-of-stream")
@@ -624,6 +624,41 @@ int wmain(int argc, wchar_t** argv)
 
             return predicate();
         };
+
+        if (options.Scenario == L"paused-audio-switch")
+        {
+            if (audioStreamIndexes.size() < 2 || selectedAudioStreamIndex != audioStreamIndexes[0])
+                return 2;
+            graph.Pause();
+            auto const before = graph.QualityMetricsSnapshot();
+            auto const timing = graph.SwitchAudioStream(audioStreamIndexes[1]);
+            auto const switched = graph.QualityMetricsSnapshot();
+            std::this_thread::sleep_for(150ms);
+            auto const held = graph.QualityMetricsSnapshot();
+            bool const stayedPaused = before.VideoPositionTicks > 0 && before.AudioClockTicks > 0 &&
+                held.VideoPositionTicks == before.VideoPositionTicks &&
+                held.RenderedVideoFrames == before.RenderedVideoFrames &&
+                held.AudioClockTicks == switched.AudioClockTicks;
+            graph.Resume();
+
+            // A stopped XAudio2 voice still accepts buffers. Require actual playback
+            // on the new track, including progress after its first sample.
+            auto const advancing = waitForEvidence([&] {
+                return graph.QualityMetricsSnapshot().SubmittedAudioFrames > held.SubmittedAudioFrames;
+            });
+            auto const first = graph.QualityMetricsSnapshot();
+            auto const resumed = advancing && waitForEvidence([&] {
+                auto const next = graph.QualityMetricsSnapshot();
+                return next.AudioClockTicks - first.AudioClockTicks >= 2'000'000 &&
+                    next.VideoPositionTicks - first.VideoPositionTicks >= 2'000'000 &&
+                    next.RenderedVideoFrames > first.RenderedVideoFrames;
+            });
+            bool const changed = graph.SelectedAudioStreamIndex() == audioStreamIndexes[1];
+            graph.Stop();
+            std::cout << "stayedPaused=" << stayedPaused << " changed=" << changed
+                << " resumed=" << resumed << " cacheHit=" << timing.PacketCacheHit << std::endl;
+            return stayedPaused && changed && resumed && !playbackFailed ? 0 : 2;
+        }
 
         if (options.Scenario == L"audio-switch")
         {

@@ -342,13 +342,15 @@ namespace winrt::NoiraPlayer::Native::implementation
     void PlaybackGraph::Resume()
     {
         std::lock_guard lock(m_graphMutex);
-        if (m_open)
+        if (m_open && m_paused)
         {
+            // Switching tracks while paused replaces the voice. Start handles
+            // both a previously stopped voice and one that has never run.
+            m_audioRenderer.Start();
             m_paused = false;
             m_mediaSource.SetReadPaused(false);
             m_renderIntervalTracker.BreakContinuity();
             ResetVideoClock();
-            m_audioRenderer.Resume();
             m_stateChanged.notify_all();
         }
     }
