@@ -158,26 +158,38 @@ public sealed class PlaybackOverlayInputPolicyTests
     }
 
     [Fact]
-    public void Handled_Accept_Stays_With_Focused_More_Drawer_Control()
+    public void Enter_Consumed_By_A_Picker_Cannot_Reopen_It_After_It_Has_Closed()
     {
         var shouldRoute = PlaybackOverlayInputPolicy.ShouldRouteHandledShortcutInput(
             PlaybackOverlayShortcut.Accept,
             seekPreviewActive: false,
             moreVisible: true,
-            moreDrawerComboBoxOpen: false);
+            moreDrawerComboBoxOpen: false,
+            previewOwnsAccept: false);
 
         Assert.False(shouldRoute);
     }
 
     [Fact]
-    public void Handled_Accept_Routes_To_Transport_When_Overlay_Is_Visible()
+    public void Preview_Accept_Activates_The_Drawer_Exactly_Until_A_Native_Picker_Opens()
+    {
+        Assert.True(PlaybackOverlayInputPolicy.ShouldRouteHandledShortcutInput(
+            PlaybackOverlayShortcut.Accept, false, true, false, previewOwnsAccept: true));
+        Assert.Equal(PlaybackOverlayInputAction.ActivateDrawerControl,
+            PlaybackOverlayInputPolicy.Decide(PlaybackOverlayShortcut.Accept, false, true, true));
+        Assert.False(PlaybackOverlayInputPolicy.ShouldRouteHandledShortcutInput(
+            PlaybackOverlayShortcut.Accept, false, true, true, previewOwnsAccept: true));
+    }
+
+    [Fact]
+    public void Handled_Accept_Routes_To_Transport_When_Claimed_In_Preview()
     {
         var shouldRoute = PlaybackOverlayInputPolicy.ShouldRouteHandledShortcutInput(
             PlaybackOverlayShortcut.Accept,
             seekPreviewActive: false,
             moreVisible: false,
             moreDrawerComboBoxOpen: false,
-            overlayVisible: true);
+            previewOwnsAccept: true);
 
         Assert.True(shouldRoute);
     }

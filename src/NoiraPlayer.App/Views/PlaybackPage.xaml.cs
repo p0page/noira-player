@@ -92,6 +92,7 @@ namespace NoiraPlayer.App.Views
             Interval = TimeSpan.FromMilliseconds(1300)
         };
         private VirtualKey? _handledMoreDrawerComboBoxDirectionalKey;
+        private VirtualKey? _previewAccept;
         private DateTimeOffset _handledMoreDrawerComboBoxDirectionalKeyAt;
         private double _nativeSurfaceAttachedWidth;
         private double _nativeSurfaceAttachedHeight;
@@ -130,6 +131,7 @@ namespace NoiraPlayer.App.Views
 #endif
             InitializeComponent();
             LocalizeControls();
+            _fields = CreateSettingsRows();
             foreach (int page in SubtitleEncoding.Choices)
             {
                 SubtitleEncodingBox.Items.Add(page switch
@@ -144,16 +146,16 @@ namespace NoiraPlayer.App.Views
             PreviewKeyDown += (_, args) =>
             {
                 var key = args.OriginalKey;
-                if (_routeMenuOpen)
-                {
-                    if (IsRouteMenuKey(key) || IsGamepadVirtualKey(key)) args.Handled = true;
-                    return;
-                }
-                if (OwnsTransportDirection(key) ||
-                    (_moreVisible && key == VirtualKey.GamepadA && !IsAnyMoreDrawerComboBoxOpen()) ||
-                    (OnTimeline && TryMapPlaybackShortcut(key) is PlaybackOverlayShortcut.Accept or PlaybackOverlayShortcut.Cancel) ||
-                    (IsGamepadVirtualKey(key) &&
-                     (ShouldProcessMoreDrawerDirectionalKey(key) || ShouldActivateTransportControl(key))))
+                _previewAccept = null;
+                if (NativeControlOwnsKey(key)) return;
+                // Capture ownership before an expanded picker can handle Enter
+                // and close. CoreWindow sees the post-XAML state of the picker.
+                _previewAccept = !args.Handled && TryMapPlaybackShortcut(key) == PlaybackOverlayShortcut.Accept &&
+                    (ShouldActivateTransportControl(key) || _moreVisible)
+                    ? key : null;
+                if (OwnsTransportDirection(key) || ShouldProcessMoreDrawerDirectionalKey(key) ||
+                    _previewAccept.HasValue ||
+                    (OnTimeline && TryMapPlaybackShortcut(key) is PlaybackOverlayShortcut.Accept or PlaybackOverlayShortcut.Cancel))
                 {
                     args.Handled = true;
                 }
@@ -168,7 +170,7 @@ namespace NoiraPlayer.App.Views
                         {
                             if (_refreshAfterPopup && !_leaving) UpdateStreamControls();
                         });
-                    if (_moreVisible) UpdateMoreDrawerFocusVisuals(GetFocusedMoreDrawerTarget());
+                    if (_moreVisible) UpdateMoreDrawerFocusVisuals(FocusedDrawerIndex());
                 };
             }
             _scrubFeedbackTimer.Tick += ScrubFeedbackTimer_OnTick;
@@ -261,7 +263,6 @@ namespace NoiraPlayer.App.Views
             Windows.UI.Xaml.Automation.AutomationProperties.SetHelpText(ProgressSlider,
                 "Seek with Left and Right. Press Down to return to playback controls.");
             Label(RouteButton, "Switch route");
-            Label(CloseRouteMenuButton, "Close routes");
             Label(SourceButton, "Change source");
             Label(AudioButton, "Change audio");
             Label(SubtitleButton, "Change subtitles");
@@ -296,7 +297,7 @@ namespace NoiraPlayer.App.Views
             AttachPlaybackInput();
             AttachPlaybackKeyHandler();
             if (_opening != null && !_moreVisible && _overlayVisible)
-                FocusTransportTarget(GetDefaultTransportFocusTarget());
+                FocusTransportTarget(TransportFocus.GetDefaultTarget());
             TrySignalNativeSurfaceReady();
             AttachNativeSurface();
             ApplyPendingManualDirectStreamInitialFocus();
@@ -557,7 +558,7 @@ namespace NoiraPlayer.App.Views
                 UpdateInfo();
             }
 
-            FocusMoreDrawerTarget(PlaybackMoreDrawerFocusTarget.Info);
+            FocusDrawerRow(DrawerRows.FindIndex(row => row.Kind == PlaybackMoreDrawerFocusTarget.Info));
         }
 
         private void StreamUrlBox_OnTextChanged(object sender, TextChangedEventArgs e)
@@ -689,20 +690,22 @@ namespace NoiraPlayer.App.Views
             });
         }
 
+        private bool NativeControlOwnsKey(VirtualKey key)
+        {
+            if (_moreVisible && IsAnyMoreDrawerComboBoxOpen()) return true;
+            if (key is not (VirtualKey.Enter or VirtualKey.Space)) return false;
+            var focused = FocusManager.GetFocusedElement();
+            return ReferenceEquals(focused, StreamUrlBox) || ReferenceEquals(focused, ManualStartButton);
+        }
+
         private async void PlaybackPage_OnCoreWindowKeyDown(CoreWindow sender, Windows.UI.Core.KeyEventArgs args)
         {
-            if (_moreVisible && IsAnyMoreDrawerComboBoxOpen()) return;
+            var previewOwnsAccept = _previewAccept == args.VirtualKey;
+            _previewAccept = null;
+            if (NativeControlOwnsKey(args.VirtualKey)) return;
             if (IsGamepadVirtualKey(args.VirtualKey))
             {
                 args.Handled = true;
-                return;
-            }
-
-            if (_routeMenuOpen && IsRouteMenuKey(args.VirtualKey))
-            {
-                args.Handled = true;
-                var menuPhase = args.KeyStatus.WasKeyDown ? InputPhase.Repeated : InputPhase.Pressed;
-                await HandleGamepadInputAsync(args.VirtualKey, menuPhase);
                 return;
             }
 
@@ -725,7 +728,7 @@ namespace NoiraPlayer.App.Views
                 return;
             }
 
-            if (args.Handled && !ShouldProcessHandledPlaybackKey(args.VirtualKey))
+            if (args.Handled && !ShouldProcessHandledPlaybackKey(args.VirtualKey, previewOwnsAccept))
             {
                 return;
             }
@@ -736,6 +739,7 @@ namespace NoiraPlayer.App.Views
 
         private async void PlaybackPage_OnCoreWindowKeyUp(CoreWindow sender, Windows.UI.Core.KeyEventArgs args)
         {
+            if (_previewAccept == args.VirtualKey) _previewAccept = null;
             if (args.VirtualKey is VirtualKey.Left or VirtualKey.Right)
             {
                 args.Handled = await HandlePlaybackKeyAsync(args.VirtualKey, false, InputPhase.Released) || args.Handled;
@@ -959,11 +963,6 @@ namespace NoiraPlayer.App.Views
 
         private async Task<bool> HandlePlaybackKeyAsync(VirtualKey key, bool previewModifierDown, InputPhase phase)
         {
-            if (_routeMenuOpen)
-            {
-                await HandleRouteMenuKeyAsync(key, phase);
-                return true;
-            }
             if ((_retryAvailable || _retrying) && !_moreVisible &&
                 key is VirtualKey.GamepadB or VirtualKey.Escape or VirtualKey.GoBack)
             {
@@ -1039,8 +1038,7 @@ namespace NoiraPlayer.App.Views
                 else if (phase == InputPhase.Pressed)
                 {
                     var up = key is VirtualKey.Up or VirtualKey.GamepadDPadUp or VirtualKey.GamepadLeftThumbstickUp;
-                    FocusTransportTarget(_transportNavigation.VerticalTarget(up,
-                        ProgressSlider.IsEnabled, GetDefaultTransportFocusTarget()));
+                    FocusTransportTarget(_transportNavigation.VerticalTarget(up, TransportFocus));
                 }
                 _overlayIdle.Restart();
                 return true;
@@ -1108,7 +1106,7 @@ namespace NoiraPlayer.App.Views
             }
 
             if (!_transportNavigation.Current.HasValue)
-                FocusTransportTarget(GetDefaultTransportFocusTarget());
+                FocusTransportTarget(TransportFocus.GetDefaultTarget());
             var action = _transportNavigation.RouteHorizontal(direction, phase);
             if (action == PlaybackHorizontalAction.Consume) return;
             if (action == PlaybackHorizontalAction.Seek)
@@ -1118,21 +1116,9 @@ namespace NoiraPlayer.App.Views
                 return;
             }
 
-            var currentTarget = _transportNavigation.Current;
-            var nextTarget = currentTarget.HasValue
-                ? PlaybackTransportFocusPolicy.Move(
-                    currentTarget.Value,
-                    direction,
-                    PauseButton.IsEnabled,
-                    ResumeButton.IsEnabled,
-                    SeekBackButton.IsEnabled,
-                    SeekForwardButton.IsEnabled,
-                    MoreButton.IsEnabled,
-                    StopButton.IsEnabled,
-                    SourceButton.IsEnabled,
-                    AudioButton.IsEnabled,
-                    SubtitleButton.IsEnabled, RouteButton.IsEnabled, RetryButton.IsEnabled)
-                : GetDefaultTransportFocusTarget();
+            var controls = TransportFocus;
+            var nextTarget = _transportNavigation.Current is { } current
+                ? controls.Move(current, direction) : controls.GetDefaultTarget();
 
             FocusTransportTarget(nextTarget);
             _overlayIdle.Restart();
@@ -1191,21 +1177,7 @@ namespace NoiraPlayer.App.Views
                 return false;
             }
 
-            var currentTarget = GetFocusedMoreDrawerTarget();
-            var nextTarget = currentTarget.HasValue
-                ? PlaybackMoreDrawerFocusPolicy.Move(
-                    currentTarget.Value,
-                    direction.Value,
-                    SourceBox.IsEnabled,
-                    AudioStreamBox.IsEnabled,
-                    SubtitleStreamBox.IsEnabled,
-                    SubtitleEncodingBox.IsEnabled)
-                : PlaybackMoreDrawerFocusPolicy.GetDefaultTarget(
-                    SourceBox.IsEnabled,
-                    AudioStreamBox.IsEnabled,
-                    SubtitleStreamBox.IsEnabled);
-
-            FocusMoreDrawerTarget(nextTarget);
+            FocusDrawerRow(PlaybackMoreDrawerFocusPolicy.Move(FocusedDrawerIndex(), direction.Value, DrawerRows));
             return true;
         }
 
@@ -1253,7 +1225,7 @@ namespace NoiraPlayer.App.Views
             return shouldIgnore;
         }
 
-        private bool ShouldProcessHandledPlaybackKey(VirtualKey key)
+        private bool ShouldProcessHandledPlaybackKey(VirtualKey key, bool previewOwnsAccept)
         {
             if (OwnsTransportDirection(key) || ShouldProcessMoreDrawerDirectionalKey(key) ||
                 (OnTimeline && TryMapPlaybackShortcut(key) == PlaybackOverlayShortcut.Cancel))
@@ -1268,7 +1240,7 @@ namespace NoiraPlayer.App.Views
                     _seekGesture.IsPreviewing,
                     _moreVisible,
                     IsAnyMoreDrawerComboBoxOpen(),
-                    _overlayVisible);
+                    previewOwnsAccept);
         }
 
         private bool ShouldProcessMoreDrawerDirectionalKey(VirtualKey key)
@@ -1323,7 +1295,6 @@ namespace NoiraPlayer.App.Views
 
         private async void Page_OnPointerPressed(object sender, PointerRoutedEventArgs e)
         {
-            if (_routeMenuOpen) return;
             if (_moreVisible && !IsAnyMoreDrawerComboBoxOpen())
             {
                 var point = e.GetCurrentPoint(MoreDrawer).Position;
@@ -1456,54 +1427,13 @@ namespace NoiraPlayer.App.Views
                     return;
 
                 case PlaybackOverlayInputAction.ActivateDrawerControl:
-                    TryActivateFocusedMoreControl();
+                    await ActivateDrawerRowAsync(FocusedDrawerIndex());
                     return;
 
                 case PlaybackOverlayInputAction.ActivateFocusedControl:
                     await ActivateFocusedTransportControlAsync();
                     return;
             }
-        }
-
-        private bool TryActivateFocusedMoreControl()
-        {
-            if (!_moreVisible)
-            {
-                return false;
-            }
-
-            var focusedTarget = GetFocusedMoreDrawerTarget();
-            if (focusedTarget == PlaybackMoreDrawerFocusTarget.Source)
-            {
-                SourceBox.IsDropDownOpen = true;
-                return true;
-            }
-
-            if (focusedTarget == PlaybackMoreDrawerFocusTarget.Audio)
-            {
-                AudioStreamBox.IsDropDownOpen = true;
-                return true;
-            }
-
-            if (focusedTarget == PlaybackMoreDrawerFocusTarget.Subtitles)
-            {
-                SubtitleStreamBox.IsDropDownOpen = true;
-                return true;
-            }
-
-            if (focusedTarget == PlaybackMoreDrawerFocusTarget.SubtitleEncoding)
-            {
-                SubtitleEncodingBox.IsDropDownOpen = true;
-                return true;
-            }
-
-            if (focusedTarget == PlaybackMoreDrawerFocusTarget.Info)
-            {
-                ToggleInfoPanel();
-                return true;
-            }
-
-            return false;
         }
 
         private async void Orchestrator_OnStateChanged(object? sender, PlaybackStateChangedEventArgs args)
@@ -2672,7 +2602,7 @@ namespace NoiraPlayer.App.Views
                 await HandlePlaybackKeyAsync(key, false, InputPhase.Released);
             }
             for (int i = 0; i < 30 && !SourceBox.IsDropDownOpen; i++) await Task.Delay(50);
-            HarnessSession.Mark($"source-menu {_transportNavigation.DrawerOrigin} {GetFocusedMoreDrawerTarget()} {SourceBox.IsDropDownOpen} {SourceBox.SelectedIndex}");
+            HarnessSession.Mark($"source-menu {_transportNavigation.DrawerOrigin} {FocusedDrawerIndex()} {SourceBox.IsDropDownOpen} {SourceBox.SelectedIndex}");
             if (!SourceBox.IsDropDownOpen || SourceBox.SelectedIndex != 0)
                 throw new InvalidOperationException("Source menu did not open");
             var before = GetCurrentPositionTicks();
@@ -4318,7 +4248,7 @@ namespace NoiraPlayer.App.Views
             if (failed && !_retryAvailable)
             {
                 _retryAvailable = true;
-                if (_moreVisible) CloseMoreDrawer();
+                if (_moreVisible && _choicePage == null) CloseMoreDrawer();
                 UpdateStreamControls();
             }
             _retryAvailable = failed;
@@ -4354,7 +4284,7 @@ namespace NoiraPlayer.App.Views
 
         private void ShowOverlay()
         {
-            ShowOverlay(_moreVisible);
+            ShowOverlay(_moreVisible, preserveMoreDrawerFocus: _moreVisible);
         }
 
         private void ShowOverlay(bool showMore)
@@ -4363,7 +4293,7 @@ namespace NoiraPlayer.App.Views
         }
 
         private void ShowOverlay(bool showMore, bool preserveMoreDrawerFocus,
-            PlaybackTransportFocusTarget origin = PlaybackTransportFocusTarget.More)
+            PlaybackTransportFocusTarget origin = PlaybackTransportFocusTarget.More, string? preferredKey = null)
         {
             CancelScrub();
             var wasOverlayVisible = _overlayVisible;
@@ -4379,7 +4309,7 @@ namespace NoiraPlayer.App.Views
             }
 
             if (showMore) _transportNavigation.OpenDrawer(origin);
-            else if (_moreVisible) _transportNavigation.CloseDrawer(GetDefaultTransportFocusTarget());
+            else if (_moreVisible) DismissDrawer();
             MoreDrawer.Visibility = _moreVisible ? Visibility.Visible : Visibility.Collapsed;
             UpdateOverlayPlacement();
             if (_moreVisible)
@@ -4387,7 +4317,7 @@ namespace NoiraPlayer.App.Views
                 SetTransportTarget(null);
                 if (!preserveMoreDrawerFocus)
                 {
-                    FocusMoreDrawer();
+                    FocusMoreDrawer(preferredKey);
                 }
             }
             else
@@ -4420,11 +4350,7 @@ namespace NoiraPlayer.App.Views
 
         private void CloseMoreDrawer()
         {
-            var origin = _transportNavigation.CloseDrawer(GetDefaultTransportFocusTarget());
-            UpdateMoreDrawerFocusVisuals(null);
-            MoreDrawer.Visibility = Visibility.Collapsed;
-            InfoPanel.Visibility = Visibility.Collapsed;
-            _infoVisible = false;
+            var origin = DismissDrawer();
             UpdateOverlayPlacement();
             FocusTransportTarget(origin);
 
@@ -4437,36 +4363,24 @@ namespace NoiraPlayer.App.Views
                 !_transportNavigation.Current.HasValue ||
                 !IsTransportTargetEnabled(_transportNavigation.Current.Value))
             {
-                FocusTransportTarget(GetDefaultTransportFocusTarget());
+                FocusTransportTarget(TransportFocus.GetDefaultTarget());
                 return;
             }
 
             FocusTransportTarget(_transportNavigation.Current.Value);
         }
 
-        private PlaybackTransportFocusTarget GetDefaultTransportFocusTarget()
-        {
-            return PlaybackTransportFocusPolicy.GetDefaultTarget(
-                _opening == null ? _orchestrator.State : CorePlaybackState.Opening,
-                PauseButton.IsEnabled,
-                ResumeButton.IsEnabled,
-                SeekBackButton.IsEnabled,
-                SeekForwardButton.IsEnabled,
-                MoreButton.IsEnabled,
-                StopButton.IsEnabled,
-                SourceButton.IsEnabled,
-                AudioButton.IsEnabled,
-                SubtitleButton.IsEnabled, RouteButton.IsEnabled, RetryButton.IsEnabled);
-        }
+        private PlaybackTransportFocusPolicy TransportFocus => new(
+            _opening == null ? _orchestrator.State : CorePlaybackState.Opening, IsTransportTargetEnabled);
 
         private void FocusTransportTarget(PlaybackTransportFocusTarget target)
         {
-            if (_routeMenuOpen) return;
             if (!IsTransportTargetEnabled(target))
             {
-                target = GetDefaultTransportFocusTarget();
+                target = TransportFocus.GetDefaultTarget();
             }
 
+            if (_moreVisible) return;
             var control = TransportControl(target);
             if (ReferenceEquals(FocusManager.GetFocusedElement(), control) ||
                 control.Focus(FocusState.Keyboard) || control.Focus(FocusState.Programmatic))
@@ -4537,10 +4451,10 @@ namespace NoiraPlayer.App.Views
 
         private async Task ActivateFocusedTransportControlAsync()
         {
-            var target = _transportNavigation.Current ?? GetDefaultTransportFocusTarget();
+            var target = _transportNavigation.Current ?? TransportFocus.GetDefaultTarget();
             if (!IsTransportTargetEnabled(target))
             {
-                target = GetDefaultTransportFocusTarget();
+                target = TransportFocus.GetDefaultTarget();
                 FocusTransportTarget(target);
             }
 
@@ -4591,78 +4505,6 @@ namespace NoiraPlayer.App.Views
             }
         }
 
-        private void FocusMoreDrawer()
-        {
-            var generation = _transportNavigation.DrawerGeneration;
-            // A freshly revealed ComboBox must be arranged before opening its
-            // popup. Otherwise XAML can close it again during the first layout.
-            MoreDrawer.UpdateLayout();
-            _ = Dispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
-            {
-                var (target, activate) = PlaybackMoreDrawerFocusPolicy.Entry(_transportNavigation.DrawerOrigin,
-                    SourceBox.IsEnabled, AudioStreamBox.IsEnabled, SubtitleStreamBox.IsEnabled);
-                var focused = GetFocusedMoreDrawerTarget();
-#if DEBUG
-                if (HarnessSession.Controls)
-                    HarnessSession.Mark($"picker-entry {generation} {target} {focused} {activate} {SourceBox.ActualWidth}");
-#endif
-                if (_transportNavigation.CanEnterDrawer(generation, IsAnyMoreDrawerComboBoxOpen(), focused, target))
-                {
-                    if (focused != target) FocusMoreDrawerTarget(target);
-                    if (activate && GetFocusedMoreDrawerTarget() == target)
-                    {
-                        TryActivateFocusedMoreControl();
-#if DEBUG
-                        if (HarnessSession.Controls) HarnessSession.Mark("picker-expanded " + IsAnyMoreDrawerComboBoxOpen());
-#endif
-                    }
-                }
-            });
-        }
-
-        private void FocusMoreDrawerTarget(PlaybackMoreDrawerFocusTarget target)
-        {
-            Control control = target switch
-            {
-                PlaybackMoreDrawerFocusTarget.Source => SourceBox,
-                PlaybackMoreDrawerFocusTarget.Audio => AudioStreamBox,
-                PlaybackMoreDrawerFocusTarget.Subtitles => SubtitleStreamBox,
-                PlaybackMoreDrawerFocusTarget.SubtitleEncoding => SubtitleEncodingBox,
-                _ => InfoButton
-            };
-            if (!TryFocusMoreDrawerControl(control)) TryFocusMoreDrawerControl(InfoButton);
-            UpdateMoreDrawerFocusVisuals(GetFocusedMoreDrawerTarget());
-        }
-
-        private static bool TryFocusMoreDrawerControl(Control control)
-        {
-            if (!control.IsEnabled)
-            {
-                return false;
-            }
-
-            return control.Focus(FocusState.Keyboard) ||
-                control.Focus(FocusState.Programmatic);
-        }
-
-        private void MoreMenuPanel_OnGotFocus(object sender, RoutedEventArgs e)
-        {
-            if (_moreVisible)
-            {
-                UpdateMoreDrawerFocusVisuals(GetFocusedMoreDrawerTarget());
-            }
-        }
-
-        private void UpdateMoreDrawerFocusVisuals(PlaybackMoreDrawerFocusTarget? target)
-        {
-            if (target.HasValue) QueueDrawerReveal();
-            SetMoreDrawerControlVisual(SourceBox, SourceBoxFocus, target == PlaybackMoreDrawerFocusTarget.Source);
-            SetMoreDrawerControlVisual(AudioStreamBox, AudioStreamBoxFocus, target == PlaybackMoreDrawerFocusTarget.Audio);
-            SetMoreDrawerControlVisual(SubtitleStreamBox, SubtitleStreamBoxFocus, target == PlaybackMoreDrawerFocusTarget.Subtitles);
-            SetMoreDrawerControlVisual(SubtitleEncodingBox, SubtitleEncodingBoxFocus, target == PlaybackMoreDrawerFocusTarget.SubtitleEncoding);
-            SetMoreDrawerControlVisual(InfoButton, InfoButtonFocus, target == PlaybackMoreDrawerFocusTarget.Info);
-        }
-
         private bool _drawerRevealQueued;
 
         private void QueueDrawerReveal()
@@ -4674,14 +4516,17 @@ namespace NoiraPlayer.App.Views
                 _drawerRevealQueued = false;
                 // Resolve the current row after XAML's focus scroll and layout.
                 // Never reposition a picker while its popup owns input.
-                if (!ReferenceEquals(Frame?.Content, this) || !GetFocusedMoreDrawerTarget().HasValue ||
-                    FocusManager.GetFocusedElement() is not Control control ||
-                    control.Parent is not FrameworkElement row) return;
+                if (!ReferenceEquals(Frame?.Content, this) || FocusedDrawerIndex() is not { } index) return;
+                var field = DrawerRows[index];
+                if (field.Control.Parent is not FrameworkElement row) return;
                 var view = MoreMenuViewport;
-                var top = row.TransformToVisual(view).TransformPoint(default).Y;
-                // Keep the label in context and the bottom of the glow inside the viewport.
-                var bottom = top + row.ActualHeight + MoreMenuPanel.Padding.Bottom;
-                var context = control == InfoButton && _infoVisible
+                // A picker has a label above it. A choice starts at the top of
+                // its own row. Preserve the actual Orbit image in both directions.
+                var rowTop = row.TransformToVisual(view).TransformPoint(default).Y;
+                var glowTop = field.Layer.TransformToVisual(view).TransformPoint(default).Y;
+                var top = Math.Min(rowTop, glowTop);
+                var bottom = Math.Max(rowTop + row.ActualHeight, glowTop + field.Layer.ActualHeight);
+                var context = field.Kind == PlaybackMoreDrawerFocusTarget.Info && _infoVisible
                     ? Math.Max(bottom, InfoPanel.TransformToVisual(view).TransformPoint(default).Y + InfoPanel.ActualHeight)
                     : bottom;
                 var offset = PlaybackOverlayLayout.DrawerOffset(view.VerticalOffset, view.ScrollableHeight,
@@ -4689,24 +4534,6 @@ namespace NoiraPlayer.App.Views
                 if (Math.Abs(offset - view.VerticalOffset) >= .5)
                     view.ChangeView(null, offset, null, true);
             });
-        }
-
-        private static void SetMoreDrawerControlVisual(Control control, Image layer, bool isFocused)
-        {
-            layer.Opacity = isFocused ? 1 : 0;
-            control.Background = (Brush)Application.Current.Resources[isFocused ? "AppTransparentBrush" : "PlaybackActionBrush"];
-        }
-
-        private PlaybackMoreDrawerFocusTarget? GetFocusedMoreDrawerTarget()
-        {
-            if (!_moreVisible || IsAnyMoreDrawerComboBoxOpen()) return null;
-            var focused = FocusManager.GetFocusedElement();
-            if (ReferenceEquals(focused, SourceBox)) return PlaybackMoreDrawerFocusTarget.Source;
-            if (ReferenceEquals(focused, AudioStreamBox)) return PlaybackMoreDrawerFocusTarget.Audio;
-            if (ReferenceEquals(focused, SubtitleStreamBox)) return PlaybackMoreDrawerFocusTarget.Subtitles;
-            if (ReferenceEquals(focused, SubtitleEncodingBox)) return PlaybackMoreDrawerFocusTarget.SubtitleEncoding;
-            if (ReferenceEquals(focused, InfoButton)) return PlaybackMoreDrawerFocusTarget.Info;
-            return null;
         }
 
         private bool IsAnyMoreDrawerComboBoxOpen()
@@ -4718,7 +4545,7 @@ namespace NoiraPlayer.App.Views
 
         private void HideOverlay()
         {
-            if (!_overlayVisible || _moreVisible || _retryAvailable || _routeMenuOpen)
+            if (!_overlayVisible || _moreVisible || _retryAvailable)
             {
                 return;
             }
@@ -4822,7 +4649,7 @@ namespace NoiraPlayer.App.Views
 
         private bool ShouldKeepOverlayPinned()
         {
-            return _routeMenuOpen || PlaybackOverlayInputPolicy.ShouldKeepOverlayPinned(
+            return PlaybackOverlayInputPolicy.ShouldKeepOverlayPinned(
                 _moreVisible,
                 (_overlayVisible && _seekGesture.HasPendingTarget) || _progressPointer.HasValue,
                 _launchRequest == null && ManualDebugPanel.Visibility == Visibility.Visible,
@@ -4850,7 +4677,7 @@ namespace NoiraPlayer.App.Views
             var showResume = hasActivePlayback && state == CorePlaybackState.Paused;
 
             ManualStartButton.IsEnabled = _launchRequest == null && IsSupportedDirectStreamUrl(StreamUrlBox.Text);
-            var focusRetry = !_routeMenuOpen && _retryAvailable && !_playback.Busy && !RetryButton.IsEnabled;
+            var focusRetry = !_moreVisible && _retryAvailable && !_playback.Busy && !RetryButton.IsEnabled;
             RetryButton.Visibility = _retryAvailable ? Visibility.Visible : Visibility.Collapsed;
             RetryButton.IsEnabled = _retryAvailable && !_playback.Busy;
             PauseButton.Visibility = showResume || _retryAvailable ? Visibility.Collapsed : Visibility.Visible;
@@ -4876,7 +4703,7 @@ namespace NoiraPlayer.App.Views
                 if (!_transportNavigation.Current.HasValue ||
                     !IsTransportTargetEnabled(_transportNavigation.Current.Value))
                 {
-                    FocusTransportTarget(GetDefaultTransportFocusTarget());
+                    FocusTransportTarget(TransportFocus.GetDefaultTarget());
                 }
                 else
                 {

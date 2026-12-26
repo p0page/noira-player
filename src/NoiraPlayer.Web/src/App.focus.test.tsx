@@ -107,6 +107,218 @@ describe('route handoff without measured layout', () => {
     type: 'host.lifecycle', event: 'session-expired', scope, serverId: 'alpha',
   }));
 
+  it('opens only the last selected expired account on startup and returns to that planet on Back', async () => {
+    const last = { ...servers[1], expired: true };
+    setup(false, { ...expired(), servers: [...expired().servers, last], reauthServerId: last.id });
+    await active('auth:password');
+    expect(document.querySelector('.renewal-address')?.textContent).toContain(last.serverUrl);
+    expect(target('auth:server-url')).toBeNull();
+    expect(loadHomeCatalog).not.toHaveBeenCalled();
+    press('Escape');
+    await active('server:select');
+    expect(document.querySelector('.orbit-switch strong')?.textContent).toBe(last.alias);
+    expect(mockBridge()).toHaveBeenCalledTimes(1);
+  });
+
+  it('activates the selected account when renewing at startup, then loads its home', async () => {
+    setup(false, { ...expired(), reauthServerId: 'alpha' });
+    await active('auth:password');
+    mockBridge().mockResolvedValueOnce(withRoutes());
+    await open('auth:submit');
+    await active(resume(0));
+    expect(mockBridge().mock.calls[1][1]).toMatchObject({serverId:'alpha', saveOnly:false});
+    expect(loadHomeCatalog).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not reopen renewal after Back through an expired route menu', async () => {
+    setup(false, withRoutes());
+    await active(resume(0));
+    await open('guide:logout');
+    await active('choice:0');
+    const locked = {...expired(), reauthServerId:'alpha'};
+    mockBridge().mockRejectedValueOnce(Object.assign(new Error('expired'),{code:'server-expired'}))
+      .mockResolvedValueOnce(locked).mockResolvedValueOnce(locked);
+    press('ArrowDown');
+    await active('choice:1');
+    press('Enter');
+    await active('auth:password');
+    press('Escape');
+    await active('choice:1');
+    const before = mockBridge().mock.calls.length;
+    await act(async () => notify());
+    expect(mockBridge()).toHaveBeenCalledTimes(before);
+    expect(target('auth:password')).toBeNull();
+    press('Escape');
+    await active('server:select');
+    expect(target('auth:password')).toBeNull();
+    expect(mockBridge().mock.calls.filter(call => call[0] === 'servers.change')).toHaveLength(1);
+  });
+
+  it('does not let late data from the expired session overwrite the renewed home', async () => {
+    const catalog = setup(false, withRoutes());
+    let complete!: (result: ReturnType<typeof catalog>) => void;
+    vi.mocked(loadHomeCatalog).mockReturnValueOnce(new Promise(resolve => { complete = resolve; }));
+    await waitFor(() => expect(loadHomeCatalog).toHaveBeenCalledTimes(1));
+    mockBridge().mockResolvedValueOnce({...expired(), reauthServerId:'alpha'})
+      .mockResolvedValueOnce({...withRoutes(), session:{ ...withRoutes().session, scope:'fresh'}});
+    act(() => notify());
+    await active('auth:password');
+    vi.mocked(loadHomeCatalog).mockResolvedValueOnce(catalog([2]));
+    await open('auth:submit');
+    await active(resume(2));
+    await act(async () => complete(catalog([0])));
+    expect(target(resume(0))).toBeNull();
+    await active(resume(2));
+  });
+
+  it.each(['parental-control', 'access-denied', 'session-timeout'])('keeps an unexpired account on %s at startup', async code => {
+    const actual = await vi.importActual<typeof import('./catalog/homeCatalog')>('./catalog/homeCatalog');
+    setup(false, withRoutes());
+    vi.mocked(loadHomeCatalog).mockImplementationOnce(actual.loadHomeCatalog);
+    vi.mocked(createEmbyFetchTransport).mockReturnValueOnce(async () => {throw Object.assign(new Error('fixture'),{code});});
+    await active('home-retry');
+    expect(document.querySelector('[role=alert]')?.textContent).toContain(
+      code === 'session-timeout' ? '连接' : code === 'parental-control' ? '家长控制' : '权限');
+    expect(target('auth:password')).toBeNull();
+    expect(mockBridge()).toHaveBeenCalledTimes(1);
+  });
+
+  it('refreshes the signed-in account behind the route menu, keeping the pending choice on a network failure', async () => {
+    const catalog = setup(false, withRoutes());
+    await active(resume(0));
+    await open('guide:logout');
+    await active('choice:0');
+    press('ArrowDown');
+    await active('choice:1');
+    mockBridge().mockRejectedValueOnce(Object.assign(new Error('expired'),{code:'server-expired'}))
+      .mockResolvedValueOnce(expired());
+    press('Enter');
+    await active('auth:password');
+    vi.mocked(loadHomeCatalog).mockResolvedValueOnce(catalog([2]));
+    mockBridge().mockResolvedValueOnce({...withRoutes(), revision:'new', session:{...withRoutes().session,scope:'new'}});
+    await open('auth:submit');
+    await waitFor(() => expect(target('auth:password')).toBeNull());
+    await active('choice:1');
+    expect(mockBridge().mock.calls.filter(call => call[0] === 'servers.change')).toHaveLength(1);
+    expect(vi.mocked(loadHomeCatalog).mock.calls.at(-1)?.[0]).toMatchObject({scope:'new'});
+    expect(target(resume(0))).toBeNull();
+    mockBridge().mockRejectedValueOnce(Object.assign(new Error('offline'),{code:'route-account-timeout'}));
+    press('Enter');
+    await waitFor(() => expect(document.querySelector('.route-panel [role=alert]')?.textContent).toContain('超时'));
+    expect(mockBridge().mock.calls.at(-1)?.[1]).toMatchObject({action:'route-select',routeId:'b',revision:'new'});
+    press('Escape');
+    await active('guide:logout');
+    expect(target(resume(2))).toBeTruthy();
+    expect(target('home-card:libraries:library:movies')).toBeTruthy();
+  });
+
+  it('uses the latest catalog result when a route change outlives a failing read on the renewed account', async () => {
+    const catalog = setup(false, withRoutes());
+    await active(resume(0));
+    await open('guide:logout');
+    await active('choice:0');
+    mockBridge().mockRejectedValueOnce(Object.assign(new Error('expired'),{code:'server-expired'}))
+      .mockResolvedValueOnce(expired());
+    press('ArrowDown');
+    await active('choice:1');
+    press('Enter');
+    await active('auth:password');
+    let fail!: () => void;
+    vi.mocked(loadHomeCatalog).mockImplementationOnce(() => new Promise(done => {
+      fail = () => done({rows:[], failedKinds:['resume','nextUp','latest','libraries']});
+    })).mockResolvedValueOnce(catalog([1]));
+    const renewed = (index:number) => ({...withRoutes(index), revision:'new' + index,
+      session:{...withRoutes(index).session,scope:'renewed'}});
+    let switched!: () => void;
+    mockBridge().mockResolvedValueOnce(renewed(0))
+      .mockImplementationOnce(() => new Promise(done => { switched = () => done(renewed(1)); }));
+    await open('auth:submit');
+    await active('choice:1');
+    press('Enter');
+    expect(mockBridge().mock.calls.at(-1)?.[1]).toMatchObject({routeId:'b', revision:'new0'});
+    await act(async () => fail());
+    expect(loadHomeCatalog).toHaveBeenCalledTimes(2);
+    await act(async () => switched());
+    await active('guide:logout');
+    expect(loadHomeCatalog).toHaveBeenCalledTimes(3);
+    expect(target(resume(0))).toBeNull();
+    expect(target(resume(1))).toBeTruthy();
+  });
+
+  it('moves from the guide through the retry action to the first loaded card', async () => {
+    setup(false, withRoutes());
+    vi.mocked(loadHomeCatalog).mockResolvedValueOnce({rows:[], failedKinds:['resume','nextUp','latest','libraries']});
+    await active('home-retry');
+    press('ArrowUp');
+    await active('guide:home');
+    press('ArrowDown');
+    await active('home-retry');
+    press('Enter');
+    await active(resume(0));
+    expect(loadHomeCatalog).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps navigation available after connection failure, then refreshes on the chosen working route', async () => {
+    const catalog = setup(false, withRoutes());
+    vi.mocked(loadHomeCatalog).mockResolvedValueOnce({rows:[], failedKinds:['resume','nextUp','latest','libraries']});
+    await active('home-retry');
+    expect(document.querySelector('[role=alert]')?.textContent).toContain('连接');
+    expect(document.querySelector('.home-page__empty')).toBeNull();
+    press('ArrowUp');
+    await active('guide:home');
+    await open('guide:logout');
+    await active('choice:0');
+    vi.mocked(loadHomeCatalog).mockResolvedValueOnce(catalog([1]));
+    mockBridge().mockResolvedValueOnce(withRoutes(1));
+    await open('choice:1');
+    await active('guide:logout');
+    await waitFor(() => expect(target(resume(1))).toBeTruthy());
+    expect(target('home-retry')).toBeNull();
+    expect(loadHomeCatalog).toHaveBeenCalledTimes(2);
+  });
+
+  it('releases the superseded detail load when a new Home action takes over', async () => {
+    const catalog = setup(false, withRoutes());
+    vi.mocked(loadHomeCatalog).mockResolvedValueOnce({failedKinds:[], rows:[
+      {key:'latest', kind:'latest', title:'Latest', items:[{id:'film', name:'Film', type:'Movie', artwork:{}}]},
+    ]}).mockResolvedValueOnce(catalog([1]));
+    let finish!: () => void;
+    vi.mocked(createEmbyFetchTransport).mockReturnValueOnce(() => new Promise(done => {
+      finish = () => done(Response.json({Id:'film', Name:'Film', Type:'Movie'}));
+    }));
+    await open('home-card:latest:media:film');
+    await waitFor(() => expect(finish).toBeTypeOf('function'));
+    expect(document.querySelector('.home-page[aria-busy=true]')).toBeTruthy();
+    await open('guide:home');
+    await waitFor(() => expect(target(resume(1))).toBeTruthy());
+    await act(async () => finish());
+    expect(target('details-action:play')).toBeNull();
+    expect(document.querySelector('.home-page[aria-busy=true]')).toBeNull();
+  });
+
+  it('releases a hanging manual retry as soon as the new route takes over the home load', async () => {
+    const catalog = setup(false, withRoutes());
+    let finish!: () => void;
+    vi.mocked(loadHomeCatalog)
+      .mockResolvedValueOnce({rows:[], failedKinds:['resume','nextUp','latest','libraries']})
+      .mockImplementationOnce(() => new Promise(done => { finish = () => done(catalog([0])); }))
+      .mockResolvedValueOnce(catalog([1]));
+    await active('home-retry');
+    press('Enter');
+    await waitFor(() => expect(loadHomeCatalog).toHaveBeenCalledTimes(2));
+    expect(document.querySelector('.home-page[aria-busy=true]')).toBeTruthy();
+    await open('guide:logout');
+    await active('choice:0');
+    mockBridge().mockResolvedValueOnce(withRoutes(1));
+    await open('choice:1');
+    await active('guide:logout');
+    expect(target(resume(1))).toBeTruthy();
+    expect(document.querySelector('.home-page[aria-busy=true]')).toBeNull();
+    await act(async () => finish());
+    expect(target(resume(0))).toBeNull();
+    expect(target(resume(1))).toBeTruthy();
+  });
+
   it('coalesces expiry notices, ignores stale scopes and allows Back without signing in', async () => {
     setup(false, withRoutes());
     await active(resume(0));
@@ -122,6 +334,26 @@ describe('route handoff without measured layout', () => {
     press('Escape');
     await active('server:select');
     expect(requestBridge).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['server-expired','not-authenticated'])('handles scoped %s at cold start even without a lifecycle notice', async code => {
+    const {loadHomeCatalog: realLoad} = await vi.importActual<typeof import('./catalog/homeCatalog')>('./catalog/homeCatalog');
+    const {createEmbyFetchTransport: realTransport} = await vi.importActual<typeof import('./transport')>('./transport');
+    setup(false, withRoutes());
+    vi.mocked(loadHomeCatalog).mockImplementationOnce(realLoad);
+    const refused = vi.fn(async () => { throw Object.assign(new Error('expired'),{code}); });
+    vi.mocked(createEmbyFetchTransport).mockImplementationOnce(session => realTransport(session, {bridgeRequest:refused}));
+    mockBridge().mockResolvedValueOnce(expired());
+    await active('auth:password');
+    expect(refused).toHaveBeenCalledTimes(4);
+    expect(target('guide:home')).toBeNull();
+    expect(document.querySelectorAll('.session-renewal')).toHaveLength(1);
+    act(() => notify());
+    expect(mockBridge()).toHaveBeenCalledTimes(2);
+    mockBridge().mockResolvedValueOnce({...withRoutes(),session:{...withRoutes().session,scope:'renewed'}});
+    await open('auth:submit');
+    await active(resume(0));
+    expect(vi.mocked(loadHomeCatalog).mock.calls.at(-1)?.[0]).toMatchObject({scope:'renewed'});
   });
 
   it('cancels an in-flight login and ignores a late success', async () => {

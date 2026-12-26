@@ -30,12 +30,15 @@ public sealed class PlaybackOverlayLayoutTests
         Assert.Equal(18, PlaybackOverlayLayout.DrawerOffset(0, 300, 400, 300, 418, 900));
         Assert.Equal(300, PlaybackOverlayLayout.DrawerOffset(290, 300, 400, 300, 418, 900));
         Assert.Equal(120, PlaybackOverlayLayout.DrawerOffset(120, 300, 400, 180, 298, 400));
+        // The row is already visible at y=0, but the focus layer extends above it.
+        Assert.Equal(108, PlaybackOverlayLayout.DrawerOffset(140, 300, 620, -32, 106, 106));
     }
 
     [Fact]
     public void Desktop_Caps_Chrome_And_Preserves_Narrow_Controls()
     {
         Assert.Equal(850, PlaybackOverlayLayout.Measure(3840, 2160, false).StripWidth);
+        Assert.Equal(430, PlaybackOverlayLayout.Measure(3840, 2160, false).DrawerWidth);
         Assert.True(PlaybackOverlayLayout.Measure(480, 700, false).Narrow);
         Assert.True(PlaybackOverlayLayout.Measure(720, 440, false).Compact);
     }

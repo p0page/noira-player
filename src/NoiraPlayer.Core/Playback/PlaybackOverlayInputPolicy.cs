@@ -121,7 +121,7 @@
             bool seekPreviewActive,
             bool moreVisible,
             bool moreDrawerComboBoxOpen,
-            bool overlayVisible = false)
+            bool previewOwnsAccept = false)
         {
             if (moreDrawerComboBoxOpen)
             {
@@ -134,10 +134,9 @@
                     shortcut == PlaybackOverlayShortcut.Cancel;
             }
 
-            if (overlayVisible && !moreVisible && shortcut == PlaybackOverlayShortcut.Accept)
-            {
-                return true;
-            }
+            // An already handled Accept must belong to this page at key-down.
+            // The picker may already have closed and focus may have moved.
+            if (shortcut == PlaybackOverlayShortcut.Accept) return previewOwnsAccept;
 
             return moreVisible && shortcut == PlaybackOverlayShortcut.Cancel;
         }

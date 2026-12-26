@@ -11,6 +11,35 @@ public sealed class PlaybackTransportNavigationTests
     private readonly PlaybackTransportNavigation _navigation = new();
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Header_and_actions_are_separate_rows_in_both_directions(bool seekable)
+    {
+        _navigation.Focus(Target.Stop);
+        Assert.Equal(PlaybackHorizontalAction.Consume, Right());
+        Vertical(up: true, seekable);
+        Assert.Equal(Target.Stop, _navigation.Current);
+        Vertical(up: false, seekable);
+        if (seekable)
+        {
+            Assert.Equal(Target.Timeline, _navigation.Current);
+            Vertical(up: false);
+        }
+        Assert.Equal(Target.Pause, _navigation.Current);
+        _navigation.Focus(Target.Audio);
+        Vertical(up: true, seekable);
+        if (seekable)
+        {
+            Assert.Equal(Target.Timeline, _navigation.Current);
+            Vertical(up: true);
+        }
+        Assert.Equal(Target.Stop, _navigation.Current);
+        Vertical(up: false, seekable);
+        if (seekable) Vertical(up: false);
+        Assert.Equal(Target.Audio, _navigation.Current);
+    }
+
+    [Theory]
     [InlineData(Target.Audio, PlaybackMoreDrawerFocusTarget.Audio, true)]
     [InlineData(Target.Subtitles, PlaybackMoreDrawerFocusTarget.Subtitles, true)]
     [InlineData(Target.Source, PlaybackMoreDrawerFocusTarget.Source, true)]
@@ -25,21 +54,24 @@ public sealed class PlaybackTransportNavigationTests
         _navigation.Focus(Target.Pause);
         Assert.Null(_navigation.Current);
         Assert.Equal(PlaybackHorizontalAction.Consume, Right());
-        Assert.True(_navigation.CanEnterDrawer(generation, false, null, expected));
-        Assert.True(_navigation.CanEnterDrawer(generation, false, expected, expected));
-        Assert.False(_navigation.CanEnterDrawer(generation, true, expected, expected));
-        Assert.False(_navigation.CanEnterDrawer(generation, false, PlaybackMoreDrawerFocusTarget.Info, expected));
-        Assert.Equal((expected, activate), PlaybackMoreDrawerFocusPolicy.Entry(_navigation.DrawerOrigin, true, true, true));
+        var rows = PlaybackMoreDrawerFocusPolicyTests.Settings();
+        var entry = PlaybackMoreDrawerFocusPolicy.Entry(_navigation.DrawerOrigin, rows);
+        Assert.Equal((expected, activate), (rows[entry.Index].Kind, entry.Activate));
+        Assert.True(_navigation.CanEnterDrawer(generation, false, null, entry.Index));
+        Assert.True(_navigation.CanEnterDrawer(generation, false, entry.Index, entry.Index));
+        Assert.False(_navigation.CanEnterDrawer(generation, true, entry.Index, entry.Index));
+        Assert.False(_navigation.CanEnterDrawer(generation, false, rows.Length - 1, entry.Index));
         Assert.Equal(origin, _navigation.CloseDrawer(Target.Pause));
         _navigation.OpenDrawer(origin);
-        Assert.False(_navigation.CanEnterDrawer(generation, false, expected, expected));
+        Assert.False(_navigation.CanEnterDrawer(generation, false, entry.Index, entry.Index));
     }
 
     [Fact]
     public void Missing_Audio_Does_Not_Activate_The_Fallback_Picker()
     {
-        Assert.Equal((PlaybackMoreDrawerFocusTarget.Source, false),
-            PlaybackMoreDrawerFocusPolicy.Entry(Target.Audio, true, false, false));
+        var rows = PlaybackMoreDrawerFocusPolicyTests.Settings(audio:false, subtitles:false);
+        var entry = PlaybackMoreDrawerFocusPolicy.Entry(Target.Audio, rows);
+        Assert.Equal((PlaybackMoreDrawerFocusTarget.Source, false), (rows[entry.Index].Kind, entry.Activate));
     }
 
     [Fact]
@@ -51,20 +83,27 @@ public sealed class PlaybackTransportNavigationTests
         Assert.Equal(Target.Audio, _navigation.CloseDrawer(Target.Pause));
         _navigation.Focus(Target.Subtitles);
         _navigation.OpenDrawer(Target.Subtitles);
-        Assert.False(_navigation.CanEnterDrawer(audio, false, null, PlaybackMoreDrawerFocusTarget.Audio));
-        Assert.True(_navigation.CanEnterDrawer(_navigation.DrawerGeneration, false, null, PlaybackMoreDrawerFocusTarget.Subtitles));
+        Assert.False(_navigation.CanEnterDrawer(audio, false, null, 1));
+        Assert.True(_navigation.CanEnterDrawer(_navigation.DrawerGeneration, false, null, 2));
         Assert.Equal(Target.Subtitles, _navigation.CloseDrawer(Target.Pause));
     }
 
+    private static PlaybackTransportFocusPolicy Controls(bool seekable = true) =>
+        new(PlaybackState.Playing, target => target switch
+        {
+            Target.Timeline => seekable,
+            Target.Resume or Target.Route or Target.Retry => false,
+            _ => true
+        });
+
     private void Vertical(bool up, bool seekable = true) =>
-        _navigation.Focus(_navigation.VerticalTarget(up, seekable, Target.Pause));
+        _navigation.Focus(_navigation.VerticalTarget(up, Controls(seekable)));
 
     private PlaybackHorizontalAction Right(InputPhase phase = InputPhase.Pressed)
     {
         var action = _navigation.RouteHorizontal(Direction.Right, phase);
         if (action == PlaybackHorizontalAction.MoveFocus)
-            _navigation.Focus(PlaybackTransportFocusPolicy.Move(_navigation.Current!.Value, Direction.Right,
-                true, false, true, true, true, true, true, true, true));
+            _navigation.Focus(Controls().Move(_navigation.Current!.Value, Direction.Right));
         return action;
     }
 
@@ -81,7 +120,9 @@ public sealed class PlaybackTransportNavigationTests
         Assert.Equal(PlaybackHorizontalAction.Seek, Right(InputPhase.Repeated));
         Assert.Equal(PlaybackHorizontalAction.Consume, Right(InputPhase.Released));
         Vertical(up: true);
-        Assert.Equal(PlaybackHorizontalAction.Seek, _navigation.RouteHorizontal(Direction.Left, InputPhase.Pressed));
+        Assert.Equal(Target.Stop, _navigation.Current);
+        Assert.Equal(PlaybackHorizontalAction.Consume, _navigation.RouteHorizontal(Direction.Left, InputPhase.Pressed));
+        Vertical(up: false);
         Assert.Equal(Target.Timeline, _navigation.Current);
         Vertical(up: false);
         Assert.Equal(origin, _navigation.Current);
@@ -115,12 +156,27 @@ public sealed class PlaybackTransportNavigationTests
     }
 
     [Fact]
-    public void Nonseekable_Playback_Stays_On_Buttons()
+    public void Nonseekable_Playback_Without_Back_Stays_On_Buttons()
     {
         _navigation.Focus(Target.Audio);
-        Vertical(up: true, seekable: false);
+        _navigation.Focus(_navigation.VerticalTarget(true,
+            new(PlaybackState.Playing, target => target is Target.Audio or Target.Pause or Target.More)));
         Assert.Equal(Target.Audio, _navigation.Current);
         Assert.Equal(PlaybackHorizontalAction.MoveFocus, Right());
+    }
+
+    [Fact]
+    public void Back_to_actions_rechecks_availability_and_requires_a_fresh_horizontal_press()
+    {
+        _navigation.Focus(Target.Pause);
+        Right();
+        Vertical(up: true, seekable: false);
+        Assert.Equal(Target.Stop, _navigation.Current);
+        var failed = new PlaybackTransportFocusPolicy(PlaybackState.Failed,
+            target => target is Target.Stop or Target.Route or Target.Retry);
+        _navigation.Focus(_navigation.VerticalTarget(false, failed));
+        Assert.Equal(Target.Retry, _navigation.Current);
+        Assert.Equal(PlaybackHorizontalAction.Consume, Right(InputPhase.Repeated));
     }
 
     [Fact]
@@ -135,6 +191,20 @@ public sealed class PlaybackTransportNavigationTests
         _navigation.Focus(Target.Pause);
         Assert.Equal(PlaybackHorizontalAction.Consume, Right(InputPhase.Repeated));
         Assert.Equal(Target.Pause, _navigation.Current);
+    }
+
+    [Fact]
+    public void Route_Follow_Up_Cannot_Replace_A_Reopened_Drawer_Or_Reappear_After_Back()
+    {
+        _navigation.OpenDrawer(Target.Route);
+        _navigation.CloseDrawer(Target.Pause);
+        var ticket = _navigation.DrawerGeneration;
+        Assert.True(_navigation.CanPresentFollowUp(ticket));
+        _navigation.OpenDrawer(Target.Route);
+        Assert.False(_navigation.CanPresentFollowUp(ticket));
+        _navigation.CloseDrawer(Target.Pause);
+        Assert.False(_navigation.CanPresentFollowUp(ticket));
+        Assert.True(_navigation.CanPresentFollowUp(_navigation.DrawerGeneration));
     }
 
     [Fact]

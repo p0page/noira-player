@@ -543,7 +543,7 @@ describe('loadLibraryLatestRows', () => {
     ]);
   });
 
-  it('limits supplemental latest requests to four concurrent bridge calls', async () => {
+  it.each([false, true])('limits in-flight reads and stops dispatching when the catalog changes (cancel=%s)', async cancel => {
     let active = 0;
     let peak = 0;
     const pending: Array<() => void> = [];
@@ -564,15 +564,20 @@ describe('loadLibraryLatestRows', () => {
       anonymousLibrary(`anonymous-library-${index}`, `Anonymous ${index}`, 'movies'),
     );
 
-    const catalogPromise = loadLibraryLatestCatalog(client, libraries);
+    let current = true;
+    const catalogPromise = loadLibraryLatestCatalog(client, libraries, () => current);
     await vi.waitFor(() => expect(getLatestItems).toHaveBeenCalledTimes(4));
     expect(peak).toBe(4);
 
+    current = !cancel;
     pending.splice(0, 4).forEach((resolve) => resolve());
-    await vi.waitFor(() => expect(getLatestItems).toHaveBeenCalledTimes(7));
-    pending.splice(0).forEach((resolve) => resolve());
+    if (!cancel) {
+      await vi.waitFor(() => expect(getLatestItems).toHaveBeenCalledTimes(7));
+      pending.splice(0).forEach((resolve) => resolve());
+    }
 
     await expect(catalogPromise).resolves.toEqual({ rows: [], failedRowKeys: [] });
+    expect(getLatestItems).toHaveBeenCalledTimes(cancel ? 4 : 7);
     expect(peak).toBe(4);
   });
 });

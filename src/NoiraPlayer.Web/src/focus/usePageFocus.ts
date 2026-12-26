@@ -49,6 +49,6 @@ export function restoreProps(scopeKey: string, request?: FocusRestoreRequest | n
 }
 
 export function useContentFocus(route?: FocusRestoreRequest | null) {
-  const { contentRestoreRequest, routeRequest, restoreFocus } = useBrowseFocusOwner();
-  return { request: contentRestoreRequest ?? route ?? routeRequest, restoreFocus };
+  const { contentRestoreRequest, routeRequest, restoreFocus, clock } = useBrowseFocusOwner();
+  return { request: contentRestoreRequest ?? route ?? routeRequest, restoreFocus, clock };
 }

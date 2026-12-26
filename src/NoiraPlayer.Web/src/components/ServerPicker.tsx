@@ -92,7 +92,7 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings, r
     return () => narrow?.removeEventListener('change', resize);
   }, [narrow]);
   const active = list.find((s) => s.id === directory.activeServerId);
-  const [focusId, select] = useState(renewId ?? active?.id ?? list[0]?.id);
+  const [focusId, select] = useState(renewId ?? active?.id ?? directory.reauthServerId ?? list[0]?.id);
   const current = list.find((s) => s.id === focusId) ?? list[0];
   const index = list.indexOf(current);
   const routes = current.routes ?? [];

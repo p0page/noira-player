@@ -8,7 +8,7 @@ import {
   MediaCard,
 } from '../components/MediaCard';
 import { restoreProps, usePageFocus, useEntryIntent } from '../focus/usePageFocus';
-import { Focusable } from '../focus/Focusable';
+import { CatalogRecovery } from '../components/CatalogRecovery';
 import { FocusScope } from '../focus/FocusScope';
 import type { FocusTarget } from '../navigation/routes';
 import type { MediaItem } from '../types';
@@ -141,27 +141,14 @@ export function FavoritesPage({ client, onOpenMedia }: FavoritesPageProps) {
         </p>
       ) : null}
       {status === 'error' || status === 'denied' ? (
-        <div className="library-page__recovery">
-          <p className="library-page__status" role="alert">
-            {status === 'denied' ? t('服务器拒绝访问，请检查账户权限。') : t('暂时无法加载收藏。')}
-          </p>
-          <FocusScope
-            className="library-page__recovery-scope"
-            defaultFocusKey={retryFocusKey}
-            {...restoreProps(recoveryScopeKey, restoreRequest)}
-            orderedKeys={[retryFocusKey]}
-            scopeKey={recoveryScopeKey}
-          >
-            <Focusable
-              aria-label={bilingual('重试加载收藏', 'Retry favorites')}
-              className="library-page__retry"
-              focusKey={retryFocusKey}
-              onSelect={() => void loadFavorites()}
-            >
-              {bilingual('重试', 'Retry')}
-            </Focusable>
-          </FocusScope>
-        </div>
+        <CatalogRecovery
+          error={status === 'denied' ? t('服务器拒绝访问，请检查账户权限。') : t('暂时无法加载收藏。')}
+          retryLabel={bilingual('重试加载收藏', 'Retry favorites')}
+          scopeKey={recoveryScopeKey}
+          retryFocusKey={retryFocusKey}
+          restoreRequest={restoreRequest}
+          onRetry={() => void loadFavorites()}
+        />
       ) : null}
     </main>
   );

@@ -66,6 +66,7 @@ const paths={
     ['ArrowDown','auth:password'],['ArrowDown','auth:submit'],['ArrowDown','auth:submit'],['ArrowUp','auth:password'],
     ['Enter','auth:password'],['Escape','auth:password'],['ArrowDown','auth:submit']],
   'bootstrap-error':[['start','auth:retry'],['ArrowUp','auth:retry'],['Enter',resume(0)]],
+  'home-error':[['start','home-retry'],['ArrowUp','guide:home'],['ArrowDown','home-retry'],['Enter',resume(0)]],
   guide:[right,up,['ArrowRight','guide:libraries'],['ArrowDown',library]],
   'guide-back':[right,up,['Escape',resume(1)],['ArrowLeft',resume(0)]],
   'empty-favorites':[['leftShoulder','guide:favorites'],['rightShoulder',resume(0)],
@@ -127,16 +128,19 @@ const paths={
     ['ArrowUp',grid(0)],['ArrowLeft',grid(0)],['ArrowUp','guide:libraries'],['ArrowDown',grid(0)],
     ['ArrowRight',grid(1)],['ArrowDown',grid(10)],
     ['Enter',play],['Escape',grid(10)],['ArrowRight',grid(11)]],
-  'library-error':[tab,['Enter','library-retry:movies'],['Enter',grid(0)]],
+  'library-error':[tab,['Enter','library-retry:movies'],['ArrowUp','guide:libraries'],
+    ['ArrowDown','library-retry:movies'],['Enter',grid(0)]],
   'library-forbidden':[tab,['Enter','library-retry:movies'],['Escape',library],['Enter',grid(0)]],
   favorites:[tab,['rightShoulder','favorite-card:id0'],['ArrowRight','favorite-card:id1'],
     ['Enter',play],['Escape','favorite-card:id1'],['ArrowLeft','favorite-card:id0'],
     ['ArrowLeft','favorite-card:id0'],['ArrowUp','guide:favorites']],
-  'favorites-error':[tab,['rightShoulder','favorites-retry'],['Enter','favorite-card:id0']],
+  'favorites-error':[tab,['rightShoulder','favorites-retry'],['ArrowUp','guide:favorites'],
+    ['ArrowDown','favorites-retry'],['Enter','favorite-card:id0']],
   search:[...search,['Enter','search-input'],['ArrowDown','search-card:id0'],['ArrowRight','search-card:id1'],
     ['Enter',play],['Escape','search-card:id1'],['ArrowLeft','search-card:id0'],
     ['ArrowLeft','search-card:id0'],['ArrowUp','search-input']],
-  'search-error':[...search,['Enter','search-input'],['ArrowDown','search-retry'],['ArrowUp','search-input']],
+  'search-error':[...search,['Enter','search-input'],['ArrowDown','search-retry'],['ArrowUp','search-input'],
+    ['ArrowDown','search-retry'],['Enter','search-card:id0']],
   details:[right,['details',play],['ArrowRight','details-action:favorite'],['ArrowRight','details-action:played'],
     ['ArrowDown','details-action:info'],['ArrowDown','details-action:cast:0'],['ArrowRight','details-action:cast:1'],
     ['Enter','choice:0'],['Escape','details-action:cast:1'],['ArrowLeft','details-action:cast:0'],
@@ -221,12 +225,17 @@ async function mount(page,id){
   });
   const pending=Promise.withResolvers();
   let loads=0,failed=false;
+  let offline=id==='home-error' ? 4 : 0;
   const requests={home:0,views:0,favorites:0,library:0};
   const opened=[];
   await page.route('https://media.test/**',async route=>{
     const url=new URL(route.request().url()),path=url.pathname;
     const headers={'Access-Control-Allow-Origin':'*'};
     if(route.request().method()==='GET'){
+      if(offline>0) {
+        --offline;
+        return route.fulfill({headers,status:503,json:{}});
+      }
       if(id==='expired-session') return route.fulfill({headers,status:401,json:{}});
       if(path.endsWith('/Resume')) requests.home++;
       if(path.endsWith('/Views')) requests.views++;
@@ -736,8 +745,12 @@ async function exercise([id,steps,width=1920]){
         if(expected==='guide:home' && id==='details-menu'){
           if(!await page.locator('.details-page').isVisible() ||
             !await page.locator('.guide[aria-expanded=true]').isVisible()) issues.push('details-menu-not-rendered');
+        } else if(expected==='guide:home' && id==='home-error') {
+          if(!snapshot.scopes.includes('home-recovery')) issues.push('no-home-retry');
         } else if(expected==='guide:home' && !snapshot.rows.some(row=>row.scope==='home-row:resume')) issues.push('home-not-rendered');
-        if(expected==='guide:libraries' && (id==='tab-history' || id==='library')){
+        if(expected==='guide:libraries' && id==='library-error'){
+          if(!snapshot.scopes.includes('library-recovery:movies')) issues.push('no-library-retry');
+        } else if(expected==='guide:libraries' && (id==='tab-history' || id==='library')){
           if(!snapshot.scopes.includes('library-grid:movies')) issues.push('lost-library-route');
         } else if(expected==='guide:libraries' && (snapshot.rows.length!==1 ||
           snapshot.rows[0].scope!=='home-row:libraries')) issues.push('library-tab-not-rendered');

@@ -13,6 +13,7 @@ internal sealed class Loopback : IAsyncDisposable
     private string _token = "";
     private int _logins, _denials, _logouts, _unexpected;
     public int PrimaryViews { get; private set; }
+    public string? OfflineRoute { get; set; }
     public string Base => _app.Urls.Single();
 
     public Loopback()
@@ -62,6 +63,11 @@ internal sealed class Loopback : IAsyncDisposable
         }
         else if (path.EndsWith("/Users/" + User + "/Views"))
         {
+            if (path.Split('/')[1] == OfflineRoute)
+            {
+                res.StatusCode = 503;
+                return Task.CompletedTask;
+            }
             switch (path.Split('/')[1])
             {
                 case "restricted": res.Headers["X-Application-Error-Code"] = "ParentalControl"; res.StatusCode = 401; break;

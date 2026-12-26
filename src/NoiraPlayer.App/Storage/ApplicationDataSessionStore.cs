@@ -90,7 +90,9 @@ namespace NoiraPlayer.App.Storage
 
         private sealed class Catalog
         {
-            public string Active = "";
+            // Persist the user's selection even after expiry. Only Open can grant a session.
+            // Keep the existing "active" key so old installations retain their choice.
+            public string Selected = "";
             public string Revision = "";
             public List<Entry> Entries { get; } = new();
             public Entry Find(string? id) => Entries.FirstOrDefault(e => e.Id == id)
@@ -122,8 +124,8 @@ namespace NoiraPlayer.App.Storage
                 {
                     var entry = new Entry(NewId(), Field(legacy, ServerUrlKey), Field(legacy, UserIdKey),
                         Field(legacy, UserNameKey), Field(legacy, NonceKey), "", NewSeed(catalog), false);
-                    if (Open(entry) != null) catalog.Active = entry.Id;
-                    else entry = entry with { Expired = true };
+                    catalog.Selected = entry.Id;
+                    if (Open(entry) == null) entry = entry with { Expired = true };
                     catalog.Entries.Add(entry with { Number = 1 });
                 }
                 Publish(catalog);
@@ -133,7 +135,7 @@ namespace NoiraPlayer.App.Storage
             if (raw is not ApplicationDataCompositeValue data || !Guid.TryParseExact(Field(data, "revision"), "N", out _))
                 throw new InvalidOperationException("Invalid server directory.");
             catalog.Revision = Field(data, "revision");
-            catalog.Active = Field(data, "active");
+            catalog.Selected = Field(data, "active");
             foreach (var id in Field(data, "ids").Split(',', StringSplitOptions.RemoveEmptyEntries))
             {
                 string Get(string field) => Field(data, id + field);
@@ -172,7 +174,7 @@ namespace NoiraPlayer.App.Storage
             catalog.Revision = NewId();
             var data = new ApplicationDataCompositeValue
             {
-                ["revision"] = catalog.Revision, ["active"] = catalog.Active,
+                ["revision"] = catalog.Revision, ["active"] = catalog.Selected,
                 ["ids"] = string.Join(",", catalog.Entries.Select(e => e.Id))
             };
             foreach (var entry in catalog.Entries)
@@ -220,7 +222,7 @@ namespace NoiraPlayer.App.Storage
                 // The current account was already opened. For saved accounts
                 // query vault metadata once, without retrieving their passwords.
                 var resource = Resource(false);
-                var saved = catalog.Entries.Any(e => e.Id != catalog.Active && !e.Expired)
+                var saved = catalog.Entries.Any(e => e.Id != catalog.Selected && !e.Expired)
                     ? _vault.RetrieveAll().Where(c => c.Resource == resource)
                         .Select(c => c.UserName).ToHashSet(StringComparer.Ordinal)
                     : null;
@@ -228,9 +230,10 @@ namespace NoiraPlayer.App.Storage
                 {
                     Id = e.Id, ServerUrl = e.Server, UserName = e.Name, Alias = e.Alias, IconSeed = e.Seed,
                     ServerName = e.ServerName, Number = e.Number, Routes = e.Routes,
-                    Expired = e.Expired || (catalog.Active == e.Id ? result.Session == null : saved?.Contains(e.Credential) != true)
+                    Expired = e.Expired || (catalog.Selected == e.Id ? result.Session == null : saved?.Contains(e.Credential) != true)
                 }).ToList();
-                result.ActiveServerId = result.Session == null ? "" : catalog.Active;
+                result.ActiveServerId = result.Session == null ? "" : catalog.Selected;
+                result.ReauthServerId = result.Session == null && catalog.Selected.Length > 0 ? catalog.Selected : null;
                 result.Revision = catalog.Revision;
             }
         }
@@ -253,7 +256,7 @@ namespace NoiraPlayer.App.Storage
             lock (Sync)
             {
                 var catalog = ReadCatalog();
-                return catalog.Active.Length == 0 ? null : Open(catalog.Find(catalog.Active));
+                return catalog.Selected.Length == 0 ? null : Open(catalog.Find(catalog.Selected));
             }
         }
 
@@ -302,7 +305,7 @@ namespace NoiraPlayer.App.Storage
             {
                 var catalog = Checked(change.Revision);
                 before = catalog.Find(change.ServerId);
-                active = catalog.Active == before.Id;
+                active = catalog.Selected == before.Id;
                 routes = new ServerRoutes(before.Server, before.Routes).Change(change);
                 if (catalog.Entries.Any(e => e.Id != before.Id && e.User == before.User &&
                     e.Routes.Any(a => routes.Items.Any(b => Endpoint(a.Url) == Endpoint(b.Url)))))
@@ -391,9 +394,9 @@ namespace NoiraPlayer.App.Storage
                 // An expired test route belongs to the volatile catalog. All other
                 // account mutations must remain disabled during harness playback.
                 var catalog = Checked(revision);
-                var previous = catalog.Active;
+                var previous = catalog.Selected;
                 var removed = action == "clear" ? catalog.Entries.Select(x => x.Id).ToArray() : Array.Empty<string>();
-                if (action == "clear") { catalog.Entries.Clear(); catalog.Active = ""; }
+                if (action == "clear") { catalog.Entries.Clear(); catalog.Selected = ""; }
                 else
                 {
                     var e = catalog.Find(id);
@@ -402,27 +405,26 @@ namespace NoiraPlayer.App.Storage
                     {
                         case "select":
                             if (Open(e) == null) throw new ServerProblem("server-expired");
-                            catalog.Active = e.Id;
+                            catalog.Selected = e.Id;
                             break;
                         case "rename":
                             catalog.Entries[i] = e with { Alias = CleanAlias(alias) };
                             break;
                         case "expire":
                             catalog.Entries[i] = e with { Expired = true };
-                            if (catalog.Active == e.Id) catalog.Active = "";
                             break;
                         case "remove":
                             catalog.Entries.RemoveAt(i);
-                            if (catalog.Active == e.Id) catalog.Active = "";
+                            if (catalog.Selected == e.Id) catalog.Selected = "";
                             break;
                         default: throw new InvalidOperationException();
                     }
                 }
                 Publish(catalog);
-                if (action == "select" && previous != catalog.Active)
+                if (action == "select" && previous != catalog.Selected)
                 {
                     SessionRecovery.Shared.Invalidate(previous);
-                    SessionRecovery.Shared.Invalidate(catalog.Active);
+                    SessionRecovery.Shared.Invalidate(catalog.Selected);
                 }
                 if (action == "remove") SessionRecovery.Shared.Invalidate(id!);
                 foreach (var key in removed) SessionRecovery.Shared.Invalidate(key);
@@ -470,8 +472,9 @@ namespace NoiraPlayer.App.Storage
                 CleanOrphans(catalog);
                 if (prior == null) catalog.Entries.Add(next);
                 else catalog.Entries[catalog.Entries.IndexOf(prior)] = next;
-                var previous = catalog.Active;
-                if (login.SaveOnly != true) catalog.Active = next.Id;
+                var previous = catalog.Selected;
+                if (login.SaveOnly != true) catalog.Selected = next.Id;
+                else if (prior?.Id == previous && Open(prior) == null) catalog.Selected = "";
                 var resource = Resource(true)!;
                 var added = new PasswordCredential(resource, next.Credential, session.AccessToken);
                 _vault.Add(added);
@@ -486,7 +489,7 @@ namespace NoiraPlayer.App.Storage
                     throw;
                 }
                 SessionRecovery.Shared.Invalidate(next.Id);
-                if (previous != catalog.Active) SessionRecovery.Shared.Invalidate(previous);
+                if (previous != catalog.Selected) SessionRecovery.Shared.Invalidate(previous);
                 // A published entry must never lose its new token on old-token cleanup failure.
                 if (prior != null)
                     try { CleanOrphans(catalog); }

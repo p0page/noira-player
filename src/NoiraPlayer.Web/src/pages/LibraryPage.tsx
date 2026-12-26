@@ -9,7 +9,7 @@ import { usePageActive } from '../navigation/pageBoundary';
 import { useBrowseFocusOwner } from '../focus/browseOwner';
 import { accessDenied } from '../embyError';
 import type { EmbyWebClient } from '../emby';
-import { Focusable } from '../focus/Focusable';
+import { CatalogRecovery } from '../components/CatalogRecovery';
 import { pendingMember } from '../focus/entryPolicy';
 import { restoreProps, usePageFocus, useEntryIntent } from '../focus/usePageFocus';
 import { FocusScope } from '../focus/FocusScope';
@@ -379,27 +379,14 @@ function LibraryContent({
           </p>
         ) : null}
         {loadError && renderedIdentity === identity ? (
-          <div className="library-page__recovery">
-            <p className="library-page__status" role="alert">
-              {loadError}
-            </p>
-            <FocusScope
-              className="library-page__recovery-scope"
-              defaultFocusKey={retryFocusKey}
-              {...restoreProps(recoveryScopeKey, restoreRequest)}
-              orderedKeys={[retryFocusKey]}
-              scopeKey={recoveryScopeKey}
-            >
-              <Focusable
-                aria-label={bilingual('重试加载媒体库', 'Retry loading library')}
-                className="library-page__retry"
-                focusKey={retryFocusKey}
-                onSelect={retryFailedPage}
-              >
-                {bilingual('重试', 'Retry')}
-              </Focusable>
-            </FocusScope>
-          </div>
+          <CatalogRecovery
+            error={loadError}
+            retryLabel={bilingual('重试加载媒体库', 'Retry loading library')}
+            scopeKey={recoveryScopeKey}
+            retryFocusKey={retryFocusKey}
+            restoreRequest={restoreRequest}
+            onRetry={retryFailedPage}
+          />
         ) : null}
         {currentLoadSettled && entries.length === 0 && !loadError ? (
           <p className="library-page__status" role="status">

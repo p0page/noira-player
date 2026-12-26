@@ -291,6 +291,8 @@ describe('App native playback handoff', () => {
     }]});
     vi.mocked(createEmbyFetchTransport).mockReturnValue(async input => {
       const path = new URL(String(input)).pathname;
+      if (path.endsWith('/NextUp')) return Response.json({ Items:[] });
+      if (path.endsWith('/Resume')) return Response.json({ Items:[episodes[0]] });
       return Response.json(episodes.find(e => path.endsWith('/Items/'+e.Id)) ??
         { Items:episodes, TotalRecordCount:episodes.length });
     });
@@ -322,6 +324,236 @@ describe('App native playback handoff', () => {
     expect(requestBridge).toHaveBeenLastCalledWith('playback.nativePlayItem',
       expect.objectContaining({itemId:'ep1', startPositionTicks:9000000000}));
     expect(loadHomeCatalog).toHaveBeenCalledTimes(1);
+  });
+
+  it('refreshes Resume and Next Up when returning through details without resurrecting a finished movie', async () => {
+    const id = 'playback-details-item-anonymous';
+    const reads: string[] = [];
+    vi.mocked(createEmbyFetchTransport).mockReturnValue(async input => {
+      const path = new URL(String(input)).pathname;
+      const movie = { Id:id, Name:'Finishing', Type:'Movie', RunTimeTicks:400e7, UserData:{PlaybackPositionTicks:120e7} };
+      if (path.endsWith('/Items/' + id)) return Response.json(movie);
+      if (path.endsWith('/PlaybackInfo')) return Response.json({MediaSources:[{Id:'cut'}]});
+      reads.push(path);
+      if (path.endsWith('/Resume')) return Response.json({Items:[movie, {...movie, Id:'other', Name:'Other'}]});
+      if (path.endsWith('/NextUp')) return Response.json({Items:[{Id:'ep', Type:'Episode', Name:'Night'}]});
+      throw Error('Unexpected home reload');
+    });
+    mockBridge().mockResolvedValueOnce(bootstrapResult()).mockResolvedValue({started:true});
+    render(<FocusProvider><App /></FocusProvider>);
+    const latest = await screen.findByRole('button', { name: '打开 Playback details item anonymous' });
+    fireEvent.click(latest);
+    fireEvent.click(await screen.findByRole('button', { name:'继续播放' }));
+    const {playbackId} = mockBridge().mock.calls.at(-1)![1] as {playbackId:string};
+    expect(playbackId).toBeTruthy();
+    act(() => {
+      for (const notify of lifecycleListeners)
+        notify({type:'host.lifecycle', event:'playback-returned', itemId:id, playbackId, positionTicks:400e7, completed:true});
+    });
+    await screen.findByRole('button',{name:'播放'});
+    expect(reads).toEqual([]);
+    fireEvent.keyDown(document.activeElement!, {key:'Escape', keyCode:27});
+    const card = (key:string) => document.querySelector('[data-focus-key="home-card:' + key + '"]');
+    await waitFor(() => expect(card('resume:media:other')).toBeTruthy());
+    expect(card('resume:media:' + id)).toBeNull();
+    expect(card('nextUp:media:ep')).toBeTruthy();
+    expect(reads.map(p => p.split('/').pop()).sort()).toEqual(['NextUp','Resume']);
+    expect(loadHomeCatalog).toHaveBeenCalledTimes(1);
+    expect(loadLibraryLatestCatalog).toHaveBeenCalledTimes(1);
+    expect([...document.querySelectorAll('.media-row [data-kind]')].map(r => r.getAttribute('data-kind')))
+      .toEqual(['resume','latest','nextUp']);
+    await waitFor(() => expect(document.activeElement).toBe(card('latest:media:' + id)));
+  });
+
+  it.each([false,true])('keeps local progress and usable focus when Resume fails after direct playback (completed=%s)', async completed => {
+    mockBridge().mockResolvedValueOnce(bootstrapResult()).mockResolvedValue({started:true});
+    vi.mocked(loadHomeCatalog).mockResolvedValueOnce({failedKinds:[], rows:[
+      {key:'resume', kind:'resume', title:'Resume', items:[
+        {id:'movie', type:'Movie', name:'Film', artwork:{}, startPositionTicks:20e7, runtimeTicks:100e7},
+      ]},
+      {key:'latest', kind:'latest', title:'Latest', items:[{id:'other', type:'Movie', name:'Other', artwork:{}}]},
+    ]});
+    const read = vi.fn(async () => new Response(null, {status:503}));
+    vi.mocked(createEmbyFetchTransport).mockReturnValue(read);
+    render(<FocusProvider><App /></FocusProvider>);
+    const resume = await screen.findByRole('button', {name:'继续播放 Film'});
+    fireEvent.click(resume);
+    const {playbackId} = mockBridge().mock.calls.at(-1)![1] as {playbackId:string};
+    expect(playbackId).toBeTruthy();
+    act(() => {
+      for (const notify of lifecycleListeners)
+        notify({type:'host.lifecycle', event:'playback-returned', itemId:'movie', playbackId, positionTicks:60e7, completed});
+    });
+    await screen.findByRole('alert');
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(loadHomeCatalog).toHaveBeenCalledTimes(1);
+    if (completed) {
+      expect(screen.queryByRole('button', {name:'继续播放 Film'})).toBeNull();
+      const next = screen.getByRole('button', {name:'打开 Other'});
+      await waitFor(() => expect(document.activeElement).toBe(next));
+    } else {
+      expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('60');
+      await waitFor(() => expect(document.activeElement).toBe(resume));
+    }
+  });
+
+  it('uses a late accepted stop to refresh Next Up once and ignores an older read finishing afterwards', async () => {
+    mockBridge().mockResolvedValueOnce(bootstrapResult()).mockResolvedValue({started:true});
+    vi.mocked(loadHomeCatalog).mockResolvedValueOnce({failedKinds:[], rows:[
+      {key:'resume', kind:'resume', title:'Resume', items:[
+        {id:'movie', type:'Movie', name:'Film', artwork:{}, startPositionTicks:20e7, runtimeTicks:100e7},
+      ]},
+    ]});
+    let release!: (r: Response) => void;
+    const beforeStop = new Promise<Response>(resolve => { release = resolve; });
+    const next = vi.fn().mockReturnValueOnce(beforeStop).mockImplementation(async () =>
+      Response.json({Items:[{Id:'next', Type:'Episode', Name:'Next'}]}));
+    vi.mocked(createEmbyFetchTransport).mockReturnValue(async input =>
+      new URL(String(input)).pathname.endsWith('/NextUp') ? next() : Response.json({Items:[]}));
+    render(<FocusProvider><App /></FocusProvider>);
+    fireEvent.click(await screen.findByRole('button', {name:'继续播放 Film'}));
+    const {playbackId} = mockBridge().mock.calls.at(-1)![1] as {playbackId:string};
+    const send = (event:HostLifecycleEvent) => act(() => { for (const notify of lifecycleListeners) notify(event); });
+    send({type:'host.lifecycle', event:'playback-returned', itemId:'movie', playbackId, positionTicks:100e7, completed:true});
+    await waitFor(() => expect(next).toHaveBeenCalledTimes(1));
+    const accepted = {type:'host.lifecycle', event:'playback-report-result', playbackId, outcome:'accepted'} as const;
+    send({...accepted,playbackId:'wrong'});
+    expect(next).toHaveBeenCalledTimes(1);
+    send(accepted);
+    const card = await screen.findByRole('button', {name:'打开 Next'});
+    await act(async () => release(Response.json({Items:[]})));
+    send(accepted);
+    expect(screen.getByRole('button', {name:'打开 Next'})).toBe(card);
+    expect(next).toHaveBeenCalledTimes(2);
+  });
+
+  function startMovies(read: (path:string) => Promise<Response>) {
+    const items = ['First','Second'].map(id => ({id, name:id, type:'Movie', artwork:{},
+      startPositionTicks:20e7, runtimeTicks:100e7}));
+    mockBridge().mockResolvedValueOnce(bootstrapResult()).mockResolvedValue({started:true});
+    vi.mocked(loadHomeCatalog).mockResolvedValueOnce({failedKinds:[], rows:[
+      {key:'resume', kind:'resume', title:'Resume', items},
+      {key:'latest', kind:'latest', title:'Latest', items},
+    ]});
+    vi.mocked(createEmbyFetchTransport).mockReturnValue(input => read(new URL(String(input)).pathname));
+    render(<FocusProvider><App /></FocusProvider>);
+    const send = (event:HostLifecycleEvent) => act(() => { for (const notify of lifecycleListeners) notify(event); });
+    return async (itemId:string) => {
+      const card = await screen.findByRole('button', {name:'继续播放 ' + itemId});
+      await act(async () => { fireEvent.click(card); });
+      const {playbackId} = mockBridge().mock.calls.at(-1)![1] as {playbackId:string};
+      expect(playbackId).toBeTruthy();
+      return {
+        finish: () => send({type:'host.lifecycle', event:'playback-returned', itemId, playbackId,
+          positionTicks:100e7, completed:true}),
+        accept: () => send({type:'host.lifecycle', event:'playback-report-result', playbackId, outcome:'accepted'}),
+      };
+    };
+  }
+
+  it.each(['confirmed', 'next-up-denied'])('does not resurrect a finished movie on a slow Resume read after %s', async scenario => {
+    let release!: (value:Response) => void;
+    const pending = new Promise<Response>(resolve => { release = resolve; });
+    const stale = () => Response.json({Items:[
+      {Id:'First', Name:'First', Type:'Movie', UserData:{PlaybackPositionTicks:20e7}},
+    ]});
+    const read = vi.fn().mockReturnValueOnce(pending).mockImplementation(async () => stale());
+    const verify = vi.fn(async () => Response.json({Id:'First', Name:'First', Type:'Movie',
+      UserData:{Played:true, PlaybackPositionTicks:0}}));
+    const play = startMovies(async path => {
+      if (path.endsWith('/Resume')) return read();
+      if (path.endsWith('/Items/First')) return verify();
+      if (path.endsWith('/NextUp')) return scenario === 'confirmed' ? Response.json({Items:[]}) : new Response(null,{status:403});
+      throw Error('Unexpected read');
+    });
+    const first = await play('First');
+    vi.useFakeTimers();
+    try {
+      first.finish();
+      await act(async () => { await vi.advanceTimersByTimeAsync(scenario === 'confirmed' ? 7100 : 1); });
+      expect(verify).toHaveBeenCalledTimes(scenario === 'confirmed' ? 1 : 0);
+      await act(async () => release(stale()));
+      expect(screen.queryByRole('button', {name:'继续播放 First'})).toBeNull();
+      expect(read).toHaveBeenCalledTimes(1);
+      if (scenario === 'next-up-denied') expect(screen.getByRole('alert').textContent).toContain('权限');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each([403, 200])('preserves unrelated Resume changes after one position is confirmed (status %s)', async status => {
+    let next!: () => void;
+    const play = startMovies(async path => {
+      if (path.endsWith('/Resume')) return status === 403 ? new Response(null, {status}) : Response.json({Items:[
+        {Id:'First', Name:'First', Type:'Movie', UserData:{PlaybackPositionTicks:20e7}},
+        {Id:'Third', Name:'Third', Type:'Movie', UserData:{PlaybackPositionTicks:40e7}},
+      ]});
+      if (path.endsWith('/Items/First')) return Response.json({Id:'First', Name:'First', Type:'Movie',
+        UserData:{Played:true, PlaybackPositionTicks:0}});
+      if (path.endsWith('/NextUp')) return new Promise<Response>(resolve => { next = () => resolve(Response.json({Items:[]})); });
+      throw Error('Unexpected read');
+    });
+    const first = await play('First');
+    vi.useFakeTimers();
+    try {
+      first.finish();
+      await act(async () => { await vi.advanceTimersByTimeAsync(7100); });
+      await act(async () => next());
+      expect(screen.queryByRole('button', {name:'继续播放 First'})).toBeNull();
+      expect(screen.queryByRole('button', {name:'继续播放 Second'})).toBeNull();
+      if (status === 403) expect(screen.getByRole('alert').textContent).toContain('权限');
+      else expect(screen.getByRole('button', {name:'继续播放 Third'})).toBeTruthy();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each([
+    { change:'watched', index:0, played:true, next:'Night', resume:false },
+    { change:'unwatched', index:1, played:false, next:'Day', resume:true },
+  ])('refreshes Next Up and only clears the edited episode after marking it $change', async ({index, played, next, resume}) => {
+    const episodes = ['Day', 'Night'].map((Name, i) => ({
+      Id:'ep'+i, Name, Type:'Episode', SeriesName:'North', SeriesId:'show', ParentIndexNumber:1,
+      IndexNumber:i+1, RunTimeTicks:100e7, UserData:{PlaybackPositionTicks:i ? 0 : 20e7, Played:i === index && !played},
+    }));
+    const cards = episodes.map(e => ({id:e.Id, name:e.Name, type:e.Type, seriesName:e.SeriesName, seriesId:e.SeriesId,
+      parentIndexNumber:1, indexNumber:e.IndexNumber, artwork:{}, startPositionTicks:e.UserData.PlaybackPositionTicks}));
+    vi.mocked(loadHomeCatalog).mockResolvedValueOnce({failedKinds:[], rows:[
+      {key:'resume', kind:'resume', title:'Resume', items:[cards[0]]},
+      {key:'nextUp', kind:'nextUp', title:'Next Up', items:[cards[index]]},
+    ]});
+    vi.mocked(createEmbyFetchTransport).mockReturnValue(async input => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith('/Items/ep'+index)) return Response.json(episodes[index]);
+      if (path.endsWith('/NextUp')) return Response.json({Items:[episodes[1-index]]});
+      if (path.endsWith('/Resume')) return Response.json({Items:[episodes[0]]});
+      return Response.json({Items:episodes});
+    });
+    mockBridge().mockResolvedValueOnce(bootstrapResult()).mockResolvedValue({played,startPositionTicks:0});
+    render(<FocusProvider><App /></FocusProvider>);
+    await waitFor(() => expect(document.querySelector('[data-focus-key^="home-card:nextUp:"]')).toBeTruthy());
+    fireEvent.click(document.querySelector('[data-focus-key^="home-card:nextUp:"]')!);
+    fireEvent.click(await screen.findByRole('button', {name:played ? '标记已看' : '标记未看'}));
+    await screen.findByRole('button', {name:played ? '标记未看' : '标记已看'});
+    fireEvent.keyDown(document.activeElement!, {key:'Escape', keyCode:27});
+    await waitFor(() => expect(document.querySelector('[data-focus-key^="home-card:nextUp:"]')
+      ?.getAttribute('aria-label')).toContain(next));
+    const current = document.querySelector('[data-focus-key^="home-card:resume:"]');
+    if (resume) expect(current?.getAttribute('aria-label')).toEqual(expect.stringContaining('Day'));
+    else expect(current).toBeNull();
+    expect(loadHomeCatalog).toHaveBeenCalledTimes(1);
+  });
+
+  it('refreshes both rails after the second return when a first receipt arrives during playback', async () => {
+    const reads:string[] = [];
+    const play = startMovies(async path => {
+      reads.push(path.split('/').pop()!);
+      return Response.json({Items:path.endsWith('/Resume') && reads.length <= 2
+        ? [{ Id:'Second', Name:'Second', Type:'Movie', UserData:{PlaybackPositionTicks:20e7} }] : []});
+    });
+    const first = await play('First');
+    first.finish();
+    const second = await play('Second');
+    first.accept();
+    expect(reads.sort()).toEqual(['NextUp','Resume']);
+    second.finish();
+    await waitFor(() => expect(reads.slice(2).sort()).toEqual(['NextUp','Resume']));
   });
 
   it('keeps bootstrapping when reactivated before auth returns', async () => {

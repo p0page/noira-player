@@ -359,134 +359,112 @@
                                 <StaticResource x:Key="ComboBoxDropDownGlyphForegroundFocused" ResourceKey="PlaybackFocusBrush" />
                             </StackPanel.Resources>
                             <Grid>
-                                <TextBlock x:Name="OptionsTitle" Text="播放选项" FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <TextBlock x:Name="OptionsTitle" Text="播放选项" FontSize="23" FontWeight="SemiBold"
+                                    Margin="0,0,50,0" TextWrapping="Wrap" VerticalAlignment="Center" />
                                 <Button x:Name="CloseOptionsButton" HorizontalAlignment="Right" Width="40" Height="40" IsTabStop="False"
                                     AutomationProperties.Name="关闭" Click="More_OnClick" Style="{StaticResource TvPlaybackTransportButtonStyle}">
                                     <SymbolIcon Symbol="Cancel" />
                                 </Button>
                             </Grid>
-                            <Grid RowSpacing="8">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="{StaticResource TvPlaybackFieldRowHeight}" />
-                                </Grid.RowDefinitions>
-                                <TextBlock x:Name="SourceBoxLabel" Text="片源" />
-                                <Image Grid.Row="1" x:Name="SourceBoxFocus" Style="{StaticResource OrbitFieldLayer}" />
-                                <ComboBox Grid.Row="1"
-                                    x:Name="SourceBox"
-                                    AutomationProperties.Name="片源"
-                                    HorizontalAlignment="Stretch"
-                                    ProcessKeyboardAccelerators="MoreDrawerComboBox_OnProcessKeyboardAccelerators"
-                                    Style="{StaticResource TvPlaybackOptionComboBoxStyle}"
-                                    SelectionChanged="SourceBox_OnSelectionChanged" />
-                            </Grid>
-                            <Grid RowSpacing="8">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="{StaticResource TvPlaybackFieldRowHeight}" />
-                                </Grid.RowDefinitions>
-                                <TextBlock x:Name="AudioStreamBoxLabel" Text="音轨" />
-                                <Image Grid.Row="1" x:Name="AudioStreamBoxFocus" Style="{StaticResource OrbitFieldLayer}" />
-                                <ComboBox Grid.Row="1"
-                                    x:Name="AudioStreamBox"
-                                    AutomationProperties.Name="音轨"
-                                    HorizontalAlignment="Stretch"
-                                    ProcessKeyboardAccelerators="MoreDrawerComboBox_OnProcessKeyboardAccelerators"
-                                    Style="{StaticResource TvPlaybackOptionComboBoxStyle}"
-                                    SelectionChanged="AudioStreamBox_OnSelectionChanged" />
-                            </Grid>
-                            <Grid RowSpacing="8">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="{StaticResource TvPlaybackFieldRowHeight}" />
-                                </Grid.RowDefinitions>
-                                <TextBlock x:Name="SubtitleStreamBoxLabel" Text="字幕" />
-                                <Image Grid.Row="1" x:Name="SubtitleStreamBoxFocus" Style="{StaticResource OrbitFieldLayer}" />
-                                <ComboBox Grid.Row="1"
-                                    x:Name="SubtitleStreamBox"
-                                    AutomationProperties.Name="字幕"
-                                    HorizontalAlignment="Stretch"
-                                    ProcessKeyboardAccelerators="MoreDrawerComboBox_OnProcessKeyboardAccelerators"
-                                    Style="{StaticResource TvPlaybackOptionComboBoxStyle}"
-                                    SelectionChanged="SubtitleStreamBox_OnSelectionChanged" />
-                            </Grid>
-                            <Grid x:Name="SubtitleEncodingRow" Visibility="Collapsed" RowSpacing="8">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="{StaticResource TvPlaybackFieldRowHeight}" />
-                                </Grid.RowDefinitions>
-                                <TextBlock x:Name="SubtitleEncodingBoxLabel" Text="字幕编码" />
-                                <Image Grid.Row="1" x:Name="SubtitleEncodingBoxFocus" Style="{StaticResource OrbitFieldLayer}" />
-                                <ComboBox Grid.Row="1"
-                                    x:Name="SubtitleEncodingBox"
-                                    AutomationProperties.Name="字幕编码"
-                                    HorizontalAlignment="Stretch"
-                                    ProcessKeyboardAccelerators="MoreDrawerComboBox_OnProcessKeyboardAccelerators"
-                                    Style="{StaticResource TvPlaybackOptionComboBoxStyle}"
-                                    SelectionChanged="SubtitleEncodingBox_OnSelectionChanged" />
-                            </Grid>
-                            <Grid>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="{StaticResource TvPlaybackFieldRowHeight}" />
-                                </Grid.RowDefinitions>
-                                <Image x:Name="InfoButtonFocus" Style="{StaticResource OrbitFieldLayer}" />
-                                <Button
-                                    x:Name="InfoButton"
-                                    AutomationProperties.Name="播放信息"
-                                    HorizontalAlignment="Stretch"
-                                    Click="Info_OnClick"
-                                    Style="{StaticResource TvPlaybackMoreMenuButtonStyle}"
-                                    ToolTipService.ToolTip="查看播放信息">
-                                    <StackPanel Orientation="Horizontal" Spacing="10">
-                                        <SymbolIcon Symbol="More" />
-                                        <TextBlock x:Name="InfoLabel" Text="播放信息" />
-                                    </StackPanel>
-                                </Button>
-                            </Grid>
-                            <Border
-                                x:Name="InfoPanel"
-                                CornerRadius="14"
-                                Background="{StaticResource PlaybackActionBrush}"
-                                Padding="14"
-                                Visibility="Collapsed">
-                                <TextBlock
-                                    x:Name="InfoBlock"
-                                    FontSize="15"
-                                    Foreground="{StaticResource AppMutedTextBrush}"
-                                    TextWrapping="Wrap" />
-                            </Border>
+                            <TextBlock x:Name="ChoiceDescription" TextWrapping="Wrap"
+                                Foreground="{StaticResource PlaybackSecondaryBrush}" Visibility="Collapsed" />
+                            <StackPanel x:Name="ChoiceRows" Spacing="8" Visibility="Collapsed" />
+                            <StackPanel x:Name="PlaybackSettings" Spacing="14">
+                                <Grid RowSpacing="8">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="{StaticResource TvPlaybackFieldRowHeight}" />
+                                    </Grid.RowDefinitions>
+                                    <TextBlock x:Name="SourceBoxLabel" Text="片源" />
+                                    <Image Grid.Row="1" x:Name="SourceBoxFocus" Style="{StaticResource OrbitFieldLayer}" />
+                                    <ComboBox Grid.Row="1"
+                                        x:Name="SourceBox"
+                                        AutomationProperties.Name="片源"
+                                        HorizontalAlignment="Stretch"
+                                        ProcessKeyboardAccelerators="MoreDrawerComboBox_OnProcessKeyboardAccelerators"
+                                        Style="{StaticResource TvPlaybackOptionComboBoxStyle}"
+                                        SelectionChanged="SourceBox_OnSelectionChanged" />
+                                </Grid>
+                                <Grid RowSpacing="8">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="{StaticResource TvPlaybackFieldRowHeight}" />
+                                    </Grid.RowDefinitions>
+                                    <TextBlock x:Name="AudioStreamBoxLabel" Text="音轨" />
+                                    <Image Grid.Row="1" x:Name="AudioStreamBoxFocus" Style="{StaticResource OrbitFieldLayer}" />
+                                    <ComboBox Grid.Row="1"
+                                        x:Name="AudioStreamBox"
+                                        AutomationProperties.Name="音轨"
+                                        HorizontalAlignment="Stretch"
+                                        ProcessKeyboardAccelerators="MoreDrawerComboBox_OnProcessKeyboardAccelerators"
+                                        Style="{StaticResource TvPlaybackOptionComboBoxStyle}"
+                                        SelectionChanged="AudioStreamBox_OnSelectionChanged" />
+                                </Grid>
+                                <Grid RowSpacing="8">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="{StaticResource TvPlaybackFieldRowHeight}" />
+                                    </Grid.RowDefinitions>
+                                    <TextBlock x:Name="SubtitleStreamBoxLabel" Text="字幕" />
+                                    <Image Grid.Row="1" x:Name="SubtitleStreamBoxFocus" Style="{StaticResource OrbitFieldLayer}" />
+                                    <ComboBox Grid.Row="1"
+                                        x:Name="SubtitleStreamBox"
+                                        AutomationProperties.Name="字幕"
+                                        HorizontalAlignment="Stretch"
+                                        ProcessKeyboardAccelerators="MoreDrawerComboBox_OnProcessKeyboardAccelerators"
+                                        Style="{StaticResource TvPlaybackOptionComboBoxStyle}"
+                                        SelectionChanged="SubtitleStreamBox_OnSelectionChanged" />
+                                </Grid>
+                                <Grid x:Name="SubtitleEncodingRow" Visibility="Collapsed" RowSpacing="8">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="{StaticResource TvPlaybackFieldRowHeight}" />
+                                    </Grid.RowDefinitions>
+                                    <TextBlock x:Name="SubtitleEncodingBoxLabel" Text="字幕编码" />
+                                    <Image Grid.Row="1" x:Name="SubtitleEncodingBoxFocus" Style="{StaticResource OrbitFieldLayer}" />
+                                    <ComboBox Grid.Row="1"
+                                        x:Name="SubtitleEncodingBox"
+                                        AutomationProperties.Name="字幕编码"
+                                        HorizontalAlignment="Stretch"
+                                        ProcessKeyboardAccelerators="MoreDrawerComboBox_OnProcessKeyboardAccelerators"
+                                        Style="{StaticResource TvPlaybackOptionComboBoxStyle}"
+                                        SelectionChanged="SubtitleEncodingBox_OnSelectionChanged" />
+                                </Grid>
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="{StaticResource TvPlaybackFieldRowHeight}" />
+                                    </Grid.RowDefinitions>
+                                    <Image x:Name="InfoButtonFocus" Style="{StaticResource OrbitFieldLayer}" />
+                                    <Button
+                                        x:Name="InfoButton"
+                                        AutomationProperties.Name="播放信息"
+                                        HorizontalAlignment="Stretch"
+                                        Click="Info_OnClick"
+                                        Style="{StaticResource TvPlaybackMoreMenuButtonStyle}"
+                                        ToolTipService.ToolTip="查看播放信息">
+                                        <StackPanel Orientation="Horizontal" Spacing="10">
+                                            <SymbolIcon Symbol="More" />
+                                            <TextBlock x:Name="InfoLabel" Text="播放信息" />
+                                        </StackPanel>
+                                    </Button>
+                                </Grid>
+                                <Border
+                                    x:Name="InfoPanel"
+                                    CornerRadius="14"
+                                    Background="{StaticResource PlaybackActionBrush}"
+                                    Padding="14"
+                                    Visibility="Collapsed">
+                                    <TextBlock
+                                        x:Name="InfoBlock"
+                                        FontSize="15"
+                                        Foreground="{StaticResource AppMutedTextBrush}"
+                                        TextWrapping="Wrap" />
+                                </Border>
+                            </StackPanel>
                         </StackPanel>
                     </ScrollViewer>
                 </Viewbox>
             </Border>
-            <Grid x:Name="RouteMenuLayer" Visibility="Collapsed" Background="#66000000">
-                <Border MaxWidth="460" MaxHeight="500" HorizontalAlignment="Center" VerticalAlignment="Center"
-                    Background="{StaticResource PlaybackSurfaceBrush}" BorderBrush="#21E1D9FF"
-                    BorderThickness="1" CornerRadius="20" Margin="28" Padding="20">
-                    <Grid RowSpacing="10">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
-                        <Grid>
-                            <TextBlock x:Name="RouteMenuTitle" FontSize="22" VerticalAlignment="Center" Margin="0,0,48,0" TextTrimming="CharacterEllipsis"
-                                Foreground="{StaticResource PlaybackFocusBrush}" Text="切换线路" />
-                            <Button x:Name="CloseRouteMenuButton" HorizontalAlignment="Right" IsTabStop="False"
-                                AutomationProperties.Name="关闭" Click="CloseRouteMenu_OnClick"
-                                Style="{StaticResource TvPlaybackTransportButtonStyle}" Width="42" Height="42">
-                                <SymbolIcon Symbol="Cancel" />
-                            </Button>
-                        </Grid>
-                        <ScrollViewer Grid.Row="1" HorizontalScrollMode="Disabled"
-                            VerticalScrollBarVisibility="Auto">
-                            <StackPanel x:Name="RouteMenuRows" Spacing="8" />
-                        </ScrollViewer>
-                        <TextBlock x:Name="RouteMenuStatus" Grid.Row="2" TextWrapping="Wrap"
-                            Foreground="{StaticResource PlaybackSecondaryBrush}" Visibility="Collapsed" />
-                    </Grid>
-                </Border>
-            </Grid>
         </Grid>
     </Grid>
 </Page>
