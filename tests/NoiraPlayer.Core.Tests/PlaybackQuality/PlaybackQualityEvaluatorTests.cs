@@ -1322,6 +1322,47 @@ public sealed class PlaybackQualityEvaluatorTests
             check.Status == "observed");
     }
 
+    [Theory]
+    [InlineData(true, "native-playback", "rgb-shader-scale", false, "pass")]
+    [InlineData(false, "native-playback", "rgb-shader-scale", false, "pass")]
+    [InlineData(true, "descriptor", "rgb-shader-scale", false, "fail")]
+    [InlineData(false, "native-playback", "rgb-shader-scale", true, "fail")]
+    [InlineData(true, "native-playback", "validated", true, "pass")]
+    [InlineData(false, "native-playback", "validated", true, "pass")]
+    [InlineData(false, "descriptor", "validated", true, "fail")]
+    [InlineData(false, "native-playback", "validated", false, "fail")]
+    [InlineData(true, "native-playback", "validated", false, "fail")]
+    [InlineData(false, "native-playback", "validated;requires-tone-mapping;shader-failed", true, "fail")]
+    [InlineData(false, "native-playback", "legacy-unvalidated", true, "fail")]
+    public void Evaluate_Dv5_Requires_Observed_Same_Space_Rgb(
+        bool hdr, string provider, string status, bool processorValidated, string expected)
+    {
+        var report = CreateEnvironmentAwareHdrReport();
+        report.Source.HdrKind = report.Expected!.HdrKind = "DolbyVisionProfile5";
+        report.Source.VideoMetadataProvider = provider;
+        report.Source.VideoMetadataStatus = "observed";
+        report.Source.IsDolbyVision = true;
+        report.Source.DolbyVisionProfile = 5;
+        report.Source.DolbyVisionCompatibilityId = 0;
+        report.Display.HdrStatus = hdr ? "On" : "Off";
+        report.Display.IsHdrDisplayAvailable = hdr;
+        report.ColorPipeline.ActualHdrOutput = hdr ? "Hdr10" : "Sdr";
+        report.ColorPipeline.IsTenBitSwapChain = hdr;
+        report.Expected.DxgiInput = report.Expected.DxgiOutput;
+        var fallback = report.Expected.SdrDisplayFallback!;
+        fallback.DxgiInputAnyOf.Clear();
+        fallback.DxgiInputAnyOf.Add(fallback.DxgiOutput);
+        fallback.RequiredConversionStatus = "validated";
+        report.ColorPipeline.DxgiInput = report.ColorPipeline.DxgiOutput =
+            hdr ? report.Expected.DxgiOutput : fallback.DxgiOutput;
+        report.ColorPipeline.ConversionStatus = status;
+        report.ColorPipeline.IsVideoProcessorColorSpaceValidated = processorValidated;
+
+        PlaybackQualityEvaluator.Evaluate(report);
+
+        Assert.Equal(expected, report.Result);
+    }
+
     [Fact]
     public void Evaluate_Uses_Primary_Color_Expectation_On_Hdr_Display()
     {

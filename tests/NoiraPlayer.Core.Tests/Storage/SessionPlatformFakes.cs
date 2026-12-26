@@ -10,8 +10,8 @@ namespace Windows.Storage
     public sealed class ApplicationData
     {
         public static ApplicationData Current => new();
+        public sealed class Folder { public string Path => AppContext.BaseDirectory; }
         public Folder LocalFolder => new();
-        public sealed class Folder { public string Path => "."; }
         public ApplicationDataContainer LocalSettings => throw new NotSupportedException();
     }
 
@@ -57,44 +57,12 @@ namespace NoiraPlayer.App.Services
 {
     internal static class HarnessSession
     {
+        public static void Mark(string stage) { }
+        public static bool TestRoute => false;
+        public static bool RequiresLogin => false;
         public static bool Active => false;
         public static bool Remote => false;
         public static bool Discover => false;
         public static EmbySession? Session => null;
-        public static void Mark(string _) => throw new NotSupportedException();
-    }
-
-    internal static class AppLanguage
-    {
-        public static string Current => "en-US";
-        public static string Text(string chinese, string english) => english;
-        public static void Set(string _) => throw new NotSupportedException();
-    }
-}
-
-namespace Windows.System.Profile
-{
-    internal static class AnalyticsInfo
-    {
-        public static VersionInfo VersionInfo => new();
-    }
-    internal sealed class VersionInfo { public string DeviceFamily => "Windows.Desktop"; }
-}
-
-namespace Windows.ApplicationModel
-{
-    internal sealed class Package
-    {
-        internal static Package Current => new();
-        internal Package Id => this;
-        internal Version Version => new(0, 1, 0);
-    }
-}
-
-namespace NoiraPlayer.App.Storage
-{
-    internal sealed class ApplicationDataDeviceIdProvider
-    {
-        internal string GetOrCreate() => "fixture";
     }
 }

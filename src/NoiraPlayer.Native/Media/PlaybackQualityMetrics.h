@@ -173,6 +173,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         uint64_t VideoRenderDirectCopyFrameCount{0};
         uint64_t VideoRenderVideoProcessorFrameCount{0};
         uint64_t VideoRenderBgraFrameCount{0};
+        uint64_t VideoRenderRgbShaderFrameCount{0};
         uint64_t VideoRenderPostProcessFrameCount{0};
         uint64_t VideoProcessorSetupCpuSampleCount{0};
         double VideoProcessorSetupCpuDurationMsP50{0.0};
@@ -537,6 +538,8 @@ namespace winrt::NoiraPlayer::Native::implementation
                     break;
 #ifdef NOIRA_ENABLE_DV5
                 case VideoRenderPath::RgbShader:
+                    // Shader scaling is post-processing, but produces no processor CPU samples.
+                    ++m_videoRenderRgbShaderFrameCount;
                     ++m_videoRenderPostProcessFrameCount;
                     return;
 #endif
@@ -737,6 +740,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             snapshot.VideoRenderDirectCopyFrameCount = m_videoRenderDirectCopyFrameCount;
             snapshot.VideoRenderVideoProcessorFrameCount = m_videoRenderVideoProcessorFrameCount;
             snapshot.VideoRenderBgraFrameCount = m_videoRenderBgraFrameCount;
+            snapshot.VideoRenderRgbShaderFrameCount = m_videoRenderRgbShaderFrameCount;
             snapshot.VideoRenderPostProcessFrameCount = m_videoRenderPostProcessFrameCount;
             snapshot.VideoProcessorSetupCpuSampleCount =
                 m_videoProcessorSetupCpuDurations.TotalCount();
@@ -845,6 +849,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         uint64_t m_videoRenderDirectCopyFrameCount{0};
         uint64_t m_videoRenderVideoProcessorFrameCount{0};
         uint64_t m_videoRenderBgraFrameCount{0};
+        uint64_t m_videoRenderRgbShaderFrameCount{0};
         uint64_t m_videoRenderPostProcessFrameCount{0};
         PlaybackQualityHistogram m_videoProcessorSetupCpuDurations;
         PlaybackQualityHistogram m_videoProcessorViewTargetCpuDurations;

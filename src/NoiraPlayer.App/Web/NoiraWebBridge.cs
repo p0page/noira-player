@@ -211,7 +211,7 @@ namespace NoiraPlayer.App.Web
             get
             {
 #if DEBUG
-                if (HarnessSession.Active) return null;
+                if (HarnessSession.Active && !HarnessSession.TestRoute) return null;
 #endif
                 return _sessionStore as ApplicationDataSessionStore;
             }

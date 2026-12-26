@@ -13,15 +13,14 @@ param(
     [string]$MsBuildPath = '',
     [switch]$SkipNativeRestore,
     [switch]$EnableDv5 = $true,
-    [switch]$Dv5Lab,
     [switch]$DisableAot,
     [switch]$DisableDv5
 )
 
 $ErrorActionPreference = 'Stop'
 if ($DisableDv5) {
-    if ($Dv5Lab -or ($PSBoundParameters.ContainsKey('EnableDv5') -and $EnableDv5)) {
-        throw 'DisableDv5 cannot be combined with EnableDv5 or Dv5Lab.'
+    if ($PSBoundParameters.ContainsKey('EnableDv5') -and $EnableDv5) {
+        throw 'DisableDv5 cannot be combined with EnableDv5.'
     }
     $EnableDv5 = $false
 }
@@ -98,7 +97,6 @@ $buildProperties = @(
     "/p:Configuration=$Configuration",
     "/p:Platform=$Platform",
     "/p:NoiraEnableDv5=$($EnableDv5.IsPresent)",
-    "/p:NoiraDv5Lab=$($Dv5Lab.IsPresent)",
     '/p:AppxBundle=Never',
     '/p:AppxPackageSigningEnabled=false'
 )

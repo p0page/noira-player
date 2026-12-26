@@ -1150,6 +1150,7 @@ int wmain(int argc, wchar_t** argv)
             << " videoRenderDirectCopyFrameCount=" << playbackSnapshot.VideoRenderDirectCopyFrameCount
             << " videoRenderVideoProcessorFrameCount=" << playbackSnapshot.VideoRenderVideoProcessorFrameCount
             << " videoRenderBgraFrameCount=" << playbackSnapshot.VideoRenderBgraFrameCount
+            << " videoRenderRgbShaderFrameCount=" << playbackSnapshot.VideoRenderRgbShaderFrameCount
             << " videoRenderPostProcessFrameCount=" << playbackSnapshot.VideoRenderPostProcessFrameCount
             << " videoProcessorSetupCpuSampleCount=" << playbackSnapshot.VideoProcessorSetupCpuSampleCount
             << " videoProcessorSetupCpuDurationMsP50=" << playbackSnapshot.VideoProcessorSetupCpuDurationMsP50
@@ -1291,7 +1292,8 @@ int wmain(int argc, wchar_t** argv)
         assert(
             playbackSnapshot.VideoRenderDirectCopyFrameCount +
             playbackSnapshot.VideoRenderVideoProcessorFrameCount +
-            playbackSnapshot.VideoRenderBgraFrameCount >=
+            playbackSnapshot.VideoRenderBgraFrameCount +
+            playbackSnapshot.VideoRenderRgbShaderFrameCount >=
             playbackSnapshot.RenderedVideoFrames);
         assert(
             playbackSnapshot.VideoProcessorSetupCpuSampleCount ==
@@ -1306,7 +1308,8 @@ int wmain(int argc, wchar_t** argv)
             playbackSnapshot.VideoProcessorBltCpuSampleCount ==
             playbackSnapshot.VideoRenderVideoProcessorFrameCount);
         assert(
-            playbackSnapshot.VideoProcessorPostProcessCpuSampleCount ==
+            playbackSnapshot.VideoProcessorPostProcessCpuSampleCount +
+            playbackSnapshot.VideoRenderRgbShaderFrameCount ==
             playbackSnapshot.VideoRenderPostProcessFrameCount);
         return playbackFailed.load(std::memory_order_relaxed) ||
             !pauseResumeRecovered ||
@@ -1315,11 +1318,14 @@ int wmain(int argc, wchar_t** argv)
     catch (winrt::hresult_error const& error)
     {
         auto source = graph.VideoSourceSnapshot();
-        if (source &&
+        auto const unsupportedProfile5 = source &&
+            source->HdrKind == "DolbyVisionUnsupported" &&
             source->IsDolbyVision &&
             source->DolbyVisionProfile == 5 &&
+            source->DolbyVisionCompatibilityId == 0 &&
             !source->HasHdr10BaseLayer &&
-            !source->HasHlgBaseLayer)
+            !source->HasHlgBaseLayer;
+        if (unsupportedProfile5)
         {
             std::cout
                 << "unsupportedCode=dolby-vision-profile5-no-fallback"
@@ -1344,13 +1350,7 @@ int wmain(int argc, wchar_t** argv)
         }
         std::wcerr << L"native playback graph smoke failed: " << error.message().c_str() << std::endl;
         graph.Stop();
-        return source &&
-            source->IsDolbyVision &&
-            source->DolbyVisionProfile == 5 &&
-            !source->HasHdr10BaseLayer &&
-            !source->HasHlgBaseLayer
-            ? 3
-            : 2;
+        return unsupportedProfile5 ? 3 : 2;
     }
     catch (std::exception const& error)
     {

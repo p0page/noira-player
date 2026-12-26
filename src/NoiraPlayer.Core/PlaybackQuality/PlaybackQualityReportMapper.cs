@@ -287,6 +287,10 @@ namespace NoiraPlayer.Core.PlaybackQuality
             report.Source.ColorTransfer = metrics.ObservedColorTransfer;
             report.Source.ColorSpace = metrics.ObservedColorSpace;
             report.Source.HdrKind = metrics.ObservedHdrKind;
+            if (metrics.ObservedIsDolbyVision && metrics.ObservedDolbyVisionProfile == 5)
+            {
+                report.Source.IsDirectPlayable = metrics.ObservedHdrKind == "DolbyVisionProfile5";
+            }
             report.Source.HdrPlaybackStrategy = MapObservedHdrPlaybackStrategy(metrics.ObservedHdrKind);
             report.Source.IsHdr = IsObservedHdr(metrics.ObservedHdrKind);
             report.Source.IsDolbyVision = metrics.ObservedIsDolbyVision;

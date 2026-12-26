@@ -10,7 +10,6 @@ param(
     [string]$LayoutDirectory = '',
     [switch]$SkipBuild,
     [switch]$EnableDv5 = $true,
-    [switch]$Dv5Lab,
     [switch]$Candidate,
     [switch]$ValidateOnly,
     [switch]$Launch,
@@ -19,13 +18,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 if ($DisableDv5) {
-    if ($Dv5Lab -or ($PSBoundParameters.ContainsKey('EnableDv5') -and $EnableDv5)) {
-        throw 'DisableDv5 cannot be combined with EnableDv5 or Dv5Lab.'
+    if ($PSBoundParameters.ContainsKey('EnableDv5') -and $EnableDv5) {
+        throw 'DisableDv5 cannot be combined with EnableDv5.'
     }
     $EnableDv5 = $false
-}
-if ($Dv5Lab -and !$Candidate) {
-    throw 'Use the isolated DV5 Lab layout only.'
 }
 if ($Candidate -and ($Configuration -ne 'Release' -or !$ValidateOnly -or !$LayoutDirectory)) {
     throw "Candidate staging requires Release, ValidateOnly and a fresh explicit layout."
@@ -95,7 +91,6 @@ function Get-MsBuildProperties(
         "/p:Platform=$Platform",
         "/p:RuntimeIdentifier=win-$Platform",
         "/p:NoiraEnableDv5=$($EnableDv5.IsPresent)",
-        "/p:NoiraDv5Lab=$($Dv5Lab.IsPresent)",
         '/getProperty:MSBuildProjectName,OutDir,NativeOutputPath,PublishDir,IntermediateOutputPath',
         '/nologo'
     )
@@ -130,7 +125,6 @@ if (-not $SkipBuild) {
     $buildArguments += @('-MsBuildPath', $resolvedMsBuildPath)
 
     if (!$EnableDv5) { $buildArguments += '-DisableDv5' }
-    if ($Dv5Lab) { $buildArguments += '-Dv5Lab' }
     Invoke-CheckedProcess 'powershell' $buildArguments
 }
 

@@ -187,7 +187,8 @@ async function mount(page,id){
       const single=id==='server-single';
       const session=single||id.startsWith('login')?null:{serverUrl:'https://media.test',userId:'me',userName:'me',
         accessToken:'fixture',authorization:'fixture'};
-      const trust=id==='servers' && type==='servers.change' && payload.action==='route-edit';
+      const trust=id==='servers' && type==='servers.change' && payload.action==='route-edit' &&
+        payload.routeId==='second' && payload.routeUrl==='http://alternate.test:8096' && !payload.confirmedUrl;
       const ok=!trust && !(id==='bootstrap-error' && type==='auth.bootstrap' && !booted);
       if(type==='auth.bootstrap') booted=true;
       const result=type==='auth.bootstrap'?{session,isXbox:!single,
@@ -205,7 +206,7 @@ async function mount(page,id){
         id:request,ok,result,error:ok?undefined:{code:trust?'route-confirm':'test',message:'test'},
       }})),type==='search.editQuery'?100:0);
     };
-    window.chrome.webview=host;
+    (window.chrome ??= {}).webview = host;
   },id);
   const stress=id==='tab-performance' || id==='viewport-deep';
   const views=stress ? Array.from({length:8},(_,i)=>({Id:'movies'+i,Name:'Movies '+i,CollectionType:'movies'}))
@@ -505,12 +506,6 @@ async function exercise([id,steps,width=1920]){
         await page.locator('[data-focus-scope="home-row:latest%3Amovies"]').waitFor();
       } else if(action==='start') {
         await page.waitForFunction(()=>document.activeElement?.dataset.focusKey);
-        // Sample the first settled frame after finite ancestor entrance animations,
-        // not a hidden frame while concurrent pages are waiting for their first paint.
-        await page.waitForFunction(() => !document.getAnimations().some(animation =>
-          animation.playState === 'running' && animation.effect?.target?.contains(document.activeElement) &&
-          animation.effect.getTiming().iterations !== Infinity));
-        if(await page.evaluate(()=>window.readyId)!==0) errors.push('missing-start-ack');
       } else if(action==='Enter' && ((id==='language' && expected===resume(0)) ||
           (id==='login-language' && expected==='auth:language'))){
         expectedLanguage=origin==='choice:1'?'en-US':'zh-CN';
@@ -527,6 +522,16 @@ async function exercise([id,steps,width=1920]){
         // Start the settle interval on mount, not while the retry is still loading.
         await page.locator('.tv-shell').waitFor();
       }
+      const openingLogin=origin?.startsWith('server:') && expected.startsWith('auth:');
+      if(openingLogin) await page.locator('.server-stage .login-form').waitFor({state:'attached'});
+      if(action==='start' || openingLogin){
+        // The server picker delays the login entrance. Wait for finite animations
+        // on the focused control's ancestors before sampling its actual visibility.
+        await page.waitForFunction(() => !document.getAnimations().some(animation =>
+          animation.playState === 'running' && animation.effect?.target?.contains(document.activeElement) &&
+          animation.effect.getTiming().iterations !== Infinity));
+        if(action==='start' && await page.evaluate(()=>window.readyId)!==0) errors.push('missing-start-ack');
+      }
       await page.waitForTimeout(410);
       let snapshot=await page.evaluate(collectFocus);
       // On first paint allow the entrance transition to finish before testing
@@ -537,7 +542,7 @@ async function exercise([id,steps,width=1920]){
       }
       const issues=inspect(snapshot,expected);
       if(action==='Enter' && expected==='route:save' &&
-        !await page.evaluate(()=>document.querySelector('.route-editor [role=alert]')?.textContent.includes('https://alternate.test')))
+        !await page.evaluate(()=>document.querySelector('.route-editor [role=alert]')?.textContent.endsWith('http://alternate.test:8096')))
         issues.push('missing-route-confirmation');
       if(deck && action==='accept' && !await page.evaluate(()=>!window.browseRoot.isConnected &&
           document.querySelectorAll('main').length===1 && window.pageY()===0))
@@ -790,6 +795,7 @@ try{
   // Edit an existing route with a scrollable form. The focused button must fit
   // inside the form itself, including on the way back from the last action.
   queue.push(['servers',[...routeList,['Enter','route:url'],['ArrowDown','route:https'],
+    ['ArrowLeft','route:http'],['Enter','route:http'],
     ['ArrowDown','route:name'],['ArrowDown','route:save'],['Enter','route:save'],
     ['ArrowDown','route:cancel'],['ArrowDown','route:delete'],['ArrowUp','route:cancel'],['ArrowUp','route:save'],
     ['ArrowUp','route:name'],['ArrowUp','route:port'],['ArrowUp','route:url']],960]);

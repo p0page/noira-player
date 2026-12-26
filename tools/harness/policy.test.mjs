@@ -96,7 +96,7 @@ test('focus layers are additive without relaxing playback evidence',()=>{
   assert.ok(plan.cases.includes('hdr') && plan.cases.includes('remote-base'));
   for(const p of [select(decoder,{full:true}),select([]),select(['src/NoiraPlayer.Web/src/styles.css'])])
     assert.ok(p.cases.includes('focus-web') && p.cases.includes('focus-logic'));
-  const logic=select([],{logic:true});
+  const logic=select([],{single:'focus-logic'});
   assert.deepEqual(logic.cases,['focus-logic','focus-native']);
   assert.equal(gate(logic,reports.filter(r=>r.case!=='focus-logic'),'b','r').status,'unverified');
 });

@@ -3702,7 +3702,7 @@ try {
         "sdr-smoke",
         "hdr-output",
         "hdr-force-sdr",
-        "dv-reject",
+        "dv5",
         "dv-fallback",
         "cadence-23.976",
         "av-sync",
@@ -5451,7 +5451,7 @@ try {
         'sdr-smoke',
         'hdr-output',
         'hdr-force-sdr',
-        'dv-reject',
+        'dv5',
         'dv-fallback',
         'cadence-23.976',
         'frame-pacing',
@@ -5518,12 +5518,13 @@ try {
 
     if (-not ($exampleManifestValidation.cases | Where-Object {
         $_.caseId -eq 'jellyfin/dv-profile5-hevc-4k60' -and
-        $_.expected.hdrKind -eq 'DolbyVisionUnsupported' -and
-        $_.expected.hdrPlaybackStrategy -eq 'Dolby Vision unsupported' -and
-        $_.expected.isDirectPlayable -eq $false -and
-        $_.expected.dolbyVisionProfile -eq 5
+        $_.expected.hdrKind -eq 'DolbyVisionProfile5' -and
+        $_.expected.hdrPlaybackStrategy -eq 'Dolby Vision Profile 5 via system extension' -and
+        $_.expected.isDirectPlayable -eq $true -and
+        $_.expected.dolbyVisionProfile -eq 5 -and
+        $_.expected.dolbyVisionCompatibilityId -eq 0
     })) {
-        throw 'Expected example reference manifest to include a Dolby Vision Profile 5 reject case.'
+        throw 'Expected example reference manifest to include positive Dolby Vision Profile 5 playback.'
     }
 
     if (-not ($exampleManifestValidation.cases | Where-Object {

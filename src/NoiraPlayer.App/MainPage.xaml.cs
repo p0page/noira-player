@@ -866,10 +866,15 @@ namespace NoiraPlayer.App
         {
             try
             {
+#if DEBUG
+                // Capture the issuing open before a delayed POST overlaps the next playback.
+                var phase = HarnessSession.Remote && HarnessSession.SeekTargets.Length == 0
+                    ? (HarnessSession.Replaying ? " replay" : " play") : "";
+#endif
                 var outcome = await report;
                 if (document != _document) return;
 #if DEBUG
-                HarnessSession.Mark("stop-report " + outcome);
+                HarnessSession.Mark("stop-report " + outcome + phase);
 #endif
                 ShellWebView.CoreWebView2?.PostWebMessageAsJson(Wire.Serialize(
                     new Wire.HostPlaybackReportEvent { PlaybackId = id, Outcome = outcome }));

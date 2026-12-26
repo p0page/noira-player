@@ -173,7 +173,7 @@ export function DetailsPage({
       }
       case 'source':
         return versions.map((version, index) => ({
-          ...describeVersion(version, index), selected: version.id === source?.id,
+          ...describeVersion(version, index), sourceId: version.id, selected: version.id === source?.id,
           choose: () => { if (source !== version) setSelection({ sourceId: version.id, subtitle: selection.subtitle === -1 ? -1 : undefined }); },
         }));
       case 'audio':
@@ -226,7 +226,7 @@ export function DetailsPage({
           <FocusScope scopeKey={detailsActionsScopeKey} orderedKeys={keys}
             defaultFocusKey={panel ? undefined : detailsPlayFocusKey} {...restoreProps(detailsActionsScopeKey, request)}>
             <div className="details-page__actions">
-              <OrbitAction className="details-page__play" focusKey={detailsPlayFocusKey}
+              <OrbitAction className="details-page__play" focusKey={detailsPlayFocusKey} data-source-id={source?.id}
                 disabled={busy || item.unavailable} onSelect={() => onPlay(playback(resume ? position : 0))}>
                 {item.unavailable ? t('暂无片源') : resume ? t('继续播放') : t('播放')}
               </OrbitAction>

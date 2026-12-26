@@ -492,6 +492,7 @@ public sealed class PlaybackQualityReportMapperTests
 
         Assert.Equal(kind, report.Source.HdrKind);
         Assert.Equal(strategy, report.Source.HdrPlaybackStrategy);
+        Assert.Equal(kind == "DolbyVisionProfile5", report.Source.IsDirectPlayable);
         Assert.False(report.Source.HasHdr10BaseLayer);
         Assert.False(report.Source.HasHlgBaseLayer);
     }

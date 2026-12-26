@@ -2573,6 +2573,11 @@ namespace NoiraPlayer.App.Views
         {
             if (TryReadQualityRunMetrics(out var m))
                 HarnessSession.Mark($"stream {m.ObservedVideoCodec} {m.ObservedVideoWidth}x{m.ObservedVideoHeight} range={m.ObservedHdrKind} dv={m.ObservedIsDolbyVision} profile={m.ObservedDolbyVisionProfile} compatibility={m.ObservedDolbyVisionCompatibilityId} hdr10base={m.ObservedHasHdr10BaseLayer}");
+            // Preserve the reason without forwarding a native error that may contain a private URL.
+            if (_lastPlaybackFailureMessage.Contains("Dolby Vision Profile 5 requires a compatible system video extension.", StringComparison.Ordinal))
+                HarnessSession.Mark("dv5-extension-unavailable");
+            else if (_lastPlaybackFailureMessage.Contains("Dolby Vision Profile 5 without HDR10 or HLG fallback is not supported by the native renderer.", StringComparison.Ordinal))
+                HarnessSession.Mark("dv5-disabled");
             HarnessSession.Mark("open-failed " + _orchestrator.State);
         }
 
@@ -2694,6 +2699,67 @@ namespace NoiraPlayer.App.Views
             if (Frame != null && ReferenceEquals(Frame.Content, this) && Frame.CanGoBack) Frame.GoBack();
         }
 
+        private void MarkHarnessPipeline(PlaybackQualityMetricsSnapshot metrics, bool inspectOutput)
+        {
+            if (HarnessSession.Remote) HarnessSession.Mark(FormattableString.Invariant($"quality {metrics.VideoPositionTicks} {metrics.DroppedVideoFrames} {metrics.SeekPrerollDroppedFrames} {metrics.HardwareDecodedVideoFrames} {metrics.SoftwareDecodedVideoFrames} {metrics.MaxFrameGapMs:F1} {metrics.RenderIntervalMsP99:F1} {metrics.AudioStarvedPasses} {metrics.VideoStarvedPasses} {_orchestrator.State}"));
+            if (inspectOutput && _backend is IPlaybackBackendDiagnostics diagnostics)
+            {
+                var d = diagnostics.DisplayStatus;
+                HarnessSession.Mark(FormattableString.Invariant($"stream {metrics.ObservedVideoCodec} {metrics.ObservedVideoWidth}x{metrics.ObservedVideoHeight} {metrics.ObservedVideoFrameRate:F3} range={metrics.ObservedHdrKind} primaries={metrics.ObservedColorPrimaries} transfer={metrics.ObservedColorTransfer} dv={metrics.ObservedIsDolbyVision} profile={metrics.ObservedDolbyVisionProfile} compatibility={metrics.ObservedDolbyVisionCompatibilityId} hdr10base={metrics.ObservedHasHdr10BaseLayer}"));
+                HarnessSession.Mark($"display status={d.HdrStatus} available={d.IsHdrDisplayAvailable} active={d.IsHdrOutputActive} tenBit={d.IsTenBitSwapChain} format={d.SwapChainFormat} swap={d.SwapChainColorSpace} input={d.VideoProcessorInputColorSpace} output={d.VideoProcessorOutputColorSpace} validated={d.IsVideoProcessorColorSpaceValidated}");
+                if (d.VideoProcessorConversionStatus == "rgb-shader-scale")
+                    HarnessSession.Mark("rgb-shader-scale");
+                else if (metrics.ObservedIsDolbyVision && metrics.ObservedDolbyVisionProfile == 5 &&
+                    d.IsHdrOutputActive && d.VideoProcessorConversionStatus != "validated")
+                    HarnessSession.Mark("dv5-conversion-failed");
+            }
+        }
+
+        // Exercise the same page selections as the drawer. Only the local
+        // two-track test clip has a second reference tone and repeating cues.
+        private async Task VerifyHarnessTracksAsync()
+        {
+            if (_orchestrator.CurrentDescriptor is not { } source || !TryReadQualityRunMetrics(out var before))
+                throw new InvalidOperationException();
+            var alternate = source.MediaSource.AudioStreams.FirstOrDefault(s => s.Index != before.SelectedAudioStreamIndex);
+            if (alternate != null && before.SelectedAudioStreamIndex >= 0)
+            {
+                HarnessSession.Mark("audio-switch-start");
+                AudioStreamBox.SelectedItem = AudioStreamBox.Items.OfType<StreamOption>().First(o => o.StreamIndex == alternate.Index);
+                for (int i = 0; i < 80; i++)
+                {
+                    await Task.Delay(100);
+                    if (!TryReadQualityRunMetrics(out var next) ||
+                        !PlaybackQualityInteractionEvidencePolicy.IsAudioSwitchRecovered(
+                            alternate.Index, next.SelectedAudioStreamIndex, before.VideoPositionTicks, next.VideoPositionTicks,
+                            before.SubmittedAudioFrames, next.SubmittedAudioFrames)) continue;
+                    HarnessSession.Mark("audio-switch-verified");
+                    await Task.Delay(2800);
+                    break;
+                }
+            }
+            var track = source.MediaSource.SubtitleStreams.FirstOrDefault();
+            if (track == null) return;
+            var off = SubtitleStreamBox.Items.OfType<StreamOption>().First(o => o.StreamIndex == null);
+            SubtitleStreamBox.SelectedItem = off;
+            await Task.Delay(500);
+            var previous = ReadQualityRunSubtitleCueCount();
+            SubtitleStreamBox.SelectedItem = SubtitleStreamBox.Items.OfType<StreamOption>().First(o => o.StreamIndex == track.Index);
+            for (int i = 0; i < 80; i++)
+            {
+                await Task.Delay(100);
+                if (!TryReadQualityRunSubtitleState(out var selected, out _, out var rendered) ||
+                    selected != track.Index || rendered <= previous) continue;
+                SubtitleStreamBox.SelectedItem = SubtitleStreamBox.Items.OfType<StreamOption>().First(o => o.StreamIndex == null);
+                await Task.Delay(500);
+                if (!TryReadQualityRunSubtitleState(out selected, out _, out var stopped) || selected >= 0) return;
+                await Task.Delay(1500);
+                if (TryReadQualityRunSubtitleState(out selected, out _, out var after) && selected < 0 && after == stopped)
+                    HarnessSession.Mark("subtitle-verified");
+                return;
+            }
+        }
+
         private async Task ObserveHarnessPlaybackAsync()
         {
             try
@@ -2705,22 +2771,38 @@ namespace NoiraPlayer.App.Views
                 }
                 var remote = HarnessSession.Remote;
                 var controls = HarnessSession.Controls;
+                if (remote)
+                {
+                    // Verify the resolved version on both opens without disclosing private IDs.
+                    var descriptor = _orchestrator.CurrentDescriptor;
+                    if (descriptor == null || descriptor.ItemId != HarnessSession.Item || descriptor.MediaSource.Id != HarnessSession.Source)
+                    {
+                        HarnessSession.Mark("selection-failed");
+                        return;
+                    }
+                    HarnessSession.Mark("source-pinned");
+                }
                 if (HarnessSession.Replaying)
                 {
                     for (int i = 0; i < 6; i++)
                     {
                         await Task.Delay(500);
                         if (TryReadQualityRunMetrics(out var replay))
+                        {
                             HarnessSession.Mark($"replay-clock {replay.VideoPositionTicks} {replay.AudioClockTicks} {replay.RenderedVideoFrames}");
+                            if (remote) MarkHarnessPipeline(replay, i == 3);
+                        }
                     }
+                    if (HarnessSession.TestRoute) await VerifyHarnessRoutesAsync();
                     if (controls)
                         await VerifyScrubRoutingAsync();
                     if (Frame != null && ReferenceEquals(Frame.Content, this) && Frame.CanGoBack) Frame.GoBack();
                     return;
                 }
-                var pauseAt = controls ? 23 : 69;
-                var seekAt = controls ? 26 : 93;
-                for (var i = 0; i < (remote ? 124 : controls ? 34 : 24) && ReferenceEquals(Frame?.Content, this); i++)
+                var extra = HarnessSession.Scenario == "soak" ? 1140 : 0;
+                var pauseAt = controls ? 23 : 69 + extra;
+                var seekAt = controls ? 26 : 93 + extra;
+                for (var i = 0; i < (remote ? 124 + extra : controls ? 34 : 24) && ReferenceEquals(Frame?.Content, this); i++)
                 {
                     await Task.Delay(500);
                     if (_orchestrator.State == CorePlaybackState.Failed || _orchestrator.State == CorePlaybackState.Stopped)
@@ -2731,15 +2813,9 @@ namespace NoiraPlayer.App.Views
                     if (TryReadQualityRunMetrics(out var metrics))
                     {
                         HarnessSession.Mark($"metrics {metrics.RenderedVideoFrames} {metrics.SubmittedAudioFrames} {metrics.AudioClockTicks}");
-                        if (remote) HarnessSession.Mark(FormattableString.Invariant($"quality {metrics.VideoPositionTicks} {metrics.DroppedVideoFrames} {metrics.SeekPrerollDroppedFrames} {metrics.HardwareDecodedVideoFrames} {metrics.SoftwareDecodedVideoFrames} {metrics.MaxFrameGapMs:F1} {metrics.RenderIntervalMsP99:F1} {metrics.AudioStarvedPasses} {metrics.VideoStarvedPasses} {_orchestrator.State}"));
-                        if (i % 10 == 3 && _backend is IPlaybackBackendDiagnostics diagnostics)
-                        {
-                            var d = diagnostics.DisplayStatus;
-                            HarnessSession.Mark(FormattableString.Invariant($"stream {metrics.ObservedVideoCodec} {metrics.ObservedVideoWidth}x{metrics.ObservedVideoHeight} {metrics.ObservedVideoFrameRate:F3} range={metrics.ObservedHdrKind} primaries={metrics.ObservedColorPrimaries} transfer={metrics.ObservedColorTransfer} dv={metrics.ObservedIsDolbyVision} profile={metrics.ObservedDolbyVisionProfile} compatibility={metrics.ObservedDolbyVisionCompatibilityId} hdr10base={metrics.ObservedHasHdr10BaseLayer}"));
-                            HarnessSession.Mark($"display status={d.HdrStatus} available={d.IsHdrDisplayAvailable} active={d.IsHdrOutputActive} tenBit={d.IsTenBitSwapChain} format={d.SwapChainFormat} swap={d.SwapChainColorSpace} input={d.VideoProcessorInputColorSpace} output={d.VideoProcessorOutputColorSpace} validated={d.IsVideoProcessorColorSpaceValidated}");
-                            if (d.VideoProcessorConversionStatus == "rgb-shader-scale")
-                                HarnessSession.Mark("rgb-shader-scale");
-                        }
+                        MarkHarnessPipeline(metrics, i % 10 == 3);
+                        if (extra > 0 && (i % 20 == 0 || i == pauseAt))
+                            HarnessSession.Mark($"memory {Windows.System.MemoryManager.AppMemoryUsage} {Windows.System.MemoryManager.AppMemoryUsageLimit}");
                         if (i == pauseAt)
                         {
                             HarnessSession.Mark("pause");
@@ -2793,6 +2869,7 @@ namespace NoiraPlayer.App.Views
                     }
                 }
                 if (controls) await VerifySourceSwitchAsync();
+                if (HarnessSession.Scenario == "tracks") await VerifyHarnessTracksAsync();
                 HarnessSession.Mark($"return-attempt {Frame?.CanGoBack}");
                 if (Frame != null && ReferenceEquals(Frame.Content, this) && Frame.CanGoBack) Frame.GoBack();
             }

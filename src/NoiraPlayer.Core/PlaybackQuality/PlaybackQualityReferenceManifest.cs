@@ -110,7 +110,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
             "sdr-smoke",
             "hdr-output",
             "hdr-force-sdr",
-            "dv-reject",
+            "dv5",
             "dv-fallback",
             "cadence-23.976",
             "frame-pacing",

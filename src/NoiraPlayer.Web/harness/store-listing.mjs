@@ -35,7 +35,7 @@ try {
         queueMicrotask(()=>host.dispatchEvent(new MessageEvent('message',{data:{id,ok:true,
           result:{session:null,isXbox:true,language}}})));
       };
-      window.chrome.webview = host;
+      (window.chrome ??= {}).webview = host;
     },language);
     await page.goto(origin+'/index.html');
     await page.waitForSelector('[data-focus-key="auth:server-url"][data-focused=true]');

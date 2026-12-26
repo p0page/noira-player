@@ -151,7 +151,7 @@ B = 当前响应已计入 U 的预读块
 
 定位首帧之前，只统计实际等待读取的时间，扣除单次最长等待。码率已知、供给低于其 95%、库存低于四分之一时，最多等 4.1 秒补充库存，连续浏览最多等 1.05 秒。目标不超过 24 MiB 和当前预读预算的四分之三。250 毫秒无进展即退出，失败、停止、暂停和新定位也让出等待。此时间计入定位恢复。
 
-仅同一响应在慢速定位后仍长期供给不足、库存低于 512 KiB 且实际额外丢帧至少三帧时，渲染循环才短暂停住音频时钟，每次最多等待 350 毫秒再检查播放状态。等待期间释放图锁，保留实际帧间隔。普通启动、短抖动和正常供给下的定位不启用该保护。码率长期超过供给时仍会卡顿。详见 [Xbox 实机与 PC 对照](../tools/experiments/dv5/xbox-read/PlaybackOptimization.md)。
+仅同一响应在慢速定位后仍长期供给不足、库存低于 512 KiB 且实际额外丢帧至少三帧时，渲染循环才短暂停住音频时钟，每次最多等待 350 毫秒再检查播放状态。等待期间释放图锁，保留实际帧间隔。普通启动、短抖动和正常供给下的定位不启用该保护。码率长期超过供给时仍会卡顿。详见 [Xbox 实机与 PC 对照](../tools/harness/seek/xbox-read/PlaybackOptimization.md)。
 
 ### 3.7 网络定位与断流恢复
 
@@ -253,4 +253,4 @@ node tools/quality-run/long-buffer.mjs "artifacts/quality-run/native-headless-sm
 - slow 变体在开播时停发 3 秒，在第 20 至 80 秒持续以 0.7 倍发送，然后以 1.05 倍过渡 5 秒，再回到 2 倍。后段还在第 96、110 秒各停发 3 秒。要求播到结尾、最长画面间隔低于 1 秒、掉帧少于 100 帧。自动化矩阵另保留 8 秒持续慢速与原有 3.8 秒停发用例。
 - 测试时关闭其他播放任务可获得更隔离的结果。并发测试应注明负载，避免将其当成单机独占性能。正式应用没有试验环境变量入口。
 
-**测试入口。** 沿用[开发与验证流程](development-workflow.md)。共享协议使用 `node tools/contracts/run.mjs generate`、`node tools/contracts/run.mjs check --web` 和 `node --test tools/contracts/guard.test.mjs`。用 `node tools/harness/run.mjs --focus` 查浏览与返回，`--native` 查读取与播放矩阵，集成后用 `--full`。新故障用例接入相应套件，保持旧反例不变。真实播放会产生正常 Emby 进度，优先使用专门样本。Device Portal 用于部署和外部监控，应用自身记录 MemoryManager 和缓冲占用。没有实机报告的项目标为未验证。
+**测试入口。** 沿用[开发与验证流程](development-workflow.md)。共享协议使用 `node tools/contracts/run.mjs generate`、`node tools/contracts/run.mjs check --web` 和 `node --test tools/contracts/guard.test.mjs`。用 `node tools/harness/run.mjs --module focus` 查浏览与返回，`--module native` 查读取与播放矩阵，集成后用 `--full`。新故障用例接入相应套件，保持旧反例不变。真实播放会产生正常 Emby 进度，优先使用专门样本。Device Portal 用于部署和外部监控，应用自身记录 MemoryManager 和缓冲占用。没有实机报告的项目标为未验证。

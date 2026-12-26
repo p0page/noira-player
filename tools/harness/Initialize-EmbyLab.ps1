@@ -28,7 +28,7 @@ if (Test-Path $config) {
     if ($PSBoundParameters.ContainsKey('Port') -and $old.port -ne $Port) { throw 'Keep the existing lab port when changing samples.' }
     $Port = $old.port
 }
-New-Item -ItemType Directory -Force -Path $cache,"$lab\media","$lab\data\config" | Out-Null
+New-Item -ItemType Directory -Force -Path $cache,"$lab\media","$lab\movies","$lab\data\config" | Out-Null
 if (-not $Archive) {
     $Archive = Join-Path $cache 'server.7z'
     if (-not (Test-Path -LiteralPath $Archive) -or (Get-FileHash -LiteralPath $Archive).Hash -ne $expected) {

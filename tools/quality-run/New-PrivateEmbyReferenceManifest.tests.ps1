@@ -383,7 +383,7 @@ try {
         'sdr-smoke',
         'hdr-output',
         'hdr-force-sdr',
-        'dv-reject',
+        'dv5',
         'dv-fallback',
         'cadence-23.976',
         'frame-pacing',
@@ -401,16 +401,44 @@ try {
     }
 
     if (-not ($manifest.cases | Where-Object {
-        $_.caseId -eq 'private-emby/dv5-movie/dv5-source/dv-reject' -and
+        $_.caseId -eq 'private-emby/dv5-movie/dv5-source/dv5' -and
         $_.category -eq 'challenge' -and
-        $_.severity -eq 'medium' -and
+        $_.severity -eq 'high' -and
         $_.stability -eq 'variable' -and
-            $_.expected.hdrKind -eq 'DolbyVisionUnsupported' -and
-            $_.expected.videoRange -eq 'Dolby Vision' -and
-            $_.expected.dolbyVisionProfile -eq 5 -and
-            $_.expected.isDirectPlayable -eq $false
+        $_.expected.hdrKind -eq 'DolbyVisionProfile5' -and
+        $_.expected.codec -eq 'hevc' -and
+        $_.expected.videoRange -eq 'Dolby Vision' -and
+        $_.expected.dolbyVisionProfile -eq 5 -and
+        $_.expected.dolbyVisionCompatibilityId -eq 0 -and
+        $_.expected.isDirectPlayable -eq $true -and
+        $_.expected.hasHdr10BaseLayer -eq $false -and
+        $_.expected.dxgiInput -eq 'RGB_FULL_G2084_NONE_P2020' -and
+        $_.expected.sdrDisplayFallback.dxgiInputAnyOf[0] -eq 'RGB_FULL_G22_NONE_P709'
     })) {
-        throw 'Generated manifest should include a DV Profile 5 reject case from stream metadata.'
+        throw 'Generated manifest must expect HEVC Profile 5 playback through the system extension.'
+    }
+
+    $dvOnly = Get-Content -Raw -LiteralPath $itemsPath | ConvertFrom-Json
+    $dvOnly.Items = @($dvOnly.Items | Where-Object { $_.Id -eq 'dv5-movie' })
+    $dvVideo = $dvOnly.Items[0].MediaSources[0].MediaStreams[0]
+    $dvVideo | Add-Member -NotePropertyMembers @{ ColorPrimaries='bt2020'; ColorTransfer='smpte2084'; ColorSpace='bt2020nc' }
+    $dvOnly | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $itemsPath -Encoding UTF8
+    & $scriptPath -ItemsJsonPath $itemsPath -OutputPath $outputPath
+    $p5 = Get-Content -Raw -LiteralPath $outputPath | ConvertFrom-Json
+    if ($p5.cases.Count -ne 1 -or $p5.cases[0].expected.hdrKind -ne 'DolbyVisionProfile5') {
+        throw 'PQ primaries must not turn a pure DV5 sample into HDR10 fallback.'
+    }
+    & $scriptPath -ItemsJsonPath $itemsPath -OutputPath $outputPath -DisableDv5
+    $disabled = Get-Content -Raw -LiteralPath $outputPath | ConvertFrom-Json
+    if ($disabled.cases.Count -ne 1 -or $disabled.cases[0].expected.hdrKind -ne 'DolbyVisionUnsupported' -or
+        $disabled.cases[0].expected.isDirectPlayable -or $disabled.cases[0].purpose -notcontains 'dv-reject') {
+        throw 'Only an explicitly disabled target should expect rejection of a pure DV5 sample.'
+    }
+    $dvVideo.VideoRange = 'Dolby Vision compatibility 1'
+    $dvOnly | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $itemsPath -Encoding UTF8
+    & $scriptPath -ItemsJsonPath $itemsPath -OutputPath $outputPath
+    if ((Get-Content -Raw -LiteralPath $outputPath | ConvertFrom-Json).cases.Count -ne 0) {
+        throw 'Conflicting DV5 and HDR10 compatibility hints should not pin any playable case.'
     }
 
     if (-not ($manifest.cases | Where-Object {

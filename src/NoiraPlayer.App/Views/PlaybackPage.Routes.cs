@@ -37,7 +37,7 @@ public sealed partial class PlaybackPage
     private void LoadRoutes()
     {
 #if DEBUG
-        if (HarnessSession.Active) return;
+        if (HarnessSession.Active && !HarnessSession.TestRoute) return;
 #endif
         if (_session == null || _launchRequest == null || _launchRequest.IsQualityRun) return;
         var directory = new Wire.BootstrapResult
@@ -52,6 +52,40 @@ public sealed partial class PlaybackPage
         _routeServer = directory.Servers?.FirstOrDefault(s => s.Id == directory.ActiveServerId &&
             s.ServerUrl == _session.ServerUrl);
     }
+
+#if DEBUG
+    private long _harnessRouteResume;
+
+    private async Task VerifyHarnessRoutesAsync()
+    {
+        if (_routeServer?.Routes is not { Count: 2 } || _session == null) throw new InvalidOperationException();
+        var original = _session;
+        foreach (var stage in new[] { "outbound", "home" })
+        {
+            var next = _routeServer!.Routes!.Single(r => r.Url != _session.ServerUrl);
+            var before = _orchestrator.CurrentDescriptor ?? throw new InvalidOperationException();
+            ShowRoutes();
+            if (!_routeMenuOpen) throw new InvalidOperationException();
+            _harnessRouteResume = 0;
+            await ChooseRouteAsync(next);
+            var current = _orchestrator.CurrentDescriptor;
+            if (_session.ServerUrl != next.Url || !original.SharesLoginWith(_session) ||
+                current?.MediaSource.Id != before.MediaSource.Id || current.AudioStreamIndex != before.AudioStreamIndex ||
+                current.SubtitleStreamIndex != before.SubtitleStreamIndex ||
+                _orchestrator.State != PlaybackState.Playing || !TryReadQualityRunMetrics(out var first))
+                throw new InvalidOperationException();
+            if (_harnessRouteResume <= 0 || Math.Abs(first.AudioClockTicks - _harnessRouteResume) > TimeSpan.FromSeconds(2).Ticks)
+                throw new InvalidOperationException();
+            HarnessSession.Mark($"route-open {stage} {_harnessRouteResume} {first.AudioClockTicks}");
+            await Task.Delay(2500);
+            if (!TryReadQualityRunMetrics(out var last) || last.VideoPositionTicks <= first.VideoPositionTicks ||
+                last.AudioClockTicks <= first.AudioClockTicks || last.RenderedVideoFrames <= first.RenderedVideoFrames)
+                throw new InvalidOperationException();
+            HarnessSession.Mark($"route-verified {stage} {last.AudioClockTicks}");
+        }
+        if (_session.ServerUrl != original.ServerUrl) throw new InvalidOperationException();
+    }
+#endif
 
     private void Route_OnClick(object sender, RoutedEventArgs args) => ShowRoutes();
 
@@ -321,6 +355,9 @@ public sealed partial class PlaybackPage
             if (SessionRecovery.Shared.IsExpired(oldSession.LocalAccountId)) throw new ServerProblem("server-expired");
             var previous = _playback.BeginRouteOpen();
             var position = previous.Position;
+#if DEBUG
+            if (HarnessSession.TestRoute) _harnessRouteResume = position;
+#endif
             if (_suspended) _playback.SuspendRoute();
             var paused = previous.Paused;
             original = previous.Original;

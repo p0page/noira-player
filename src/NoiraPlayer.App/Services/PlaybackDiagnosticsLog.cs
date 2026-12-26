@@ -29,6 +29,9 @@ namespace NoiraPlayer.App.Services
 
         public static async Task ClearAsync()
         {
+#if DEBUG
+            if (HarnessSession.Active) return;
+#endif
             await Gate.WaitAsync();
             try
             {
@@ -51,6 +54,7 @@ namespace NoiraPlayer.App.Services
 #if !DEBUG
             await Task.CompletedTask;
 #else
+            if (HarnessSession.Active) return;
             await Gate.WaitAsync();
             try
             {

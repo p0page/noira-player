@@ -104,15 +104,6 @@ namespace NoiraPlayer.App
                     navigation.BackRequested += OnXboxBackRequested;
                 }
 
-#if NOIRA_DV5_LAB
-                if (Package.Current.Id.Name == "Noira.DV5.Lab")
-                {
-                    Window.Current.Content ??= Dv5Lab.Create();
-                    Window.Current.Activate();
-                    return;
-                }
-#endif
-
                 var rootFrame = Window.Current.Content as Frame;
                 if (rootFrame == null)
                 {

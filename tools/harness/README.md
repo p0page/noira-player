@@ -2,12 +2,27 @@
 
 Run from the repository root with Node 24, PowerShell 7, Edge, FFmpeg, the
 Windows SDK and MSVC x64. Use an interactive Windows desktop with process
-loopback support (build 20348+). Build and register the Debug NativeAOT
-application with the existing UWP scripts first. The harness refuses a warm
+loopback support (build 20348+). Build and register the [isolated Debug integration app](integration/README.md) from this worktree first. Set `NOIRA_CHROMIUM` to an installed Playwright Chromium executable to use that browser for Web checks. The harness refuses a warm
 Noira process. Do not interrupt a user's active session. Keep the window
 visible and at a fixed size. A short test tone is audible. Install Web dependencies
 in `src/NoiraPlayer.Web` and restore the Core test project first. Keep one runner
-active. Default and full runs **play pinned SDR and HDR media and update progress**. Remote checks reopen each selected item from its returned position. Independent window capture verifies motion and audio, not the absolute frame ID available on the numbered fixture. Neither path simulates an Xbox hardware run.
+active. Application runs **play pinned media and update progress**. Full regression includes SDR, HDR10 and pure DV Profile 5. Remote checks reopen each selected item from its returned position. Independent window capture verifies motion and audio, not the absolute frame ID available on the numbered fixture. Neither path simulates an Xbox hardware run.
+
+## Select once, run through the same harness
+
+`node tools/harness/run.mjs --full --target qa --plan` prints the schedule, required file presence and pending device checks. A present file is not proof of a valid account or media selection. This command never opens private files. Only `--target qa` enables [local account lookup](../../docs/qa/private/README.md). Without that option remote slots use an existing session in the isolated integration app. `--local-only` skips remote media and cannot certify missing remote cases.
+
+| Arguments to run.mjs | Scope |
+| --- | --- |
+| `--module routes` | Run the Web form and route tests, then the real bridge against five loopback addresses, plus Core recovery, account isolation and playback tests. No package required. |
+| `--case routes-live --target qa` | Authenticate once on main. Add and select each alternate, verify the same account, authorization and library, then return to main. |
+| `--module routes --target qa` | Add live checks and a packaged SDR route round trip to the offline checks. |
+| `--case playback-route --target qa` | Switch to the first configured alternate and back after reopening the pinned SDR version. |
+| `--case remote-dv5 --target qa` | Verify the actual pure Profile 5 decoder, hardware and PQ RGB output on both opens. No alternate app, slot or fallback. |
+| `--module playback` | Run the packaged playback cases and native matrix. Use `--target qa` for protected account input. |
+| `--full --target qa` | Run the full application plan. The route round trip shares the SDR attempt. The codec matrix reuses all three real media attempts. |
+
+`--module focus` and `--module native` select existing checks. Narrow results never approve the whole application. The local application cases use the existing [Emby lab](../../docs/qa/local-emby-lab.md) and its searchable movies library. The same marked clip covers navigation, synchronization, pause, jump and return. Additional controlled clips cover HDR, two audio tracks and subtitles, ten minutes of continuous playback with memory samples and a local stream disconnect. Recovery requires the next request to resume at the interrupted byte and transfer data before the first pause. Missing prerequisites stay unverified. Do not send injected faults to remote servers.
 
 | Command | Scope |
 | --- | --- |
@@ -15,14 +30,14 @@ active. Default and full runs **play pinned SDR and HDR media and update progres
 | `node tools/harness/run.mjs --store --fetch-sources` | Same checks, with explicit online retrieval of missing pinned public source archives and submodule metadata. Requires Windows tar.exe. No uploads. |
 | `node tools/harness/run.mjs --plan` | List coverage from tracked and untracked changes, without opening the app. |
 | `node tools/harness/run.mjs` | Select L1–L3, run the checks below and report mandatory gaps. Unknown impact selects L3 with `uncertain:true`. |
-| `node tools/harness/run.mjs --focus-logic` | F0/F1: audit, all Web unit tests under src (including generated navigation graphs, session recovery and cache policy), and native input policy. No browser, package or playback. |
-| `node tools/harness/run.mjs --focus` | No registration. Audit Web scopes and playback XAML, run Web unit cases, real browser paths, layout, simulated gamepad and native policy checks. |
-| `node tools/harness/run.mjs --native` | Run loopback media transport tests and the isolated PlaybackQuality matrix, with strict report validation **and** per-case outcomes. No package activation. |
+| `node tools/harness/run.mjs --case focus-logic` | F0/F1: audit, all Web unit tests under src (including generated navigation graphs, session recovery and cache policy), and native input policy. No browser, package or playback. |
+| `node tools/harness/run.mjs --module focus` | No registration. Audit Web scopes and playback XAML, run Web unit cases, real browser paths, layout, simulated gamepad and native policy checks. |
+| `node tools/harness/run.mjs --module native` | Run loopback media transport tests and the isolated PlaybackQuality matrix, with strict report validation **and** per-case outcomes. No package activation. |
 | `node tools/harness/run.mjs --emby-lab` | [Initialize once per worktree](../../docs/qa/local-emby-lab.md). Compare file and real local Emby playback under controlled HTTP faults. Starts and stops a private server, without the installed app or its credentials. |
 | `node tools/harness/run.mjs --emby-lab --lab-profile=soak --lab-seconds=600` | Pin a 600 s clip for repeated interruptions and memory tracking. Use `--lab-profile=burst --lab-seconds=30` for a short diagnostic. |
 | `node tools/harness/run.mjs --emby-lab --lab-reader=both --lab-repeat=3` | Rotate the launch order of matched Windows and FFmpeg trials. Inspect `timeline.html` and `statistics.json` in this run's folder. |
 | `node tools/harness/emby-compare.mjs <reference-run> <candidate-run>` | Revalidate both sets, then compare matched trials. Does not write application baselines. |
-| `node tools/harness/run.mjs --full` | L3 including both scopes, installed package, injected faults, SDR/HDR controls and pinned real attempts. Also used by CutoverCheck. |
+| `node tools/harness/run.mjs --full` | L3 including both scopes, installed package, injected faults, SDR/HDR controls and pinned SDR/HDR/DV5 attempts. Also used by CutoverCheck. |
 | `node tools/harness/fixture.mjs normal` | Rerun one synthetic scenario after building the observer. Alternatives: navigation, freeze, mute, late. |
 | `node tools/harness/fixture.mjs controls` | Verify pause, merged seeks, hold/cancel, actual session POST positions and detail re-entry on the numbered clip. Compare the second start against the stop, advancing audio/video clocks and independently decoded frame numbers. Requires a rebuilt observer. |
 | `node --test tools/harness/*.test.mjs` | Check detectors, coverage, evidence identity, failure policy and baseline decisions without opening Noira. |
@@ -75,12 +90,12 @@ directory at its manifest `path` relative to the build project. The scripts are
 not executed. A missing cache yields unverified; a mismatch fails. This is
 not publisher patch attestation, a public source offer, or Store clearance.
 | `node tools/harness/discover.mjs hdr 40` | Query one page of unplayed movies, at the supplied offset. Hints only; inspect actual decoder evidence before accepting a title. |
-| `node tools/harness/remote.mjs hdr` | Exercise the pinned real HDR version via search → card → details → native playback → pause/resume → +10 s seek → back. Also supports the pinned `sdr` and optional `dv` slots. |
+| `node tools/harness/run.mjs --case remote-hdr --target qa` | Run one real HDR slot. Use `remote-base` or `remote-dv5` for SDR or pure DV5. |
 | `node tools/harness/fixture.mjs hdr` | Run the numbered PQ/BT.2020 10-bit HEVC fixture and check the DXGI pipeline as well as the external markers. |
 
 The aggregate command returns **2** for incomplete acceptance, **1** on
 diagnostic failure, and **0** only when the requested scope passes. Inspect
-`acceptance` for the whole app: `--focus-logic`, `--focus` and `--native` cannot approve it. Single-scenario
+`acceptance` for the whole app: `--case focus-logic`, `--module focus` and `--module native` cannot approve it. Single-scenario
 exit 0 means only that the diagnostic or negative control behaved as expected.
 Never convert it into release approval. Check the top-level JSON first, then
 inspect individual run IDs in `artifacts/harness`. A navigation error before
@@ -89,7 +104,7 @@ after the native bridge because ExecuteScriptAsync returns asynchronously.
 
 ## Evidence boundary
 
-- Playwright serves a fresh isolated source build in Edge. The installed package
+- Playwright serves a fresh isolated source build in Edge or the selected Chromium browser. The installed package
   is fingerprinted separately (EXE, native DLL and every WebCode file). A Web
   mismatch or source changes while running prevent acceptance. Package matching
   alone does not establish a native build's source provenance.
@@ -128,10 +143,11 @@ after the native bridge because ExecuteScriptAsync returns asynchronously.
 - Navigation is injected in the Debug dispatcher; other negative controls
   change the sample itself, not the decoder. Do not attribute an injected
   source fault to Noira. The same detector is used for the normal control.
-- Real discovery reads the existing app session inside Noira. Candidates
+- Discovery uses the integration app session by default or a one-time login with `--target qa`. Candidates
   stay in ignored `.private/harness/`. With authorization for watch-state changes,
-  pin a slot once using e.g. `node tools/harness/remote.mjs hdr hdr-40 0`
-  (candidate file stem, zero-based index). This starts playback immediately.
+  use `node tools/harness/discover.mjs hdr 40 --target qa` to query one page, then
+  pin an approved choice with `node tools/harness/discover.mjs --pin hdr hdr-40 0`
+  (slot name sdr, hdr or dv, candidate file stem, zero-based index). Pinning does not play media.
   Existing slots cannot be replaced by that command. The normal session API
   reports progress. The next run accepts zero progress or a match within two
   seconds of the previous test's last audio clock and restarts the same excerpt.
@@ -163,8 +179,7 @@ after the native bridge because ExecuteScriptAsync returns asynchronously.
   A selector or launch failure before playback supplies no HDR/SDR quality verdict.
   If the app returned to the login form, distinguish a server rejection
   (`session-rejected-401`) from no saved sign-in (`sign-in-required`).
-  Both fail the run. Sign in again in the Windows app; do not change the
-  pinned slots or add credentials to the runner.
+  Both fail the run. Check the selected integration session or QA configuration. Do not rotate pinned slots.
 - For valid remote runs the gap/drop policy persists three distinct comparable
   attempts per package, machine, slot, stream, display and policy revision in
   `artifacts/harness/baselines`. Only a stable initial sample set or unambiguously
@@ -173,8 +188,7 @@ after the native bridge because ExecuteScriptAsync returns asynchronously.
   are diagnostic limits, not a calibration for all media or a release baseline.
 - The opt-in Emby lab covers the headless Windows reader and static streams.
   The local server, HTTP faults and native samples cannot prove packaged recovery.
-  Packaged long-play, network faults, track changes, full
-  device navigation and Xbox remain uncovered. No substitute is accepted:
+  Packaged checks require their own actual application attempts. Physical input and Xbox results remain device-specific. No substitute is accepted:
   the loopback fixture is not Emby Server, scripted methods cannot prove input,
   and headless scenarios cannot prove compositor output. See the
   [capability inventory](../../docs/qa/playback-core-quality-validation.md).

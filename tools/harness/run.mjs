@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { select, gate } from './policy.mjs';
+import { select, gate, requestedScope, appCase, previewRequirements } from './policy.mjs';
 import { digest, packageFiles, matchesWeb } from './identity.mjs';
 import { runNative } from './native.mjs';
 import { runLab, labOptions } from './emby-lab.mjs';
@@ -16,7 +16,7 @@ import { command, runFocusLogic, runWeb, runTransport, runPlayback } from './sui
 const root=fileURLToPath(new URL('../../',import.meta.url));
 const dir=join(root,'artifacts','harness');
 const run=randomUUID(), folder=join(dir,run);
-const args=process.argv.slice(2);
+const {module,single,qa,flags:args}=requestedScope(process.argv.slice(2));
 const versions=args.filter(x=>x.startsWith('--store-version='));
 const options=args.filter(x=>x.startsWith('--lab-'));
 const flags=args.filter(x=>!versions.includes(x) && !options.includes(x));
@@ -26,22 +26,35 @@ if(versions.length && (versions.length!==1 || !flags.includes('--partner-identit
 const lab=flags.includes('--emby-lab');
 if(options.length && !lab) throw Error('Lab options require --emby-lab');
 const experiment=labOptions(options);
-if(flags.some(x=>!['--focus-logic','--focus','--native','--emby-lab','--full','--plan','--local-only','--store','--fetch-sources','--check-pages','--partner-identity'].includes(x)) ||
+if(flags.some(x=>!['--emby-lab','--full','--plan','--local-only','--store','--fetch-sources','--check-pages','--partner-identity'].includes(x)) ||
     (flags.includes('--partner-identity') && !flags.includes('--store')) ||
     ((flags.includes('--fetch-sources') || flags.includes('--check-pages')) && (!flags.includes('--store') || flags.includes('--local-only'))) ||
-    flags.filter(x=>['--focus-logic','--focus','--native','--emby-lab','--full','--store'].includes(x)).length>1) throw Error('Invalid harness arguments');
+    flags.filter(x=>['--emby-lab','--full','--store'].includes(x)).length>1) throw Error('Invalid harness arguments');
 const store=flags.includes('--store');
-const logic=flags.includes('--focus-logic'),focus=flags.includes('--focus'),native=flags.includes('--native') || lab;
+const native=module==='native' || single==='native-matrix' || lab;
 const git=(...args)=>command(root,'git',args);
 const head=git('rev-parse','HEAD');
 const paths=(verb,...args)=>git(verb,'-z',...args).split('\0').filter(Boolean);
 const dirty=[...paths('diff','--name-only','HEAD'),...paths('ls-files','--others','--exclude-standard')];
 const changed=dirty.length?dirty:paths('diff-tree','--root','--no-commit-id','--name-only','-r','HEAD');
 const plan=store?{level:'store',cases:['session-isolation','media-transport','store-package','store-listing','store-engine','store-upstream-inputs',...(flags.includes('--check-pages')?['store-pages']:[]),'store-submission'],uncertain:false}:
-  select(changed,{full:flags.includes('--full'),focus,logic,native,lab});
+  select(changed,{full:flags.includes('--full'),lab,module,single,qa});
+const hasApp=plan.cases.some(appCase);
+const web=plan.cases.some(c=>['focus-logic','focus-web','auth-layout'].includes(c)) || hasApp;
+const localOnly=flags.includes('--local-only');
+const partial=module||single;
+const target=hasApp?'Noira.Integration':undefined;
+if(hasApp || qa) plan.target={package:target,account:qa?'qa':undefined,
+  updatesProgress:hasApp&&!localOnly&&plan.cases.some(c=>c.startsWith('remote-')||c==='playback-route')};
+if(localOnly && single?.startsWith('remote-')) throw Error('Remote case requires network access');
 if(lab) plan.experiment=experiment;
-if(flags.includes('--plan')) {console.log(JSON.stringify(plan));process.exit(0);}
-command(root,process.execPath,['tools/contracts/run.mjs','check',...(!native && !store ? ['--web'] : [])]);
+if(flags.includes('--plan')) {
+  const requirements=previewRequirements(plan,{qa,localOnly,exists:file=>existsSync(join(root,file)),
+    hasConfig:()=>existsSync(process.env.NOIRA_QA_CONFIG || join(root,'.private','emby-qa.json'))});
+  console.log(JSON.stringify({...plan,requirements}));
+  process.exit(0);
+}
+command(root,process.execPath,['tools/contracts/run.mjs','check',...(web ? ['--web'] : [])]);
 mkdirSync(folder,{recursive:true});
 function sourceId(){
   const roots=native ? ['src/NoiraPlayer.Native','src/NoiraPlayer.Core','tests/NoiraPlayer.Native.Tests',
@@ -135,9 +148,18 @@ if(store) {
       ...(pages?.status==='pass'?[]:['privacy-url','support-url']),'review-access','media-rights',
       'listing-review','device-screenshots','license-review']}));
 }
-if(!store && !logic && !focus && !native) record('package',()=>{
-  layout=command(root,'pwsh.exe',['-NoProfile','-Command','(Get-AppxPackage NoiraPlayer.App).InstallLocation']);
-  if(!layout) throw Error('No installed package');
+let account;
+if(qa) {
+  const {readAccount}=await import('../emby.mjs');
+  try { account=readAccount(); }
+  catch { record('qa-config',()=>({status:'unverified',reason:'missing-or-invalid-qa-config'})); }
+}
+if(hasApp) record('package',()=>{
+  try {
+    layout=command(root,'pwsh.exe',['-NoProfile','-Command',
+      '$ErrorActionPreference="Stop"; . ./tools/harness/integration/FixturePackage.ps1; (Get-PCIntegrationPackage -Optional).InstallLocation']);
+  } catch { return {status:'unverified',reason:'integration-package-not-verifiable'}; }
+  if(!layout) return {status:'unverified',reason:'integration-package-missing'};
   files=packageFiles(layout);
   build=digest(JSON.stringify(files));
   return {status:'pass',files};
@@ -156,13 +178,17 @@ if(plan.cases.includes('native-matrix')) record('native-matrix',()=>{
   const result=runNative(root,revision);
   return {...result,revision,environment:'native-headless',validated:result.status==='pass'};
 });
-if(!store && !native) {
+if(plan.cases.some(c=>c.startsWith('routes-'))) {
+  const {runRoutes}=await import('./routes.mjs');
+  await runRoutes(root,folder,record,{qa,account,cases:plan.cases});
+}
+if(plan.cases.includes('focus-logic') || plan.cases.includes('focus-native')) {
   const {interactionAudit} = await import('../../src/NoiraPlayer.Web/harness/interaction-audit.mjs');
   record('focus-change-contract',()=>interactionAudit(root,git,dirty));
-  runFocusLogic(root,folder,record);
-  runTransport(root,folder,record);
+  if(plan.cases.includes('focus-logic')) runFocusLogic(root,folder,record);
+  if(plan.cases.includes('focus-native')) runTransport(root,folder,record);
 }
-if(!store && !native && !logic) {
+if(hasApp || plan.cases.includes('focus-web') || plan.cases.includes('auth-layout')) {
   const web=join(root,'src','NoiraPlayer.Web');
   const outDir=join(folder,'web');
   const bundle=record('web-build',()=>{
@@ -172,9 +198,14 @@ if(!store && !native && !logic) {
   if(bundle.status==='pass') {
     if(files) record('package-web-match',()=>matchesWeb(outDir,files)?{status:'pass'}:
       {status:'unverified',reason:'installed WebCode differs from source bundle'});
-    if(plan.cases.includes('focus-web')) runWeb(root,folder,outDir,record);
+    if(plan.cases.includes('focus-web') || plan.cases.includes('auth-layout')) runWeb(root,folder,outDir,record,plan.cases);
   }
-  if(files) runPlayback({root,dir,layout,files,plan,record,localOnly:flags.includes('--local-only'),build});
+  if(files && bundle.status==='pass' && checks.some(c=>c.case==='package-web-match'&&c.status==='pass'))
+    runPlayback({root,dir,layout,files,plan,record,localOnly,build,qa,account});
+  for(const name of plan.cases.filter(c=>appCase(c)||c==='codec-matrix')) {
+    if(!checks.some(r=>r.case===name))
+      record(name,()=>({status:'unverified',reason:'missing-application-prerequisite'}));
+  }
 }
 record('source-consistency',()=>({status:sourceId()===source?'pass':'unverified'}));
 const evidence=checks.filter(c=>plan.cases.includes(c.case)).map(c=>({...c,run,build,evidence:c.attempt??c.folder??c.case}));
@@ -182,7 +213,7 @@ const verdict=gate(plan,evidence,build,run);
 const failed=checks.filter(x=>x.status==='fail').map(x=>x.case);
 const incomplete=checks.filter(x=>x.status==='unverified').map(x=>x.case);
 const status=failed.length?'fail':incomplete.length?'unverified':verdict.status;
-const scope=store?'store':logic?'focus-logic':focus?'focus':lab?'emby-lab':native?'native':'application';
+const scope=partial?plan.level:store?'store':lab?'emby-lab':'application';
 const result={run,scope,source,head,build,plan,checks,failed,incomplete,missing:verdict.missing,
   status,diagnostic:failed.length?'fail':incomplete.length?'unverified':'pass',
   acceptance:scope==='application'?status:'unverified',xbox:'unverified'};

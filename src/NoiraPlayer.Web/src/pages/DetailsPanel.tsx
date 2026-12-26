@@ -9,6 +9,7 @@ import { createFocusRestoreRequest } from '../navigation/focusRequests';
 
 export interface PanelEntry {
   title: string;
+  sourceId?: string;
   lang?: string;
   artwork?: ReactNode;
   detail?: string;
@@ -82,6 +83,7 @@ export function DetailsPanel({ title, entries, children, close, initialIndex, ga
               className="details-choice"
               aria-disabled={busy || undefined}
               focusKey={keys[index]}
+              data-source-id={entry.sourceId}
               aria-pressed={entry.selected}
               onSelect={() => {
                 // Preserve the focused row for a retry after an async refusal.
