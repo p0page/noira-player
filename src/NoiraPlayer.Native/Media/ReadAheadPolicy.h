@@ -68,7 +68,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         static constexpr uint32_t XboxCapMiB(std::wstring_view sku, std::wstring_view product) noexcept
         {
             if (sku == L"XBOX_SCARLETT_AN" && product == L"Xbox Series X") return 256;
-#if defined(_DEBUG) || defined(NOIRA_XBOX_BUFFER_TRIAL)
+#if defined(_DEBUG)
             auto model = sku.empty() ? product : sku;
             if (model == L"Xbox Series X") return 128;
             if (model == L"Xbox Series S" || model == L"Xbox One" ||

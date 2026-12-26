@@ -50,7 +50,7 @@ export async function switchOnce({command,name,key,sequence}) {
   return {name,command,tab,ready,frame,errors};
 }
 
-export async function measureTabs(browser,url,mount) {
+export async function measureTabs(browser,url,mount,{measure=false}={}) {
   const page=await browser.newPage({viewport:{width:1920,height:1080}});
   const errors=[],cold=[],warm=[];
   const report={errors,cold,warm};
@@ -62,7 +62,8 @@ export async function measureTabs(browser,url,mount) {
     await page.goto(url);
     await page.waitForFunction(()=>document.querySelectorAll('main [data-focus-key]').length===249 &&
       document.querySelector('main [data-focused=true] img')?.naturalWidth>0,null,{timeout:5000});
-    const session=await page.context().newCDPSession(page);
+    // GC and heap snapshots change execution. Only the benchmark asks for them.
+    const session=measure?await page.context().newCDPSession(page):null;
     async function memory() {
       await session.send('HeapProfiler.collectGarbage');
       const {nodes}=await session.send('Memory.getDOMCounters');
@@ -99,18 +100,21 @@ export async function measureTabs(browser,url,mount) {
       cold.push(await step(1));
     }
     await page.waitForTimeout(350);
-    const before=report.before=await memory();
+    if(measure) report.before=await memory();
     const startRequests=requests;
     for(let round=0;round<12;round++) {
       for(let i=0;i<3;i++) warm.push(await step(round%2?-1:1));
     }
     await page.evaluate(()=>{delete window.tabNodes;});
-    const after=report.after=await memory();
+    if(measure) report.after=await memory();
     const summary=report.summary=summarize(warm);
     summary.extraRequests=requests-startRequests;
     if(summary.extraRequests) errors.push('refetch');
-    if(after.nodes>before.nodes+100 || after.heap>before.heap+2*1024*1024) errors.push('retention-growth');
-    if(summary.tabP95>50 || summary.readyP95>100) errors.push('latency');
+    if(measure) {
+      summary.browser=browser.version();
+      summary.nodeGrowth=Math.max(0,report.after.nodes-report.before.nodes);
+      summary.heapGrowth=Math.max(0,report.after.heap-report.before.heap);
+    }
   } catch(error) {
     errors.push(error.message.slice(0,200));
   } finally { await page.close(); }

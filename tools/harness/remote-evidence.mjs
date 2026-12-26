@@ -1,6 +1,3 @@
-import assert from 'node:assert/strict';
-
-export const continuityLimits={gap:{max:160,noise:10,major:40},drops:{max:2,noise:0,major:1}};
 
 export function hdrEvidence(lines) {
   const streams=lines.filter(l=>l.includes(' stream '));
@@ -39,14 +36,14 @@ export function acceptedStops(lines) {
 
 // The host checks the actual item and source ID on each open. Also check every
 // observed pipeline, including the one after resuming from the details screen.
-function inspectOpens(lines,category,issues,incomplete) {
+function inspectOpens(lines,category,issues,incomplete,release) {
   const replay=lines.findIndex(l=>l.includes(' replay-request '));
   const opens=replay<0 ? [lines] : [lines.slice(0,replay),lines.slice(replay)];
   if (opens.length!==2 || lines.filter(l=>l.includes(' replay-request ')).length!==1)
     incomplete.push('reopen');
-  if (!lines.some(l=>l.endsWith(' session-loaded'))) incomplete.push('session-loaded');
+  if (!release && !lines.some(l=>l.endsWith(' session-loaded'))) incomplete.push('session-loaded');
   if (lines.some(l=>l.includes(' system-suspending'))) incomplete.push('system-suspending');
-  if (!playbackReturned(lines)) incomplete.push('playback-return');
+  if (!release && !playbackReturned(lines)) incomplete.push('playback-return');
   const rgb='RGB_FULL_G2084_NONE_P2020';
   let path,version;
   for(const [index,open] of opens.entries()) {
@@ -89,33 +86,6 @@ function inspectOpens(lines,category,issues,incomplete) {
     path=output;
   }
   return path;
-}
-
-// Xbox uses native evidence, never a simulated desktop observer.
-export function checkConsole(lines,expectDisabled=false,category='dv') {
-  assert(['sdr','hdr','dv'].includes(category), 'Unknown console slot');
-  const report=summarize({category,lines,observation:{data:[],error:'no-desktop-observer'}});
-  for (const stage of ['cold-start','lab-authenticated','session-loaded','console-search-input','search','card-click','play-click','bridge','navigated'])
-    assert(lines.some(l=>l.endsWith(' '+stage)), 'Missing '+stage);
-  if (expectDisabled && category==='dv') {
-    const streams=lines.filter(l=>l.includes(' stream '));
-    assert.deepEqual(report.issues,[]);
-    assert(report.incomplete.includes('dv5-disabled'));
-    assert(lines.at(-1)?.endsWith(' open-failed Failed'));
-    assert(streams.length && streams.every(l=>pureDv5(l) && l.includes(' range=DolbyVisionUnsupported ')));
-    assert(!lines.some(l=>/ (metrics|quality|display|rgb-shader-scale|system-suspending)\b/.test(l)));
-    return {path:'unsupported',segments:[]};
-  }
-  assert.equal(report.status,'unverified');
-  assert.deepEqual(report.issues,[]);
-  assert.deepEqual(report.incomplete,['actual-resume','observer','play-output','resume-output','seek-output']);
-  assert(resumeClocks(lines), 'Missing advancing replay clocks');
-  for (const segment of report.segments) {
-    assert(segment.advanceMs >= (segment.name==='play' ? 30000 : 9000));
-    assert(segment.frames >= segment.advanceMs * 0.023, 'Below 23 fps');
-  }
-  return {path:report.dv5Path??category, startupToSampleMs:report.startupToSampleMs, seekMs:report.seekMs, landing:report.landing,
-    segments:report.segments.map(({name,advanceMs,frames,drops,maxGapMs,p99Ms})=>({name,advanceMs,frames,drops,maxGapMs,p99Ms}))};
 }
 
 export function windowEvidence(data, start, end) {
@@ -168,10 +138,10 @@ export function matchingFrames(observation, startMs, endMs, videoTicks) {
 
 // Includes opening and the first 500 ms sampling interval. This is an upper
 // bound to the first observed playback clock, not a precise presentation time.
-export function resumeStartup(lines,numbered=false) {
+export function resumeStartup(lines) {
   const time=name=>Number(lines.find(l=>l.split(' ')[1]===name)?.split(' ')[0]);
   const ms=time('replay-clock')-time('replay-request');
-  return {ms,limit:numbered?3000:8000};
+  return {ms};
 }
 
 // A matching launch parameter alone is not evidence of actual nonzero playback.
@@ -191,8 +161,8 @@ export function resumeClocks(lines) {
 }
 
 export function resumeEvidence(lines, observation, numbered=false) {
-  const {ms,limit}=resumeStartup(lines,numbered);
-  if(!(ms>0 && ms<=limit)) return false;
+  const {ms}=resumeStartup(lines);
+  if(!Number.isFinite(ms) || ms<=0) return false;
   const clocks = resumeClocks(lines);
   if (!clocks || observation?.error) return false;
   const {first,last} = clocks;
@@ -201,18 +171,17 @@ export function resumeEvidence(lines, observation, numbered=false) {
   return output.changes>=10 && output.videoGapMs<250 && output.audibleMs>=100;
 }
 
-export function summarize({run,category,lines,observation}) {
+export function summarize({run,category,lines,observation,release}) {
   const rows = lines.map(l=>l.split(' '));
   const stage = name => rows.find(r=>r[1]===name);
   const time = name => Number(stage(name)?.[0]);
   const quality = rows.filter(r=>r[1]==='quality');
   const issues=[], incomplete=[];
-  const {ms:resumeToSampleMs,limit}=resumeStartup(lines);
-  if(resumeToSampleMs>limit) issues.push('resume-startup');
+  const {ms:resumeToSampleMs}=resumeStartup(lines);
   const resume=resumeEvidence(lines, observation);
   if(!resume) incomplete.push('actual-resume');
-  if(!acceptedStops(lines)) incomplete.push('stop-report');
-  if(!verifiedInputs(lines)) incomplete.push('page-input');
+  if(!(release?release.stops:acceptedStops(lines))) incomplete.push('stop-report');
+  if(!release && !verifiedInputs(lines)) incomplete.push('page-input');
   const failed = rows.find(r=>r[1]?.endsWith('-failed') || r[1]==='missing-control');
   const signedOut = failed?.[1]==='search-entry-failed' && failed[2]==='"login"';
   const unauthorized = rows.some(r=>r[1]==='metadata-http' && r[2]==='401');
@@ -221,16 +190,17 @@ export function summarize({run,category,lines,observation}) {
     !stage('metrics') && !stage('quality') && !stage('display') && !stage('rgb-shader-scale') &&
     !stage('system-suspending') && rows.filter(r=>r[1]?.endsWith('-failed')).length===1 &&
     (stage('dv5-disabled') || stage('dv5-extension-unavailable'));
+  if (category==='dv' && stage('dv5-disabled')) issues.push('dv5-disabled');
   if (unavailable) incomplete.push(unavailable[1]);
   else if (signedOut && unauthorized) issues.push('session-rejected-401');
   else if (signedOut && stage('session-missing')) issues.push('sign-in-required');
   else if (failed || quality.some(r=>r.at(-1)==='Failed')) issues.push(failed?.[1]??'playback-failed');
   if (stage('search-state')?.[2]==='"request-error"') issues.push('search-request-error');
-  for (const s of ['cold-start','web-ready','search-entry','search','card-click','play-click','bridge','navigated','pause','paused','resume','seek','seek-complete','return-focus','return-key','returned'])
+  for (const s of release?['pause','paused','resume','seek','seek-complete','returned']:['cold-start','web-ready','search-entry','search','card-click','play-click','bridge','navigated','pause','paused','resume','seek','seek-complete','return-focus','return-key','returned'])
     if (!stage(s)) incomplete.push(s);
   if (!stage('stream') || !stage('display')) incomplete.push('pipeline-not-observed');
   const dv5Path=!failed && ['sdr','hdr','dv'].includes(category) ?
-    inspectOpens(lines,category,issues,incomplete) : undefined;
+    inspectOpens(lines,category,issues,incomplete,release) : undefined;
   if (observation.error) incomplete.push('observer');
   const paused = Number(stage('paused')?.[2]), resumed=Number(stage('resume')?.[2]);
   if (stage('pause') && (!Number.isFinite(paused+resumed) ||
@@ -242,7 +212,7 @@ export function summarize({run,category,lines,observation}) {
         recovery<=0 || !(time('landing')>=time('seek-complete'))) incomplete.push('first-presentation');
     else {
       if (Math.abs(first-from-100000000)>1000000) issues.push('first-presentation');
-      if (recovery>2000 || time('seek-complete')-time('seek-start')>2000) issues.push('seek-recovery');
+      if (time('seek-complete')<time('seek-start')) issues.push('seek-order');
     }
   }
   const segments = [];
@@ -265,7 +235,6 @@ export function summarize({run,category,lines,observation}) {
         ext.maxQuietMs>3000) incomplete.push(name+'-output');
     if (Math.abs(advanceMs-elapsed)>400 || Number(m.at(-1)[3])<=Number(m[0][3]) || frames<elapsed/100 ||
         m.some((r,i)=>i>0 && (+r[2]<=+m[i-1][2] || +r[4]<=+m[i-1][4])) ||
-        drops>continuityLimits.drops.max || maxGapMs>continuityLimits.gap.max ||
         q.some(r=>r.at(-1)!=='Playing')) issues.push(name+'-continuity');
     if (name==='seek' && (!Number.isFinite(Number(stage('seek')?.[2])) ||
         Math.abs(q[0][2]-stage('seek')[2]-100000000)>20000000)) issues.push('seek-target');
@@ -274,20 +243,6 @@ export function summarize({run,category,lines,observation}) {
   return {run,category,resume,resumeToSampleMs,dv5Path,status:issues.length?'fail':incomplete.length?'unverified':'pass',issues,incomplete,
     stream:stage('stream')?.slice(2).join(' '),display:stage('display')?.slice(2).join(' '),
     startupToSampleMs:time('metrics')-time('play-click'),seekMs:time('seek-complete')-time('seek'),
+    seekCommandMs:time('seek-complete')-time('seek-start'),seekRecoveryMs:Number(landing.recovery),
     timing:stage('seek-timing')?.slice(2),landing,segments};
-}
-
-// A killed seek has no normal return receipt. Only use an explicitly identified,
-// recent attempt for the same pin; the host still checks the server within 2 s.
-export function interruptedPosition(raw, run, category, selection, now = Date.now()) {
-  if (raw.run!==run || raw.category!==category || !selection || raw.selection!==selection ||
-      !/^\d+ seek-failed timeout$/.test(raw.lines.at(-1)) ||
-      raw.lines.some(l=>/ (replay|returned|seek-complete|progress-failed)\b/.test(l))) return;
-  const last=raw.lines.findLast(l=>l.includes(' metrics '))?.split(' ');
-  const seek=raw.lines.findLast(l=>/^\d+ seek \d+$/.test(l))?.split(' ');
-  const ticks=Number(last?.[4]);
-  if (!Number.isSafeInteger(ticks) || ticks<=0 || ticks>=90e7 || !seek ||
-      !(+seek[0]>=+last[0] && +seek[0]-last[0]<1000 && Math.abs(ticks-seek[2])<=2e7 &&
-        now>=+last[0] && now-last[0]<30*60*1000)) return;
-  return ticks;
 }

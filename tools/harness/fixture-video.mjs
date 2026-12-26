@@ -19,6 +19,8 @@ export function markedClip(clip,scenario,seconds) {
   // PQ code 192/255 is about 1,010 nits; full code white would be ~10,000,
   // outside the mastering range. Preserve a black reference in the inverse row.
   if (hdr) for (const [i,filter] of markers.entries()) markers[i]=filter.replace(':white:',':0xC0C0C0:');
+  // Leave the central frame markers intact and reserve a dark band for caption checks.
+  if (scenario==='tracks') markers.push('drawbox=0:230:640:130:black:t=fill');
   if (scenario==='freeze') markers.push('freezeframes=first=120:last=149:replace=119');
   const filter = scenario==='freeze'
     ? ['-filter_complex', '[0:v]'+markers.slice(0,-1).join(',')+',split[a][b];[a][b]'+markers.at(-1)+'[v]','-map','[v]','-map','1:a']

@@ -66,6 +66,8 @@ export function runNative(root,revision) {
       ...(test==='mkv-recovery'?[revision]:[])],
       {cwd:root,encoding:'utf8',timeout:test==='mkv-recovery'?390000:120000});
     extra[test] = {exit:run.status, output:run.stdout?.slice(-3000)};
+    const rows=(run.stdout??'').split(/\r?\n/).filter(line=>line.startsWith('measure '));
+    if(run.status===0 && rows.length===1) extra[test].measure=JSON.parse(rows[0].slice(8));
     if (run.status!==0) {
       extra[test].error=run.error?.code??run.stderr?.slice(-800);
       result.issues.push(test);

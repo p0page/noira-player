@@ -58,11 +58,8 @@ namespace NoiraPlayer.App.Services
     internal static class HarnessSession
     {
         public static void Mark(string stage) { }
-        public static bool TestRoute => Session != null;
-        public static bool RequiresLogin => false;
-        public static bool Active => Session != null;
-        public static bool Remote => false;
-        public static bool Discover => false;
+        public static bool Active => false;
+        public static bool LocalSeek => false;
         public static EmbySession? Session { get; set; }
     }
 }

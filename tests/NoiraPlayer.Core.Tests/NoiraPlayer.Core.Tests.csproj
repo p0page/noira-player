@@ -11,6 +11,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Remove="RouteProbe/**/*.cs" />
+    <Compile Include="..\..\src\NoiraPlayer.App\Services\PlaybackEvents.cs" Link="Services\PlaybackEvents.cs" />
     <Compile Include="RouteProbe/Platform.cs" Link="Storage/RouteProbePlatform.cs" />
     <Compile Include="..\..\src\NoiraPlayer.App\Navigation\PlaybackLaunchRequest.cs" Link="Navigation\PlaybackLaunchRequest.cs" />
     <Compile Include="..\..\src\NoiraPlayer.App\Playback\PlaybackReportQueue.cs" Link="Playback\PlaybackReportQueue.cs" />
@@ -29,6 +30,7 @@
     <Compile Include="..\..\src\NoiraPlayer.App\Storage\PlaybackPreferenceStore.cs" Link="Storage\PlaybackPreferenceStore.cs" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="../../contracts/playback-diagnostics.json" Link="Contracts/playback-diagnostics.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../contracts/login-first.json" Link="Contracts/login-first.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../contracts/route.json" Link="Contracts/route.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../contracts/servers.json" Link="Contracts/servers.json" CopyToOutputDirectory="PreserveNewest" />

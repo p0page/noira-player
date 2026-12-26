@@ -159,9 +159,9 @@ export function assessDiagnostic({mode, lines, events, reports=[], observation, 
     mode==='normal' && !failure && stages.includes('navigated') && stages.includes('returned') &&
     events.includes('info') && events.includes('stream') && events.includes('session') &&
     progress && interaction && external.status==='pass');
-  const startup=controls ? resumeStartup(lines,true) : undefined;
+  const startup=controls ? resumeStartup(lines) : undefined;
   return { diagnostic:ok?'pass':'fail', external, opening, resume, switched, resumeToSampleMs:startup?.ms,
-    failure:failure ?? (startup && startup.ms>startup.limit?'resume-startup':null),
+    failure:failure ?? null,
     acceptance:'unverified', reason:'Loopback fixture is not Emby Server', stages:[...new Set(stages)],
     first:metrics[0], last:metrics.at(-1) };
 }

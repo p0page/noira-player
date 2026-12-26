@@ -1,12 +1,14 @@
 # Xbox 与 PC 定位恢复对照
 
+本页保留历史实验方法和结论。当前验证入口与适用范围见[测试手册](../README.md)。
+
 首轮用原生库相同的 Debug 驱动判断长定位是否集中在纯 DV5。第二轮把计时加入独立的原生诊断构建，并在不带探针的 Release 原生库上验收。
 
 手柄合并窗口的历史依据、预滚中注入网络故障的对照方法和结果见[手柄定位与弱网对照](SeekNetwork.md)。
 
-## 复跑
+## 本地定位专项
 
-沿用 [Xbox 集成准备](../integration/XboxIntegration.md)，先构建启用 DV5 的包。若要同时跑 PC，在同一 worktree 运行 `Register-Integration.ps1` 注册启用版。把片源清单放到 `.private/integration/comparison.local.json`，不提交路径和媒体。每个片段长于 100 秒，实际只要求开头约 90 秒包含足够的关键帧。使用本地已配置的 Emby 样片或无重编码的独立 MKV。以下仅为配置格式，路径由维护者指定。
+先按 [集成说明](../integration/README.md)准备本地 Emby 以及当前工作树的普通 PC Debug 布局。此实验的临时服务使用专用局域网，仅限自己的设备。把片源清单放到 `.private/integration/comparison.local.json`，不提交路径和媒体。每个片段长于 100 秒，实际只要求开头约 90 秒包含足够的关键帧。使用本地已配置的 Emby 样片或无重编码的独立 MKV。以下仅为配置格式，路径由维护者指定。
 
 ```json
 [
@@ -21,41 +23,18 @@ $manifest = '.private/integration/comparison.local.json'
 & "$integration/Start-XboxEmby.ps1" -Console $env:NOIRA_XBOX -Address $env:NOIRA_PC -Comparison $manifest
 ```
 
-在另一个终端沿用 [Xbox 集成参数](../integration/XboxIntegration.md) 中的 `$options` 和 `$session`。以下为实机对照示例，修订号必须递增。先构建两版，测试期间暂停构建，避免负载干扰。脚本会在当前会话中按片源记录最后一次正常停止的进度。若停在中途、缺少回执或进度异常，请保留失败证据并新建会话。不要覆盖进度来让测试通过。
+等待 `Ready for console`，在另一终端输入服务打印的会话目录名。服务开放约 25 分钟，提前结束时创建 stop 文件。若有同一片源、同一组目标的完整预滚原始日志，可给 `Test-SeekSample.ps1` 加 `-SeekReference $reference`。
 
 ```powershell
-$dir = '.private/integration'
-$items = Get-Content "$dir/comparison.local.json" -Raw | ConvertFrom-Json
-& "$integration/New-XboxIntegration.ps1" -Revision 21 -SeekBaseline
-& "$integration/New-XboxIntegration.ps1" -Revision 22 -SkipBuild
-$runs = @{}
-function Invoke-SeekAttempt($rev, $label, $extra) {
-    $log = & "$integration/Test-XboxIntegration.ps1" @options -Revision $rev -SeekSample $label @extra
-    $log | Out-Host
-    $attempt = @($log | Where-Object { $_ -match '^Attempt [a-f0-9]{32}$' })
-    if ($attempt.Count -ne 1) { throw 'Missing unique attempt' }
-    "fixture-$($attempt[0].Split(' ')[1]).log"
-}
+$session = Read-Host 'SessionFolder'
 try {
-    foreach ($item in $items) {
-        $runs[$item.label] = @{ reference = Invoke-SeekAttempt 21 $item.label @{ SeekProbe=$true } }
-    }
-    foreach ($item in $items) {
-        $run = $runs[$item.label]
-        $run.candidate = Invoke-SeekAttempt 22 $item.label @{ SeekReference="$dir/$($run.reference)" }
-    }
-    @{device='xbox'; plan="$session/plans.json"; referencePlan="$session/plans.json"; runs=$runs} |
-        ConvertTo-Json -Depth 5 | Set-Content "$dir/compare.local.json"
-    node "tools/harness/seek/compare-seeks.mjs" "$dir/compare.local.json"
-    if ($LASTEXITCODE) { throw 'Failed seek acceptance' }
+    & ./tools/harness/integration/Test-SeekSample.ps1 -SessionFolder $session -SeekSample dv5
 } finally {
-    New-Item -ItemType File -Path "$dir/$session/stop" -Force
+    New-Item -ItemType File -Path ".private/integration/$session/stop" -Force
 }
 ```
 
-`-SeekBaseline` 使用旧的音频优先、全帧预滚。若要查看优化后的分段计时，另建一版 `-SeekProbe`，测试时同样传入 `-SeekProbe` 并指定完整基线。计时只在这两类原生构建启用，分别使用独立输出目录。普通构建会检查探针文件名不存在。PC 对照使用 `& "$integration/Test-SeekSample.ps1" -SessionFolder $session -SeekSample $item.label -SeekReference $reference`，其中 `$reference` 为同一片源在完整预滚时的原始日志。首次可用 Xbox 全深度记录核对落点，性能对照只使用同平台的基线。复核 PC 时使用 `device='pc'` 和对应平台的两组日志。不同会话请分别指定 `referencePlan` 和 `plan`，包括媒体散列在内的计划必须完全一致。
-
-每次输出 Attempt 编号，日志保存在 `.private/integration/fixture-<编号>.log`。在会话目录下保留 `plans.json` 可供 `node tools/harness/seek/check-seeks.mjs <计划文件> <label> <日志>` 重验。测试完毕后按集成文档清理临时部署和媒体副本。
+`compare-seeks.mjs` 可离线复查同平台、同一计划和片源的历史两组结果。下文的旧实机数据只作归档。当前 Xbox 候选包采用[只读取证](../integration/XboxIntegration.md)，不再部署专用驱动或替换原生库。
 
 ## 方法和边界
 

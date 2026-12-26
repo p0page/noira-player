@@ -8,13 +8,11 @@ if (-not (Test-Path -LiteralPath $scriptPath)) {
 . $scriptPath -LoadFunctionsOnly
 
 $probeSource = Get-Content -LiteralPath $scriptPath -Raw
-if ($probeSource -notmatch "Invoke-ProbeLogout" -or $probeSource -notmatch "Sessions/Logout") {
-    throw 'Hybrid transport probe must revoke its temporary Emby session.'
+if ($probeSource -match '(\$env:|Get-Credential|UseDefaultCredentials|AuthenticateByName|HttpMethod\]::Post)') {
+    throw 'The anonymous probe must not authenticate, change the login environment or post data.'
 }
-
-$summary = Get-MetricSummary -Values @(10.0, 20.0, 30.0, 40.0)
-if ($summary.count -ne 4 -or $summary.minMs -ne 10 -or $summary.p50Ms -ne 20 -or $summary.p95Ms -ne 40 -or $summary.maxMs -ne 40) {
-    throw 'Metric summary percentiles are not deterministic.'
+foreach ($name in 'Credential','UserName','Password','SampleCount') {
+    if ((Get-Command $scriptPath).Parameters.ContainsKey($name)) { throw 'Unexpected probe option.' }
 }
 
 $corsSupported = Test-CorsCapability `
@@ -41,34 +39,20 @@ if ($corsRejected) {
     throw 'Expected missing CORS headers and a failed preflight to reject direct access.'
 }
 
-$missingSecretsRejected = $false
-$savedServer = $env:NOIRAPLAYER_QA_SERVER_URL
-$savedUser = $env:NOIRAPLAYER_QA_USERNAME
-$savedPassword = $env:NOIRAPLAYER_QA_PASSWORD
-try {
-    $env:NOIRAPLAYER_QA_SERVER_URL = $null
-    $env:NOIRAPLAYER_QA_USERNAME = $null
-    $env:NOIRAPLAYER_QA_PASSWORD = $null
-    try {
-        & $scriptPath -ServerUrl 'https://example.invalid'
-    }
+foreach ($address in @('https://viewer:secret@example.invalid','https://example.invalid/?api_key=secret',
+        'https://example.invalid/#secret','')) {
+    $rejected = $false
+    try { & $scriptPath -ServerUrl $address }
     catch {
-        $missingSecretsRejected = $_.Exception.Message -eq 'Private probe credentials are required for benchmark mode.'
+        $rejected = $_.Exception.Message -in @('A valid absolute server URL is required.',
+            'Expected an anonymous server address without credentials, query or fragment.')
     }
-}
-finally {
-    $env:NOIRAPLAYER_QA_SERVER_URL = $savedServer
-    $env:NOIRAPLAYER_QA_USERNAME = $savedUser
-    $env:NOIRAPLAYER_QA_PASSWORD = $savedPassword
-}
-
-if (-not $missingSecretsRejected) {
-    throw 'Expected benchmark mode to reject missing private credentials with a sanitized error.'
+    if (!$rejected) { throw 'The probe must reject invalid or private addresses before network access.' }
 }
 
 $httpRejected = $false
 try {
-    & $scriptPath -ServerUrl 'http://example.invalid' -CorsOnly
+    & $scriptPath -ServerUrl 'http://example.invalid'
 }
 catch {
     $httpRejected = $_.Exception.Message -eq 'Hybrid transport probes require an HTTPS server URL.'
@@ -78,11 +62,9 @@ if (-not $httpRejected) {
     throw 'Expected insecure server URLs to be rejected before network access.'
 }
 
-$probe = New-SanitizedProbeResult `
-    -CorsResults @([pscustomobject]@{ originKind = 'packaged'; getStatus = 200; preflightStatus = 404; supported = $false }) `
-    -PooledSummary $summary `
-    -PerRequestSummary $summary `
-    -SessionCleanup 'unsupported'
+$probe = New-SanitizedProbeResult -CorsResults @(
+    [pscustomobject]@{ originKind = 'packaged'; getStatus = 200; preflightStatus = 404; supported = $false }
+)
 $json = $probe | ConvertTo-Json -Depth 8
 $allowedTopLevel = @('schemaVersion', 'cors', 'benchmark')
 $unexpectedTopLevel = @($probe.psobject.Properties.Name | Where-Object { $_ -notin $allowedTopLevel })
@@ -90,8 +72,8 @@ if ($unexpectedTopLevel.Count -ne 0) {
     throw ('Probe output contains unexpected top-level fields: ' + ($unexpectedTopLevel -join ', '))
 }
 
-if ($probe.benchmark.sessionCleanup -ne 'unsupported') {
-    throw 'Probe output must distinguish an unavailable Emby logout route from a revoked session.'
+if ($null -ne $probe.benchmark -or $probe.cors.Count -ne 1) {
+    throw 'Only anonymous CORS evidence belongs in this report.'
 }
 
 foreach ($forbiddenName in @('serverUrl', 'username', 'password', 'accessToken', 'userId', 'itemId', 'responseBody', 'requestUrl')) {

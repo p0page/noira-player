@@ -1,6 +1,6 @@
 import { markedClip } from './fixture-video.mjs';
 import { createServer } from 'node:http';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { execFileSync, execFile } from 'node:child_process';
 import { readFileSync, mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -9,13 +9,13 @@ import { join } from 'node:path';
 import { assessDiagnostic, assessHighlights } from './evaluate.mjs';
 import { hdrEvidence } from './remote-evidence.mjs';
 
-const scenario = process.argv[2] ?? 'normal';
+const scenario = process.argv[2];
 if (!['normal','navigation','freeze','mute','late','hdr','controls'].includes(scenario)) throw Error('Unknown scenario');
 const controls = scenario==='controls';
 const hdr = scenario==='hdr';
 const mode = scenario==='navigation'?'navigation':'normal';
-const run = process.env.NOIRA_ATTEMPT_ID ?? randomUUID().replaceAll('-', '');
-if(!/^[a-f0-9]{32}$/.test(run)) throw Error('Invalid attempt');
+const run = process.env.NOIRA_ATTEMPT_ID;
+if(!/^[a-f0-9]{32}$/.test(run)) throw Error('Select a fixture with tools/harness/run.mjs');
 const output = fileURLToPath(new URL('../../artifacts/harness/', import.meta.url));
 mkdirSync(output, { recursive: true });
 const clip = join(output, (hdr?'moving-tone-v7-':'moving-tone-v5-')+scenario+'.mp4');

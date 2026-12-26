@@ -21,13 +21,6 @@ public sealed class ModernDevelopmentWorkflowDocTests
         Assert.DoesNotContain("NoiraPlayer.Modern.sln", readme, StringComparison.Ordinal);
         Assert.DoesNotContain("VS2022", readme, StringComparison.Ordinal);
         Assert.DoesNotContain("Visual Studio 2022 with UWP and C++ workloads", readme, StringComparison.Ordinal);
-        Assert.Contains("tools\\Build-Noira.ps1 -Target Check -Configuration Debug -Platform x64", readme, StringComparison.Ordinal);
-        Assert.Contains("tools\\Build-Noira.ps1 -Target Check -Configuration Release -Platform x64", readme, StringComparison.Ordinal);
-        Assert.Contains("tools\\Build-Noira.ps1 -Target PlaybackCheck -Configuration Debug -Platform x64", readme, StringComparison.Ordinal);
-        Assert.DoesNotContain("tools\\Build-Noira.ps1 -Target MigrationCheck", readme, StringComparison.Ordinal);
-        Assert.Contains("tools\\Build-Noira.ps1 -Target CutoverCheck -Platform x64", readme, StringComparison.Ordinal);
-        Assert.Contains("node tools/harness/run.mjs", readme, StringComparison.Ordinal);
-        Assert.Contains("PlaybackCheck is a diagnostic only", readme, StringComparison.Ordinal);
         Assert.DoesNotContain("archival reference", readme, StringComparison.Ordinal);
         Assert.DoesNotContain("Register-NoiraLooseApp", readme, StringComparison.Ordinal);
         Assert.DoesNotContain("tools\\Build-Noira.ps1 -Toolchain Legacy", readme, StringComparison.Ordinal);
@@ -41,18 +34,29 @@ public sealed class ModernDevelopmentWorkflowDocTests
         Assert.Contains("NoiraPlayer.sln", workflow, StringComparison.Ordinal);
         Assert.DoesNotContain("NoiraPlayer.Legacy.sln", workflow, StringComparison.Ordinal);
         Assert.DoesNotContain("NoiraPlayer.Modern.sln", workflow, StringComparison.Ordinal);
-        Assert.Contains("tools\\Build-Noira.ps1 -Target Check -Configuration Debug -Platform x64", workflow, StringComparison.Ordinal);
-        Assert.Contains("tools\\Build-Noira.ps1 -Target Check -Configuration Release -Platform x64", workflow, StringComparison.Ordinal);
-        Assert.Contains("tools\\Build-Noira.ps1 -Target PlaybackCheck -Configuration Debug -Platform x64", workflow, StringComparison.Ordinal);
-        Assert.DoesNotContain("tools\\Build-Noira.ps1 -Target MigrationCheck", workflow, StringComparison.Ordinal);
-        Assert.Contains("tools\\Build-Noira.ps1 -Target CutoverCheck -Platform x64", workflow, StringComparison.Ordinal);
-        Assert.Contains("node tools/harness/run.mjs", workflow, StringComparison.Ordinal);
         Assert.Contains("qa/design-conformance-checklist.md#ui-变更完成条件", workflow, StringComparison.Ordinal);
-        Assert.Contains("CutoverCheck 复用同一判定", workflow, StringComparison.Ordinal);
+        Assert.Contains("--perf", workflow, StringComparison.Ordinal);
         Assert.DoesNotContain("archival reference", workflow, StringComparison.Ordinal);
         Assert.DoesNotContain("Register-NoiraLooseApp", workflow, StringComparison.Ordinal);
         Assert.DoesNotContain("tools\\Build-Noira.ps1 -Toolchain Legacy", workflow, StringComparison.Ordinal);
         Assert.DoesNotContain("Visual Studio 2022 legacy fallback", workflow, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("README.md")]
+    [InlineData("README.zh-CN.md")]
+    [InlineData("docs/development-workflow.md")]
+    public void Developer_guides_share_one_regression_entry_point(string path)
+    {
+        var guide = ReadRepositoryFile(path);
+        Assert.Contains("node tools/harness/run.mjs --module core", guide, StringComparison.Ordinal);
+        Assert.Contains("node tools/harness/run.mjs --full --target qa", guide, StringComparison.Ordinal);
+        Assert.Contains("--perf", guide, StringComparison.Ordinal);
+        foreach (var retired in new[] { "-Target Verify", "-Target Check", "PlaybackCheck", "CutoverCheck",
+            "MigrationCheck", "Test-NoiraModern" })
+        {
+            Assert.DoesNotContain(retired, guide, StringComparison.OrdinalIgnoreCase);
+        }
     }
 
     private static string ReadRepositoryFile(params string[] segments)

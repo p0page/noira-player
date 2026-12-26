@@ -12,7 +12,6 @@
     [string]$SourceRevision = '',
     [string]$NativeHelperExe = '',
     [string]$ManifestRunnerHarnessScriptPath = '',
-    [string]$SourceResolverScriptPath = '',
     [switch]$EnableSeekPacketCache,
     [int]$DurationSeconds = 10,
     [int]$AttemptTimeoutSeconds = 60
@@ -274,12 +273,6 @@ if (-not [string]::IsNullOrWhiteSpace($ManifestRunnerHarnessScriptPath)) {
         (Resolve-RepoPath $ManifestRunnerHarnessScriptPath)
     )
 }
-if (-not [string]::IsNullOrWhiteSpace($SourceResolverScriptPath)) {
-    $manifestRunnerArguments += @(
-        '-SourceResolverScriptPath',
-        (Resolve-RepoPath $SourceResolverScriptPath)
-    )
-}
 if ($EnableSeekPacketCache) {
     $manifestRunnerArguments += '-EnableSeekPacketCache'
 }
@@ -292,7 +285,7 @@ if (-not (Test-Path -LiteralPath $manifestRunSummaryPath)) {
 }
 $manifestRunSummary = Read-JsonFile $manifestRunSummaryPath
 $manifestRunnerVersion = ([string]$manifestRunSummary.runnerVersion).Trim()
-if ($manifestRunnerVersion -ne 'native-manifest-runner-v0.4') {
+if ($manifestRunnerVersion -ne 'native-manifest-runner-v0.5') {
     throw ('Unsupported native manifest runner summary version: ' + $manifestRunnerVersion)
 }
 if ([int]$manifestRunSummary.durationSeconds -ne $DurationSeconds -or

@@ -1,4 +1,5 @@
 {
+  "diagnostics": { "playback": "playback-diagnostics.json" },
   "rpc": {
     "auth.bootstrap": [
       "Empty",

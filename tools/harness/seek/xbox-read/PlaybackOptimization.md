@@ -51,35 +51,16 @@ Windows 电脑使用原生无界面播放器，4 秒 timeline 驱动，首帧后
 - 另跑 H.264 70% 供给，66 版两次均丢 9 帧，最长间隔 333–381 ms。限定保护范围后两次均丢 5 帧、最长间隔 95–96 ms，对照均丢 5 帧、92 ms。3.8 秒突发停供回归通过。
 - 原生传输测试覆盖跨多个流的容量上限、按最近访问淘汰、字节拼接、版本或偏移不匹配、模拟资源压力、证书拒绝、读取消和 100 次定位。另用真实片段验证 8 种交接，包括禁用恢复和续读时版本变化。没有在 Xbox 上强制制造系统级内存压力。
 
-## 复现
+## 离线复核和 PC 实验
 
-沿用[实机准备与本地凭据](README.md#复现)。保持对照工作树与此工作树同一 HEAD，对照需有并行恢复实现。片源、机器地址与凭据只在本机配置。更换片段要重新标定目标、预滚深度与断点。下面的数字只适用于本次片段。
-
-```powershell
-$lab = 'tools/harness/seek'
-& "$lab/xbox-read/New-XboxReadTrial.ps1" -RecoveryRoot $recoveryRoot -BaseRevision $base -Revision $first -Current
-# 使用构建输出的 $trial，启动独立 Emby 并等到 Ready for console，按 README 设置 $common。
-$runner = "$trial/build/tools/harness/integration/Test-XboxIntegration.ps1"
-$sample = @{SeekSample='hevc-sdr';FirstTarget=120000000}
-foreach ($revision in $first,($first+1)) {
-    & $runner @common @sample -Revision $revision -Rate 48 -Count 2
-    & $runner @common @sample -Revision $revision -Rate 48
-    & $runner @common @sample -Revision $revision -Rate 105 -Latency 180 -Cut 64000000 -Count 24
-    & $runner @common @sample -Revision $revision -Cut 64000000 -Count 100
-    & $runner @common @sample -Revision $revision -Cut 49000000 -Pause 500
-    & $runner @common @sample -Revision $revision -Rate 0 -Latency 0
-}
-$plans = ".private/integration/$sessionFolder/plans.json"
-$runs = (Get-ChildItem $trial -Directory -Filter 'run-*').FullName
-node "$lab/xbox-read/summarize.mjs" $plans @runs
-node "$lab/check-xbox-read.mjs" $plans @runs --require-continuity
-```
-
-汇总器复核相同定位计划的实际首帧，P95 用最近秩，偶数个样本的中位取中间两项均值。严格开关会因长测超线返回非零。服务单次开放 25 分钟，可分批重建，会话之间核对计划哈希。结束后按 README 停服和移除独立包。
+旧 Xbox 记录可以按[历史证据复核](README.md#历史证据复核)汇总。给 `check-xbox-read.mjs` 追加 `--require-continuity` 可核对长测要求。历史数据与新候选的[只读取证](../../integration/XboxIntegration.md)分开报告。
 
 PC 依照[原生辅助程序构建说明](../SeekReadAhead.md)将 prepare-seek-read.mjs 的模式换成 current。将两份 exe 路径、片段路径填入本地 JSON 的 reference、candidate、file，另设 target=120000000、depth=91、cut=49000000、slow=48、rate=240、latencyMs=140。运行以下命令。测试服务仅监听 IPv4 回环。
 
 ```powershell
+$lab = "./tools/harness/seek"
+$recoveryRoot = $PWD.Path
+$localConfig = Read-Host "Local comparison config"
 node "$lab/xbox-read/compare-local.mjs" "$recoveryRoot/tools/harness" $localConfig
 & ./tools/quality-run/run-http-media-input-test.ps1
 ```

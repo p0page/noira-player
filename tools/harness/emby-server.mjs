@@ -59,7 +59,7 @@ export async function ensureLibraries(api, movies, media) {
   await ensureLibrary('NoiraMovies','movies',movies);
 }
 
-export async function withServer(config, action, initialize=false, xboxSession) {
+export async function withServer(config, action, initialize=false, xboxSession, {appLogin=false}={}) {
   const root = xboxSession ? xboxLab(xboxSession) : lab;
   const {port,sample} = config;
   if (config.version!==version || !/^[A-F0-9]{64}$/.test(sample)) throw Error('invalid-pin');
@@ -135,7 +135,9 @@ export async function withServer(config, action, initialize=false, xboxSession) 
       if(readSync(fd,prefix)!==prefix.length || !chunk.equals(prefix)) throw Error('bad-range');
     } finally { closeSync(fd); }
     stage='playback';
-    return await action({url,headers,size,file,version,api,base,login,movies});
+    // Only a local packaged run needs to type these credentials into the normal UI.
+    return await action({url,headers,size,file,version,api,base,login,movies},
+      appLogin && !initialize && !xboxSession ? {username:'NoiraLab',password} : undefined);
   } catch(e) {
     if(stage==='playback') throw e;
     throw Error('emby-'+stage+(/^http-\d+$/.test(e.message)?'-'+e.message:''));

@@ -72,38 +72,16 @@ C 的应用峰值增加 93.6 MiB，私有工作集反而小 8.8 MiB。DV5 真正
 
 只建议继续在独立开关下验证。先实测资源分项和退出回收，量出旧请求取消的等待和浪费字节。还需在真实不稳定网络、不同容器与服务器、低内存设备、长时间高码率 HDR 和真实手柄快速操作下复核。见[预读与恢复验收](../../../../docs/playback-buffering.md)和[上一轮 PC 实验](../SeekReadAhead.md)。本次没有修改发布包的策略及预读上限。
 
-## 复现
+## 历史证据复核
 
-先按 [Xbox 集成说明](../../integration/XboxIntegration.md)还原本地依赖、准备独立的 DV5 版集成布局与两份已固定的本地样本。合并后的仓库可设 `$recoveryRoot = $PWD.Path`。另用工作树时需同一 HEAD。仅用 `-StageOnly` 检查补丁时无需设备、应用布局或登录。命令在 DV 工作树根目录用 PowerShell 7 执行。基准布局选无探针的已启用版，使用与当前接口兼容的资产。服务器和试验包共用专用端口，运行前确认空闲。
-
-```powershell
-$lab = 'tools/harness/seek'
-& "$lab/xbox-read/New-XboxReadTrial.ps1" -RecoveryRoot $recoveryRoot -BaseRevision $base -Revision $first
-# 另开一个终端，使用本地 IP 变量和本地片源清单
-& "$lab/../integration/Start-XboxEmby.ps1" -Console $consoleIp -Address $hostIp -Port 18943 -Comparison $comparison
-```
-
-构建器生成四个连续版本，依次为基线、仅延迟空回跳、加库存复用、再加提前续读。只在新建的 .private/seek-net/ab-* 下叠加 [试验补丁](../archive/Trial.patch) 和网络注入，再向原有独立集成目录写入新版本。不会修改源工作树或覆盖已有包。可传 -StageOnly 只检查输入、补丁和脚本。构建耗时不计入 Emby 的 25 分钟服务时限。服务输出 SessionFolder 并就绪后再启动测试。
+`$plans` 指向历史会话的 `plans.json`，`$runs` 为同一次实验各组原始记录目录的数组。只在本地保留原始数据。
 
 ```powershell
-# $trial 是构建输出的 Trial directory。$credential 是开发门户的 PSCredential。
-$runner = "$trial/build/tools/harness/integration/Test-XboxIntegration.ps1"
-$common = @{
-    Console=$consoleIp
-    HostIp=$hostIp
-    SessionFolder=$sessionFolder
-    Credential=$credential
-    TrustDevelopmentConsole=$true
-}
-foreach ($n in $first..($first+3)) {
-    & $runner @common -Revision $n -SeekSample hevc-sdr -FirstTarget 120000000 -Cut 64000000
-}
-$plans = ".private/integration/$sessionFolder/plans.json"
-$runs = (Get-ChildItem $trial -Directory -Filter 'run-*').FullName
-node "$lab/check-xbox-read.mjs" $plans @runs
+node ./tools/harness/seek/xbox-read/summarize.mjs $plans @runs
+node ./tools/harness/seek/check-xbox-read.mjs $plans @runs
 ```
 
-只对自己确认的开发机使用 TrustDevelopmentConsole。每个版本先跑完所有选定场景再升级。若只做两版百次压力测试，可仅用 $first 和 ($first+3)。不要同时启动两个测试。若门户显示多个用户注册到不同版本，先核实唯一的实验包版本，避免混淆。本机升级时遇到旧版本注册滞留。移除本轮旧包后，部分删除请求返回 500，实际清单已更新。以重新枚举的唯一版本为准。结束时在会话目录创建 stop 文件并卸载本次独立集成包。保留日志在本地，勿提交登录信息、地址、私有媒体路径或个人配置。
+新的[实机辅助取证](../../integration/XboxIntegration.md)只读取候选包诊断。当前原生读取器的弱网对照按[PC 原生程序](../SeekReadAhead.md)运行。下表记录旧实验的参数，不能用于当前实机入口。
 
 本轮参数对应本机两个转封装片段，换片须重标定。FirstTarget 为 100 ns 单位，Cut 为绝对字节，Pause 为毫秒。省略 Cut 表示不注入中断，指定 Cut 且 Pause 为 0 时模拟失败。默认 140 ms、240 Mbit/s、8 次显式定位。
 

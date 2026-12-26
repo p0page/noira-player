@@ -2,6 +2,7 @@ using System;
 using System.Net;
 using System.Net.Http;
 using System.Threading.Tasks;
+using NoiraPlayer.App.Services;
 
 namespace NoiraPlayer.App.Playback
 {
@@ -10,17 +11,38 @@ namespace NoiraPlayer.App.Playback
     {
         private long _revision;
         private readonly Action<string> _log;
+        private readonly PlaybackEvents? _events;
         private bool _closed;
         // A retried item or committed route may have a new playback session
         // while an earlier stop is still in flight. Keep the receipts distinct.
-        private sealed class StopReceipt { internal string Outcome = "unknown"; }
+        private sealed class StopReceipt
+        {
+            internal string Outcome = "unknown";
+            internal long Open;
+            internal void Complete(string outcome, PlaybackEvents? events)
+            {
+                Outcome = outcome;
+                if (Open > 0 && outcome != "unknown")
+                    events?.Emit(Open, outcome == "accepted" ? "stop-report accepted" : "stop-report failed");
+            }
+        }
         private StopReceipt _latest = new();
         internal void BeginSession() => _latest = new();
+        internal long ObservedOpen => _latest.Open;
+
+        // A new route may keep the same PlaySessionId. Only the final open
+        // in that chain owns the POST, earlier opens have a continuation.
+        internal void ObserveOpen(long open)
+        {
+            if (_latest.Open > 0) _events?.Emit(_latest.Open, "stop-continued " + open);
+            _latest.Open = open;
+        }
         internal Task Pending { get; private set; }
 
-        internal PlaybackReportQueue(Action<string> log, Task previous)
+        internal PlaybackReportQueue(Action<string> log, Task previous, PlaybackEvents? events = null)
         {
             _log = log;
+            _events = events;
             Pending = previous;
         }
 
@@ -37,7 +59,7 @@ namespace NoiraPlayer.App.Playback
                 try
                 {
                     await send();
-                    if (receipt != null && !_closed) receipt.Outcome = "accepted";
+                    if (receipt != null && !_closed) receipt.Complete("accepted", _events);
                     return;
                 }
                 // A name resolution failure precedes any POST. Never replay a possibly applied stop.
@@ -50,12 +72,12 @@ namespace NoiraPlayer.App.Playback
                 catch (Exception error)
                 {
                     var status = (error as HttpRequestException)?.StatusCode;
-                    if (receipt != null && !_closed) receipt.Outcome = status switch
+                    if (receipt != null && !_closed) receipt.Complete(status switch
                     {
                         HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => "denied",
                         >= HttpStatusCode.BadRequest and < HttpStatusCode.InternalServerError => "rejected",
                         _ => "unknown"
-                    };
+                    }, _events);
                     _log("Session report failed " + error.GetType().Name + " status=" + (int?)status);
                     return;
                 }

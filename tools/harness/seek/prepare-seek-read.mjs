@@ -61,7 +61,7 @@ for(const sub of [native,native+'/Media',native+'/Media/DolbyVision']){
   }
 }
 save(join(ref,test),combine(test));
-save(join(ref,builder),read(join(lab,builder)));
+for(const file of [builder,'tools/quality-run/NativeTestTools.ps1']) save(join(ref,file),read(join(lab,file)));
 function patch(folder,name){
   const dest=relative(root,folder).replaceAll('\\','/');
   git(root,'-c','core.autocrlf=false','apply','--directory='+dest,join(here,'archive',name+'.patch'));

@@ -39,9 +39,6 @@ namespace winrt::NoiraPlayer::Native::implementation
 #if defined(_DEBUG)
         try
         {
-            // Integration runs collect only the structured, redacted harness trace.
-            const auto package = winrt::Windows::ApplicationModel::Package::Current().Id().Name();
-            if (package == L"Noira.Integration" || package == L"Noira.XboxIntegration") return;
             auto folder = winrt::Windows::Storage::ApplicationData::Current().LocalFolder();
             auto path = std::wstring(folder.Path()) + L"\\playback-diagnostics.log";
             auto handle = CreateFile2(

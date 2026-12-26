@@ -110,35 +110,8 @@ namespace NoiraPlayer.App.Storage
         private static string Field(ApplicationDataCompositeValue data, string key) =>
             data.TryGetValue(key, out var value) && value is string text ? text : "";
 
-#if DEBUG
-        // Only the isolated integration app seeds a process-local directory.
-        // Use production route preparation and commit without touching the vault.
-        private static Catalog? _testRoutes;
-        internal void BeginRouteTest(EmbySession session)
-        {
-            if (!Services.HarnessSession.Active || !ReferenceEquals(Services.HarnessSession.Session, session))
-                throw new InvalidOperationException();
-            lock (Sync)
-            {
-                session.LocalAccountId = NewId();
-                var catalog = new Catalog { Active = session.LocalAccountId, Revision = NewId() };
-                catalog.Entries.Add(new Entry(catalog.Active, session.ServerUrl, session.UserId, session.UserName,
-                    NewId(), "", NewSeed(catalog), false) { EmbyServerId = session.EmbyServerId, Number = 1 });
-                _testRoutes = catalog;
-            }
-        }
-#endif
-
         private Catalog ReadCatalog()
         {
-#if DEBUG
-            if (_testRoutes is { } test)
-            {
-                var snapshot = new Catalog { Active = test.Active, Revision = test.Revision };
-                snapshot.Entries.AddRange(test.Entries);
-                return snapshot;
-            }
-#endif
             var catalog = new Catalog();
             if (!_settings.Values.TryGetValue(CatalogKey, out var raw))
             {
@@ -197,9 +170,6 @@ namespace NoiraPlayer.App.Storage
         private void Publish(Catalog catalog)
         {
             catalog.Revision = NewId();
-#if DEBUG
-            if (_testRoutes != null) { _testRoutes = catalog; return; }
-#endif
             var data = new ApplicationDataCompositeValue
             {
                 ["revision"] = catalog.Revision, ["active"] = catalog.Active,
@@ -232,15 +202,6 @@ namespace NoiraPlayer.App.Storage
 
         private EmbySession? Open(Entry entry)
         {
-#if DEBUG
-            if (_testRoutes != null)
-            {
-                var session = Services.HarnessSession.Session;
-                if (session == null || session.LocalAccountId != entry.Id || entry.Expired) return null;
-                return new EmbySession { LocalAccountId = entry.Id, UserId = entry.User, UserName = entry.Name,
-                    AccessToken = session.AccessToken, ServerUrl = entry.Server, EmbyServerId = entry.EmbyServerId };
-            }
-#endif
             if (entry.Expired || Resource(false) is not string resource) return null;
             string token;
             try { token = ReadToken(resource, entry.Credential); }
@@ -274,10 +235,10 @@ namespace NoiraPlayer.App.Storage
             }
         }
 
-        private Catalog Checked(string? revision, bool allowTestRoutes = false)
+        private Catalog Checked(string? revision)
         {
 #if DEBUG
-            if (Services.HarnessSession.Active && !(allowTestRoutes && _testRoutes != null)) throw new InvalidOperationException("Diagnostic session is read-only.");
+            if (Services.HarnessSession.Active) throw new InvalidOperationException("Diagnostic session is read-only.");
 #endif
             var catalog = ReadCatalog();
             if (revision != null && revision != catalog.Revision)
@@ -339,7 +300,7 @@ namespace NoiraPlayer.App.Storage
             EmbySession? session;
             lock (Sync)
             {
-                var catalog = Checked(change.Revision, allowTestRoutes: true);
+                var catalog = Checked(change.Revision);
                 before = catalog.Find(change.ServerId);
                 active = catalog.Active == before.Id;
                 routes = new ServerRoutes(before.Server, before.Routes).Change(change);
@@ -383,7 +344,7 @@ namespace NoiraPlayer.App.Storage
                 cancellation.ThrowIfCancellationRequested();
                 lock (Sync)
                 {
-                    var catalog = Checked(change.Revision, allowTestRoutes: true);
+                    var catalog = Checked(change.Revision);
                     var index = catalog.Entries.IndexOf(catalog.Find(before.Id));
                     catalog.Entries[index] = before with
                     {
@@ -429,7 +390,7 @@ namespace NoiraPlayer.App.Storage
             {
                 // An expired test route belongs to the volatile catalog. All other
                 // account mutations must remain disabled during harness playback.
-                var catalog = Checked(revision, allowTestRoutes: action == "expire");
+                var catalog = Checked(revision);
                 var previous = catalog.Active;
                 var removed = action == "clear" ? catalog.Entries.Select(x => x.Id).ToArray() : Array.Empty<string>();
                 if (action == "clear") { catalog.Entries.Clear(); catalog.Active = ""; }
@@ -550,17 +511,7 @@ namespace NoiraPlayer.App.Storage
         public Task<EmbySession?> LoadAsync()
         {
 #if DEBUG
-            if (Services.HarnessSession.Active)
-            {
-                lock (Sync)
-                {
-                    if (_testRoutes is { } directory)
-                        return Task.FromResult(directory.Active == "" ? null : Open(directory.Find(directory.Active)));
-                }
-                if (Services.HarnessSession.RequiresLogin ||
-                    (!Services.HarnessSession.Discover && !Services.HarnessSession.Remote))
-                    return Task.FromResult(Services.HarnessSession.Session);
-            }
+            if (Services.HarnessSession.Active) return Task.FromResult(Services.HarnessSession.Session);
 #endif
             lock (Sync)
             {

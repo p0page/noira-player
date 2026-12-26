@@ -1,0 +1,130 @@
+{
+  "version": 1,
+  "description": "Read-only per-process diagnostic log. UTF-8, LF, single space separators, invariant decimal numbers. No inbound commands. First row launch, sequence begins at 1, gaps are data loss. Open ID is 0 outside playback, positive per new open. Late stop receipts use the originating ID.",
+  "header": [
+    "utcMs",
+    "pid",
+    "launchNonce",
+    "sequence",
+    "openId",
+    "event"
+  ],
+  "identity": "Uppercase hex SHA-256 of UTF-8 launchNonce + LF + exact value. Server uses absolute URI without trailing slashes. Nonce is a fresh GUID in lowercase N format. Compare locally and discard. Never publish the nonce with identity tags.",
+  "events": {
+    "launch": [
+      "packageVersion"
+    ],
+    "system-suspending": [],
+    "session": [
+      "serverHash",
+      "userHash"
+    ],
+    "session-missing": [],
+    "open": [
+      "serverHash",
+      "userHash",
+      "itemHash",
+      "sourceHash",
+      "startPositionTicks",
+      "audioIndexOrMinusOne",
+      "subtitleIndexOrMinusOne"
+    ],
+    "route-check": [
+      "serverHash"
+    ],
+    "route-commit": [
+      "serverHash"
+    ],
+    "route-rollback": [],
+    "open-failed": [],
+    "dv5-disabled": [],
+    "dv5-extension-unavailable": [],
+    "stop-report": [
+      "acceptedOrFailed"
+    ],
+    "returned": [],
+    "paused": [
+      "positionTicks"
+    ],
+    "resume": [
+      "positionTicks"
+    ],
+    "seek-start": [
+      "positionTicks"
+    ],
+    "seek-complete": [],
+    "audio-switch": [
+      "audioIndexOrMinusOne"
+    ],
+    "subtitle-switch": [
+      "subtitleIndexOrMinusOne"
+    ],
+    "metrics": [
+      "renderedVideoFrames",
+      "submittedAudioFrames",
+      "audioClockTicks"
+    ],
+    "memory": [
+      "bytes",
+      "limit"
+    ],
+    "quality": [
+      "videoPositionTicks",
+      "droppedVideoFrames",
+      "seekPrerollDroppedFrames",
+      "hardwareFrames",
+      "softwareFrames",
+      "maxGapMs",
+      "renderP99Ms",
+      "audioStarved",
+      "videoStarved",
+      "state"
+    ],
+    "stream": [
+      "codec",
+      "dimensions",
+      "rate",
+      "range=",
+      "primaries=",
+      "transfer=",
+      "dv=",
+      "profile=",
+      "compatibility=",
+      "hdr10base="
+    ],
+    "display": [
+      "status=",
+      "available=",
+      "active=",
+      "tenBit=",
+      "format=",
+      "swap=",
+      "input=",
+      "output=",
+      "validated="
+    ],
+    "rgb-shader-scale": [],
+    "dv5-conversion-failed": [],
+    "landing": [
+      "target=",
+      "first=",
+      "recovery=",
+      "driftP99="
+    ],
+    "seek-timing": [
+      "hit=",
+      "window=",
+      "lock=",
+      "quiesce=",
+      "reposition=",
+      "preroll=",
+      "execution="
+    ],
+    "stop-continued": [
+      "nextOpenId"
+    ],
+    "seek-origin": [
+      "positionTicks"
+    ]
+  }
+}

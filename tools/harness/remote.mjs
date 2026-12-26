@@ -1,88 +1,113 @@
-import {localGroups} from './policy.mjs';
-import {withAppMovie} from './app-movies.mjs';
-import {lab} from './emby-server.mjs';
-import {execFile,execFileSync} from 'node:child_process';
-import {existsSync,readFileSync,writeFileSync,rmSync,mkdirSync} from 'node:fs';
-import {fileURLToPath} from 'node:url';
-import {setTimeout as delay} from 'node:timers/promises';
-import {acceptedStops,playbackReturned,summarize,interruptedPosition} from './remote-evidence.mjs';
-import {targetId} from './identity.mjs';
+// The only application playback path. Driver owns UI, observer owns media capture,
+// and release-evidence owns the verdict. No app-side login payload or target files.
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { restartAllowed } from './discover.mjs';
+import { driveRelease } from './release-driver.mjs';
+import { assessPlayback, assessRoutes, interruptedPosition } from './release-evidence.mjs';
+import { withAppMovie, assessAppMovie } from './app-movies.mjs';
+import { digest, packageFiles, targetId } from './identity.mjs';
 
-const run = process.env.NOIRA_ATTEMPT_ID;
-if(!/^[a-f0-9]{32}$/.test(run)) throw Error('Invalid attempt');
-const local = path => fileURLToPath(new URL(path,import.meta.url));
-const scenario=process.argv[2];
-const movie=Object.hasOwn(localGroups,scenario);
-const category=movie?(scenario==='pq'?'hdr':'sdr'):scenario;
-const qa=process.argv[3]==='--qa';
-if(!['hdr','sdr','dv'].includes(category) || qa&&movie || process.argv.length!==(qa?4:3))
-  throw Error('Invalid playback target');
-const prefix=movie?'local-'+scenario+'-':'';
-const fixed=local('../../.private/harness/'+prefix+category+'-fixed.json');
-const out=local('../../artifacts/harness/');
-mkdirSync(out,{recursive:true});
-mkdirSync(local('../../.private/harness/'),{recursive:true});
-const login=qa?readFileSync(0):undefined;
-
-async function play(target,port=1024){
-  const selection=targetId(target,login ? JSON.parse(login) : undefined);
-  const receipt=fixed+'.'+selection+'.receipt.json';
-  delete target.lastTestTicks;
-  if(process.env.NOIRA_TARGET_ID && process.env.NOIRA_TARGET_ID!==selection) throw Error('Pinned selection changed');
-  if(existsSync(receipt)){
-    const prior=JSON.parse(readFileSync(receipt));
-    if(prior.selection===selection) target.lastTestTicks=prior.lastTestTicks;
-  }
-  const interrupted=!movie && process.env.NOIRA_INTERRUPTED_ATTEMPT;
-  if(interrupted) {
-    if(!/^[a-f0-9]{32}$/.test(interrupted)) throw Error('Invalid interrupted attempt');
-    const raw=JSON.parse(readFileSync(out+interrupted+'.json','utf8'));
-    const ticks=interruptedPosition(raw,interrupted,category,selection);
-    if(!ticks) throw Error('Interrupted session does not match');
-    target.lastTestTicks=ticks;
-  }
-  const script=(name,...args)=>execFileSync('pwsh.exe',['-NoProfile','-File',local(name),'-Run',run,...args],{
-    encoding:'utf8',windowsHide:true,stdio:'pipe',input:name==='Activate.ps1'?login:undefined,
-    env:movie?{...process.env,NOIRA_INTEGRATION_LAB:lab}:process.env
-  });
-  const once=fixed+'.'+run;
-  writeFileSync(once,JSON.stringify(target),{flag:'wx'});
-  let activation;
-  try { activation=JSON.parse(script('Activate.ps1','-Port',String(port),'-Mode','remote','-Target',once,...(qa?['-Qa']:[]))); }
-  finally { rmSync(once,{force:true}); }
-  const {trace,...app}=activation;
-  let lines=[];
-  const mode=({pq:'marked-pq',marked:'marked',soak:'soak'})[scenario]??'natural';
-  const limit=scenario==='soak'?820000:185000;
-  const receiptWait=8000;
-  const capture=new Promise(resolve=>execFile(out+(scenario==='pq'?'observer-pq.exe':'observer.exe'),[String(app.pid),mode],
-    {timeout:limit+receiptWait+5000,maxBuffer:16000000},(error,stdout,stderr)=>resolve({
-       error:error ? stderr.trim() || String(error.code) : null,data:stdout.trim().split(/\r?\n/)})));
-  try {
-    let deadline=Date.now()+limit,waiting=false;
-    while(Date.now()<deadline) {
-      await delay(250);
-      if (!existsSync(trace)) continue;
-      lines=readFileSync(trace,'utf8').trim().split(/\r?\n/);
-      if(lines.some(l=>/ ([\w-]+-failed|missing-control|system-suspending)\b/.test(l))) break;
-      if(lines.some(l=>l.endsWith(' returned'))) {
-        if(acceptedStops(lines)) break;
-        if(!waiting) { waiting=true; deadline=Date.now()+receiptWait; }
-      }
-    }
-  } finally {
-    script('StopFixture.ps1','-ProcessId',String(app.pid),'-Started',app.started);
-  }
-  if(playbackReturned(lines) && acceptedStops(lines)) {
-    const replay=lines.findLast(l=>l.includes(' route-verified home '))??lines.findLast(l=>l.includes(' replay-clock '));
-    const lastTestTicks=Number(replay?replay.split(' ')[3]:lines.findLast(l=>l.includes(' metrics '))?.split(' ')[4]);
-    if(lastTestTicks>0) writeFileSync(receipt,JSON.stringify({selection,lastTestTicks,run}));
-  }
-  return {run,category,scenario:movie?scenario:undefined,selection,interrupted,...app,lines,observation:await capture};
+function observe(dir,pid,scenario){
+  const mode=({pq:'marked-pq',marked:'marked',soak:'soak',tracks:'tracks'})[scenario]??'natural';
+  return new Promise(resolve=>execFile(join(dir,scenario==='pq'?'observer-pq.exe':'observer.exe'),[String(pid),mode],
+    {timeout:scenario==='soak'?850000:210000,maxBuffer:16000000,windowsHide:true},(error,stdout)=>resolve({
+      error:error?'observer-failed':null,data:stdout.trim().split(/\r?\n/)})));
 }
 
-const evidence=movie?await withAppMovie(scenario,play):await play(JSON.parse(readFileSync(fixed)));
-writeFileSync(out+run+'.json',JSON.stringify(evidence));
-const report={...summarize(evidence),scenario:evidence.scenario};
-console.log(JSON.stringify(report));
-if(report.status!=='pass') process.exitCode=1;
+export function qaLogin(account){
+  const serverUrl=account?.lines.get('main');
+  if(!serverUrl) return;
+  const lines=[serverUrl,...[...account.lines].filter(([key])=>key!=='main').map(([,url])=>url)];
+  return {username:account.username,password:account.password,serverUrl,lines};
+}
+
+export async function exercise({root,dir,pkg,account,category,scenario,switchRoute=false}) {
+  const run=randomUUID().replaceAll('-','');
+  const qa=qaLogin(account);
+  const routes=scenario==='routes', local=!!scenario&&!routes;
+  let restorePending=false;
+  const gap=reason=>({attempt:run,status:'unverified',reason,...(restorePending?{restorePending}:{})});
+  const play=async(target,port,login=qa)=>{
+    let capture;
+    if(!login) return {release:gap('missing-qa-primary')};
+    const previous=local&&qa?{username:qa.username,serverUrl:qa.serverUrl,lines:qa.lines}:undefined;
+    if(switchRoute&&login.lines.length>1) login={...login,alternate:login.lines[1]};
+    const app=await driveRelease({run,...pkg,login,previous,target,scenario,category,port,performance:process.env.NOIRA_PERF_SAMPLE==='1',
+      onCapture:({pid})=>{capture=observe(dir,pid,scenario);}});
+    restorePending=app.restorePending===true || app.reason==='restore-failed';
+    const observation=capture?await capture:{error:'capture-not-started',data:[]};
+    if(app.status!=='pass'){
+      if(app.lines?.some(l=>/ (dv5-disabled|route-rollback|dv5-conversion-failed)$/.test(l)))
+        return {release:{...gap('release-state-failed'),status:'fail'}};
+      if(app.lines?.some(l=>l.endsWith(' open-failed'))&&!app.lines.some(l=>l.endsWith(' dv5-extension-unavailable')))
+        return {release:{...gap('playback-open-failed'),status:'fail'}};
+      const reason=/^[a-z0-9-]{1,80}$/.test(app.reason)?app.reason:'driver-incomplete';
+      const interrupted=target&&!local&&!restorePending&&reason==='missing-seek-complete'&&
+        app.version===pkg.version&&app.family===pkg.family&&JSON.stringify(app.files)===JSON.stringify(pkg.files)
+        ?interruptedPosition(app,login,target):undefined;
+      return {interrupted,release:{...gap(reason),status:app.status==='fail'?'fail':'unverified'}};
+    }
+    const signature=JSON.stringify(pkg.files);
+    if(app.version!==pkg.version || app.family!==pkg.family || JSON.stringify(app.files)!==signature ||
+       JSON.stringify(packageFiles(pkg.layout))!==signature) return {release:gap('package-changed')};
+    if(routes) return {release:{...assessRoutes(app,login),attempt:run}};
+    const {release,lines}=assessPlayback({app,login,target,category,scenario,observation,run});
+    return {run,category,scenario,release:{...release,attempt:run},lines,observation};
+  };
+  try {
+    let raw,selection;
+    if(local){
+      if(!existsSync(join(root,'.private/emby/lab.local.json'))) return gap('local-emby-not-configured');
+      raw=await withAppMovie(scenario,play);
+    } else if(!qa) return gap('missing-qa-primary');
+    else if(routes){
+      if(qa.lines.length<2) return gap('missing-alternate');
+      raw=await play();
+    } else {
+      const fixed=join(root,'.private/harness',category+'-fixed.json');
+      if(!existsSync(fixed)) return gap('missing-pin');
+      let target;
+      try {
+        target=JSON.parse(readFileSync(fixed,'utf8'));
+        selection=targetId(target,qa);
+        if(target.selection!==selection) return gap('selection-account-changed');
+        if(!target.name?.trim()) return gap('invalid-selection');
+      } catch { return gap('invalid-selection'); }
+      const previousFile=fixed+'.'+selection+'.receipt.json';
+      let previous;
+      if(existsSync(previousFile)) {
+        try { previous=JSON.parse(readFileSync(previousFile,'utf8')); } catch { /* No verified prior stop. */ }
+      }
+      if(process.env.NOIRA_PERF_SAMPLE==='1'){
+        try {
+          if(!await restartAllowed(account,target,previous)) return gap('unmatched-server-progress');
+        } catch { return gap('server-progress-unavailable'); }
+      }
+      raw=await play(target);
+      if(!restorePending){
+        if(selection!==targetId(JSON.parse(readFileSync(fixed,'utf8')),qa)) return gap('selection-changed');
+        if(raw.release.startTicks>0) raw.release.previousTestPosition=previous?.selection===selection&&
+          Number.isSafeInteger(previous.lastTestTicks)&&Math.abs(raw.release.startTicks-previous.lastTestTicks)<=2e7&&
+          (previous.interruptedAt===undefined||Number.isSafeInteger(previous.interruptedAt)&&
+            Date.now()>=previous.interruptedAt&&Date.now()-previous.interruptedAt<30*60*1000);
+        if(raw.release.status==='pass'&&raw.release.stops&&raw.release.lastTicks>0){
+          writeFileSync(previousFile,JSON.stringify({selection,lastTestTicks:raw.release.lastTicks,run}));
+        } else if(raw.interrupted){
+          writeFileSync(previousFile,JSON.stringify({selection,...raw.interrupted,run}));
+        }
+      }
+    }
+    const evidence={...raw.release,environment:routes?'release-ui':local?'local-emby':'remote-emby',category};
+    const results=local&&raw.lines?.length?assessAppMovie(raw):undefined;
+    const receipt={run,build:digest(JSON.stringify(pkg.files)),evidence,results,
+      lines:raw.lines,observation:raw.observation,savedTicks:raw.savedTicks,transport:raw.transport};
+    writeFileSync(join(dir,run+'.json'),JSON.stringify(receipt),{flag:'wx'});
+    return {...evidence,results};
+  } catch {
+    // Errors raised by the operating system, the lab and UIA can contain private data.
+    return {...gap('release-execution-error'),status:'fail'};
+  }
+}

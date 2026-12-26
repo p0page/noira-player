@@ -1,7 +1,4 @@
 ﻿#include "pch.h"
-#ifdef NOIRA_SEEK_PROBE
-#include "../../../tools/harness/seek/SeekProbe.h"
-#endif
 #include "VideoDecoder.h"
 #include "DecoderEagainRecovery.h"
 #include "DolbyVisionConfiguration.h"
@@ -827,9 +824,6 @@ namespace winrt::NoiraPlayer::Native::implementation
                 {
                     Microsoft::WRL::ComPtr<ID3D11Texture2D> renderTexture;
                     uint64_t fenceValue = 0;
-#ifdef NOIRA_SEEK_PROBE
-                    auto const exportStart = noira::seekprobe::Clock::now();
-#endif
                     if (!m_sharedDecodeBridge.ExportFrame(
                         decodedFrame->Texture.Get(),
                         renderTexture,
@@ -840,10 +834,6 @@ namespace winrt::NoiraPlayer::Native::implementation
                             L"Could not export an independent D3D11VA frame to the render device.");
                     }
 
-#ifdef NOIRA_SEEK_PROBE
-                    if (auto* probe = noira::seekprobe::current)
-                        probe->exportMs += noira::seekprobe::Ms(exportStart);
-#endif
                     decodedFrame->Texture = std::move(renderTexture);
                     decodedFrame->SharedDecodeFenceValue = fenceValue;
                     decodedFrame->UsesIndependentDecodeDevice = true;

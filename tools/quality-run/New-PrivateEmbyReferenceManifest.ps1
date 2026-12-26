@@ -1,12 +1,9 @@
-﻿param(
-    [string]$ServerUrl = $env:NOIRAPLAYER_QA_SERVER_URL,
-    [string]$UserName = $env:NOIRAPLAYER_QA_USERNAME,
-    [string]$Password = $env:NOIRAPLAYER_QA_PASSWORD,
+﻿# Offline metadata conversion only. Use discover.mjs --target qa for real media.
+[CmdletBinding()]
+param(
     [string]$ItemsJsonPath = '',
     [string]$PlaybackInfoJsonDirectory = '',
     [string]$OutputPath = '',
-    [string]$SearchTerm = '',
-    [int]$Limit = 300,
     [switch]$DisableDv5,
     [int]$MinBufferingBitrate = 40000000
 )
@@ -24,10 +21,6 @@ function Normalize-String([object]$Value) {
     }
 
     return ([string]$Value).Trim()
-}
-
-function Normalize-ServerUrl([string]$Value) {
-    (Normalize-String $Value).TrimEnd('/')
 }
 
 function Get-Array([object]$Value) {
@@ -558,14 +551,14 @@ function ConvertTo-Candidates([object[]]$Items) {
     $candidates = @()
     foreach ($item in $Items) {
         $itemId = Normalize-String $item.Id
-        if ([string]::IsNullOrWhiteSpace($itemId)) {
+        if ($itemId -notmatch '^[a-zA-Z0-9_.-]+$') {
             continue
         }
 
         foreach ($source in (Get-Array $item.MediaSources)) {
             $sourceId = Normalize-String $source.Id
             $video = Get-VideoStream $source
-            if ($null -eq $video -or [string]::IsNullOrWhiteSpace($sourceId)) {
+            if ($null -eq $video -or $sourceId -notmatch '^[a-zA-Z0-9_.-]+$') {
                 continue
             }
 
@@ -631,7 +624,7 @@ function Expand-ItemsWithPlaybackInfoFiles([object[]]$Items, [string]$Directory)
         }
 
         $itemId = Normalize-String $item.Id
-        if ([string]::IsNullOrWhiteSpace($itemId)) {
+        if ($itemId -notmatch '^[a-zA-Z0-9_.-]+$') {
             $expanded += $item
             continue
         }
@@ -644,39 +637,6 @@ function Expand-ItemsWithPlaybackInfoFiles([object[]]$Items, [string]$Directory)
 
         $playbackInfo = Get-Content -Raw -LiteralPath $playbackInfoPath | ConvertFrom-Json
         $expanded += Set-ItemMediaSources $item @(Get-Array $playbackInfo.MediaSources)
-    }
-
-    $expanded
-}
-
-function Expand-ItemsWithPlaybackInfoFromEmby(
-    [object[]]$Items,
-    [string]$UserId,
-    [string]$AccessToken
-) {
-    $expanded = @()
-    foreach ($item in $Items) {
-        if (Test-ItemHasMediaSources $item) {
-            $expanded += $item
-            continue
-        }
-
-        $itemId = Normalize-String $item.Id
-        if ([string]::IsNullOrWhiteSpace($itemId)) {
-            $expanded += $item
-            continue
-        }
-
-        try {
-            $path = 'Items/{0}/PlaybackInfo?UserId={1}' -f
-                [Uri]::EscapeDataString($itemId),
-                [Uri]::EscapeDataString($UserId)
-            $playbackInfo = Invoke-EmbyJson -Method 'Get' -Path $path -UserId $UserId -AccessToken $AccessToken
-            $expanded += Set-ItemMediaSources $item @(Get-Array $playbackInfo.MediaSources)
-        }
-        catch {
-            $expanded += $item
-        }
     }
 
     $expanded
@@ -800,106 +760,11 @@ function New-ReferenceManifest([object[]]$Items) {
     }
 }
 
-function New-EmbyAuthorizationHeader([string]$UserId) {
-    $identity = 'Client="Noira QA", Device="Codex", DeviceId="noira-player-qa", Version="0.1.0"'
-    if ([string]::IsNullOrWhiteSpace($UserId)) {
-        return 'Emby ' + $identity
-    }
-
-    return 'Emby UserId="' + $UserId + '", ' + $identity
+if ([string]::IsNullOrWhiteSpace($ItemsJsonPath)) {
+    throw 'Offline metadata requires -ItemsJsonPath. For real media use node tools/harness/discover.mjs --target qa.'
 }
-
-function Invoke-EmbyJson(
-    [string]$Method,
-    [string]$Path,
-    [object]$Body = $null,
-    [string]$UserId = '',
-    [string]$AccessToken = ''
-) {
-    $headers = @{
-        Authorization = New-EmbyAuthorizationHeader $UserId
-    }
-    if (-not [string]::IsNullOrWhiteSpace($AccessToken)) {
-        $headers['X-Emby-Token'] = $AccessToken
-    }
-
-    $uri = (Normalize-ServerUrl $ServerUrl) + '/' + $Path.TrimStart('/')
-    if ($null -eq $Body) {
-        return Invoke-RestMethod -Method $Method -Uri $uri -Headers $headers -MaximumRedirection 0
-    }
-
-    $json = $Body | ConvertTo-Json -Depth 8
-    return Invoke-RestMethod -Method $Method -Uri $uri -Headers $headers -Body $json -ContentType 'application/json' -MaximumRedirection 0
-}
-
-function Add-QueryParameter([System.Collections.Generic.List[string]]$Parameters, [string]$Name, [object]$Value) {
-    $text = Normalize-String $Value
-    if ([string]::IsNullOrWhiteSpace($text)) {
-        return
-    }
-
-    $Parameters.Add($Name + '=' + [Uri]::EscapeDataString($text))
-}
-
-function Read-ItemsFromEmby() {
-    $normalizedServerUrl = Normalize-ServerUrl $ServerUrl
-    if ([string]::IsNullOrWhiteSpace($normalizedServerUrl) -or
-        [string]::IsNullOrWhiteSpace($UserName) -or
-        [string]::IsNullOrWhiteSpace($Password)) {
-        throw 'Set NOIRAPLAYER_QA_SERVER_URL, NOIRAPLAYER_QA_USERNAME, and NOIRAPLAYER_QA_PASSWORD, or pass -ItemsJsonPath for offline generation.'
-    }
-
-    $auth = Invoke-EmbyJson `
-        -Method 'Post' `
-        -Path 'Users/AuthenticateByName' `
-        -Body ([pscustomobject]@{ Username = $UserName; Pw = $Password })
-    $userId = Normalize-String $auth.User.Id
-    $token = Normalize-String $auth.AccessToken
-    if ([string]::IsNullOrWhiteSpace($userId) -or [string]::IsNullOrWhiteSpace($token)) {
-        throw 'Emby authentication succeeded but did not return user id and access token.'
-    }
-
-    $items = @()
-    $maxItems = [math]::Max(1, $Limit)
-    $batchSize = [math]::Min(100, $maxItems)
-    $startIndex = 0
-    while ($items.Count -lt $maxItems) {
-        $currentLimit = [math]::Min($batchSize, $maxItems - $items.Count)
-        $parameters = [System.Collections.Generic.List[string]]::new()
-        Add-QueryParameter $parameters 'Recursive' 'true'
-        Add-QueryParameter $parameters 'IncludeItemTypes' 'Movie,Episode'
-        Add-QueryParameter $parameters 'Fields' 'MediaSources,MediaStreams'
-        Add-QueryParameter $parameters 'StartIndex' $startIndex
-        Add-QueryParameter $parameters 'Limit' $currentLimit
-        Add-QueryParameter $parameters 'SearchTerm' $SearchTerm
-
-        $path = 'Users/{0}/Items?{1}' -f
-            [Uri]::EscapeDataString($userId),
-            ($parameters -join '&')
-        $itemsDocument = Invoke-EmbyJson -Method 'Get' -Path $path -UserId $userId -AccessToken $token
-        $batch = @(Get-Array $itemsDocument.Items)
-        if ($batch.Count -eq 0) {
-            break
-        }
-
-        $items += $batch
-        $startIndex += $batch.Count
-        if ($batch.Count -lt $currentLimit) {
-            break
-        }
-    }
-
-    @(Expand-ItemsWithPlaybackInfoFromEmby $items $userId $token)
-}
-
-if (-not [string]::IsNullOrWhiteSpace($ItemsJsonPath)) {
-    $itemsDocument = Get-Content -Raw -LiteralPath $ItemsJsonPath | ConvertFrom-Json
-    $items = @(Get-Array $itemsDocument.Items)
-    $items = @(Expand-ItemsWithPlaybackInfoFiles $items $PlaybackInfoJsonDirectory)
-}
-else {
-    $items = @(Read-ItemsFromEmby)
-}
+$itemsDocument = Get-Content -Raw -Encoding UTF8 -LiteralPath $ItemsJsonPath | ConvertFrom-Json
+$items = @(Expand-ItemsWithPlaybackInfoFiles @(Get-Array $itemsDocument.Items) $PlaybackInfoJsonDirectory)
 
 $manifest = New-ReferenceManifest $items
 $outputDirectory = Split-Path -Parent $OutputPath

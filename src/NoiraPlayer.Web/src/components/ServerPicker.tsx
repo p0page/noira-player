@@ -357,7 +357,7 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings, r
               <span>{b('添加服务器', 'Add server')}</span>
             </Focusable>
             <div className={'orbit-preview selected' + (multiple ? ' multi' : '')} style={position(selected)}>
-              <Focusable className="orbit-switch" focusKey="server:select" onSelect={activate}
+              <Focusable className="orbit-switch" id={current.number ? `noira-server:select--${current.number}` : undefined} focusKey="server:select" onSelect={activate}
                 aria-live="polite" aria-label={serverName(current, list) + ' · ' + caption}
                 title={serverName(current, list)}>
                 <strong>{serverName(current, list)}</strong>

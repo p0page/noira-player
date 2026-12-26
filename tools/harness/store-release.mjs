@@ -11,7 +11,7 @@ export function packageVersion(input) {
 // The Store harness deliberately leaves Partner Center decisions unverified.
 // Only a complete set of local passes can produce a handoff for review.
 export function releaseSummary(report,head,version,bytes) {
-  const required=['session-isolation','media-transport','store-package','store-listing',
+  const required=['store-identity','session-isolation','media-transport','store-package','store-listing',
     'store-engine','store-upstream-inputs','store-pages','detector-tests','source-consistency'];
   const onlySubmission=items=>items?.length===1 && items[0]==='store-submission';
   const check=name=>report.checks.find(x=>x.case===name);

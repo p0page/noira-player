@@ -16,6 +16,7 @@
     <Compile Include="$(AppSource)/Storage/ApplicationDataSessionStore.cs" />
     <Compile Include="$(AppSource)/Storage/SessionRecovery.cs" />
     <Compile Include="$(AppSource)/Services/SessionValidation.cs" />
+    <Compile Include="$(AppSource)/Services/PlaybackEvents.cs" />
     <Compile Include="$(AppSource)/Services/EmbyClientFactory.cs" />
     <Compile Include="$(AppSource)/Navigation/PlaybackLaunchRequest.cs" />
     <Compile Include="$(AppSource)/ViewModels/LoginViewModel.cs" />

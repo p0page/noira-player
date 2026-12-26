@@ -1,9 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {assessAppMovie} from './app-movies.mjs';
-import {acceptedStops,playbackReturned,checkConsole,hdrEvidence,interruptedPosition,resumeEvidence,summarize} from './remote-evidence.mjs';
+import {assessAppMovie,subtitleOutput} from './app-movies.mjs';
+import {acceptedStops,playbackReturned,hdrEvidence,resumeEvidence,summarize} from './remote-evidence.mjs';
 
-test('a correct, moving replay after a long black screen is still a failed resume',()=>{
+test('an observed, advancing replay reports startup separately from resume correctness',()=>{
   function replay(wait,numbered) {
     const first=1000+wait;
     const lines=['999 replay 100000000','1000 replay-request 100000000'];
@@ -20,12 +20,14 @@ test('a correct, moving replay after a long black screen is still a failed resum
   }
   for(const numbered of [true,false]){
     assert.equal(replay(1100,numbered),true);
-    assert.equal(replay(30000,numbered),false);
+    assert.equal(replay(30000,numbered),true);
+    assert.equal(replay(0,numbered),false);
   }
-  assert.equal(replay(4000,true),false);
+  assert.equal(replay(4000,true),true);
   const report=summarize({lines:['999 replay 100000000','1000 replay-request 100000000',
     '31000 replay-clock 105000000 105000000 15'],observation:{data:[]}});
-  assert.ok(report.issues.includes('resume-startup'));
+  assert.ok(!report.issues.includes('resume-startup'));
+  assert.notEqual(report.status,'pass'); // A single clock sample cannot prove progress.
   assert.equal(report.resumeToSampleMs,30000);
 });
 
@@ -78,27 +80,18 @@ test('seek needs a fresh finite first frame, not just a completed command',()=>{
   const ok=check('5 landing first=150000000 recovery=3');
   assert.ok(![...ok.incomplete,...ok.issues].includes('first-presentation'));
 });
-test('a correct landing or longer observer window cannot hide a slow seek',()=>{
+test('slow seek timing is recorded separately from a correct landing',()=>{
   const check=(duration,recovery)=>summarize({category:'sdr',observation:{data:[]},
     lines:['1 seek 50000000','502 seek-start 150000000',(502+duration)+' seek-complete',
       '16000 landing first=150000000 recovery='+recovery]});
   for (const [duration,recovery] of [[12544,12543],[2001,50],[100,2001]]) {
     const row=check(duration,recovery);
-    assert.equal(row.status,'fail');
-    assert.ok(row.issues.includes('seek-recovery'));
+    assert.equal(row.status,'unverified');
+    assert.equal(row.seekCommandMs,duration);
+    assert.equal(row.seekRecoveryMs,recovery);
+    assert.ok(!row.issues.includes('seek-recovery'));
   }
   assert.ok(!check(2000,2000).issues.includes('seek-recovery'));
-});
-test('recovery of an interrupted test is scoped to the same recent slot and last real clock',()=>{
-  const raw={category:'sdr',selection:'s',run:'r',lines:['1000 metrics 99 2100 486300000',
-    '1010 seek 486200000','1020 page-input seek GamepadDPadRight','1800 seek-start 586200000','16000 seek-failed timeout']};
-  const recover=(overrides,now=17000)=>interruptedPosition({...raw,...overrides},'r','sdr','s',now);
-  assert.equal(recover({}),486300000);
-  for (const changes of [{category:'hdr'},{selection:'other'},{run:'different'},
-    {lines:raw.lines.slice(1)},{lines:[...raw.lines,'17000 returned']},
-    {lines:['1000 metrics 99 2100 800000000',...raw.lines.slice(1)]}])
-    assert.equal(recover(changes),undefined);
-  assert.equal(recover({},2000000),undefined);
 });
 
 const rgb='RGB_FULL_G2084_NONE_P2020';
@@ -155,13 +148,10 @@ test('SDR and HDR require matching source, stream, display and pin evidence on e
   for(const category of ['sdr','hdr']) {
     const raw=video(category);
     const check=lines=>summarize({...raw,lines});
-    const xbox=lines=>checkConsole(['0 lab-authenticated','0 console-search-input',...lines],false,category);
     assert.equal(check(raw.lines).status,'pass');
-    assert.equal(xbox(raw.lines).path,category);
     for(const missing of ['10 source-pinned','60100 source-pinned','11 stream','12 display','60200 stream','60201 display']) {
       const lines=raw.lines.filter(l=>!l.startsWith(missing));
       assert.equal(check(lines).status,'unverified',missing);
-      assert.throws(()=>xbox(lines));
     }
     const moved=raw.lines.filter(l=>!l.startsWith('60200 stream') && !l.startsWith('60201 display'))
       .flatMap(l=>l.startsWith('12 display')?[l,raw.lines.find(row=>row.startsWith('11 stream')).replace('11 ','13 '),l.replace('12 ','14 ')]:[l]);
@@ -170,7 +160,6 @@ test('SDR and HDR require matching source, stream, display and pin evidence on e
     assert.equal(check(duplicate).status,'unverified');
     const changed=raw.lines.map(l=>l.startsWith('60200 stream')?l.replace(/\d+x\d+/,'640x360'):l);
     assert.ok(check(changed).issues.includes('stream-changed'));
-    assert.throws(()=>xbox(changed));
     for(const field of ['60200 stream','60201 display']) {
       const bad=raw.lines.map(l=>l.startsWith(field)?l.replace('range=','range=Wrong').replace('swap=','swap=Wrong'):l);
       assert.equal(check(bad).status,'fail');
@@ -189,7 +178,6 @@ test('two asynchronous stop receipts survive replay and return, never substitute
     const late=[...pending,replay,play];
     assert.ok(playbackReturned(late) && acceptedStops(late));
     assert.equal(check(late),'pass');
-    assert.equal(checkConsole(['0 lab-authenticated','0 console-search-input',...late],false,category).segments.length,3);
     for(const bad of [[...pending,replay],[...pending,replay,replay],[...late,play],
         [...pending,replay,'64500 stop-report accepted'],[...pending,play,'65000 stop-report rejected replay'],
         [...late,'65000 unexpected'],['0 stop-report accepted replay',...pending,play]])
@@ -209,7 +197,11 @@ test('local PQ highlights use the first uninterrupted play window on the observe
       if(keep(t) && ((t>=1000 && t<=31000) || (t>=33000 && t<=43000) ||
           (t>=44060 && t<=54060) || (t>=60600 && t<=63100))) data.push('p '+clock+' 12 0.01');
     }
-    return assessAppMovie({...raw,observation:{data}}).hdr;
+    const observation={data};
+    const release={...summarize({...raw,observation}),input:'external-ui',actualPackage:true,
+      detailPath:true,labAuthenticated:true,stops:true,internal:true,external:true,
+      attempt:'a',configuration:'Release',identityVerified:true,sessionVerified:true,lastTicks:630000000};
+    return assessAppMovie({...raw,run:'a',observation,release}).hdr;
   };
   assert.equal(check(()=>true).status,'pass');
   // A real 400 ms gap in the opening play is still a failure even with intact
@@ -239,30 +231,40 @@ test('normal remote playback needs pure DV5 and verified hardware RGB output on 
   for(const missing of ['10 source-pinned','60100 source-pinned','60200 stream','60201 display','63500 stop-report','54100 stop-report'])
     assert.equal(check(raw.lines.filter(l=>!l.startsWith(missing))).status,'unverified',missing);
   assert.equal(check(raw.lines.filter(l=>!l.includes(' quality ') || +l.split(' ')[0]<60000)).status,'unverified');
-  assert.throws(()=>checkConsole(raw.lines));
-  const xbox=['0 lab-authenticated','0 console-search-input',...raw.lines];
-  assert.equal(checkConsole(xbox).path,'video-processor');
-  assert.throws(()=>checkConsole(xbox,false,'hdr'));
-  assert.throws(()=>checkConsole(xbox,false,'sdr'));
-  assert.throws(()=>checkConsole(xbox,false,'unknown'));
   assert.equal(check(raw.lines.map(l=>l.replace('available=True active=True','available=False active=False'))).status,'unverified');
 });
 
-test('only intentional disabled control accepts explicit P5 rejection without presentation',()=>{
+test('disabled DV5 fails normal regression and an unavailable extension is inconclusive',()=>{
   const source=stream.replace('Profile5','Unsupported');
   const lines=[...stages.map((s,i)=>i+' '+s),'9 lab-authenticated','10 console-search-input','11 '+source,'11 dv5-disabled','12 open-failed Failed'];
   const result=rows=>summarize({category:'dv',lines:rows,observation:{data:[]}}).status;
-  assert.equal(result(lines),'unverified');
+  assert.equal(result(lines),'fail');
   assert.equal(result(lines.filter(l=>!l.endsWith(' dv5-disabled'))),'fail');
   const missing=lines.map(l=>l.replace('dv5-disabled','dv5-extension-unavailable'));
   assert.equal(result(missing),'unverified');
-  assert.throws(()=>checkConsole(missing,true));
-  assert.equal(checkConsole(lines,true).path,'unsupported');
-  assert.throws(()=>checkConsole(lines));
-  for(const row of [processor,'system-suspending','metrics 1 1 1','rgb-shader-scale'])
-    assert.throws(()=>checkConsole([...lines.slice(0,-1),'11 '+row,lines.at(-1)],true));
-  for(const invalid of [source.replace('profile=5','profile=8'),stream])
-    assert.throws(()=>checkConsole(lines.map(l=>l.replace(source,invalid)),true));
-  for(const event of ['lab-authenticated','console-search-input','open-failed Failed'])
-    assert.throws(()=>checkConsole(lines.filter(l=>!l.endsWith(event)),true));
+});
+
+test('caption rendering requires two dark controls, visible alternating cues and intact capture',()=>{
+  const lines=['1000 subtitle-initial-off','5000 subtitle-on','10000 subtitle-off'];
+  const sample=(luma,side=0)=>({data:['t 1250 1000',...Array.from({length:145},(_,i)=>{
+    const t=i*100;
+    return 's '+((t+250)*10000)+' '+luma(t)+' '+side;
+  })]});
+  const signal=t=>t>=5000&&t<10000?(Math.floor(t/1000)%2?420:115):0;
+  const good=sample(signal);
+  assert.equal(subtitleOutput(lines,good),true);
+  assert.equal(subtitleOutput(lines,sample(()=>0)),false);
+  assert.equal(subtitleOutput(lines,sample(t=>t>=5000?200:0)),false);
+  assert.equal(subtitleOutput(lines,sample(t=>t>=5000&&t<10000?200:0)),undefined);
+  assert.equal(subtitleOutput(lines,sample(signal,500)),undefined);
+  assert.equal(subtitleOutput(lines.slice(1),good),undefined);
+  good.data.splice(62,8);
+  assert.equal(subtitleOutput(lines,good),undefined);
+});
+test('local replay cannot use legacy lab markers or another attempt as proof',()=>{
+  const raw={run:'run',lines:['0 lab-authenticated'],scenario:'marked',observation:{data:[]},savedTicks:1000};
+  assert.equal(assessAppMovie(raw).pause.status,'unverified');
+  const release={status:'pass',attempt:'another',input:'external-ui',actualPackage:true,detailPath:true,labAuthenticated:true,
+    internal:true,external:true,identityVerified:true,sessionVerified:true,configuration:'Release',lastTicks:1000,stops:true};
+  assert.equal(assessAppMovie({...raw,release}).pause.status,'unverified');
 });

@@ -133,6 +133,7 @@ export function collectFocus() {
   }
   const heading=card.closest('.media-row')?.querySelector('h2')?.getBoundingClientRect().top;
   const viewport={paint,clip,heading,cardOwner:card===el,windowY:window.scrollY,
+    focusBounds:document.querySelector('[data-focused=true] [data-focus-bounds]')?.getBoundingClientRect().toJSON(),
     scrollY:document.querySelector('main')?.scrollTop??0,
     front:front?.tagName,opaque:el.checkVisibility({opacityProperty:true})};
   const rows=mounted.filter(e=>e.dataset.focusScope.startsWith('home-row:')).map(row=>{

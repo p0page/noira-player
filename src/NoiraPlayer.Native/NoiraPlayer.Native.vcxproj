@@ -70,18 +70,6 @@
     <OutDir>$(OutDir)Dv5\</OutDir>
     <IntDir>$(IntDir)Dv5\</IntDir>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(NoiraSeekProbe)' == 'true' or '$(NoiraSeekProbe)' == 'Baseline'">
-    <SeekFlavor>SeekProbe</SeekFlavor>
-    <SeekFlavor Condition="'$(NoiraSeekProbe)' == 'Baseline'">SeekBaseline</SeekFlavor>
-    <OutDir>$(OutDir)$(SeekFlavor)\</OutDir>
-    <IntDir>$(IntDir)$(SeekFlavor)\</IntDir>
-  </PropertyGroup>
-  <ItemDefinitionGroup Condition="'$(NoiraSeekProbe)' == 'true' or '$(NoiraSeekProbe)' == 'Baseline'">
-    <ClCompile>
-      <PreprocessorDefinitions>NOIRA_SEEK_PROBE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <PreprocessorDefinitions Condition="'$(NoiraSeekProbe)' == 'Baseline'">NOIRA_SEEK_PROBE;NOIRA_SEEK_BASELINE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-    </ClCompile>
-  </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(NoiraEnableDv5)' == 'true'">
     <ClCompile>
       <PreprocessorDefinitions>NOIRA_ENABLE_DV5;%(PreprocessorDefinitions)</PreprocessorDefinitions>

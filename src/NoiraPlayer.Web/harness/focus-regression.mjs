@@ -63,7 +63,8 @@ const paths={
     ['play-return',showCard],['ArrowRight',resume(2)],['ArrowLeft',showCard],up,['Enter',showCard]],
   login:[['start','auth:server-url'],['ArrowUp','auth:language'],['ArrowDown','auth:server-url'],['ArrowDown','auth:https'],['ArrowLeft','auth:http'],
     ['ArrowRight','auth:https'],['ArrowRight','auth:port'],['ArrowDown','auth:username'],
-    ['ArrowDown','auth:password'],['ArrowDown','auth:submit'],['ArrowDown','auth:submit'],['ArrowUp','auth:password']],
+    ['ArrowDown','auth:password'],['ArrowDown','auth:submit'],['ArrowDown','auth:submit'],['ArrowUp','auth:password'],
+    ['Enter','auth:password'],['Escape','auth:password'],['ArrowDown','auth:submit']],
   'bootstrap-error':[['start','auth:retry'],['ArrowUp','auth:retry'],['Enter',resume(0)]],
   guide:[right,up,['ArrowRight','guide:libraries'],['ArrowDown',library]],
   'guide-back':[right,up,['Escape',resume(1)],['ArrowLeft',resume(0)]],
@@ -533,14 +534,24 @@ async function exercise([id,steps,width=1920]){
         if(action==='start' && await page.evaluate(()=>window.readyId)!==0) errors.push('missing-start-ack');
       }
       await page.waitForTimeout(410);
-      let snapshot=await page.evaluate(collectFocus);
-      // On first paint allow the entrance transition to finish before testing
-      // visibility. Never retry a directional action or change its expected key.
-      if(action==='start' && !snapshot.visible){
-        await page.waitForTimeout(450);
-        snapshot=await page.evaluate(collectFocus);
-      }
+      // Under load a short CSS transition may start after input dispatch.
+      // Wait only for the current transition, never repeat the input or poll
+      // for a particular target. Keep the animation and return-frame assertions.
+      await page.evaluate(async()=>{
+        const transitions=document.getAnimations().filter(a=>
+          a.playState==='running'&&a.effect?.getComputedTiming().endTime<=600);
+        if(transitions.length) await Promise.race([
+          Promise.allSettled(transitions.map(a=>a.finished)),new Promise(resolve=>setTimeout(resolve,650))]);
+      });
+      const snapshot=await page.evaluate(collectFocus);
       const issues=inspect(snapshot,expected);
+      // This fixture is an Xbox host. Text entry belongs to the native editor.
+      if(id==='login' && expected==='auth:password' && !await page.evaluate(()=>{
+        const fields=document.querySelectorAll('[id^="noira-auth:password--"]');
+        const input=fields[0];
+        return fields.length===1 && document.activeElement===input && input.type==='password' &&
+          input.readOnly;
+      })) issues.push('password-control-ownership');
       if(action==='Enter' && expected==='route:save' &&
         !await page.evaluate(()=>document.querySelector('.route-editor [role=alert]')?.textContent.endsWith('http://alternate.test:8096')))
         issues.push('missing-route-confirmation');
@@ -592,8 +603,7 @@ async function exercise([id,steps,width=1920]){
           return window.scrollSteps;
         });
         if(snapshot.scrollSteps.length>2) issues.push('multiple-scroll-steps');
-        const destination=await page.evaluate(()=>document.querySelector(
-          '[data-focused=true] [data-focus-bounds]')?.getBoundingClientRect().toJSON());
+        const destination=snapshot.viewport.focusBounds;
         const paint=snapshot.viewport.paint;
         if(!destination || Math.abs(destination.top-paint.top)>1 ||
             Math.abs(destination.bottom-paint.bottom)>1) issues.push('incorrect-focus-bounds');
@@ -806,7 +816,8 @@ try{
   for(const width of [960,1280,3840]) queue.push(['generated-rails',[['start',resume(0)]],width]);
   await Promise.all(Array.from({length:3},async()=>{while(queue.length) await exercise(queue.shift());}));
   handoff=await blockedDomFocus();
-  tabPerformance=await measureTabs(browser,server.resolvedUrls.local[0],mount);
+  tabPerformance=await measureTabs(browser,server.resolvedUrls.local[0],mount,
+    {measure:process.env.NOIRA_PERF_SAMPLE==='1'});
 } finally {await browser?.close();await server.close();}
 const missing=regions.filter(([name,,id])=>!cases.find(c=>c.id===id)?.trace.some(step=>
   step.issues.length===0 && (region(step.scope)?.[0]===name ||
@@ -818,7 +829,7 @@ const failures=cases.filter(c=>c.errors.length).map(({id,errors,trace})=>{
   return {id,errors,action,expected,active};
 });
 if(handoff?.status!=='pass') failures.push({id:'host-handoff',errors:[handoff?.error??'not-run']});
-if(tabPerformance?.status!=='pass') failures.push({id:'tab-performance',errors:tabPerformance?.errors??['not-run']});
+if(tabPerformance?.status!=='pass') failures.push({id:'tab-behavior',errors:tabPerformance?.errors??['not-run']});
 const projections=cases.flatMap(c=>c.trace).filter(t=>t.projected).length;
 if(!projections) missing.push('rail-geometry');
 const status=failures.length?'fail':missing.length || roles.unreached.length || roles.noExit.length?'unverified':'pass';

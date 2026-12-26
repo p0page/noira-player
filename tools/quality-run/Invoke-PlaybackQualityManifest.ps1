@@ -5,8 +5,6 @@ param(
     [string]$SummaryPath = '',
     [string]$HeadlessProjectPath = '',
     [string]$CliProjectPath = '',
-    [string]$SourceResolverProjectPath = '',
-    [string]$SourceResolverScriptPath = '',
     [string]$RuntimeSourceMapPath = '',
     [string]$HarnessScriptPath = '',
     [string[]]$CaseId = @(),
@@ -82,10 +80,7 @@ if ([string]::IsNullOrWhiteSpace($CliProjectPath)) {
         'tools\NoiraPlayer.PlaybackQuality.Cli\NoiraPlayer.PlaybackQuality.Cli.csproj'
 }
 
-if ([string]::IsNullOrWhiteSpace($SourceResolverProjectPath)) {
-    $SourceResolverProjectPath = Join-Path $repoRoot `
-        'tools\NoiraPlayer.PlaybackQuality.Runner\NoiraPlayer.PlaybackQuality.Runner.csproj'
-}
+$errorWriterProjectPath = Join-Path $repoRoot 'tools\NoiraPlayer.PlaybackQuality.Runner\NoiraPlayer.PlaybackQuality.Runner.csproj'
 
 if ([string]::IsNullOrWhiteSpace($SummaryPath)) {
     $SummaryPath = Join-Path $ReportsDir 'manifest-run-summary.json'
@@ -104,11 +99,6 @@ if (-not [string]::IsNullOrWhiteSpace($HarnessScriptPath) -and
     throw ('Harness script was not found: ' + $HarnessScriptPath)
 }
 
-if (-not [string]::IsNullOrWhiteSpace($SourceResolverScriptPath) -and
-    -not (Test-Path -LiteralPath $SourceResolverScriptPath)) {
-    throw ('Source resolver script was not found: ' + $SourceResolverScriptPath)
-}
-
 if (-not [string]::IsNullOrWhiteSpace($RuntimeSourceMapPath) -and
     -not (Test-Path -LiteralPath $RuntimeSourceMapPath)) {
     throw ('Runtime source map was not found: ' + $RuntimeSourceMapPath)
@@ -121,6 +111,32 @@ if ($AttemptTimeoutSeconds -lt $DurationSeconds -or $AttemptTimeoutSeconds -gt 1
     throw 'AttemptTimeoutSeconds must be at least DurationSeconds and no greater than 1800.'
 }
 
+# Validate both inputs before invoking the CLI, which can write a manifest
+# validation report. An override cannot hide an unsafe original locator.
+try {
+    $manifest = Get-Content -LiteralPath $ManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $runtimeSourceMap = $null
+    if (![string]::IsNullOrWhiteSpace($RuntimeSourceMapPath)) {
+        $runtimeSourceMap = Get-Content -LiteralPath $RuntimeSourceMapPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($runtimeSourceMap -isnot [pscustomobject]) { throw 'Invalid map.' }
+    }
+} catch {
+    throw 'Cannot read manifest or runtime source map.'
+}
+if ($manifest.schemaVersion -ne 1) { throw 'Unsupported manifest schemaVersion.' }
+foreach ($case in $manifest.cases) {
+    if (!(Test-PlaybackQualitySource $case.uri -AllowLocator)) {
+        throw 'Manifest requires anonymous source locators without credentials, query or fragment.'
+    }
+}
+if ($null -ne $runtimeSourceMap) {
+    foreach ($entry in $runtimeSourceMap.PSObject.Properties) {
+        if (!(Test-PlaybackQualitySource $entry.Value)) {
+            throw 'Runtime mappings require anonymous direct sources without credentials, query or fragment.'
+        }
+    }
+}
+
 $manifestValidationPath = $SummaryPath + '.manifest-validation.json'
 $validationOutput = @(& dotnet run --project $CliProjectPath --no-restore -- `
     validate-manifest `
@@ -130,18 +146,6 @@ $manifestValidationExitCode = $LASTEXITCODE
 $validationOutput | ForEach-Object { Write-Host $_ }
 if ($manifestValidationExitCode -ne 0) {
     throw ('Manifest validation failed; see ' + $manifestValidationPath)
-}
-
-$manifest = Get-Content -LiteralPath $ManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
-if ($manifest.schemaVersion -ne 1) {
-    throw ('Unsupported manifest schemaVersion: ' + $manifest.schemaVersion)
-}
-
-$runtimeSourceMap = if ([string]::IsNullOrWhiteSpace($RuntimeSourceMapPath)) {
-    $null
-}
-else {
-    Get-Content -LiteralPath $RuntimeSourceMapPath -Raw -Encoding UTF8 | ConvertFrom-Json
 }
 
 $categorySet = @{}
@@ -169,39 +173,6 @@ $selectedCases = @($manifest.cases | Where-Object {
 
 New-Item -ItemType Directory -Path $ReportsDir -Force | Out-Null
 $attempts = [System.Collections.Generic.List[object]]::new()
-$resolvedSourceCount = 0
-$embySourceResolutionCache = @{}
-
-foreach ($case in $selectedCases) {
-    $currentCaseId = ([string]$case.caseId).Trim()
-    $sourceLocator = ([string]$case.uri).Trim()
-    $runtimeOverride = if ($null -eq $runtimeSourceMap) {
-        $null
-    }
-    else {
-        $runtimeSourceMap.PSObject.Properties[$currentCaseId]
-    }
-    if ($null -ne $runtimeOverride -or
-        -not $sourceLocator.StartsWith('emby://', [System.StringComparison]::OrdinalIgnoreCase)) {
-        continue
-    }
-
-    $sourceResolutionKey = [Convert]::ToBase64String(
-        [Text.Encoding]::UTF8.GetBytes(
-            ([string]$case.itemId) + "`n" + ([string]$case.mediaSourceId)))
-    if ($embySourceResolutionCache.ContainsKey($sourceResolutionKey)) {
-        continue
-    }
-
-    $embySourceResolutionCache[$sourceResolutionKey] = [pscustomobject]@{
-        result = Resolve-PlaybackQualityEmbySource `
-            -ItemId ([string]$case.itemId) `
-            -MediaSourceId ([string]$case.mediaSourceId) `
-            -ResolverProjectPath $SourceResolverProjectPath `
-            -ResolverScriptPath $SourceResolverScriptPath
-        consumerCount = 0
-    }
-}
 
 foreach ($case in $selectedCases) {
     $currentCaseId = ([string]$case.caseId).Trim()
@@ -219,70 +190,20 @@ foreach ($case in $selectedCases) {
         Remove-Item -LiteralPath $staleArtifactPath -Force -ErrorAction SilentlyContinue
     }
     $startedAt = [DateTimeOffset]::UtcNow
-    $sourceResolutionAttemptCount = 0
-    $sourceResolutionCacheHit = $false
-
-    $runtimeOverride = if ($null -eq $runtimeSourceMap) {
-        $null
+    $locatorHash = Get-PlaybackQualitySourceFingerprint -Locator $sourceLocator
+    $runtimeOverride = if ($null -ne $runtimeSourceMap) { $runtimeSourceMap.PSObject.Properties[$currentCaseId] }
+    if ($null -ne $runtimeOverride) {
+        $streamUrl = $runtimeOverride.Value
     }
-    else {
-        $runtimeSourceMap.PSObject.Properties[$currentCaseId]
-    }
-    if ($null -ne $runtimeOverride -and
-        -not [string]::IsNullOrWhiteSpace([string]$runtimeOverride.Value)) {
-        $streamUrl = ([string]$runtimeOverride.Value).Trim()
-    }
-
-    if ($null -eq $runtimeOverride -and
-        $sourceLocator.StartsWith('emby://', [System.StringComparison]::OrdinalIgnoreCase)) {
-        $sourceResolutionKey = [Convert]::ToBase64String(
-            [Text.Encoding]::UTF8.GetBytes(
-                ([string]$case.itemId) + "`n" + ([string]$case.mediaSourceId)))
-        $cachedResolution = $embySourceResolutionCache[$sourceResolutionKey]
-        if ($null -eq $cachedResolution) {
-            throw ('Preflight Emby source resolution evidence is missing for case ' + $currentCaseId)
-        }
-        $sourceResolutionCacheHit = [int]$cachedResolution.consumerCount -gt 0
-        $cachedResolution.consumerCount = [int]$cachedResolution.consumerCount + 1
-        $resolvedSource = $cachedResolution.result
-        $sourceResolutionAttemptCount = [int]$resolvedSource.AttemptCount
-        if ($resolvedSource.Succeeded) {
-            $streamUrl = $resolvedSource.StreamUrl
-            $resolvedSourceCount++
-        }
-        else {
-            $errorReportExitCode = Write-PlaybackQualitySourceResolutionError `
-                -CaseId $currentCaseId `
-                -SourceLocator $sourceLocator `
-                -ReportsDir $ReportsDir `
-                -ErrorCode $resolvedSource.ErrorCode `
-                -Scenario $scenario `
-                -ResolverProjectPath $SourceResolverProjectPath
-            $attempts.Add([pscustomobject]@{
-                caseId = $currentCaseId
-                status = 'unresolved-source'
-                exitCode = $errorReportExitCode
-                reportPresent = (Test-Path -LiteralPath $reportPath)
-                reportResult = Get-PlaybackQualityReportResult $reportPath
-                durationMs = 0
-                errorCode = $resolvedSource.ErrorCode
-                sourceResolutionAttemptCount = $sourceResolutionAttemptCount
-                sourceResolutionCacheHit = $sourceResolutionCacheHit
-            })
-            continue
-        }
-    }
-
-    if ($null -eq $runtimeOverride -and
-        $sourceLocator.StartsWith('local-fault://', [System.StringComparison]::OrdinalIgnoreCase)) {
-        $errorCode = 'runtime-source-map-required'
+    elseif ($sourceLocator -match '^(emby|local-fault)://') {
+        $errorCode = if ($Matches[1] -eq 'emby') { 'emby-source-map-required' } else { 'runtime-source-map-required' }
         $errorReportExitCode = Write-PlaybackQualitySourceResolutionError `
             -CaseId $currentCaseId `
-            -SourceLocator $sourceLocator `
+            -SourceLocatorHash $locatorHash `
             -ReportsDir $ReportsDir `
             -ErrorCode $errorCode `
             -Scenario $scenario `
-            -ResolverProjectPath $SourceResolverProjectPath
+            -ErrorWriterProjectPath $errorWriterProjectPath
         $attempts.Add([pscustomobject]@{
             caseId = $currentCaseId
             status = 'unresolved-source'
@@ -291,27 +212,10 @@ foreach ($case in $selectedCases) {
             reportResult = Get-PlaybackQualityReportResult $reportPath
             durationMs = 0
             errorCode = $errorCode
-            sourceResolutionAttemptCount = 0
-            sourceResolutionCacheHit = $false
         })
         continue
     }
 
-    if ([string]::IsNullOrWhiteSpace($streamUrl)) {
-        $attempts.Add([pscustomobject]@{
-            caseId = $currentCaseId
-            status = 'unresolved-source'
-            exitCode = $null
-            reportPresent = (Test-Path -LiteralPath $reportPath)
-            reportResult = Get-PlaybackQualityReportResult $reportPath
-            durationMs = 0
-            sourceResolutionAttemptCount = $sourceResolutionAttemptCount
-            sourceResolutionCacheHit = $sourceResolutionCacheHit
-        })
-        continue
-    }
-
-    $locatorHash = Get-PlaybackQualitySourceFingerprint -Locator $sourceLocator
     $pauseSeconds = if ($null -eq $case.pauseSeconds) { 0 } else { [int]$case.pauseSeconds }
     $startPositionTicks = if ($null -eq $case.startPositionTicks) { 0 } else { [long]$case.startPositionTicks }
     $seekTargetPositionTicks = if ($null -eq $case.seekTargetPositionTicks) {
@@ -326,7 +230,13 @@ foreach ($case in $selectedCases) {
     if ($startPositionTicks -lt 0) {
         throw ('startPositionTicks must be non-negative for case ' + $currentCaseId)
     }
-    $referenceCaseJson = $case | ConvertTo-Json -Depth 20 -Compress
+    # Preserve scenario and expectations. Transport metadata is represented by its hash.
+    $metadata = [ordered]@{}
+    foreach ($name in 'caseId','category','severity','stability','startPositionTicks','seekTargetPositionTicks',
+        'forceSdrOutput','pauseSeconds','tier','purpose','expected','executionRequirement') {
+        if ($case.PSObject.Properties[$name]) { $metadata[$name] = $case.$name }
+    }
+    $referenceCaseJson = $metadata | ConvertTo-Json -Depth 20 -Compress
     $referenceCaseBase64 = [Convert]::ToBase64String(
         [Text.Encoding]::UTF8.GetBytes($referenceCaseJson))
     $runnerAttemptId = [Guid]::NewGuid().ToString('N')
@@ -371,8 +281,6 @@ foreach ($case in $selectedCases) {
         reportAttemptId = $reportAttemptId
         reportAttemptMatched = $reportAttemptMatched
         durationMs = [Math]::Max(0, ([DateTimeOffset]::UtcNow - $startedAt).TotalMilliseconds)
-        sourceResolutionAttemptCount = $sourceResolutionAttemptCount
-        sourceResolutionCacheHit = $sourceResolutionCacheHit
     })
 }
 
@@ -392,11 +300,9 @@ $errorReportCount = @($attempts | Where-Object reportResult -eq 'error').Count
 $skipReportCount = @($attempts | Where-Object reportResult -eq 'skip').Count
 $unsupportedReportCount = @($attempts | Where-Object reportResult -eq 'unsupported').Count
 $unknownReportCount = @($attempts | Where-Object reportResult -eq 'unknown').Count
-$uniqueResolvedSourceCount = @($embySourceResolutionCache.Values | Where-Object { $_.result.Succeeded }).Count
-$sourceResolutionCacheHitCount = @($attempts | Where-Object { $_.sourceResolutionCacheHit -eq $true }).Count
 $summary = [ordered]@{
     schemaVersion = 1
-    runnerVersion = 'native-manifest-runner-v0.4'
+    runnerVersion = 'native-manifest-runner-v0.5'
     durationSeconds = $DurationSeconds
     attemptTimeoutSeconds = $AttemptTimeoutSeconds
     sourceRevision = $resolvedSourceRevision
@@ -407,10 +313,6 @@ $summary = [ordered]@{
     failedAttemptCount = $failedAttemptCount
     invalidReportCount = $invalidReportCount
     unresolvedSourceCount = $unresolvedSourceCount
-    resolvedSourceCount = $resolvedSourceCount
-    uniqueSourceResolutionCount = $embySourceResolutionCache.Count
-    uniqueResolvedSourceCount = $uniqueResolvedSourceCount
-    sourceResolutionCacheHitCount = $sourceResolutionCacheHitCount
     reportCount = $reportCount
     unattributedReportCount = $unattributedReportCount
     missingReportCount = $missingReportCount

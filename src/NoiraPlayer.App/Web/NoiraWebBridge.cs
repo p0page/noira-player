@@ -93,7 +93,7 @@ namespace NoiraPlayer.App.Web
                         {
                             var saved = await SnapshotAsync();
 #if DEBUG
-                            if (HarnessSession.Remote) HarnessSession.Mark(saved.Session == null ? "session-missing" : "session-loaded");
+                            if (HarnessSession.LocalSeek) HarnessSession.Mark(saved.Session == null ? "session-missing" : "session-loaded");
 #endif
                             return Result(Wire.ReplyAuthBootstrap(id, saved));
                         }
@@ -211,7 +211,7 @@ namespace NoiraPlayer.App.Web
             get
             {
 #if DEBUG
-                if (HarnessSession.Active && !HarnessSession.TestRoute) return null;
+                if (HarnessSession.Active) return null;
 #endif
                 return _sessionStore as ApplicationDataSessionStore;
             }
@@ -433,7 +433,7 @@ namespace NoiraPlayer.App.Web
             if (response.StatusCode == 401 && !ReferenceEquals(artworkSession, _artworkContext?.Session))
                 return Result(Error(id, "stale-session", "Session has changed."));
 #if DEBUG
-            if (HarnessSession.Remote && response.StatusCode >= 300)
+            if (HarnessSession.LocalSeek && response.StatusCode >= 300)
                 HarnessSession.Mark("metadata-http " + response.StatusCode);
 #endif
             if (response.StatusCode == 401 && ReferenceEquals(artworkSession, _artworkContext?.Session))
@@ -549,6 +549,7 @@ namespace NoiraPlayer.App.Web
                 }
             };
             Directory?.Describe(result);
+            PlaybackEvents.Current?.Session(session);
             if (session != null && result.Session != null && _lastStop is { } saved)
             {
                 if (saved.Account == session.LocalAccountId && saved.User == session.UserId)

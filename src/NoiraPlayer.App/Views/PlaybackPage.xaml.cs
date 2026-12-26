@@ -218,7 +218,7 @@ namespace NoiraPlayer.App.Views
             }
 
             _orchestrator = new PlaybackOrchestrator(_backend, LoadPlaybackSubtitleAsync);
-            _reports = new PlaybackReportQueue(message => PlaybackDiagnosticsLog.WriteLine(message), _previousReports);
+            _reports = new PlaybackReportQueue(message => PlaybackDiagnosticsLog.WriteLine(message), _previousReports, PlaybackEvents.Current);
             _playback = new PlaybackSessionCoordinator(_orchestrator, () => _backend.CurrentPositionTicks, _reports);
             _orchestrator.StateChanged += Orchestrator_OnStateChanged;
             _progressTimer = new DispatcherTimer
@@ -864,7 +864,9 @@ namespace NoiraPlayer.App.Views
         private void QueueSkip(int direction)
         {
             if (!IsPlaybackSeekable() || _seekGesture.IsPreviewing) return;
-            _seekGesture.Tap(direction, Environment.TickCount64, _seekingTo ?? GetCurrentPositionTicks(), _durationTicks);
+            var origin = _seekingTo ?? GetCurrentPositionTicks();
+            if (!_seekGesture.HasPendingTarget) PlaybackEvents.Current?.Emit(ObservedOpen, "seek-origin " + origin);
+            _seekGesture.Tap(direction, Environment.TickCount64, origin, _durationTicks);
             RefreshScrub();
         }
 
@@ -1088,8 +1090,10 @@ namespace NoiraPlayer.App.Views
         private void HandleSeek(int direction, InputPhase phase, SeekProfile profile, bool previewOnly = false)
         {
             if (_suspended || _leaving || !IsPlaybackSeekable() || _progressPointer.HasValue) return;
-            _seekGesture.Handle(direction, phase, Environment.TickCount64,
-                _seekingTo ?? GetCurrentPositionTicks(), _durationTicks, previewOnly, profile);
+            var origin = _seekingTo ?? GetCurrentPositionTicks();
+            if (phase == InputPhase.Pressed && !_seekGesture.HasPendingTarget)
+                PlaybackEvents.Current?.Emit(ObservedOpen, "seek-origin " + origin);
+            _seekGesture.Handle(direction, phase, Environment.TickCount64, origin, _durationTicks, previewOnly, profile);
             RefreshScrub();
         }
 
@@ -1552,6 +1556,11 @@ namespace NoiraPlayer.App.Views
         {
             SessionRecovery.Shared.Expired -= OnSessionExpired;
             if (!_playback.BeginTeardown()) return;
+            if (_sampling != null)
+            {
+                _sampling.Stop();
+                _sampling.Tick -= ObservePlayback;
+            }
             _nativeSurfaceReadySource.TrySetCanceled();
             DetachPlaybackInput();
             DetachPlaybackKeyHandler();
@@ -1672,6 +1681,8 @@ namespace NoiraPlayer.App.Views
             await RunPlaybackCommandAsync(async () =>
             {
                 await _orchestrator.SwitchAudioStreamAsync(option.StreamIndex);
+                if (_orchestrator.CurrentDescriptor is { } active)
+                    PlaybackEvents.Current?.Emit(ObservedOpen, "audio-switch " + (active.AudioStreamIndex ?? -1));
                 _playback.ReportProgress(PlaybackProgressEvent.AudioTrackChange);
                 UpdateStreamControls();
             });
@@ -1782,6 +1793,8 @@ namespace NoiraPlayer.App.Views
                 try
                 {
                     await _orchestrator.SwitchSubtitleStreamAsync(option.StreamIndex);
+                    if (_orchestrator.CurrentDescriptor is { } active)
+                        PlaybackEvents.Current?.Emit(ObservedOpen, "subtitle-switch " + (active.SubtitleStreamIndex ?? -1));
                 }
                 catch (Exception ex)
                 {
@@ -1942,7 +1955,7 @@ namespace NoiraPlayer.App.Views
             _recoverySources = PlaybackOrchestrator.SelectableSources(sources);
 #if DEBUG
             // Check the pin without modifying the sources that production selection sees.
-            if (HarnessSession.Remote && !_recoverySources.Any(s => s.Id == HarnessSession.Source))
+            if (HarnessSession.LocalSeek && !_recoverySources.Any(s => s.Id == HarnessSession.Source))
             {
                 HarnessSession.Mark("selection-failed");
                 throw new InvalidOperationException("The pinned source is missing or ambiguous.");
@@ -2032,6 +2045,7 @@ namespace NoiraPlayer.App.Views
                 " currentSource=" + (_orchestrator.CurrentMediaSource == null ? "" : _orchestrator.CurrentMediaSource.Id));
             if (_orchestrator.CurrentDescriptor == null)
             {
+                ObserveOpenFailure();
                 _progressTimer.Stop();
                 _hasPlaybackContext = false;
                 UpdateStreamControls();
@@ -2051,6 +2065,8 @@ namespace NoiraPlayer.App.Views
             if (!_moreVisible && !_openingInteraction) ShowOverlay();
             if (!_suspended) _progressTimer.Start();
             _playback.QueuePlaybackStart();
+            if (_orchestrator.CurrentDescriptor is { } opened)
+                ObserveOpen(PlaybackEvents.Current?.NextOpen() ?? 0, opened);
             if (_suspended) await PauseForSuspensionAsync();
 #if DEBUG
             ScheduleQualityRunCapture(request, qualityStartup);
@@ -2681,6 +2697,9 @@ namespace NoiraPlayer.App.Views
         private async Task ObserveSeekComparisonAsync()
         {
             await Task.Delay(3000);
+            var descriptor = _orchestrator.CurrentDescriptor;
+            if (descriptor == null || descriptor.ItemId != HarnessSession.Item || descriptor.MediaSource.Id != HarnessSession.Source)
+                throw new InvalidOperationException("Invalid comparison source");
             if (!IsPlaybackSeekable() || !TryReadQualityRunMetrics(out var initial) || initial.RenderedVideoFrames < 10)
                 throw new InvalidOperationException("Seek comparison needs active playback");
             HarnessSession.Mark(FormattableString.Invariant($"seek-source codec={initial.ObservedVideoCodec} width={initial.ObservedVideoWidth} height={initial.ObservedVideoHeight} rate={initial.ObservedVideoFrameRate:F3} range={initial.ObservedHdrKind} profile={initial.ObservedDolbyVisionProfile} transfer={initial.ObservedColorTransfer}"));
@@ -2703,67 +2722,6 @@ namespace NoiraPlayer.App.Views
             if (Frame != null && ReferenceEquals(Frame.Content, this) && Frame.CanGoBack) Frame.GoBack();
         }
 
-        private void MarkHarnessPipeline(PlaybackQualityMetricsSnapshot metrics, bool inspectOutput)
-        {
-            if (HarnessSession.Remote) HarnessSession.Mark(FormattableString.Invariant($"quality {metrics.VideoPositionTicks} {metrics.DroppedVideoFrames} {metrics.SeekPrerollDroppedFrames} {metrics.HardwareDecodedVideoFrames} {metrics.SoftwareDecodedVideoFrames} {metrics.MaxFrameGapMs:F1} {metrics.RenderIntervalMsP99:F1} {metrics.AudioStarvedPasses} {metrics.VideoStarvedPasses} {_orchestrator.State}"));
-            if (inspectOutput && _backend is IPlaybackBackendDiagnostics diagnostics)
-            {
-                var d = diagnostics.DisplayStatus;
-                HarnessSession.Mark(FormattableString.Invariant($"stream {metrics.ObservedVideoCodec} {metrics.ObservedVideoWidth}x{metrics.ObservedVideoHeight} {metrics.ObservedVideoFrameRate:F3} range={metrics.ObservedHdrKind} primaries={metrics.ObservedColorPrimaries} transfer={metrics.ObservedColorTransfer} dv={metrics.ObservedIsDolbyVision} profile={metrics.ObservedDolbyVisionProfile} compatibility={metrics.ObservedDolbyVisionCompatibilityId} hdr10base={metrics.ObservedHasHdr10BaseLayer}"));
-                HarnessSession.Mark($"display status={d.HdrStatus} available={d.IsHdrDisplayAvailable} active={d.IsHdrOutputActive} tenBit={d.IsTenBitSwapChain} format={d.SwapChainFormat} swap={d.SwapChainColorSpace} input={d.VideoProcessorInputColorSpace} output={d.VideoProcessorOutputColorSpace} validated={d.IsVideoProcessorColorSpaceValidated}");
-                if (d.VideoProcessorConversionStatus == "rgb-shader-scale")
-                    HarnessSession.Mark("rgb-shader-scale");
-                else if (metrics.ObservedIsDolbyVision && metrics.ObservedDolbyVisionProfile == 5 &&
-                    d.IsHdrOutputActive && d.VideoProcessorConversionStatus != "validated")
-                    HarnessSession.Mark("dv5-conversion-failed");
-            }
-        }
-
-        // Exercise the same page selections as the drawer. Only the local
-        // two-track test clip has a second reference tone and repeating cues.
-        private async Task VerifyHarnessTracksAsync()
-        {
-            if (_orchestrator.CurrentDescriptor is not { } source || !TryReadQualityRunMetrics(out var before))
-                throw new InvalidOperationException();
-            var alternate = source.MediaSource.AudioStreams.FirstOrDefault(s => s.Index != before.SelectedAudioStreamIndex);
-            if (alternate != null && before.SelectedAudioStreamIndex >= 0)
-            {
-                HarnessSession.Mark("audio-switch-start");
-                AudioStreamBox.SelectedItem = AudioStreamBox.Items.OfType<StreamOption>().First(o => o.StreamIndex == alternate.Index);
-                for (int i = 0; i < 80; i++)
-                {
-                    await Task.Delay(100);
-                    if (!TryReadQualityRunMetrics(out var next) ||
-                        !PlaybackQualityInteractionEvidencePolicy.IsAudioSwitchRecovered(
-                            alternate.Index, next.SelectedAudioStreamIndex, before.VideoPositionTicks, next.VideoPositionTicks,
-                            before.SubmittedAudioFrames, next.SubmittedAudioFrames)) continue;
-                    HarnessSession.Mark("audio-switch-verified");
-                    await Task.Delay(2800);
-                    break;
-                }
-            }
-            var track = source.MediaSource.SubtitleStreams.FirstOrDefault();
-            if (track == null) return;
-            var off = SubtitleStreamBox.Items.OfType<StreamOption>().First(o => o.StreamIndex == null);
-            SubtitleStreamBox.SelectedItem = off;
-            await Task.Delay(500);
-            var previous = ReadQualityRunSubtitleCueCount();
-            SubtitleStreamBox.SelectedItem = SubtitleStreamBox.Items.OfType<StreamOption>().First(o => o.StreamIndex == track.Index);
-            for (int i = 0; i < 80; i++)
-            {
-                await Task.Delay(100);
-                if (!TryReadQualityRunSubtitleState(out var selected, out _, out var rendered) ||
-                    selected != track.Index || rendered <= previous) continue;
-                SubtitleStreamBox.SelectedItem = SubtitleStreamBox.Items.OfType<StreamOption>().First(o => o.StreamIndex == null);
-                await Task.Delay(500);
-                if (!TryReadQualityRunSubtitleState(out selected, out _, out var stopped) || selected >= 0) return;
-                await Task.Delay(1500);
-                if (TryReadQualityRunSubtitleState(out selected, out _, out var after) && selected < 0 && after == stopped)
-                    HarnessSession.Mark("subtitle-verified");
-                return;
-            }
-        }
-
         private async Task ObserveHarnessPlaybackAsync()
         {
             try
@@ -2773,19 +2731,7 @@ namespace NoiraPlayer.App.Views
                     await ObserveSeekComparisonAsync();
                     return;
                 }
-                var remote = HarnessSession.Remote;
                 var controls = HarnessSession.Controls;
-                if (remote)
-                {
-                    // Verify the resolved version on both opens without disclosing private IDs.
-                    var descriptor = _orchestrator.CurrentDescriptor;
-                    if (descriptor == null || descriptor.ItemId != HarnessSession.Item || descriptor.MediaSource.Id != HarnessSession.Source)
-                    {
-                        HarnessSession.Mark("selection-failed");
-                        return;
-                    }
-                    HarnessSession.Mark("source-pinned");
-                }
                 if (HarnessSession.Replaying)
                 {
                     for (int i = 0; i < 6; i++)
@@ -2794,19 +2740,16 @@ namespace NoiraPlayer.App.Views
                         if (TryReadQualityRunMetrics(out var replay))
                         {
                             HarnessSession.Mark($"replay-clock {replay.VideoPositionTicks} {replay.AudioClockTicks} {replay.RenderedVideoFrames}");
-                            if (remote) MarkHarnessPipeline(replay, i == 3);
                         }
                     }
-                    if (HarnessSession.TestRoute) await VerifyHarnessRoutesAsync();
                     if (controls)
                         await VerifyScrubRoutingAsync();
                     if (Frame != null && ReferenceEquals(Frame.Content, this) && Frame.CanGoBack) Frame.GoBack();
                     return;
                 }
-                var extra = HarnessSession.Scenario == "soak" ? 1140 : 0;
-                var pauseAt = controls ? 23 : 69 + extra;
-                var seekAt = controls ? 26 : 93 + extra;
-                for (var i = 0; i < (remote ? 124 + extra : controls ? 34 : 24) && ReferenceEquals(Frame?.Content, this); i++)
+                const int pauseAt = 23;
+                const int seekAt = 26;
+                for (var i = 0; i < (controls ? 34 : 24) && ReferenceEquals(Frame?.Content, this); i++)
                 {
                     await Task.Delay(500);
                     if (_orchestrator.State == CorePlaybackState.Failed || _orchestrator.State == CorePlaybackState.Stopped)
@@ -2817,10 +2760,9 @@ namespace NoiraPlayer.App.Views
                     if (TryReadQualityRunMetrics(out var metrics))
                     {
                         HarnessSession.Mark($"metrics {metrics.RenderedVideoFrames} {metrics.SubmittedAudioFrames} {metrics.AudioClockTicks}");
-                        MarkHarnessPipeline(metrics, i % 10 == 3);
-                        if (extra > 0 && (i % 20 == 0 || i == pauseAt))
-                            HarnessSession.Mark($"memory {Windows.System.MemoryManager.AppMemoryUsage} {Windows.System.MemoryManager.AppMemoryUsageLimit}");
-                        if (i == pauseAt)
+                        if (i % 10 == 3 && _backend is IPlaybackBackendDiagnostics diagnostics)
+                            ObservePipeline(metrics, diagnostics.DisplayStatus, HarnessSession.Mark);
+                        if (controls && i == pauseAt)
                         {
                             HarnessSession.Mark("pause");
                             if (!await RouteHarnessKeyAsync(VirtualKey.GamepadA, "pause")) return;
@@ -2873,19 +2815,10 @@ namespace NoiraPlayer.App.Views
                     }
                 }
                 if (controls) await VerifySourceSwitchAsync();
-                if (HarnessSession.Scenario == "tracks") await VerifyHarnessTracksAsync();
                 HarnessSession.Mark($"return-attempt {Frame?.CanGoBack}");
                 if (Frame != null && ReferenceEquals(Frame.Content, this) && Frame.CanGoBack) Frame.GoBack();
             }
             catch (Exception ex) { HarnessSession.Mark("observe-failed " + ex.GetType().Name); }
-        }
-
-        private bool TryReadQualityRunMetrics(out PlaybackQualityMetricsSnapshot metrics)
-        {
-            metrics = new PlaybackQualityMetricsSnapshot();
-            return _backend is IPlaybackQualityMetricsProvider provider &&
-                provider.TryGetQualityMetrics(out metrics) &&
-                metrics != null;
         }
 
         private async Task<PlaybackQualityInteractionEvidence?> RunQualityRunSubtitleSwitchScenarioAsync(
@@ -3868,6 +3801,7 @@ namespace NoiraPlayer.App.Views
         private async Task PausePlaybackAsync()
         {
             await _playback.PauseAsync();
+            ObserveClock("paused", CorePlaybackState.Paused);
         }
 
         internal async Task SuspendPlaybackAsync(DateTimeOffset deadline)
@@ -3909,6 +3843,7 @@ namespace NoiraPlayer.App.Views
         private async Task ResumePlaybackAsync()
         {
             await _playback.ResumeAsync();
+            ObserveClock("resume", CorePlaybackState.Playing);
         }
 
         private async Task RunPlaybackCommandAsync(Func<Task> command, bool opening = false, bool route = false)
@@ -4797,8 +4732,11 @@ namespace NoiraPlayer.App.Views
             var dispatchMs = Environment.TickCount64 - acceptedMs;
             HarnessSession.Mark("seek-start " + positionTicks);
 #endif
+            PlaybackEvents.Current?.Emit(ObservedOpen, "seek-start " + positionTicks);
             await _playback.SeekAsync(positionTicks);
             if (!_keyHandlerAttached || !IsPlaybackSeekable()) return;
+            _observedSeek = positionTicks;
+            PlaybackEvents.Current?.Emit(ObservedOpen, "seek-complete");
 #if DEBUG
             HarnessSession.Mark("seek-complete");
             HarnessSession.Mark("seek-dispatch-ms " + dispatchMs);

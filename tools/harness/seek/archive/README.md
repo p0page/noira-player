@@ -3,14 +3,8 @@
 此目录只保存历史补丁与脱敏指标。播放器和服务器初始化不读取这些文件。脚本将补丁应用到工作树内新建的私有目录。
 
 - [PC 复跑步骤](../SeekReadAhead.md#复跑)需要完整 Git 历史。先从 3031f50 取读取器，叠加 RecoveryReader.patch 得到当时并行开发的弱网恢复版本。再按实验模式应用 SeekReadAhead.patch 和 SeekPreparedRetry.patch。current 模式以两份补丁都已应用的版本作对照，候选读取器使用当前源码。
-- [Xbox 实验](../xbox-read/README.md)只在临时副本中应用 Trial.patch。用下方命令验证历史四组和当前两组的脚本、补丁与注入点。不会打包、安装或连接设备。
+- [Xbox 实验](../xbox-read/README.md)的 Trial.patch 仅作历史档案，现行脚本不再应用该补丁或替换应用。
 - results.csv、current-results.csv 和 pc-results.jsonl 保留原始汇总，历史数据与新跑结果分开。
-
-```powershell
-$stage = "tools/harness/seek/xbox-read/New-XboxReadTrial.ps1"
-& $stage -RecoveryRoot . -BaseRevision 1 -Revision 330 -StageOnly
-& $stage -RecoveryRoot . -BaseRevision 1 -Revision 330 -StageOnly -Current
-```
 
 ## 2026-12-24 合并复核
 

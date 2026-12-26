@@ -1,22 +1,26 @@
-param([int]$ProcessId, [long]$Started, [guid]$Run)
+#Requires -Version 7.0
+param(
+    [Parameter(Mandatory)][int]$ProcessId,
+    [Parameter(Mandatory)][long]$Started,
+    [Parameter(Mandatory)][guid]$Run
+)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\integration\FixturePackage.ps1"
-$package = Get-PCIntegrationPackage
-if (!$package -or !$package.IsDevelopmentMode) { throw 'Expected local development package' }
+$package = Get-FixturePackage
 $trace = Join-Path $env:LOCALAPPDATA "Packages\$($package.PackageFamilyName)\LocalState\fixture-$($Run.ToString('N')).log"
-try {
-    $target = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
-    if (!$target) { return }
+$target = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+if ($target) {
+    $first = Get-Content -LiteralPath $trace -First 1
     if ($target.StartTime.ToFileTimeUtc() -ne $Started -or
-        $target.Path -ne (Join-Path $package.InstallLocation 'NoiraPlayer.App.exe') -or
-        (Get-Content -LiteralPath $trace -First 1) -notmatch '^\d+ cold-start$') {
-        throw 'Cannot prove ownership of diagnostic process'
+        $target.Path -ine (Join-Path $package.InstallLocation 'NoiraPlayer.App.exe') -or
+        $first -notmatch '^(\d+) cold-start$' -or
+        [long]$Matches[1] -lt [DateTimeOffset]::FromFileTime($Started).ToUnixTimeMilliseconds()) {
+        throw 'Cannot prove ownership of diagnostic process.'
     }
-    Stop-Process -InputObject $target
-    if (!$target.WaitForExit(5000)) { throw 'Diagnostic process did not exit' }
-} finally {
-    $login = [IO.Path]::ChangeExtension($trace, 'login')
-    $selection = [IO.Path]::ChangeExtension($trace, 'target.json')
-    Remove-Item -LiteralPath $login,$selection -Force -ErrorAction SilentlyContinue
-    Set-FixtureLoopback $package $Run -Restore
+    $target.Kill()
+    if (!$target.WaitForExit(5000)) { throw 'Diagnostic process did not exit.' }
+}
+foreach ($extension in 'login','target.json') {
+    $path = [IO.Path]::ChangeExtension($trace, $extension)
+    if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force }
 }

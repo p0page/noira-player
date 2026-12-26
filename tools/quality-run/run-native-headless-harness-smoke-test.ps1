@@ -14,7 +14,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+. (Join-Path $PSScriptRoot 'NativeTestTools.ps1')
+$repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
 $repoIdentityBytes = [System.Text.Encoding]::UTF8.GetBytes($repoRoot.ToLowerInvariant())
 $repoIdentityHasher = [System.Security.Cryptography.SHA256]::Create()
 $repoIdentityHash = $repoIdentityHasher.ComputeHash($repoIdentityBytes)
@@ -117,10 +118,7 @@ function New-NativePlaybackSdrSample {
     $sampleDirectory = Join-Path $smokeRoot 'samples'
     New-Item -ItemType Directory -Path $sampleDirectory -Force | Out-Null
     $samplePath = Join-Path $sampleDirectory ($Name + '.mp4')
-    $ffmpeg = 'C:\Program Files\FFmpeg\bin\ffmpeg.exe'
-    if (-not (Test-Path -LiteralPath $ffmpeg)) {
-        throw "ffmpeg.exe was not found at $ffmpeg."
-    }
+    $ffmpeg = Resolve-NativeMediaTool ffmpeg.exe
 
     & $ffmpeg `
         -y `
@@ -151,10 +149,7 @@ function New-NativePlaybackHdr10Sample {
     $sampleDirectory = Join-Path $smokeRoot 'samples'
     New-Item -ItemType Directory -Path $sampleDirectory -Force | Out-Null
     $samplePath = Join-Path $sampleDirectory ($Name + '.mp4')
-    $ffmpeg = 'C:\Program Files\FFmpeg\bin\ffmpeg.exe'
-    if (-not (Test-Path -LiteralPath $ffmpeg)) {
-        throw "ffmpeg.exe was not found at $ffmpeg."
-    }
+    $ffmpeg = Resolve-NativeMediaTool ffmpeg.exe
 
     & $ffmpeg `
         -y `
@@ -194,10 +189,7 @@ Native headless English subtitle smoke
 Native headless Spanish subtitle smoke
 
 "@ | Set-Content -LiteralPath $subtitle2Path -Encoding UTF8
-    $ffmpeg = 'C:\Program Files\FFmpeg\bin\ffmpeg.exe'
-    if (-not (Test-Path -LiteralPath $ffmpeg)) {
-        throw "ffmpeg.exe was not found at $ffmpeg."
-    }
+    $ffmpeg = Resolve-NativeMediaTool ffmpeg.exe
 
     & $ffmpeg `
         -y `
@@ -244,10 +236,7 @@ Native headless Spanish subtitle smoke
 function Assert-NativePlaybackAvSample {
     param([string]$SampleUrl)
 
-    $ffprobe = 'C:\Program Files\FFmpeg\bin\ffprobe.exe'
-    if (-not (Test-Path -LiteralPath $ffprobe)) {
-        throw "ffprobe.exe was not found at $ffprobe."
-    }
+    $ffprobe = Resolve-NativeMediaTool ffprobe.exe
 
     $samplePath = ([System.Uri]$SampleUrl).LocalPath
     $probeJson = & $ffprobe `
@@ -282,74 +271,19 @@ function Assert-NativePlaybackAvSample {
     }
 }
 
-function Get-AppRuntimePath {
-    $candidates = @(
-        $env:NOIRAPLAYER_VCRUNTIME140_APP_PATH,
-        'C:\Program Files (x86)\Microsoft SDKs\UWPNuGetPackages\microsoft.net.native.compiler\1.7.6\tools\x64\ilc\lib\MSCRT\vcruntime140_app.dll',
-        (Join-Path $HOME '.nuget\packages\microsoft.web.webview2\1.0.2849.39\tools\wv2winrt\vcruntime140_app.dll'),
-        'C:\Program Files\PowerToys\KeyboardManagerEditor\vcruntime140_app.dll',
-        'C:\Program Files\Microsoft OneDrive\26.113.0614.0004\vcruntime140_app.dll'
-    ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
-
-    foreach ($candidate in $candidates) {
-        if (Test-Path -LiteralPath $candidate) {
-            return (Resolve-Path $candidate).Path
-        }
-    }
-
-    throw 'Could not locate vcruntime140_app.dll required by the FFmpegInteropX UWP native DLLs.'
-}
-
-function Resolve-NativeFfmpegPackagePath {
-    $packagesConfigPath = Join-Path $repoRoot 'src\NoiraPlayer.Native\packages.config'
-    [xml]$packagesConfig = Get-Content -LiteralPath $packagesConfigPath -Raw
-    $package = @($packagesConfig.packages.package) |
-        Where-Object { $_.id -eq 'FFmpegInteropX.UWP.FFmpeg' } |
-        Select-Object -First 1
-    if ($null -eq $package -or [string]::IsNullOrWhiteSpace([string]$package.version)) {
-        throw 'FFmpegInteropX.UWP.FFmpeg is not declared in Native packages.config.'
-    }
-
-    $version = [string]$package.version
-    $globalPackagesRoot = if ([string]::IsNullOrWhiteSpace($env:NUGET_PACKAGES)) {
-        Join-Path ([Environment]::GetFolderPath('UserProfile')) '.nuget\packages'
-    }
-    else {
-        $env:NUGET_PACKAGES
-    }
-    $candidates = @(
-        (Join-Path $repoRoot "src\NoiraPlayer.Native\packages\FFmpegInteropX.UWP.FFmpeg.$version"),
-        (Join-Path $globalPackagesRoot "ffmpeginteropx.uwp.ffmpeg\$version")
-    )
-
-    foreach ($candidate in $candidates) {
-        if ((Test-Path -LiteralPath (Join-Path $candidate 'include\libavcodec\avcodec.h')) -and
-            (Test-Path -LiteralPath (Join-Path $candidate 'runtimes\win-x64\native\avcodec.lib'))) {
-            return (Resolve-Path -LiteralPath $candidate).Path
-        }
-    }
-
-    throw ('Could not locate FFmpegInteropX.UWP.FFmpeg ' + $version + ' in repo-local or global NuGet package roots.')
-}
-
 function Build-NativePlaybackGraphHelper {
     param(
         [string]$OutputDirectory
     )
 
-    $vcvars = 'C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat'
-    if (-not (Test-Path -LiteralPath $vcvars)) {
-        $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-        $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-        $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
-    }
-
+    $compiler = Initialize-NativeCompiler
+    $nativeRoot = Join-Path $repoRoot 'src\NoiraPlayer.Native'
+    $ffmpegPackage = Resolve-NativeFfmpegPackagePath -RepoRoot $repoRoot
+    $libPath = Join-Path $ffmpegPackage 'runtimes\win-x64\native'
     New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
-    $ffmpegPackage = Resolve-NativeFfmpegPackagePath
-    Copy-Item -Path (Join-Path $ffmpegPackage 'runtimes\win-x64\native\*.dll') -Destination $OutputDirectory -Force
-    Copy-Item -LiteralPath (Get-AppRuntimePath) -Destination $OutputDirectory -Force
+    Get-ChildItem -LiteralPath $libPath -Filter '*.dll' -File | Copy-Item -Destination $OutputDirectory -Force
+    Copy-Item -LiteralPath (Resolve-AppRuntimePath) -Destination "$OutputDirectory\vcruntime140_app.dll" -Force
 
-    $include = '/I src\NoiraPlayer.Native /I "' + (Join-Path $ffmpegPackage 'include') + '"'
     $testName = if ($SubtitleTimelineOnly) { 'SubtitleTimelineTests' } else { 'NativePlaybackGraphHeadlessSmokeTests' }
     $sources = @(
         "tests\NoiraPlayer.Native.Tests\$testName.cpp",
@@ -369,17 +303,18 @@ function Build-NativePlaybackGraphHelper {
         'src\NoiraPlayer.Native\Media\SubtitleDecoder.cpp',
         'src\NoiraPlayer.Native\Media\SubtitleRenderer.cpp',
         'src\NoiraPlayer.Native\Media\PlaybackGraph.cpp'
-    ) -join ' '
-    $libs = 'd3d11.lib dxgi.lib d2d1.lib dwrite.lib d3dcompiler.lib xaudio2.lib windowsapp.lib avcodec.lib avformat.lib avutil.lib swresample.lib swscale.lib'
-    $libPath = Join-Path $ffmpegPackage 'runtimes\win-x64\native'
+    ) | ForEach-Object { Join-Path $repoRoot $_ }
+    $libs = 'd3d11.lib','dxgi.lib','d2d1.lib','dwrite.lib','d3dcompiler.lib','xaudio2.lib','windowsapp.lib',
+        'avcodec.lib','avformat.lib','avutil.lib','swresample.lib','swscale.lib'
     $helperExe = Join-Path $OutputDirectory "$testName.exe"
     # Match the default app build. The offscreen swap chain is still SDR.
-    $dv5 = if ($DisableDv5) { '' } else { '/DNOIRA_ENABLE_DV5 ' }
-    $command = '"' + $vcvars + '" >nul && cl /nologo /MP /DNOIRA_HEADLESS_MEDIA_TEST ' + $dv5 + '/std:c++20 /EHsc /DWIN32_LEAN_AND_MEAN /DWINRT_LEAN_AND_MEAN ' + $include + ' /Fo:"' + $OutputDirectory + '\\" ' + $sources + ' /Fe:"' + $helperExe + '" /link /LIBPATH:"' + $libPath + '" ' + $libs
+    $dv5 = @()
+    if (!$DisableDv5) { $dv5 += '/DNOIRA_ENABLE_DV5' }
 
-    Push-Location $repoRoot
+    Push-Location -LiteralPath $OutputDirectory
     try {
-        cmd /c $command | ForEach-Object { Write-Host $_ }
+        Invoke-NativeCompiler $compiler /MP /DNOIRA_HEADLESS_MEDIA_TEST @dv5 "/I$nativeRoot" "/I$ffmpegPackage\include" `
+            @sources "/Fe:$helperExe" /link "/LIBPATH:$libPath" @libs | ForEach-Object { Write-Host $_ }
         if ($LASTEXITCODE -ne 0) {
             throw 'Failed to build native playback graph helper.'
         }
@@ -490,29 +425,21 @@ function Assert-NativeNetworkReconnectRecovery {
         -RedirectStandardError $serverStderr
 
     try {
-        $ready = $false
-        for ($attempt = 0; $attempt -lt 50; $attempt++) {
+        # A cold PowerShell launch can take several seconds on busy QA hosts.
+        # This deadline applies only to server startup, before the playback scenario.
+        $startup = [Diagnostics.Stopwatch]::StartNew()
+        while ($true) {
             if ($server.HasExited) {
+                throw "Fault server for $artifactName exited before readiness with exit code $($server.ExitCode)."
+            }
+            if ($startup.Elapsed.TotalSeconds -ge 30) {
+                throw "Timed out after 30 seconds waiting for the fault server for $artifactName to become ready."
+            }
+            if ((Test-Path -LiteralPath $serverStdout) -and
+                (Get-Content -LiteralPath $serverStdout -Raw) -match 'faultServerReady') {
                 break
             }
-
-            $readyOutput = if (Test-Path -LiteralPath $serverStdout) {
-                Get-Content -LiteralPath $serverStdout -Raw | Out-String
-            }
-            else {
-                ''
-            }
-            if (-not [string]::IsNullOrWhiteSpace($readyOutput) -and
-                $readyOutput -match 'faultServerReady') {
-                $ready = $true
-                break
-            }
-
             Start-Sleep -Milliseconds 100
-        }
-
-        if (-not $ready) {
-            throw 'Deterministic network reconnect server did not become ready.'
         }
 
         $networkManifestPath = Join-Path $networkRoot 'manifest.json'
@@ -2415,8 +2342,9 @@ if ($SubtitleTimelineOnly) {
     try {
         node (Join-Path $repoRoot 'tests\NoiraPlayer.Native.Tests\create-subtitle-fixtures.cjs')
         if ($LASTEXITCODE) { throw 'Failed to create subtitle fixtures.' }
+        $ffmpeg = Resolve-NativeMediaTool ffmpeg.exe
         function Invoke-SubtitleMux {
-            ffmpeg -v error -y @args
+            & $ffmpeg -v error -y @args
             if ($LASTEXITCODE) { throw 'Failed to mux subtitle fixtures.' }
         }
         Invoke-SubtitleMux -f lavfi -i 'color=size=320x180:rate=5:duration=11' -g 10 -bf 0 '-c:v' libx264 clip.mp4
@@ -2625,7 +2553,7 @@ function New-NativePlaybackNonZeroStartSample {
     $sampleDirectory = Join-Path $smokeRoot 'samples'
     New-Item -ItemType Directory -Path $sampleDirectory -Force | Out-Null
     $samplePath = Join-Path $sampleDirectory 'native-headless-nonzero-start.ts'
-    $ffmpeg = 'C:\Program Files\FFmpeg\bin\ffmpeg.exe'
+    $ffmpeg = Resolve-NativeMediaTool ffmpeg.exe
 
     & $ffmpeg `
         -y `
@@ -2646,7 +2574,7 @@ function New-NativePlaybackNonZeroStartSample {
         throw 'Failed to generate the non-zero-start native timeline sample.'
     }
 
-    $ffprobe = 'C:\Program Files\FFmpeg\bin\ffprobe.exe'
+    $ffprobe = Resolve-NativeMediaTool ffprobe.exe
     $probeJson = & $ffprobe `
         -v error `
         -show_entries 'format=start_time,duration:stream=index,codec_type,start_time,duration' `

@@ -27,7 +27,11 @@ export function routeEvidence({status,stdout},live,count) {
     ...(validated ? {} : {reason:'route-probe-'+(expected[n]??'exit'),...(live ? {} : {cleanup:lines.at(-1)==='cleanup'})})};
 }
 
-export function runRoutes(root,folder,record,{qa,account,cases}) {
+export function routeTestsPresent(log) {
+  return required.every(name=>log.includes(name));
+}
+
+export function runRoutes(root,folder,record,{qa,account,cases,coreReport}) {
   const env={...process.env,DOTNET_CLI_TELEMETRY_OPTOUT:'1',DOTNET_CLI_UI_LANGUAGE:'en-US',VSLANG:'1033',DOTNET_NOLOGO:'1'};
   const dotnet=(args,input)=>spawnSync('dotnet',args,{cwd:root,env,encoding:'utf8',input,
     stdio:'pipe',windowsHide:true,timeout:180000,maxBuffer:8388608});
@@ -38,12 +42,14 @@ export function runRoutes(root,folder,record,{qa,account,cases}) {
     if(live && (!qa || !account?.username || !account?.password || !(account.lines instanceof Map) || !account.lines.has('main') || account.lines.size<2))
       return {status:'unverified',validated:false,reason:'requires-qa-main-and-alternate'};
     let corePassed;
-    if(!live) {
+    if(!live && coreReport) {
+      if(coreReport.status!=='pass'||!coreReport.routeTests) return invalid('route-core-tests');
+    } else if(!live) {
       const tests=dotnet(['test',core+'/NoiraPlayer.Core.Tests.csproj',...release,'--filter',
         suites.map(s=>'FullyQualifiedName~'+s).join('|'),'--logger','console;verbosity=normal']);
       const log=tests.stdout||'';
       corePassed=Number(log.match(/Passed:\s*(\d+)/)?.[1]);
-      if(tests.status!==0 || !(corePassed>=96) || log.includes('Skipped:') || !required.every(name=>log.includes(name)))
+      if(tests.status!==0 || !(corePassed>=96) || log.includes('Skipped:') || !routeTestsPresent(log))
         return invalid('route-core-tests');
     }
     built??=dotnet(['build',probe+'/RouteProbe.csproj',...release,'--verbosity','quiet']).status===0;
@@ -56,7 +62,7 @@ export function runRoutes(root,folder,record,{qa,account,cases}) {
   }
   for(const [name,live] of [['routes-bridge',false],['routes-live',true]]) {
     if(cases.includes(name)) record(name,()=>{
-      const evidence={environment:live?'bridge-live':'bridge-loopback',...run(live)};
+      const evidence={environment:live?'bridge-live':'bridge-loopback',...run(live),...(!live&&coreReport?{coreCase:'core-dotnet'}:{})};
       writeFileSync(join(folder,name+'.json'),JSON.stringify(evidence,null,2));
       return evidence;
     });

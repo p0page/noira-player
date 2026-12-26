@@ -91,7 +91,7 @@ int main(int argc, char** argv)
         static_assert(ReadAheadPolicy::XboxCapMiB(L"XBOX_SCARLETT_AN", L"Xbox Series S") == 32);
         static_assert(ReadAheadPolicy::XboxCapMiB(L"unknown", L"Xbox Series X") == 32);
         static_assert(ReadAheadPolicy::XboxCapMiB(L"", L"") == 32);
-#if !defined(_DEBUG) && !defined(NOIRA_XBOX_BUFFER_TRIAL)
+#if !defined(_DEBUG)
         static_assert(ReadAheadPolicy::XboxCapMiB(L"", L"Xbox Series X") == 32);
         static_assert(ReadAheadPolicy::XboxCapMiB(L"Xbox Series S", L"Xbox Series S") == 32);
 #endif

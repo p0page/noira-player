@@ -64,23 +64,13 @@ F1 注入输入投递异常、缺少应答、挂起和迟到应答，F2 核对�
 
 ## 界面卡死回归
 
-视频继续播放时 UI 线程仍可能失去响应。在仓库根目录用 PowerShell 运行以下桌面检查。确认本轮播放检查成功后再读取本轮产物，避免沿用旧结果。
+视频继续播放时 UI 线程仍可能失去响应。按[单例采集](playback-core-quality-validation.md#从-debug-播放页采集单个场景)准备 Debug 应用与本轮目录，计划参数使用 `--purpose ui-responsiveness --duration 120`，选择 `w3c/ui-freeze-regression-sintel`。保留应用窗口，导出时加 `-RequireQualityPass`。成功后再执行本轮看门狗检查。
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\Test-NoiraModernPlaybackQuality.ps1 `
-  -Configuration Debug -Platform x64 `
-  -ManifestPath docs\qa\playback-quality-reference-manifest.example.json `
-  -CaseId w3c/ui-freeze-regression-sintel -Purpose ui-responsiveness `
-  -DurationSeconds 120 -WaitSeconds 180 -RequireQualityPass -KeepRunning
-if ($LASTEXITCODE -ne 0) { throw '播放检查失败，请先检查本轮报告。' }
-
 Start-Sleep -Seconds 15
-$command = Get-Content docs\qa\private\modern-aot-playback-check-command-summary.local.json -Raw | ConvertFrom-Json
-$gate = Get-Content docs\qa\private\modern-aot-playback-check.local.json -Raw | ConvertFrom-Json
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\Test-NoiraUiResponsivenessEvidence.ps1 `
-  -WatchdogLogPath (Join-Path $command.localState 'ui-responsiveness.log') `
-  -QualityReportPath $gate.capturedReportPath `
-  -MinimumHealthySeconds 120 -MinimumPostReportHealthySeconds 10
+$command = Get-Content "$run\command.json" -Raw | ConvertFrom-Json
+$gate = Get-Content "$run\export.json" -Raw | ConvertFrom-Json
+pwsh -File tools/Test-NoiraUiResponsivenessEvidence.ps1 -WatchdogLogPath (Join-Path $command.localState 'ui-responsiveness.log') -QualityReportPath $gate.reports[0].outputPath -MinimumHealthySeconds 120 -MinimumPostReportHealthySeconds 10
 ```
 
 Xbox 上登录后浏览至少 15 分钟，完成三次浏览与原生播放往返。每次测试暂停、恢复、跳转、轨道菜单、停止和返回。至少一次自然播完后在一秒内操作控件。核对看门狗窗口、播放终态和实际响应。发生卡死时先保留本地转储，区分 UI 线程阻塞、网络超时和解码失败。

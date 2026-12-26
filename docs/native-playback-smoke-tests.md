@@ -24,6 +24,6 @@
 | HDR10，兼容显示模式 | HDR 已激活，交换链为 `R10G10B10A2_UNORM`，输出 `RGB_FULL_G2084_NONE_P2020`，电视确认 HDR10 |
 | HDR10，强制 SDR 或无兼容模式 | 检查色调映射、告警及 SDR 输出，不能显示 HDR 已开启 |
 | Dolby Vision 且存在兼容 HDR10 基础层 | 核对实际基础层与 HDR10 回退结果。不能宣称原生 DV 输出 |
-| 纯 DV Profile 5，无兼容基础层 | 明确报告不支持，不得静默换源或按 HDR10 播放 |
+| 纯 DV Profile 5，无兼容基础层 | 默认开启 DV5。首播和续播都需核实真实 Profile 5、硬解与 PQ RGB 输出。缺少扩展或显示证据时记未验证。仅显式 `-DisableDv5` 审核预案应拒播，不能静默换源 |
 
-优先检查 FFmpeg 流和数据包中的 `AV_PKT_DATA_DOVI_CONF`、profile、compatibility ID 和基层标志。混合源需逐条验证。当前验收只覆盖 HDR10 输出，HLG 转换和 DV 直通不从这些样本推断。
+优先检查 FFmpeg 流和数据包中的 `AV_PKT_DATA_DOVI_CONF`、profile、compatibility ID 和基层标志。混合源需逐条验证。分别记录解码、输出链路和实机显示。不能从 PQ RGB 样本推断 HLG 转换或 DV 直通。

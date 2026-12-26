@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { isDeepStrictEqual as same } from 'node:util';
 import { completeSchedule, idPattern, validateSet } from './emby-evidence.mjs';
-import { continuityLimits } from './remote-evidence.mjs';
+import { continuityLimits } from './baseline.mjs';
 
 const metrics=['videoMs','audioMs','firstFrameMs','maxGapMs','p99GapMs','drops','tailFreezeMs',
   'driftP99Ms','readWaitMs','maxSnapshotWaitMs','peakBytes','privatePeakBytes','workingSetPeakBytes',

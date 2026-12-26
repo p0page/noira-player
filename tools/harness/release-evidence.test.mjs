@@ -1,0 +1,141 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync, mkdirSync, writeFileSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {diagnostics,interruptedPosition,assessPlayback,assessRoutes} from './release-evidence.mjs';
+import {execFileSync} from 'node:child_process';
+import {digest,verifyRelease,releaseSource,recordPublish} from './identity.mjs';
+import {gate} from './policy.mjs';
+
+const epoch=1770000000000,version='1.2.3.0',nonce='a'.repeat(32);
+const login={username:'demo',serverUrl:'https://main.test:443',alternate:'https://alt.test',lines:['https://main.test:443','https://alt.test']};
+const target={itemId:'item',sourceId:'version'};
+const start=(pid,ms)=>({pid,started:String((BigInt(epoch+ms)+11644473600000n)*10000n)});
+const tag=(v,key=nonce)=>digest(key+'\n'+v);
+const session=(i,key=nonce)=>[tag(i?'https://alt.test':'https://main.test',key),tag(login.username,key)].join(' ');
+const action=(t,action,index)=>({t:t+epoch,action,index});
+const trace=(events,pid=123,key=nonce)=>events.map(([t,id,event],i)=>[epoch+t,pid,key,i+1,id,event].join(' '));
+const files=[['app','hash']];
+function fixture(){
+  const events=[],actions=[],data=['t 0 '+epoch];
+  const emit=(t,id,s)=>events.push([t,id,s]);
+  const input=(t,s)=>actions.push(action(t,s));
+  const open=(t,id,ticks,i=0)=>{
+    emit(t,id,'open '+session(i)+' '+tag(target.itemId)+' '+tag(target.sourceId)+' '+ticks+' 1 -1');
+    emit(t+1,id,'stream h264 1920x1080 30.000 range=Sdr primaries=bt709 transfer=bt709 dv=False profile=0 compatibility=0 hdr10base=False');
+    emit(t+2,id,'display status=Off available=False active=False tenBit=False format=B8 swap=RGB_FULL_G22_NONE_P709 input=RGB output=RGB validated=True');
+  };
+  let frames=0;
+  function samples(t,id,base,length) {
+    for(let m=0;m<=length;m+=500) {
+      const ticks=base+m*10000;
+      emit(t+m,id,'metrics '+[frames+=15,frames*1600,ticks].join(' '));
+      emit(t+m,id,'quality '+ticks+' 0 0 1 0 41.6 41.6 0 0 Playing');
+    }
+  }
+  emit(1,0,'launch '+version);emit(2,0,'session '+session(0));
+  ['launched','home','search-entry','search','card-click','source-select','play-click'].forEach((s,i)=>input(i+1,s));
+  open(10,1,0);samples(1000,1,0,30000);
+  input(31010,'pause');emit(31015,1,'paused 300000000');
+  input(32999,'resume');emit(33000,1,'resume 300000000');samples(33010,1,300000000,10000);
+  input(43020,'seek-right');input(43140,'seek-right');input(43260,'seek-left');
+  emit(43021,1,'seek-origin 400000000');emit(44000,1,'seek-start 500000000');
+  emit(44050,1,'seek-complete');emit(44051,1,'landing target=500000000 first=500000000 recovery=50 driftP99=0');
+  samples(44060,1,500000000,10000);
+  input(54065,'back');emit(54100,1,'returned');emit(54101,1,'stop-report accepted');
+  input(54200,'return-focus');input(54400,'return-key');input(56900,'source-select');input(57000,'replay-click');
+  open(60000,2,600000000);samples(60500,2,605000000,5000);
+  for(const [id,t,route,clock] of [[3,66000,1,660000000],[4,70500,0,705000000]]){
+    input(t-100,id===3?'route-outbound':'route-home');
+    emit(t-50,id,'route-check '+session(route).split(' ')[0]);
+    emit(t-20,id-1,'stop-continued '+id);
+    open(t,id,clock,route);
+    emit(t+15,id,'route-commit '+session(route).split(' ')[0]);
+    samples(t+500,id,clock+5000000,3500);
+  }
+  input(74600,'back');emit(74620,4,'stop-report accepted');emit(74621,4,'returned');
+  input(74650,'return-focus');input(74730,'return-key');input(74900,'returned');input(75000,'stopped');
+  for(let t=0;t<=75000;t+=40)data.push('v '+t*10000+' '+t,'a '+t*10000+' 10 480 0');
+  return {run:'1'.repeat(32),category:'sdr',target,login,observation:{data},events,
+    app:{files,version,starts:[start(123,0)],actions,lines:trace(events)}};
+}
+
+test('only a recent interrupted UI seek on the same source can supply the previous clock',()=>{
+  const {app,events}=fixture();
+  const rows=events.filter(([t])=>t<=44000);
+  const recover=(overrides={},pin=target,age=60000)=>interruptedPosition(
+    {...app,reason:'missing-seek-complete',lines:trace(rows),...overrides},login,pin,epoch+age);
+  assert.deepEqual(recover(),{lastTestTicks:400000000,interruptedAt:epoch+43010});
+  for(const changes of [{reason:'uia-timeout'},{restorePending:true},{actions:[]},{lines:app.lines},
+    {lines:trace(rows.slice(1))},{lines:trace(rows.filter(([t])=>t!==43010&&t!==42510))},
+    {lines:trace([...rows,[44001,1,'stop-report accepted']])}]) assert.equal(recover(changes),undefined);
+  assert.equal(recover({},{...target,sourceId:'foreign'}),undefined);
+  assert.equal(recover({},target,2000000),undefined);
+});
+
+test('Release assessment requires independent UI actions, actual opens, clocks, route commits and output',()=>{
+  const f=fixture();
+  const {release,lines}=assessPlayback(f);
+  assert.equal(release.status,'pass',JSON.stringify(release));
+  assert.equal(release.resumeToSampleMs,3500); // Includes the actual open, starting at the UI action.
+  assert.ok(release.route?.roundTrip);
+  assert.equal(release.run,undefined);
+  for(const value of [nonce,tag('item'),'main.test',login.username]) assert.ok(!JSON.stringify({release,lines}).includes(value));
+  const mutate=fn=>assessPlayback({...f,app:{...f.app,lines:trace(fn(structuredClone(f.events)))}}).release;
+  assert.equal(mutate(rows=>rows.filter(([,id,s])=>id!==4||!s.startsWith('route-commit'))).route.status,'unverified');
+  assert.equal(mutate(rows=>rows.map(([t,id,s])=>[t,id,id===3&&s.startsWith('route-commit')?'route-rollback':s])).route.status,'fail');
+  for(const [before,after] of [['660000000','1000000'],['705000000','1705000000']]) {
+    const r=mutate(rows=>rows.map(([t,id,s])=>[t,id,id>=3?s.replace(before,after):s]));
+    assert.equal(r.route.status,'fail');
+  }
+  assert.equal(mutate(rows=>rows.map(([t,id,s])=>[t,id,id===2?s.replace(tag('item'),tag('other')):s])).status,'fail');
+  assert.equal(mutate(rows=>rows.filter(([,id,s])=>id!==1||!s.startsWith('stop-report'))).status,'unverified');
+  assert.equal(assessPlayback({...f,observation:{data:f.observation.data.slice(0,3300)}}).release.route.status,'unverified');
+  assert.equal(assessPlayback({...f,app:{...f.app,actions:f.app.actions.filter(e=>e.action!=='card-click')}}).release.status,'unverified');
+});
+test('out of order, stale, incomplete, suspended or cross-process telemetry cannot be used',()=>{
+  const {app}=fixture();
+  for(const change of [app.lines.slice(1),app.lines.toSpliced(2,1),app.lines.map(l=>l.replace(' 123 ',' 124 ')),
+      app.lines.map(l=>l.replace('launch '+version,'launch 1.2.5.0')),app.lines.map(l=>l.replace('returned','system-suspending'))])
+    assert.equal(diagnostics(change,app.starts,version),undefined);
+  assert.equal(diagnostics(app.lines,[start(123,900)],version),undefined);
+});
+test('normal UI selection, restart into new process, persisted route and original restoration are separate facts',()=>{
+  const first=trace([[1,0,'launch '+version],[2,0,'session '+session(0)],[40,0,'session '+session(1)]]);
+  const key='c'.repeat(32);
+  const second=trace([[100,0,'launch '+version],[101,0,'session '+session(1,key)],[150,0,'session '+session(0,key)]],456,key);
+  const app={version,files,starts:[start(123,0),start(456,99)],lines:[...first,...second],actions:[
+    action(3,'restored',0),action(15,'route-select',1),action(41,'route-selected',1),action(99,'restarted'),
+    action(118,'route-persisted',1),action(130,'route-select',0),action(155,'route-selected',0),action(156,'route-restored',0)]};
+  assert.equal(assessRoutes(app,login).status,'pass');
+  assert.equal(assessRoutes({...app,lines:[...first,...second.slice(0,-1)]},login).status,'fail');
+  assert.equal(assessRoutes({...app,lines:[...first,...first]},login).status,'unverified');
+});
+test('an older or duplicate success cannot conceal a real failure',()=>{
+  const report={case:'remote-base',build:'b',run:'r',status:'fail'};
+  assert.equal(gate({cases:['remote-base']},[report,{...report,status:'pass'}],'b','r').status,'fail');
+});
+test('Release accepts only this worktree NativeAOT and Dv5 build pair',t=>{
+  const root=mkdtempSync(join(tmpdir(),'noira-release-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const app=join(root,'src/NoiraPlayer.App/bin/Dv5/x64/Release/net/win-x64/native');
+  const native=join(root,'src/NoiraPlayer.Native/x64/Release/NoiraPlayer.Native/Dv5');
+  mkdirSync(app,{recursive:true});mkdirSync(native,{recursive:true});
+  writeFileSync(join(app,'NoiraPlayer.App.exe'),'release');writeFileSync(join(native,'NoiraPlayer.Native.dll'),'dv');
+  const pair=(exe,dll)=>[['NoiraPlayer.App.exe',digest(exe)],['NoiraPlayer.Native.dll',digest(dll)]];
+  execFileSync('git',['init','-q'],{cwd:root});
+  writeFileSync(join(root,'src/NoiraPlayer.Native/Playback.vcxproj'),'native');
+  const project=join(root,'src/NoiraPlayer.App/App.csproj');
+  writeFileSync(project,'v1');
+  writeFileSync(join(root,'.gitignore'),'bin/\nx64/\n');
+  assert.ok(!verifyRelease(root,pair('release','dv')));
+  const source=releaseSource(root);
+  recordPublish(root,source);
+  assert.ok(verifyRelease(root,pair('release','dv')));
+  assert.ok(!verifyRelease(root,pair('debug','dv')));
+  assert.ok(!verifyRelease(root,pair('release','old')));
+  writeFileSync(project,'v2');
+  assert.ok(!verifyRelease(root,pair('release','dv')));
+  assert.throws(()=>recordPublish(root,source),/changed/);
+});

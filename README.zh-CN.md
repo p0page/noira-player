@@ -66,7 +66,7 @@
 - Visual Studio 2026，包含 UWP 开发工具、MSVC v145 和 Windows SDK 10.0.26100.0
 - .NET SDK 10、Node.js 22.12 及以上版本和 npm
 
-在仓库根目录打开 PowerShell，执行以下命令即可发布 Debug 版本、为当前用户注册应用并启动 Noira。注册时可能会关闭正在运行的 Noira。
+需要切换到 Debug 版本调试时，先关闭 Noira，在仓库根目录打开 PowerShell，执行以下命令发布、注册并启动应用。注册可能替换当前用户已安装的同标识应用。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Register-NoiraModernUwp.ps1 -Configuration Debug -Platform x64 -Launch
@@ -93,27 +93,27 @@ Noira 在 WebView2 中运行基于 React 和 TypeScript 的浏览界面。按下
 
 ## 开发与验证
 
-在仓库根目录运行核心模块和前端测试。
+在仓库根目录使用 Node 24 和 PowerShell 7 运行[统一测试入口](tools/harness/README.md)。首次还原依赖后，运行 `--module core` 检查 .NET、原生和 Web 单测、脚本、TypeScript 及共享协议。
 
 ```powershell
-dotnet test .\tests\NoiraPlayer.Core.Tests
+dotnet restore .\tests\NoiraPlayer.Core.Tests
+pwsh -NoProfile -File .\tools\quality-run\Restore-NativePackages.ps1 -Configuration Release
 npm --prefix .\src\NoiraPlayer.Web ci
-npm --prefix .\src\NoiraPlayer.Web test
+node tools/harness/run.mjs --module core
 ```
 
-[开发流程](docs/development-workflow.md)介绍了 Native AOT 发布、本机注册以及 Debug 和 Release 检查。修改解码、渲染或音画同步逻辑时，请参阅[播放质量验证指南](docs/qa/playback-core-quality-validation.md)。
+用 `--plan` 预览本次改动需要的检查。浏览器导航用 `--module focus`，本地多线路验证用 `--module routes`。
 
 <details>
-<summary>本机发布前检查</summary>
+<summary>完整 Windows 回归</summary>
 
-日常使用 `node tools/harness/run.mjs` [统一验收](tools/harness/README.md)。合并前 CutoverCheck 先检查 Release 再检查 Debug，并调用同一入口深测。PlaybackCheck 只做专项诊断。这些检查可能注册并启动应用，播放固定样本并产生观看进度。启用 Native AOT 时，IL2xxx 和 IL3xxx 警告会阻止发布。
+先按[运行前准备](tools/harness/README.md#运行前准备)确认已安装的 Release 包与当前代码匹配，并配置本地实验服务及测试账号。脚本从应用外部操作界面，不会自动安装或替换应用。全量回归会播放包含 Dolby Vision Profile 5 在内的指定片源，更新观看记录。
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Noira.ps1 -Target Check -Configuration Debug -Platform x64
-powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Noira.ps1 -Target Check -Configuration Release -Platform x64
-powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Noira.ps1 -Target PlaybackCheck -Configuration Debug -Platform x64
-powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Build-Noira.ps1 -Target CutoverCheck -Platform x64
+node tools/harness/run.mjs --full --target qa
 ```
+
+性能比较单独用 `--perf`。[开发流程](docs/development-workflow.md)介绍发布、注册和[播放专项诊断](docs/qa/playback-core-quality-validation.md)。启用 Native AOT 时，IL2xxx 和 IL3xxx 警告会阻止发布。
 
 </details>
 

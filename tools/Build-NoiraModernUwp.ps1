@@ -116,7 +116,20 @@ $buildArguments = @(
     '/v:minimal'
 ) + $buildProperties
 
+# Bind the normal published binaries to their inputs, outside the package.
+$recordRelease = $Target -eq 'Publish' -and $Configuration -eq 'Release' -and $EnableDv5 -and !$DisableAot -and
+    $projectFullPath -eq (Join-Path $repoRoot 'src\NoiraPlayer.App\NoiraPlayer.App.Modern.csproj') -and
+    $nativeProjectFullPath -eq (Join-Path $repoRoot 'src\NoiraPlayer.Native\NoiraPlayer.Native.vcxproj')
+if ($recordRelease) {
+    $identity = ([uri](Join-Path $PSScriptRoot 'harness\identity.mjs')).AbsoluteUri
+    $before = & node --input-type=module -e "import {releaseSource} from '$identity'; console.log(releaseSource(process.argv[1]))" $repoRoot
+    if ($LASTEXITCODE -ne 0 -or $before -notmatch '^[0-9A-F]{64}$') { throw 'Missing Release input digest' }
+}
 $buildOutput = Invoke-CapturedProcess $msbuild $buildArguments
 if ($Target -eq 'Publish' -and -not $DisableAot) {
     Assert-NoAotOrTrimWarnings $buildOutput
+}
+if ($recordRelease) {
+    Invoke-CheckedProcess 'node' @('--input-type=module', '-e',
+        "import {recordPublish} from '$identity'; recordPublish(process.argv[1],process.argv[2])", $repoRoot, $before)
 }

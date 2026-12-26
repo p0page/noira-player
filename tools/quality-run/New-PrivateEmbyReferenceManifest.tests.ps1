@@ -6,6 +6,15 @@ $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('private-emby-manifest-
 New-Item -ItemType Directory -Path $tempRoot | Out-Null
 
 try {
+    $parameters = (Get-Command $scriptPath).Parameters
+    foreach ($name in 'ServerUrl','Password','UserName') {
+        if ($parameters.ContainsKey($name)) { throw 'The offline converter must not accept login parameters.' }
+    }
+    $rejected = $false
+    try { & $scriptPath -OutputPath (Join-Path $tempRoot 'unused.json') }
+    catch { $rejected = $_.Exception.Message -like 'Offline metadata requires -ItemsJsonPath*' }
+    if (!$rejected) { throw 'Missing input must never trigger a remote lookup.' }
+
     $itemsPath = Join-Path $tempRoot 'items.json'
     $outputPath = Join-Path $tempRoot 'manifest.local.json'
     $validationPath = Join-Path $tempRoot 'manifest-validation.json'
@@ -26,6 +35,7 @@ try {
       "MediaSources": [
         {
           "Id": "sdr-source",
+          "DirectStreamUrl": "https://private-user:private-password@emby.example/media?api_key=fixture",
           "Name": "1080p SDR",
           "Bitrate": 3000000,
           "RunTimeTicks": 6000000000,
@@ -278,10 +288,7 @@ try {
         & $scriptPath `
             -ItemsJsonPath $itemsWithoutSourcesPath `
             -PlaybackInfoJsonDirectory $playbackInfoDir `
-            -OutputPath $expandedOutputPath `
-            -ServerUrl 'https://emby.example:443' `
-            -UserName 'private-user' `
-            -Password 'private-password'
+            -OutputPath $expandedOutputPath
         if (-not (Test-Path -LiteralPath $expandedOutputPath)) {
             throw 'New-PrivateEmbyReferenceManifest.ps1 did not write the expected PlaybackInfo-expanded manifest.'
         }
@@ -301,10 +308,7 @@ try {
 
         & $scriptPath `
             -ItemsJsonPath $itemsPath `
-            -OutputPath $outputPath `
-            -ServerUrl 'https://emby.example:443' `
-            -UserName 'private-user' `
-            -Password 'private-password'
+            -OutputPath $outputPath
         if (-not (Test-Path -LiteralPath $outputPath)) {
             throw 'New-PrivateEmbyReferenceManifest.ps1 did not write the expected manifest.'
         }

@@ -183,19 +183,6 @@ try
     cleanup = null;
     await Logout(sessionToClose);
     Require(server != null && server.Verified && notices == 1);
-#if DEBUG
-    // The isolated package uses a separate in-memory route directory. A real
-    // denial after local logout must expire it without touching the vault.
-    var isolatedSettings = new ApplicationDataContainer();
-    var isolatedVault = new PasswordVault();
-    var isolated = new ApplicationDataSessionStore(isolatedSettings, isolatedVault);
-    HarnessSession.Session = sessionToClose;
-    isolated.BeginRouteTest(sessionToClose);
-    var ticket = SessionRecovery.Shared.Capture(sessionToClose.LocalAccountId);
-    Require(await SessionValidation.CheckAsync(ticket, sessionToClose, isolated) == SessionRecovery.Result.Expired);
-    Require(await isolated.LoadAsync() == null && isolatedSettings.Values.Count == 0 &&
-        isolatedVault.Items.Count == 0 && SpinWait.SpinUntil(() => Volatile.Read(ref notices) == 2, 1000));
-#endif
     Console.WriteLine(stage);
     return 0;
 }

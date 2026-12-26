@@ -1,8 +1,8 @@
 # Inputs approved for the local x64 candidate. Never execute packaged code to inspect it.
-function Get-NoiraStoreDependencies([string]$Root) {
+function Get-NoiraStoreDependencies([string]$Root, [ValidateSet('Dv5','Modern')][string]$Flavor = 'Dv5') {
     $native = Join-Path $Root 'src\NoiraPlayer.Native'
     $web = Join-Path $Root 'src\NoiraPlayer.Web'
-    $assets = Get-Content -Raw -LiteralPath "$Root\src\NoiraPlayer.App\obj\Modern\project.assets.json" | ConvertFrom-Json
+    $assets = Get-Content -Raw -LiteralPath "$Root\src\NoiraPlayer.App\obj\$Flavor\project.assets.json" | ConvertFrom-Json
     $packages = ([xml](Get-Content -Raw -LiteralPath "$native\packages.config")).packages.package
     $versions = [ordered]@{}
     $notices = [ordered]@{ 'LICENSE' = "$Root\LICENSE"; 'NOTICE.md' = "$Root\NOTICE.md" }

@@ -116,6 +116,13 @@ namespace NoiraPlayer.App
 #if DEBUG
                     HarnessSession.Initialize(e.Arguments);
 #endif
+                    try
+                    {
+                        var v = Package.Current.Id.Version;
+                        PlaybackEvents.Start(ApplicationData.Current.LocalFolder.Path,
+                            FormattableString.Invariant($"{v.Major}.{v.Minor}.{v.Build}.{v.Revision}"));
+                    }
+                    catch (Exception) { /* Storage and diagnostic metadata are optional. */ }
                     rootFrame.Navigate(typeof(MainPage), e.Arguments);
                     if (rootFrame.Content is MainPage browser) _browser = new WeakReference<MainPage>(browser);
                 }
@@ -159,6 +166,7 @@ namespace NoiraPlayer.App
                 if (Window.Current.Content is Frame { Content: MainPage browser })
                     browser.SuspendReadyCheck();
                 _gamepadDeviceRegistry.Stop();
+                PlaybackEvents.Current?.Emit(0, "system-suspending");
 #if DEBUG
                 HarnessSession.Mark("system-suspending");
 #endif

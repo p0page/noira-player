@@ -19,22 +19,13 @@ public sealed class ModernToolTargetingContractTests
     }
 
     [Fact]
-    public void Modern_Build_And_Playback_Gates_Run_Tooling_On_Net10()
+    public void Modern_Scripts_Use_Default_Target_And_Net10_Playback_Tools()
     {
         var buildScript = ReadRepositoryFile("tools", "Build-Noira.ps1");
-        var playbackScript = ReadRepositoryFile("tools", "Test-NoiraModernPlaybackQuality.ps1");
         var playbackCliSmokeScript = ReadRepositoryFile("tools", "quality-run", "run-playback-quality-cli-smoke-test.ps1");
 
         Assert.DoesNotContain("NoiraEnableModernToolTarget", buildScript, StringComparison.Ordinal);
         Assert.DoesNotContain("NoiraEnableModernCoreTarget", buildScript, StringComparison.Ordinal);
-        Assert.Contains("'-f'", buildScript, StringComparison.Ordinal);
-        Assert.Contains("'net10.0'", buildScript, StringComparison.Ordinal);
-
-        Assert.DoesNotContain("NoiraEnableModernToolTarget", playbackScript, StringComparison.Ordinal);
-        Assert.DoesNotContain("NoiraEnableModernCoreTarget", playbackScript, StringComparison.Ordinal);
-        Assert.Contains("'--framework'", playbackScript, StringComparison.Ordinal);
-        Assert.Contains("'net10.0'", playbackScript, StringComparison.Ordinal);
-
         Assert.Contains("bin\\Debug\\net10.0\\NoiraPlayer.PlaybackQuality.Cli.dll", playbackCliSmokeScript, StringComparison.Ordinal);
         Assert.DoesNotContain("bin\\Debug\\net9.0\\NoiraPlayer.PlaybackQuality.Cli.dll", playbackCliSmokeScript, StringComparison.Ordinal);
     }
