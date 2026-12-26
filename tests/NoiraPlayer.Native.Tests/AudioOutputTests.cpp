@@ -57,6 +57,59 @@ void CheckLayout(uint32_t mask, AudioOutput output)
     av_channel_layout_uninit(&codec.ch_layout);
 }
 
+void CheckPlaybackClock()
+{
+    AudioPlaybackClock clock;
+    assert(!clock.Position(0));
+    constexpr uint64_t origin = 48'000;
+    constexpr int64_t start = 21'000'000;
+    clock.Start(start, origin);
+    assert(clock.Position(0) == start);
+
+    // Fractional sample durations and rounded MKV timestamps must not accumulate error.
+    for (uint64_t i = 0; i < 480; ++i)
+    {
+        auto const pts = start + static_cast<int64_t>(i * 1024 * 1000 / 48'000) * 10'000;
+        clock.Complete(pts, 1024);
+    }
+    auto samples = origin + 480 * 1024;
+    auto ticks = start + 102'400'000;
+    assert(clock.Position(samples) == ticks);
+    auto complete = [&](int64_t gap)
+    {
+        clock.Complete(ticks + gap, 960);
+        samples += 960;
+        ticks += 200'000;
+    };
+
+    // A spike, a backwards timestamp and inconsistent jumps cannot move the clock.
+    for (auto gap : { 100'000'000, 0, -5'000'000, -5'000'000, -5'000'000,
+        5'000'000, 6'000'000, 7'000'000, 0 })
+    {
+        complete(gap);
+        assert(clock.Position(samples) == ticks);
+    }
+
+    for (auto gap : { 5'000'000, 15'000'000, 100'000'000 })
+    {
+        complete(gap);
+        complete(gap + 10'000);
+        assert(clock.Position(samples) == ticks);
+        complete(gap);
+        ticks += gap;
+        assert(clock.Position(samples) == ticks);
+        complete(0);
+        assert(clock.Position(samples + 480) == ticks + 100'000);
+    }
+
+    // A new voice or seek must not inherit a pending correction.
+    complete(10'000'000);
+    complete(10'000'000);
+    clock.Start(0, samples);
+    clock.Complete(10'000'000, 960);
+    assert(clock.Position(samples + 960) == 200'000);
+}
+
 void CheckDevice()
 {
     Microsoft::WRL::ComPtr<IXAudio2> engine;
@@ -98,6 +151,27 @@ void CheckDevice()
         assert(!renderer.CurrentPositionTicks());
         renderer.Stop();
     }
+
+    // Queue both sides of a gap while paused. The future PTS must take
+    // effect only when XAudio2 consumes the corresponding samples.
+    auto output = renderer.Open(0, true, 3);
+    DecodedAudioFrame frame{48000,output.Channels,960,AudioSampleFormat::Float,0};
+    frame.PcmData.resize(frame.SampleCount * output.Channels * sizeof(float));
+    renderer.Start();
+    renderer.Pause();
+    assert(renderer.SubmitFrame(frame));
+    for (int i = 1; i <= 4; ++i)
+    {
+        frame.PositionTicks = 15'000'000 + i * 200'000;
+        assert(renderer.SubmitFrame(frame));
+    }
+    assert(renderer.CurrentPositionTicks() == 0);
+    renderer.Resume();
+    for (int i = 0; i < 100 && renderer.QueuedBufferCount(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    assert(!renderer.QueuedBufferCount());
+    assert(renderer.CurrentPositionTicks() == 16'000'000);
+    renderer.Stop();
 }
 
 int main(int argc, char**)
@@ -115,6 +189,7 @@ int main(int argc, char**)
     }
     assert(A::Select(0,0x63f,8).Channels == 2 && A::Select(0x3f,0,6).Channels == 2);
     assert(A::Select(0x3f,0x63f,6).Channels == 2);
+    CheckPlaybackClock();
     if (argc > 1) CheckDevice();
     std::cout << "AudioOutputTests passed." << std::endl;
 }

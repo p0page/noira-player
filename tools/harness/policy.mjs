@@ -11,7 +11,7 @@ export const localCases=Object.values(localGroups).flat();
 const matrix=['codec-matrix',...Object.keys(remoteSlots)];
 export const fixtures=['normal','navigation','controls','freeze','mute','late','hdr'].map(s=>'fixture-'+s);
 export const coreCases=['core-dotnet','core-units','core-tools','web-types'];
-export const nativeScenarios=['deep-resume','cancel-open','stalled-playback','burst-playback','slow-playback','surround-playback','mkv-recovery'];
+export const nativeScenarios=['deep-resume','cancel-open','stalled-playback','burst-playback','slow-playback','surround-playback','mkv-recovery','av-sync-recovery'];
 export const nativeMatrixSources=['AudioOutputTests.cpp','HttpMediaInputTests.cpp','NativePlaybackGraphHeadlessSmokeTests.cpp'];
 const modules={
   fixtures, core:[...coreCases,'focus-logic'],
