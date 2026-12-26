@@ -4,6 +4,9 @@ import { accessDenied, EmbyRequestError } from '../embyError';
 import { afterPlayback, type HomeRow } from './homeCatalog';
 
 type Outcome = HostPlaybackReportEvent['outcome'];
+// Native FinishAsync waits up to 6500 ms. Allow its receipt to reach the WebView
+// before treating a matching (possibly still unwatched) position as confirmation.
+const reportWindowMs = 7_000;
 interface Stop {
   item: MediaItem;
   position: number;
@@ -35,13 +38,16 @@ export class PlaybackProgress {
   report({playbackId, outcome}: HostPlaybackReportEvent) {
     if (this.launch?.id === playbackId) {
       this.launch.outcome = outcome;
-      return;
+      return false;
     }
     const stop = [...this.stops.values()].find(s => s.playbackId === playbackId);
-    if (!stop || stop.outcome) return;
+    if (!stop || stop.outcome) return false;
     stop.outcome = outcome;
     if (outcome === 'denied') this.deny(stop);
     else if (stop.deferred) void stop.check?.();
+    // A successful stop POST can follow the return event and the first read.
+    // Only a new acknowledgement for a still-current stop can change Next Up.
+    return outcome === 'accepted' && !this.hasNewerStop(stop.item, stop.revision);
   }
 
   private deny(stop: Stop) {
@@ -70,6 +76,10 @@ export class PlaybackProgress {
 
   clearStops() {
     this.launch = undefined;
+    this.clearHistory();
+  }
+
+  private clearHistory() {
     for (const key of [...this.stops.keys()]) this.forget(key);
   }
 
@@ -135,7 +145,7 @@ export class PlaybackProgress {
         // A delayed stop POST can itself change LastPlayedDate. Wait past the
         // report deadline and never treat the old launch value alone as a new action.
         const prior = item.resumeBase ? item.resumeBase.ticks : item.startPositionTicks;
-        const later = raw !== prior && card.lastPlayedAt != null && card.lastPlayedAt > stop.stoppedAt + 7_000 &&
+        const later = raw !== prior && card.lastPlayedAt != null && card.lastPlayedAt > stop.stoppedAt + reportWindowMs &&
           card.lastPlayedAt <= Date.now() && card.lastPlayedAt > (item.lastPlayedAt ?? 0);
         if (raw != null && Number.isSafeInteger(raw) && raw >= 0 &&
             (later || (stop.position === 0 ? raw === 0 : raw > 0 && Math.abs(raw - stop.position) <= 20_000_000)))
@@ -148,12 +158,14 @@ export class PlaybackProgress {
         pending = false;
       }
     };
-    for (const ms of [5_000, 30_000, 120_000]) stop.timers.push(setTimeout(stop.check, ms));
+    const first = stop.playbackId && !stop.outcome ? reportWindowMs : 5_000;
+    for (const ms of [first, 30_000, 120_000]) stop.timers.push(setTimeout(stop.check, ms));
   }
 
   reconcileResume(rows: HomeRow[], denied: boolean) {
     if (denied) {
-      this.clearStops();
+      // This read owns the history, never an independent, later native launch.
+      this.clearHistory();
       return rows;
     }
     const recent = this.pendingStops();
@@ -161,7 +173,7 @@ export class PlaybackProgress {
       if (recent.slice(i + 1).some(later => later.item.id === stop.item.id ||
         (stop.item.seriesId && later.item.seriesId === stop.item.seriesId))) continue;
       const previous = recent.slice(0, i).filter(e => stop.item.seriesId && e.item.seriesId === stop.item.seriesId);
-      rows = afterPlayback(rows, stop.item, stop.position, previous.map(e => e.item.id));
+      rows = afterPlayback(rows, stop.item, stop.position, { priorStops:previous.map(e => e.item.id) });
     }
     return rows;
   }

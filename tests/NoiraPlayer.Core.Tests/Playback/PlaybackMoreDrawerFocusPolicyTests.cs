@@ -4,6 +4,9 @@ using System.IO;
 using System.Linq;
 using System.Xml.Linq;
 using Xunit;
+using Field = NoiraPlayer.Core.Playback.PlaybackMoreDrawerFocusTarget;
+using Direction = NoiraPlayer.Core.Playback.PlaybackMoreDrawerFocusDirection;
+using Target = NoiraPlayer.Core.Playback.PlaybackTransportFocusTarget;
 
 namespace NoiraPlayer.Core.Tests.Playback;
 
@@ -37,7 +40,24 @@ public sealed class PlaybackMoreDrawerFocusPolicyTests
             Assert.Null(layer.Attribute("Height"));
         }
 
-        Assert.Null(Named("MoreMenuViewport").Attribute("Padding"));
+        // Alternative content shares the same fitted viewport, close button and glow gutter.
+        var drawer = Named("MoreDrawer");
+        var viewport = Named("MoreMenuViewport");
+        Assert.Contains(drawer, viewport.Ancestors());
+        Assert.Single(drawer.Descendants(), node => node.Name.LocalName == "Viewbox");
+        foreach (var name in new[] { "PlaybackSettings", "OptionsTitle", "CloseOptionsButton", "ChoiceRows", "ChoiceDescription" })
+            Assert.Contains(viewport, Named(name).Ancestors());
+        // A shortcut is a sibling presentation, never a picker inside settings.
+        Assert.Same(Named("PlaybackSettings").Parent, Named("ChoiceRows").Parent);
+        foreach (var name in new[] { "RouteButton", "SourceButton", "AudioButton", "SubtitleButton", "MoreButton" })
+            Assert.Equal("Option_OnClick", Named(name).Attribute("Click")!.Value);
+        var close = Named("CloseOptionsButton");
+        Assert.Equal("CloseOptions_OnClick", close.Attribute("Click")!.Value);
+        Assert.Equal("False", close.Attribute("IsTabStop")!.Value);
+        Assert.Equal("关闭", close.Attribute("AutomationProperties.Name")!.Value);
+        Assert.Equal("Collapsed", Named("ChoiceRows").Attribute("Visibility")!.Value);
+        Assert.Equal("Wrap", Named("ChoiceDescription").Attribute("TextWrapping")!.Value);
+        Assert.Null(viewport.Attribute("Padding"));
         Assert.Equal("{StaticResource TvPlaybackMoreMenuPadding}", Named("MoreMenuPanel").Attribute("Padding")!.Value);
         var padding = Resource("TvPlaybackMoreMenuPadding").Value.Split(',').Select(int.Parse).ToArray();
         var margin = Resource("OrbitLayer").Elements().Single(e => e.Attribute("Property")?.Value == "Margin");
@@ -45,109 +65,87 @@ public sealed class PlaybackMoreDrawerFocusPolicyTests
         Assert.True(padding[0] >= bleed && padding[2] >= bleed && padding[3] >= bleed);
     }
 
-    [Fact]
-    public void Default_Target_Uses_First_Enabled_Stream_Control()
-    {
-        var target = PlaybackMoreDrawerFocusPolicy.GetDefaultTarget(
-            sourceEnabled: false,
-            audioEnabled: true,
-            subtitlesEnabled: true);
+    internal sealed record Row(Field Kind, bool Enabled = true, bool Selected = false, string? Key = null) : IPlaybackDrawerItem;
 
-        Assert.Equal(PlaybackMoreDrawerFocusTarget.Audio, target);
+    internal static Row[] Settings(bool source = true, bool audio = true, bool subtitles = true, bool encoding = false) =>
+        [new(Field.Source, source), new(Field.Audio, audio), new(Field.Subtitles, subtitles),
+            new(Field.SubtitleEncoding, subtitles && encoding), new(Field.Info)];
+
+    [Theory]
+    [InlineData(true, true, true, Field.Source)]
+    [InlineData(false, true, true, Field.Audio)]
+    [InlineData(false, false, true, Field.Subtitles)]
+    [InlineData(false, false, false, Field.Info)]
+    public void More_focus_uses_first_available_control_without_expanding_it(bool source, bool audio, bool subtitles, Field first)
+    {
+        var rows = Settings(source, audio, subtitles);
+        var index = PlaybackMoreDrawerFocusPolicy.Entry(rows);
+        Assert.Equal(first, rows[index].Kind);
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public void Settings_skip_disabled_rows_and_reach_encoding_only_when_available(bool subtitles, bool encoding)
+    {
+        var rows = Settings(false, true, subtitles, encoding);
+        var order = subtitles ? encoding ? new[] { 1, 2, 3, 4 } : [1, 2, 4] : [1, 4];
+        Assert.Equal(order[0], PlaybackMoreDrawerFocusPolicy.Move(0, Direction.Down, rows));
+        for (var i = 0; i < order.Length; i++)
+        {
+            Assert.Equal(order[Math.Min(order.Length - 1, i + 1)], PlaybackMoreDrawerFocusPolicy.Move(order[i], Direction.Down, rows));
+            Assert.Equal(order[Math.Max(0, i - 1)], PlaybackMoreDrawerFocusPolicy.Move(order[i], Direction.Up, rows));
+        }
+    }
+
+    [Theory]
+    [InlineData(Target.Route, 2, 0)]
+    [InlineData(Target.Route, 20, 19)]
+    [InlineData(Target.Route, 20, 12)]
+    [InlineData(Target.Source, 2, -1)]
+    [InlineData(Target.Retry, 2, -1)]
+    public void Choices_focus_the_current_route_or_safe_first_action_and_never_activate_on_entry(
+        Target origin, int count, int selected)
+    {
+        var rows = Enumerable.Range(0, count).Select(i => new Row(Field.Choice, Selected:i == selected)).ToList();
+        var expected = Math.Max(selected, 0);
+        var nav = new PlaybackTransportNavigation();
+        nav.OpenDrawer(origin);
+        Assert.Equal(expected, PlaybackMoreDrawerFocusPolicy.Entry(rows));
+        Assert.Equal(origin, nav.CloseDrawer(Target.Pause));
+        Assert.Equal(expected, PlaybackMoreDrawerFocusPolicy.Move(null, Direction.Down, rows));
+        for (var i = 0; i < count; i++)
+        {
+            Assert.Equal(Math.Max(0, i - 1), PlaybackMoreDrawerFocusPolicy.Move(i, Direction.Up, rows));
+            Assert.Equal(Math.Min(count - 1, i + 1), PlaybackMoreDrawerFocusPolicy.Move(i, Direction.Down, rows));
+        }
     }
 
     [Fact]
-    public void Default_Target_Falls_Back_To_Info_When_No_Stream_Control_Is_Enabled()
+    public void Directory_Refresh_Preserves_Focus_By_Key_Independently_Of_The_New_Current_Route()
     {
-        var target = PlaybackMoreDrawerFocusPolicy.GetDefaultTarget(
-            sourceEnabled: false,
-            audioEnabled: false,
-            subtitlesEnabled: false);
-
-        Assert.Equal(PlaybackMoreDrawerFocusTarget.Info, target);
+        Row[] rows = [new(Field.Choice, Selected: true, Key: "b"),
+            new(Field.Choice, Enabled: false, Key: "c"), new(Field.Choice, Key: "a")];
+        Assert.Equal(2, PlaybackMoreDrawerFocusPolicy.Entry(rows, "a"));
+        Assert.Equal(0, PlaybackMoreDrawerFocusPolicy.Entry(rows, "c"));
+        Assert.Equal(0, PlaybackMoreDrawerFocusPolicy.Entry(rows, "removed"));
+        Assert.Equal(0, PlaybackMoreDrawerFocusPolicy.Entry(rows));
     }
 
     [Fact]
-    public void Down_Skips_Disabled_Targets_And_Stops_At_Info()
+    public void Closed_or_empty_lists_never_accept_stale_entry()
     {
-        var first = PlaybackMoreDrawerFocusPolicy.Move(
-            PlaybackMoreDrawerFocusTarget.Source,
-            PlaybackMoreDrawerFocusDirection.Down,
-            sourceEnabled: false,
-            audioEnabled: true,
-            subtitlesEnabled: false);
-
-        var second = PlaybackMoreDrawerFocusPolicy.Move(
-            first,
-            PlaybackMoreDrawerFocusDirection.Down,
-            sourceEnabled: false,
-            audioEnabled: true,
-            subtitlesEnabled: false);
-
-        var third = PlaybackMoreDrawerFocusPolicy.Move(
-            second,
-            PlaybackMoreDrawerFocusDirection.Down,
-            sourceEnabled: false,
-            audioEnabled: true,
-            subtitlesEnabled: false);
-
-        Assert.Equal(PlaybackMoreDrawerFocusTarget.Audio, first);
-        Assert.Equal(PlaybackMoreDrawerFocusTarget.Info, second);
-        Assert.Equal(PlaybackMoreDrawerFocusTarget.Info, third);
-    }
-
-    [Fact]
-    public void Encoding_Row_Is_Between_Subtitles_And_Info_Only_For_Active_Sidecars()
-    {
-        static PlaybackMoreDrawerFocusTarget Move(PlaybackMoreDrawerFocusTarget current, bool down) =>
-            PlaybackMoreDrawerFocusPolicy.Move(current, down ? PlaybackMoreDrawerFocusDirection.Down :
-                PlaybackMoreDrawerFocusDirection.Up, true, true, true, encodingEnabled: true);
-
-        Assert.Equal(PlaybackMoreDrawerFocusTarget.SubtitleEncoding, Move(PlaybackMoreDrawerFocusTarget.Subtitles, true));
-        Assert.Equal(PlaybackMoreDrawerFocusTarget.Info, Move(PlaybackMoreDrawerFocusTarget.SubtitleEncoding, true));
-        Assert.Equal(PlaybackMoreDrawerFocusTarget.SubtitleEncoding, Move(PlaybackMoreDrawerFocusTarget.Info, false));
-        Assert.Equal(PlaybackMoreDrawerFocusTarget.Subtitles, Move(PlaybackMoreDrawerFocusTarget.SubtitleEncoding, false));
-    }
-
-    [Fact]
-    public void Down_From_Subtitles_Moves_To_Info_Without_Encoding()
-    {
-        var target = PlaybackMoreDrawerFocusPolicy.Move(
-            PlaybackMoreDrawerFocusTarget.Subtitles,
-            PlaybackMoreDrawerFocusDirection.Down,
-            sourceEnabled: true,
-            audioEnabled: true,
-            subtitlesEnabled: true);
-
-        Assert.Equal(PlaybackMoreDrawerFocusTarget.Info, target);
-    }
-
-    [Fact]
-    public void Up_Skips_Disabled_Targets_And_Stops_At_First_Enabled_Target()
-    {
-        var first = PlaybackMoreDrawerFocusPolicy.Move(
-            PlaybackMoreDrawerFocusTarget.Info,
-            PlaybackMoreDrawerFocusDirection.Up,
-            sourceEnabled: false,
-            audioEnabled: true,
-            subtitlesEnabled: true);
-
-        var second = PlaybackMoreDrawerFocusPolicy.Move(
-            first,
-            PlaybackMoreDrawerFocusDirection.Up,
-            sourceEnabled: false,
-            audioEnabled: true,
-            subtitlesEnabled: true);
-
-        var third = PlaybackMoreDrawerFocusPolicy.Move(
-            second,
-            PlaybackMoreDrawerFocusDirection.Up,
-            sourceEnabled: false,
-            audioEnabled: true,
-            subtitlesEnabled: true);
-
-        Assert.Equal(PlaybackMoreDrawerFocusTarget.Subtitles, first);
-        Assert.Equal(PlaybackMoreDrawerFocusTarget.Audio, second);
-        Assert.Equal(PlaybackMoreDrawerFocusTarget.Audio, third);
+        var navigation = new PlaybackTransportNavigation();
+        navigation.OpenDrawer(Target.Route);
+        int generation = navigation.DrawerGeneration;
+        var empty = PlaybackMoreDrawerFocusPolicy.Entry([]);
+        Assert.False(navigation.CanEnterDrawer(generation, false, null, empty));
+        Assert.False(navigation.CanEnterDrawer(generation, false, 2, 0));
+        Assert.True(navigation.CanEnterDrawer(generation, false, null, 2));
+        Assert.Equal(Target.Route, navigation.CloseDrawer(Target.Pause));
+        navigation.OpenDrawer(Target.Source);
+        Assert.False(navigation.CanEnterDrawer(generation, false, null, 2));
+        Assert.Equal(Target.Source, navigation.CloseDrawer(Target.Pause));
     }
 }

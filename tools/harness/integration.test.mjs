@@ -153,6 +153,11 @@ test('new scopes, raw buttons, page navigation shortcuts and native controls req
   const xaml=Object.values(nativeRegions).flat().map(name=>'<Button x:Name="'+name+'"/>').join('');
   assert.deepEqual(auditXaml(xaml),[]);
   assert.ok(auditXaml(xaml+'<Button/>').length);
+  const close='<Button x:Name="CloseOptionsButton"/>';
+  assert.deepEqual(auditXaml(xaml.replace(close,'')),['missing-native:CloseOptionsButton']);
+  assert.deepEqual(auditXaml(xaml+close),['unmapped-native:CloseOptionsButton']);
+  const extra='<Button x:Name="Other" IsTabStop="False" Click="More_OnClick" AutomationProperties.Name="关闭"/>';
+  assert.deepEqual(auditXaml(xaml+extra),['unmapped-native:Other']);
 });
 
 test('a pointer shortcut requires a real same-scope owner and must not acquire tab or spatial focus',()=>{

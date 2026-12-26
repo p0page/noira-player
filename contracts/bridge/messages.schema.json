@@ -114,6 +114,7 @@
         },
         "servers": {"type": "array", "items": {"$ref": "#/$defs/SavedServer"}},
         "activeServerId": {"type": "string"},
+        "reauthServerId": {"type": "string"},
         "revision": {"type": "string"},
         "reportHome": {
           "type": "boolean"

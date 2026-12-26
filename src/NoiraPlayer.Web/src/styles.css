@@ -893,10 +893,6 @@ button .play-orbit svg {
 
 .home-page__empty {
   display: flex;
-  align-items: flex-start;
-  min-height: 180px;
-  margin: var(--space-lg) var(--tv-safe) 0 0;
-  padding-top: var(--space-md);
   color: var(--text-muted);
 }
 
@@ -1007,30 +1003,36 @@ input[data-native-editing]::placeholder { opacity: 0; }
   color: var(--text-muted);
 }
 
-.library-page__status[role="alert"] {
-  color: var(--error);
-}
-
-.library-page__recovery {
+.catalog-recovery {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-md);
+  gap: 1.25em;
   margin-top: var(--space-lg);
 }
 
-.library-page__recovery .library-page__status {
-  margin: 0;
+.catalog-recovery p { margin: 0; }
+.catalog-recovery p:first-child { color: var(--text); font-weight: 600; }
+.catalog-recovery .catalog-recovery__hint { margin-top: .64em; color: var(--text-muted); }
+.catalog-recovery__retry {
+  min-height: 0;
+  font-size: 1em;
+  border-radius: 3em;
 }
+.catalog-recovery__retry .play-orbit svg { width: .82em; height: .82em; margin: 0; }
 
-.library-page__recovery-scope {
-  width: max-content;
+/* Empty Home has no rails to supply the safe area or an entry target. */
+.home-page > :is(.catalog-recovery, .home-page__empty) {
+  margin: 0 var(--page-inset);
+  min-height: calc(100vh - 2 * var(--bar-height));
+  padding-block: var(--space-lg);
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  text-wrap: balance;
 }
-
-.library-page__retry {
-  min-width: 120px;
-  padding: 0 20px;
-}
+.home-page .catalog-recovery p:first-child { font-size: 1.38em; }
 
 .library-page__loading-more {
   margin: var(--space-md) 0 0;

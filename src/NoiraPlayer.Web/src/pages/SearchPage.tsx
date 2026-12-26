@@ -13,8 +13,10 @@ import {
   useBrowseShellTextInputEngagement,
 } from '../components/BrowseShell';
 import { useNoiraFocusScope } from '../focus/FocusProvider';
-import { Focusable, useFocusableInput } from '../focus/Focusable';
+import { CatalogRecovery } from '../components/CatalogRecovery';
+import { useFocusableInput } from '../focus/Focusable';
 import { restoreProps, useContentFocus } from '../focus/usePageFocus';
+import type { ReturnIntent } from '../focus/entryPolicy';
 import { FocusScope } from '../focus/FocusScope';
 import type { FocusTarget } from '../navigation/routes';
 import type { MediaItem } from '../types';
@@ -93,7 +95,7 @@ export function SearchPage({
     }
   }
 
-  async function runSearch(candidate: string) {
+  async function runSearch(candidate: string, retry?: ReturnIntent) {
     const normalizedQuery = candidate.trim();
     if (!normalizedQuery) {
       return;
@@ -110,8 +112,12 @@ export function SearchPage({
         return;
       }
 
-      setItems(normalizeItems(result));
+      const matches = normalizeItems(result);
+      setItems(matches);
       setStatus('ready');
+      if (retry?.current()) restoreFocus(matches.length
+        ? { scopeKey: resultsScopeKey, focusKey: getSearchResultsFocusKey(matches[0].id) }
+        : { scopeKey: inputScopeKey, focusKey: inputFocusKey });
     } catch (cause) {
       if (requestIdRef.current !== requestId) {
         return;
@@ -119,6 +125,7 @@ export function SearchPage({
 
       setItems([]);
       setStatus(accessDenied(cause) ? 'denied' : 'error');
+      if (retry?.current()) restoreFocus({ scopeKey: retryScopeKey, focusKey: retryFocusKey });
     }
   }
 
@@ -188,26 +195,14 @@ export function SearchPage({
         </p>
       ) : null}
       {status === 'error' || status === 'denied' ? (
-        <div className="library-page__recovery">
-          <p className="library-page__status" role="alert">
-            {status === 'denied' ? t('服务器拒绝访问，请检查账户权限。') : t('搜索失败，请重试。')}
-          </p>
-          <FocusScope
-            className="library-page__recovery-scope"
-            defaultFocusKey={retryFocusKey}
-            orderedKeys={[retryFocusKey]}
-            scopeKey={retryScopeKey}
-          >
-            <Focusable
-              aria-label={bilingual('重试搜索', 'Retry search')}
-              className="library-page__retry"
-              focusKey={retryFocusKey}
-              onSelect={() => void runSearch(submittedQuery)}
-            >
-              {bilingual('重试', 'Retry')}
-            </Focusable>
-          </FocusScope>
-        </div>
+        <CatalogRecovery
+          error={status === 'denied' ? t('服务器拒绝访问，请检查账户权限。') : t('搜索失败，请重试。')}
+          retryLabel={bilingual('重试搜索', 'Retry search')}
+          scopeKey={retryScopeKey}
+          retryFocusKey={retryFocusKey}
+          restoreRequest={restoreRequest}
+          onRetry={intent => void runSearch(submittedQuery, intent)}
+        />
       ) : null}
     </main>
   );

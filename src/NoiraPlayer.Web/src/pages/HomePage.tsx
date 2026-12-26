@@ -1,7 +1,9 @@
 import { t, bilingual } from '../i18n';
 import { restoreProps, useContentFocus } from '../focus/usePageFocus';
+import type { ReturnIntent } from '../focus/entryPolicy';
 import { memo, useLayoutEffect, useMemo, useRef } from 'react';
 import type { HomeRow } from '../catalog/homeCatalog';
+import { CatalogRecovery } from '../components/CatalogRecovery';
 import {
   getHomeRowScopeKey,
   MediaRow,
@@ -15,6 +17,9 @@ const Rail = memo(MediaRow);
 
 export interface HomePageProps {
   busy?: boolean;
+  error?: string;
+  errorHint?: string;
+  onRetry?: (intent: ReturnIntent) => void;
   showResumeInfo?: boolean;
   onOpenLibrary: (library: LibraryView, origin: FocusTarget) => void;
   onOpenMedia: (item: MediaItem, origin: FocusTarget) => void;
@@ -25,6 +30,9 @@ export interface HomePageProps {
 
 export function HomePage({
   busy = false,
+  error,
+  errorHint,
+  onRetry,
   showResumeInfo,
   onOpenLibrary,
   onOpenMedia,
@@ -73,7 +81,17 @@ export function HomePage({
           })}
         </div>
 
-        {!busy && visibleRows.length === 0 ? (
+        {!busy && visibleRows.length === 0 && error && onRetry ? (
+          <CatalogRecovery
+            error={error}
+            hint={errorHint}
+            retryLabel={bilingual('重试加载首页', 'Retry home')}
+            scopeKey="home-recovery"
+            retryFocusKey="home-retry"
+            restoreRequest={effectiveRestoreRequest}
+            onRetry={onRetry}
+          />
+        ) : !busy && visibleRows.length === 0 ? (
           <p className="home-page__empty" role="status">
             {bilingual('暂无可用媒体。', 'No media available.')}
           </p>

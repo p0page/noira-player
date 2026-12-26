@@ -154,6 +154,29 @@ it.each(['accepted','unknown','rejected'] as const)('reconciles a deferred read 
   } finally { vi.useRealTimers(); }
 });
 
+it('keeps the ongoing launch receipt when an earlier Resume read is denied', () => {
+  const progress = new PlaybackProgress();
+  progress.begin('next');
+  progress.reconcileResume([], true);
+  progress.report({type:'host.lifecycle', event:'playback-report-result', playbackId:'next', outcome:'denied'});
+  expect(progress.recordStop(movie,20e7,true,'next')).toBeUndefined();
+});
+
+it('still accepts a late report when the first read returns the same unwatched zero', async () => {
+  vi.useFakeTimers();
+  try {
+    const progress = new PlaybackProgress();
+    const episode = {...movie, type:'Episode', seriesId:'series', startPositionTicks:0};
+    progress.begin('finished');
+    const id = progress.recordStop(episode, 0, true, 'finished')!;
+    progress.monitor(episode, id, async () => ({...episode, played:false}), vi.fn());
+    await vi.advanceTimersByTimeAsync(5500);
+    const report = {type:'host.lifecycle', event:'playback-report-result', playbackId:'finished', outcome:'accepted'} as const;
+    expect(progress.report(report)).toBe(true);
+    expect(progress.report(report)).toBe(false);
+  } finally { vi.useRealTimers(); }
+});
+
 it('honors early denial, isolates late receipts, and accepts a newer cross-device rewind', async () => {
   vi.useFakeTimers();
   try {

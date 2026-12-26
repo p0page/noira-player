@@ -157,6 +157,15 @@ try
         Console.WriteLine(stage);
 
         stage = "expiry";
+        // A new WebView opens the saved route first. A failed read is not proof of expiry.
+        bridge = new NoiraWebBridge(store, transport);
+        state = await Send("auth.bootstrap", new { });
+        scope = Scope();
+        server.OfflineRoute = "main";
+        var offline = await Send("emby.get", new { scope, path });
+        Require(offline.GetProperty("status").GetInt32() == 503 && bridge.PendingExpiry() == null && notices == 0);
+        server.OfflineRoute = null;
+        await Verify(0);
         await Logout(original);
         cleanup = null;
         await Send("emby.get", new { scope, path }, "server-expired");
@@ -164,7 +173,10 @@ try
         Console.WriteLine(stage);
 
         stage = "renew";
+        bridge = new NoiraWebBridge(store, transport);
         var snapshot = await Send("auth.bootstrap", new { });
+        Require(Field(snapshot, "reauthServerId") == account && Field(snapshot, "activeServerId") == "" &&
+            snapshot.GetProperty("servers")[0].GetProperty("expired").GetBoolean());
         state = await Send("auth.login", new { serverUrl = urls[0], username, password, serverId = account,
             saveOnly = false, revision = Field(snapshot, "revision") });
         cleanup = await store.LoadAsync() ?? throw new InvalidOperationException();
@@ -172,7 +184,14 @@ try
                 Routes().EnumerateArray().Select(r => Field(r, "id")).SequenceEqual(routeIds));
         await Send("emby.get", new { scope, path }, "stale-session");
         scope = Scope();
+        var renewed = Revision();
+        server.OfflineRoute = "b";
+        await Send("servers.change", new { action = "route-select", serverId = account,
+            revision = renewed, routeId = routeIds[1] }, "route-account");
+        state = await Send("auth.bootstrap", new { });
+        Require(Revision() == renewed && notices == 1 && bridge.PendingExpiry() == null);
         await Verify(0);
+        server.OfflineRoute = null;
         Console.WriteLine(stage);
     }
     // Live verification ends after returning to main. The in-memory test vault dies with

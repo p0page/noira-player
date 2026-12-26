@@ -32,33 +32,32 @@ public sealed class PlaybackTransportNavigation
 
     // Dispatcher callbacks must not reopen a picker after a close/reopen or
     // after a different control has already taken ownership.
-    public bool CanEnterDrawer(int generation, bool editing, PlaybackMoreDrawerFocusTarget? focused,
-        PlaybackMoreDrawerFocusTarget target) =>
-        DrawerOrigin.HasValue && generation == DrawerGeneration && !editing &&
+    public bool CanEnterDrawer(int generation, bool editing, int? focused, int target) =>
+        DrawerOrigin.HasValue && generation == DrawerGeneration && !editing && target >= 0 &&
         (!focused.HasValue || focused == target);
+
+    // A background operation may ask a follow-up question only if the user has
+    // not opened (or opened and dismissed) a different interaction since then.
+    public bool CanPresentFollowUp(int generation) => !DrawerOrigin.HasValue && generation == DrawerGeneration;
 
     public void Focus(PlaybackTransportFocusTarget? target)
     {
         if (DrawerOrigin.HasValue && target.HasValue) return;
         if (target == Current) return;
-        if (target == null || target == PlaybackTransportFocusTarget.Timeline ||
-            Current == PlaybackTransportFocusTarget.Timeline)
+        if (target is null or PlaybackTransportFocusTarget.Timeline or PlaybackTransportFocusTarget.Stop ||
+            Current is PlaybackTransportFocusTarget.Timeline or PlaybackTransportFocusTarget.Stop)
             _heldDirection = null;
         Current = target;
-        if (target != PlaybackTransportFocusTarget.Timeline) _lastButton = target;
+        if (target is not (PlaybackTransportFocusTarget.Timeline or PlaybackTransportFocusTarget.Stop))
+            _lastButton = target;
     }
 
-    public PlaybackTransportFocusTarget VerticalTarget(bool up, bool seekable,
-        PlaybackTransportFocusTarget fallback)
-    {
-        if (up && seekable) return PlaybackTransportFocusTarget.Timeline;
-        if (!up && Current == PlaybackTransportFocusTarget.Timeline) return _lastButton ?? fallback;
-        return Current ?? fallback;
-    }
+    public PlaybackTransportFocusTarget VerticalTarget(bool up, PlaybackTransportFocusPolicy controls) =>
+        controls.VerticalTarget(Current, _lastButton, up);
 
     public PlaybackHorizontalAction RouteHorizontal(PlaybackTransportFocusDirection direction, InputPhase phase)
     {
-        if (phase == InputPhase.Released || Current == null)
+        if (phase == InputPhase.Released || Current is null or PlaybackTransportFocusTarget.Stop)
         {
             if (_heldDirection == direction) _heldDirection = null;
             return PlaybackHorizontalAction.Consume;

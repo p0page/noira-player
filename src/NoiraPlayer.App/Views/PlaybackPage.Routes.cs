@@ -8,14 +8,8 @@ using NoiraPlayer.App.Playback;
 using NoiraPlayer.App.Services;
 using NoiraPlayer.Core.Contracts;
 using NoiraPlayer.Core.Emby;
-using NoiraPlayer.Core.Input;
 using NoiraPlayer.Core.Playback;
-using Windows.System;
-using Windows.UI.Core;
 using Windows.UI.Xaml;
-using Windows.UI.Xaml.Controls;
-using Windows.UI.Xaml.Media;
-using Windows.UI.Xaml.Input;
 using NoiraPlayer.App.Storage;
 
 namespace NoiraPlayer.App.Views;
@@ -25,10 +19,7 @@ public sealed partial class PlaybackPage
     private (EmbyApiClient Client, EmbySession Session)? _openingRoute;
     private Wire.SavedServer? _routeServer;
     private string _routeRevision = "";
-    private readonly List<(Button Button, Func<Task> Select)> _routeMenuEntries = new();
     private bool _replacingRoute => _playback.PendingRoute != null;
-    private PlaybackTransportFocusTarget _menuOrigin = PlaybackTransportFocusTarget.Route;
-    private bool _routeMenuOpen => RouteMenuLayer.Visibility == Visibility.Visible;
     internal EmbySession? ChangedRoute { get; private set; }
 
     private static string RouteName(Wire.ServerRoute route) =>
@@ -51,158 +42,63 @@ public sealed partial class PlaybackPage
         _routeRevision = directory.Revision!;
         _routeServer = directory.Servers?.FirstOrDefault(s => s.Id == directory.ActiveServerId &&
             s.ServerUrl == _session.ServerUrl);
+        // The list can be reopened while validation is pending. A commit must
+        // update its checkmark, accessible name and actions in the same turn.
+        if (_choicePage == ChoicePage.Routes)
+        {
+            if (_routeServer?.Routes is { Count: > 1 }) PresentRoutes(_routeServer);
+            else CloseMoreDrawer();
+        }
     }
-
-    private void Route_OnClick(object sender, RoutedEventArgs args) => ShowRoutes();
 
     private void ShowRoutes()
     {
-        if (_routeMenuOpen || _leaving || !RouteButton.IsEnabled ||
-            _routeServer?.Routes is not { Count: > 1 } routes) return;
+        if (_moreVisible || _leaving || !RouteButton.IsEnabled ||
+            _routeServer?.Routes is not { Count: > 1 }) return;
         if (OfferRenewal(PlaybackTransportFocusTarget.Route)) return;
-        _menuOrigin = PlaybackTransportFocusTarget.Route;
-        RouteMenuTitle.Text = AppLanguage.Text("切换线路", "Switch route");
-        var resources = Application.Current.Resources;
-        RouteMenuRows.Children.Clear();
-        _routeMenuEntries.Clear();
-        RouteMenuStatus.Visibility = Visibility.Collapsed;
-        Button? selected = null;
-        foreach (var route in routes)
-        {
-            var current = route.Url == _routeServer.ServerUrl;
-            var label = new StackPanel { Spacing = 3 };
-            label.Children.Add(new TextBlock
-            {
-                Text = RouteName(route), FontSize = 19, TextTrimming = TextTrimming.CharacterEllipsis
-            });
-            label.Children.Add(new TextBlock
-            {
-                Text = route.Url, FontSize = 16, Foreground = (Brush)resources["PlaybackSecondaryBrush"],
-                TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis
-            });
-            var content = new Grid { ColumnSpacing = 12 };
-            content.ColumnDefinitions.Add(new ColumnDefinition());
-            content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            content.Children.Add(label);
-            var button = AddRouteOption(content, () => ChooseRouteAsync(route));
-            if (current)
-            {
-                selected = button;
-                var mark = new SymbolIcon(Symbol.Accept);
-                Grid.SetColumn(mark, 1);
-                content.Children.Add(mark);
-            }
-            Windows.UI.Xaml.Automation.AutomationProperties.SetName(button, RouteName(route) +
-                (current ? AppLanguage.Text("，当前线路", ", current route") : "") + " " + route.Url);
-        }
-        OpenRouteMenu(selected);
+        PresentRoutes(_routeServer);
     }
 
-    // Expiry alone never opens a modal or disturbs playback.
+    private void PresentRoutes(Wire.SavedServer server)
+    {
+        ShowChoices(ChoicePage.Routes, PlaybackTransportFocusTarget.Route, AppLanguage.Text("切换线路", "Switch route"),
+            server.Routes!.Select(route => new DrawerChoice(RouteName(route), () => ChooseRouteAsync(route),
+                route.Url, route.Url == server.ServerUrl, route.Id)).ToArray());
+    }
+
+    // A background expiry never interrupts playback. This prompt is only opened by a user action.
     private bool OfferRenewal(PlaybackTransportFocusTarget origin)
     {
         if (_leaving || _session == null || !SessionRecovery.Shared.IsExpired(_session.LocalAccountId)) return false;
-        if (_moreVisible) CloseMoreDrawer();
-        _menuOrigin = origin;
-        RouteMenuRows.Children.Clear();
-        _routeMenuEntries.Clear();
-        RouteMenuTitle.Text = AppLanguage.Text("需要重新登录", "Sign in again");
-        RouteMenuStatus.Text = AppLanguage.Text("登录已失效。重新登录将退出播放器，登录成功后从当前位置继续。",
-            "Signing in leaves the player. Playback resumes here after sign-in.");
-        RouteMenuStatus.Visibility = Visibility.Visible;
-        var cancel = AddRouteOption(new TextBlock { Text = AppLanguage.Text("取消", "Cancel") },
-            () => { CloseRouteMenu(); return Task.CompletedTask; });
-        AddRouteOption(new TextBlock { Text = AppLanguage.Text("重新登录并继续", "Sign in and resume") }, () =>
-        {
-            if (!_routeMenuOpen || _leaving) return Task.CompletedTask;
-            CloseRouteMenu();
-            ResumeAfterLogin = true;
-            return StopAndReturnAsync();
-        });
-        OpenRouteMenu(cancel);
+        ShowChoices(ChoicePage.Confirmation, origin, AppLanguage.Text("需要重新登录", "Sign in again"),
+            [CancelChoice, new DrawerChoice(AppLanguage.Text("重新登录并继续", "Sign in and resume"), () =>
+            {
+                ResumeAfterLogin = true;
+                return StopAndReturnAsync();
+            })],
+            AppLanguage.Text("登录已失效。重新登录将退出播放器，登录成功后从当前位置继续。",
+                "Signing in leaves the player. Playback resumes here after sign-in."));
         return true;
-    }
-
-    private Button AddRouteOption(UIElement content, Func<Task> select)
-    {
-        // Use the styles already resolved by XAML. Under NativeAOT the untyped
-        // resource lookup can return a projection that cannot be cast to Style.
-        var layer = new Image { Style = InfoButtonFocus.Style };
-        var button = new Button { Style = InfoButton.Style, Content = content };
-        button.GotFocus += (_, _) => SetMoreDrawerControlVisual(button, layer, true);
-        button.LostFocus += (_, _) => SetMoreDrawerControlVisual(button, layer, false);
-        button.Click += async (_, _) =>
-        {
-            // A queued activation can outlive the menu that created it.
-            if (!_leaving && _routeMenuOpen && _routeMenuEntries.Any(entry => entry.Button == button))
-                await select();
-        };
-        var row = new Grid();
-        row.Children.Add(layer);
-        row.Children.Add(button);
-        RouteMenuRows.Children.Add(row);
-        _routeMenuEntries.Add((button, select));
-        return button;
     }
 
     private void ShowRouteSources(string routeId, IReadOnlyList<EmbyMediaSource> sources, string? confirmedUrl)
     {
-        RouteMenuTitle.Text = AppLanguage.Text("选择目标线路片源", "Choose a version");
-        RouteMenuStatus.Text = AppLanguage.Text("目标线路缺少当前片源。选择后切换，返回则保留原线路。",
-            "Current version unavailable. Choose one to switch or go back to keep the current route.");
-        RouteMenuStatus.Visibility = Visibility.Visible;
-        RouteMenuRows.Children.Clear();
-        _routeMenuEntries.Clear();
-        foreach (var source in sources)
-        {
-            var name = CreateSourceLabel(source);
-            var button = AddRouteOption(new TextBlock { Text = name, FontSize = 19, TextWrapping = TextWrapping.Wrap },
-                async () =>
-                {
-                    if (!_routeMenuOpen || _leaving || OfferRenewal(PlaybackTransportFocusTarget.Route)) return;
-                    CloseRouteMenu();
-                    // Recheck the directory and get fresh URLs after the user decides.
-                    await RunPlaybackCommandAsync(() => SwitchRouteAsync(routeId, source.Id, confirmedUrl), route: true);
-                });
-            Windows.UI.Xaml.Automation.AutomationProperties.SetName(button, name);
-        }
-        OpenRouteMenu(null);
-    }
-
-    private void OpenRouteMenu(Button? selected)
-    {
-        // The user may hide the controls or open another drawer while the
-        // network request is pending. Never focus a child of a hidden overlay.
-        if (!_overlayVisible || _moreVisible) ShowOverlay(false);
-        RouteMenuLayer.Visibility = Visibility.Visible;
-        RouteMenuLayer.UpdateLayout();
-        var entry = selected ?? _routeMenuEntries[0].Button;
-        if (!TryFocusMoreDrawerControl(entry))
-            _ = Dispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
+        ShowChoices(ChoicePage.RouteSources, PlaybackTransportFocusTarget.Route, AppLanguage.Text("选择目标线路片源", "Choose a version"),
+            sources.Select(source => new DrawerChoice(CreateSourceLabel(source), async () =>
             {
-                if (_routeMenuOpen && _routeMenuEntries.Any(item => item.Button == entry))
-                    TryFocusMoreDrawerControl(entry);
-            });
-        _overlayIdle.Reset();
-    }
-
-    private void CloseRouteMenu_OnClick(object sender, RoutedEventArgs args) => CloseRouteMenu();
-
-    private void CloseRouteMenu()
-    {
-        RouteMenuLayer.Visibility = Visibility.Collapsed;
-        if (!_leaving && _overlayVisible)
-            FocusTransportTarget(IsTransportTargetEnabled(_menuOrigin) ? _menuOrigin : GetDefaultTransportFocusTarget());
-        _overlayIdle.Restart();
+                if (OfferRenewal(PlaybackTransportFocusTarget.Route)) return;
+                // Recheck the directory and get fresh URLs after the user decides.
+                await RequestRouteAsync(routeId, source.Id, confirmedUrl);
+            })).ToArray(),
+            AppLanguage.Text("目标线路缺少当前片源。选择后切换，返回则保留原线路。",
+                "Current version unavailable. Choose one to switch or go back to keep the current route."));
     }
 
     private async Task ChooseRouteAsync(Wire.ServerRoute route)
     {
-        if (_leaving || !_routeMenuOpen) return;
         if (route.Url != _routeServer?.ServerUrl && OfferRenewal(PlaybackTransportFocusTarget.Route)) return;
-        CloseRouteMenu();
         if (route.Url != _routeServer?.ServerUrl)
-            await RunPlaybackCommandAsync(() => SwitchRouteAsync(route.Id), route: true);
+            await RequestRouteAsync(route.Id);
         else if (_playback.SwitchingRoute)
             await RunPlaybackCommandAsync(KeepCurrentRouteAsync, opening: true, route: true);
     }
@@ -222,35 +118,14 @@ public sealed partial class PlaybackPage
         RefreshAfterSwitch();
     }
 
-    private static bool IsRouteMenuKey(VirtualKey key) => key is
-        VirtualKey.Up or VirtualKey.Down or VirtualKey.GamepadDPadUp or VirtualKey.GamepadDPadDown or
-        VirtualKey.GamepadLeftThumbstickUp or VirtualKey.GamepadLeftThumbstickDown or
-        VirtualKey.Enter or VirtualKey.Space or VirtualKey.GamepadA or
-        VirtualKey.Escape or VirtualKey.GoBack or VirtualKey.GamepadB;
-
-    private async Task HandleRouteMenuKeyAsync(VirtualKey key, InputPhase phase)
+    private Task RequestRouteAsync(string routeId, string? chosenSource = null, string? confirmedUrl = null)
     {
-        if (!IsRouteMenuKey(key) || phase == InputPhase.Released) return;
-        var focused = FocusManager.GetFocusedElement();
-        var index = _routeMenuEntries.FindIndex(entry => ReferenceEquals(entry.Button, focused));
-        if (key is VirtualKey.Escape or VirtualKey.GoBack or VirtualKey.GamepadB)
-        {
-            if (phase == InputPhase.Pressed) CloseRouteMenu();
-        }
-        else if (key is VirtualKey.Enter or VirtualKey.Space or VirtualKey.GamepadA)
-        {
-            if (phase == InputPhase.Pressed && index >= 0)
-                await _routeMenuEntries[index].Select();
-        }
-        else
-        {
-            var up = key is VirtualKey.Up or VirtualKey.GamepadDPadUp or VirtualKey.GamepadLeftThumbstickUp;
-            var next = Math.Clamp(index + (up ? -1 : 1), 0, _routeMenuEntries.Count - 1);
-            TryFocusMoreDrawerControl(_routeMenuEntries[next].Button);
-        }
+        // Capture before waiting for the previous open to release its graph.
+        var generation = _transportNavigation.DrawerGeneration;
+        return RunPlaybackCommandAsync(() => SwitchRouteAsync(routeId, chosenSource, confirmedUrl, generation), route: true);
     }
 
-    private async Task SwitchRouteAsync(string routeId, string? chosenSource = null, string? confirmedUrl = null)
+    private async Task SwitchRouteAsync(string routeId, string? chosenSource, string? confirmedUrl, int generation)
     {
         if (_routeServer == null || _session == null || _embyClient == null || _playback.RecoveryRequest is not { } request)
         {
@@ -312,7 +187,8 @@ public sealed partial class PlaybackPage
             {
                 if (!await RestoreCommittedRouteAsync(token)) return;
                 StatusBlock.Visibility = Visibility.Collapsed;
-                ShowRouteSources(routeId, sources, confirmedUrl);
+                if (_transportNavigation.CanPresentFollowUp(generation))
+                    ShowRouteSources(routeId, sources, confirmedUrl);
                 return;
             }
 
@@ -362,7 +238,8 @@ public sealed partial class PlaybackPage
             if (_leaving) return;
             token.ThrowIfCancellationRequested();
             if (!await RestoreCommittedRouteAsync(token)) return;
-            if (OfferRenewal(PlaybackTransportFocusTarget.Route))
+            var canPrompt = _transportNavigation.CanPresentFollowUp(generation);
+            if (canPrompt && OfferRenewal(PlaybackTransportFocusTarget.Route))
             {
                 StatusBlock.Visibility = Visibility.Collapsed;
                 return;
@@ -371,20 +248,12 @@ public sealed partial class PlaybackPage
                 _routeServer.Routes?.FirstOrDefault(r => r.Id == routeId) is { } destination)
             {
                 StatusBlock.Visibility = Visibility.Collapsed;
-                RouteMenuRows.Children.Clear();
-                _routeMenuEntries.Clear();
-                RouteMenuTitle.Text = AppLanguage.Text("无法核对服务器标识", "Server ID unavailable");
-                RouteMenuStatus.Text = destination.Url;
-                RouteMenuStatus.Visibility = Visibility.Visible;
-                var cancel = AddRouteOption(new TextBlock { Text = AppLanguage.Text("取消", "Cancel") },
-                    () => { CloseRouteMenu(); return Task.CompletedTask; });
-                AddRouteOption(new TextBlock { Text = AppLanguage.Text("信任并发送当前登录令牌", "Trust and send sign-in token") },
-                    async () =>
-                    {
-                        CloseRouteMenu();
-                        await RunPlaybackCommandAsync(() => SwitchRouteAsync(routeId, chosenSource, destination.Url), route: true);
-                    });
-                OpenRouteMenu(cancel);
+                if (!canPrompt) return;
+                ShowChoices(ChoicePage.Confirmation, PlaybackTransportFocusTarget.Route,
+                    AppLanguage.Text("无法核对服务器标识", "Server ID unavailable"),
+                    [CancelChoice, new DrawerChoice(AppLanguage.Text("信任并发送当前登录令牌", "Trust and send sign-in token"),
+                        () => RequestRouteAsync(routeId, chosenSource, destination.Url))],
+                    destination.Url);
                 return;
             }
             if (error is ServerProblem { Code: "server-changed" }) LoadRoutes();

@@ -1,6 +1,5 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.Linq;
+using Target = NoiraPlayer.Core.Playback.PlaybackTransportFocusTarget;
 
 namespace NoiraPlayer.Core.Playback
 {
@@ -26,119 +25,66 @@ namespace NoiraPlayer.Core.Playback
         Right
     }
 
-    public static class PlaybackTransportFocusPolicy
+    // Query the same visible and enabled controls for entry, traversal and restoration.
+    // The route shortcut moves Audio to the trailing group on multi-route accounts.
+    public readonly struct PlaybackTransportFocusPolicy(PlaybackState state, Func<Target, bool> enabled)
     {
-        public static PlaybackTransportFocusTarget GetDefaultTarget(
-            PlaybackState state,
-            bool pauseEnabled,
-            bool resumeEnabled,
-            bool seekBackEnabled,
-            bool seekForwardEnabled,
-            bool moreEnabled,
-            bool stopEnabled,
-            bool sourceEnabled = false,
-            bool audioEnabled = false,
-            bool subtitlesEnabled = false,
-            bool routeEnabled = false,
-            bool retryEnabled = false)
-        {
-            var targets = GetEnabledTargets(
-                pauseEnabled,
-                resumeEnabled,
-                seekBackEnabled,
-                seekForwardEnabled,
-                moreEnabled,
-                stopEnabled,
-                sourceEnabled,
-                audioEnabled,
-                subtitlesEnabled,
-                routeEnabled,
-                retryEnabled);
+        private ReadOnlySpan<Target> Actions => enabled(Target.Route)
+            ? [Target.Route, Target.Source, Target.SeekBack, Target.Retry, Target.Pause,
+                Target.Resume, Target.SeekForward, Target.Audio, Target.Subtitles, Target.More]
+            : [Target.Source, Target.Audio, Target.SeekBack, Target.Retry, Target.Pause,
+                Target.Resume, Target.SeekForward, Target.Subtitles, Target.More];
 
-            if (retryEnabled) return PlaybackTransportFocusTarget.Retry;
+        public Target GetDefaultTarget()
+        {
+            if (state == PlaybackState.Opening && enabled(Target.Stop) &&
+                !enabled(Target.Retry) && !enabled(Target.Source) && !enabled(Target.Audio) && !enabled(Target.Subtitles))
+                return Target.Stop;
+            return DefaultAction() ?? (enabled(Target.Stop) ? Target.Stop : Target.Timeline);
+        }
+
+        private Target? DefaultAction()
+        {
+            if (enabled(Target.Retry)) return Target.Retry;
             if (state == PlaybackState.Opening)
             {
-                if (sourceEnabled) return PlaybackTransportFocusTarget.Source;
-                if (subtitlesEnabled) return PlaybackTransportFocusTarget.Subtitles;
-                if (audioEnabled) return PlaybackTransportFocusTarget.Audio;
+                if (enabled(Target.Source)) return Target.Source;
+                if (enabled(Target.Subtitles)) return Target.Subtitles;
+                if (enabled(Target.Audio)) return Target.Audio;
             }
-            var preferred = state == PlaybackState.Paused
-                ? PlaybackTransportFocusTarget.Resume
-                : PlaybackTransportFocusTarget.Pause;
-            return targets.Contains(preferred) ? preferred : targets[0];
+            var preferred = state == PlaybackState.Paused ? Target.Resume : Target.Pause;
+            if (enabled(preferred)) return preferred;
+            foreach (var action in Actions)
+                if (enabled(action)) return action;
+            return null;
         }
 
-        public static PlaybackTransportFocusTarget Move(
-            PlaybackTransportFocusTarget current,
-            PlaybackTransportFocusDirection direction,
-            bool pauseEnabled,
-            bool resumeEnabled,
-            bool seekBackEnabled,
-            bool seekForwardEnabled,
-            bool moreEnabled,
-            bool stopEnabled,
-            bool sourceEnabled = false,
-            bool audioEnabled = false,
-            bool subtitlesEnabled = false,
-            bool routeEnabled = false,
-            bool retryEnabled = false)
+        public Target Move(Target current, PlaybackTransportFocusDirection direction)
         {
-            var targets = GetEnabledTargets(
-                pauseEnabled,
-                resumeEnabled,
-                seekBackEnabled,
-                seekForwardEnabled,
-                moreEnabled,
-                stopEnabled,
-                sourceEnabled,
-                audioEnabled,
-                subtitlesEnabled,
-                routeEnabled,
-                retryEnabled);
-            if (current == PlaybackTransportFocusTarget.Timeline) return current;
-            var currentIndex = targets.IndexOf(current);
-            if (currentIndex < 0)
-            {
-                return targets[0];
-            }
-
+            if (!enabled(current)) return GetDefaultTarget();
+            if (current is Target.Stop or Target.Timeline) return current;
+            var row = Actions;
             var delta = direction == PlaybackTransportFocusDirection.Right ? 1 : -1;
-            var nextIndex = Math.Max(0, Math.Min(targets.Count - 1, currentIndex + delta));
-            return targets[nextIndex];
+            var index = row.IndexOf(current);
+            if (index < 0) return GetDefaultTarget();
+            for (var i = index + delta; i >= 0 && i < row.Length; i += delta)
+                if (enabled(row[i])) return row[i];
+            return current;
         }
 
-        private static List<PlaybackTransportFocusTarget> GetEnabledTargets(
-            bool pauseEnabled,
-            bool resumeEnabled,
-            bool seekBackEnabled,
-            bool seekForwardEnabled,
-            bool moreEnabled,
-            bool stopEnabled,
-            bool sourceEnabled = false,
-            bool audioEnabled = false,
-            bool subtitlesEnabled = false,
-            bool routeEnabled = false,
-            bool retryEnabled = false)
+        internal Target VerticalTarget(Target? current, Target? lastAction, bool up)
         {
-            return new[]
-                {
-                    stopEnabled ? PlaybackTransportFocusTarget.Stop : (PlaybackTransportFocusTarget?)null,
-                    routeEnabled ? PlaybackTransportFocusTarget.Route : (PlaybackTransportFocusTarget?)null,
-                    sourceEnabled ? PlaybackTransportFocusTarget.Source : (PlaybackTransportFocusTarget?)null,
-                    !routeEnabled && audioEnabled ? PlaybackTransportFocusTarget.Audio : (PlaybackTransportFocusTarget?)null,
-                    seekBackEnabled ? PlaybackTransportFocusTarget.SeekBack : (PlaybackTransportFocusTarget?)null,
-                    retryEnabled ? PlaybackTransportFocusTarget.Retry : (PlaybackTransportFocusTarget?)null,
-                    pauseEnabled ? PlaybackTransportFocusTarget.Pause : (PlaybackTransportFocusTarget?)null,
-                    resumeEnabled ? PlaybackTransportFocusTarget.Resume : (PlaybackTransportFocusTarget?)null,
-                    seekForwardEnabled ? PlaybackTransportFocusTarget.SeekForward : (PlaybackTransportFocusTarget?)null,
-                    routeEnabled && audioEnabled ? PlaybackTransportFocusTarget.Audio : (PlaybackTransportFocusTarget?)null,
-                    subtitlesEnabled ? PlaybackTransportFocusTarget.Subtitles : (PlaybackTransportFocusTarget?)null,
-                    moreEnabled ? PlaybackTransportFocusTarget.More : (PlaybackTransportFocusTarget?)null
-                }
-                .Where(target => target.HasValue)
-                .Select(target => target!.Value)
-                .DefaultIfEmpty(PlaybackTransportFocusTarget.More)
-                .ToList();
+            if (current is not { } from || !enabled(from)) return GetDefaultTarget();
+            if (up)
+            {
+                if (from == Target.Stop) return from;
+                if (from != Target.Timeline && enabled(Target.Timeline)) return Target.Timeline;
+                return enabled(Target.Stop) ? Target.Stop : from;
+            }
+
+            if (from == Target.Stop && enabled(Target.Timeline)) return Target.Timeline;
+            if (from is not (Target.Stop or Target.Timeline)) return from;
+            return lastAction is { } last && enabled(last) ? last : DefaultAction() ?? from;
         }
     }
 }

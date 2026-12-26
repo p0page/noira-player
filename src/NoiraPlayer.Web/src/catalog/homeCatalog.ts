@@ -71,7 +71,9 @@ export function resumeCards(items: HomeRow['items']) {
   });
 }
 
-export function afterPlayback(rows: readonly HomeRow[], item: MediaItem, position: number, priorStops: string[] = []): HomeRow[] {
+export function afterPlayback(rows: readonly HomeRow[], item: MediaItem, position: number,
+  { scope = 'series', priorStops = [] }: { scope?: 'series' | 'item'; priorStops?: readonly string[] } = {},
+): HomeRow[] {
   const updated: MediaItem = { ...item, startPositionTicks: position };
   // Share only the position. Existing cards keep their own source, tracks and artwork.
   const updateCard = (card: MediaItem): MediaItem => ({
@@ -88,7 +90,9 @@ export function afterPlayback(rows: readonly HomeRow[], item: MediaItem, positio
     }
     hasResume = true;
     const items = resumeCards(row.items);
-    const index = items.findIndex(e => resumeIdentity(e) === resumeIdentity(item));
+    // Finishing an episode may advance its series. Editing watched state only
+    // resets the selected item, even if the series has another partial episode.
+    const index = items.findIndex(e => scope === 'item' ? e.id === item.id : resumeIdentity(e) === resumeIdentity(item));
     if (position === 0) {
       if (index >= 0) {
         const prior = items[index];
@@ -108,8 +112,8 @@ export function afterPlayback(rows: readonly HomeRow[], item: MediaItem, positio
   return result;
 }
 
-export async function loadHomeCatalog(client: HomeCatalogClient): Promise<HomeCatalog> {
-  const loads: CoreRowLoad[] = [
+function watchingRows(client: HomeCatalogClient): CoreRowLoad[] {
+  return [
     {
       key: 'resume',
       title: 'Continue Watching',
@@ -122,6 +126,16 @@ export async function loadHomeCatalog(client: HomeCatalogClient): Promise<HomeCa
       kind: 'nextUp',
       request: startRequest(() => client.getNextUpItems(rowLimit)),
     },
+  ];
+}
+
+export function loadWatchingCatalog(client: HomeCatalogClient): Promise<HomeCatalog> {
+  return settleRows(watchingRows(client));
+}
+
+export function loadHomeCatalog(client: HomeCatalogClient): Promise<HomeCatalog> {
+  return settleRows([
+    ...watchingRows(client),
     {
       key: 'libraries',
       title: 'My Media',
@@ -134,7 +148,10 @@ export async function loadHomeCatalog(client: HomeCatalogClient): Promise<HomeCa
       kind: 'latest',
       request: startRequest(() => client.getLatestItems({ limit: rowLimit })),
     },
-  ];
+  ]);
+}
+
+async function settleRows(loads: CoreRowLoad[]): Promise<HomeCatalog> {
   const results = await Promise.allSettled(loads.map((load) => load.request));
   const rows: HomeRow[] = [];
   const failedKinds: HomeRowKind[] = [];
@@ -174,6 +191,7 @@ export async function loadLibraryLatestRows(
 export async function loadLibraryLatestCatalog(
   client: HomeCatalogClient,
   libraries: readonly LibraryView[],
+  current: () => boolean = () => true,
 ): Promise<LibraryLatestCatalog> {
   const snapshots: LibrarySnapshot[] = libraries.map(({ id, name, collectionType }) => ({
     id: id.trim(),
@@ -204,9 +222,10 @@ export async function loadLibraryLatestCatalog(
     });
   }
 
-  const results = await settleWithConcurrency(loads, supplementalConcurrency);
+  const results = await settleWithConcurrency(loads, supplementalConcurrency, current);
   const rows: HomeRow[] = [];
   const failedRowKeys: string[] = [];
+  if (!current()) return { rows, failedRowKeys };
   for (let index = 0; index < loads.length; index += 1) {
     const result = results[index];
     const library = loads[index].library;
@@ -232,12 +251,13 @@ export async function loadLibraryLatestCatalog(
 async function settleWithConcurrency(
   loads: readonly LibraryRowLoad[],
   concurrency: number,
+  current: () => boolean,
 ): Promise<PromiseSettledResult<MediaItem[]>[]> {
   const results = new Array<PromiseSettledResult<MediaItem[]>>(loads.length);
   let nextIndex = 0;
 
   async function runWorker(): Promise<void> {
-    while (nextIndex < loads.length) {
+    while (current() && nextIndex < loads.length) {
       const index = nextIndex;
       nextIndex += 1;
       try {

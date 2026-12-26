@@ -654,6 +654,50 @@ public sealed class SessionIsolationTests
     }
 
     [Fact]
+    public async Task Cold_start_remembers_only_the_selected_expired_account_without_granting_a_session()
+    {
+        Store.SaveProfile(Account("away"), Login("away", (await DirectoryAsync()).Revision!));
+        var away = await DirectoryAsync();
+        Store.SaveProfile(Account("home"), Login("home", away.Revision!));
+        var home = await DirectoryAsync();
+        Store.Change("expire", away.ActiveServerId, null, home.Revision!);
+        var stillActive = await DirectoryAsync();
+        Assert.Null(stillActive.ReauthServerId);
+        Assert.Equal(home.ActiveServerId, stillActive.ActiveServerId);
+
+        Store.Change("expire", home.ActiveServerId, null, stillActive.Revision!);
+        var snapshot = await BootstrapAsync(new NoiraWebBridge(Store));
+        Assert.Equal(home.ActiveServerId, snapshot.GetProperty("reauthServerId").GetString());
+        Assert.Equal("", snapshot.GetProperty("activeServerId").GetString());
+        Assert.Equal(JsonValueKind.Null, snapshot.GetProperty("session").ValueKind);
+        Assert.Null(await Store.LoadAsync());
+        var revision = snapshot.GetProperty("revision").GetString()!;
+        Assert.Null(Store.Candidate(home.ActiveServerId!, revision));
+        Store.Change("remove", home.ActiveServerId, null, revision);
+        var remaining = await DirectoryAsync();
+        Assert.Null(remaining.ReauthServerId);
+        Assert.Null(remaining.Session);
+        Assert.True(Assert.Single(remaining.Servers!).Expired);
+    }
+
+    [Fact]
+    public async Task Saving_a_renewal_without_entering_does_not_reactivate_an_expired_selection()
+    {
+        Store.SaveProfile(Account("home"), Login("home", (await DirectoryAsync()).Revision!));
+        var home = await DirectoryAsync();
+        Store.Change("expire", home.ActiveServerId, null, home.Revision!);
+        var expired = await DirectoryAsync();
+        Assert.Equal(home.ActiveServerId, expired.ReauthServerId);
+        var form = Login("home", expired.Revision!, saveOnly: true);
+        form.ServerId = home.ActiveServerId;
+        Store.SaveProfile(Account("home"), form);
+        var saved = await DirectoryAsync();
+        Assert.Null(saved.ReauthServerId);
+        Assert.Null(saved.Session);
+        Assert.False(Assert.Single(saved.Servers!).Expired);
+    }
+
+    [Fact]
     public async Task Expiry_rename_and_targeted_reauthentication_keep_seed_and_replace_only_the_same_account()
     {
         var empty = await DirectoryAsync();
@@ -664,6 +708,7 @@ public sealed class SessionIsolationTests
         Store.Change("expire", first.Id, null, (await DirectoryAsync()).Revision!);
         var expired = await DirectoryAsync();
         Assert.True(Assert.Single(expired.Servers!).Expired);
+        Assert.Equal(first.Id, expired.ReauthServerId);
         Assert.Null(Store.Candidate(first.Id, expired.Revision!));
         var form = Login("home", expired.Revision!);
         form.ServerId = first.Id;
@@ -671,6 +716,7 @@ public sealed class SessionIsolationTests
         var renewed = Account("home");
         renewed.AccessToken = "renewed-token";
         Store.SaveProfile(renewed, form);
+        Assert.Null((await DirectoryAsync()).ReauthServerId);
         var updated = Assert.Single((await DirectoryAsync()).Servers!);
         Assert.Equal(first.Id, updated.Id);
         Assert.Equal(first.IconSeed, updated.IconSeed);
