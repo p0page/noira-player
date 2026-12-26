@@ -92,11 +92,8 @@ public sealed class PlaybackTransportFocusPolicyTests
         var target = controls.Move(first, Direction.Left);
         Assert.Equal(multipleVersions ? Target.Source : first, target);
 
-        var origin = multipleVersions ? target : Target.More;
         var rows = PlaybackMoreDrawerFocusPolicyTests.Settings(multipleVersions, audioEnabled, false);
-        var (index, activate) = PlaybackMoreDrawerFocusPolicy.Entry(origin, rows);
-        var field = rows[index].Kind;
-        Assert.Equal(multipleVersions, activate);
+        var field = rows[PlaybackMoreDrawerFocusPolicy.Entry(rows)].Kind;
         Assert.Equal(multipleVersions ? PlaybackMoreDrawerFocusTarget.Source :
             audioEnabled ? PlaybackMoreDrawerFocusTarget.Audio : PlaybackMoreDrawerFocusTarget.Info, field);
     }

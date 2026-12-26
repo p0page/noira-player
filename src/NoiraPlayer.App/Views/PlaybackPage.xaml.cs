@@ -24,6 +24,7 @@ using Windows.UI.Xaml.Input;
 using Windows.UI.Xaml.Media;
 using Windows.UI.Xaml.Navigation;
 using CorePlaybackState = NoiraPlayer.Core.Playback.PlaybackState;
+using TrackOption = NoiraPlayer.Core.Playback.PlaybackTrackMenu.Option;
 
 namespace NoiraPlayer.App.Views
 {
@@ -72,7 +73,6 @@ namespace NoiraPlayer.App.Views
         private bool _leaving => _playback.Leaving;
         private bool _updatingStreamControls;
         private PlaybackOpeningSelection? _opening;
-        private string _menuSource = "";
         private bool _refreshAfterPopup;
         private bool _openingInteraction;
         private string? _pendingEncodingReset;
@@ -131,7 +131,7 @@ namespace NoiraPlayer.App.Views
 #endif
             InitializeComponent();
             LocalizeControls();
-            _fields = CreateSettingsRows();
+            _drawer = CreateDrawer();
             foreach (int page in SubtitleEncoding.Choices)
             {
                 SubtitleEncodingBox.Items.Add(page switch
@@ -162,7 +162,7 @@ namespace NoiraPlayer.App.Views
             };
             foreach (var picker in new[] { SourceBox, AudioStreamBox, SubtitleStreamBox, SubtitleEncodingBox })
             {
-                picker.DropDownOpened += (_, _) => UpdateMoreDrawerFocusVisuals(null);
+                picker.DropDownOpened += (_, _) => _drawer.Highlight(null);
                 picker.DropDownClosed += (_, _) =>
                 {
                     if (_refreshAfterPopup)
@@ -170,7 +170,7 @@ namespace NoiraPlayer.App.Views
                         {
                             if (_refreshAfterPopup && !_leaving) UpdateStreamControls();
                         });
-                    if (_moreVisible) UpdateMoreDrawerFocusVisuals(FocusedDrawerIndex());
+                    if (_moreVisible) _drawer.Highlight(_drawer.FocusedIndex);
                 };
             }
             _scrubFeedbackTimer.Tick += ScrubFeedbackTimer_OnTick;
@@ -235,8 +235,8 @@ namespace NoiraPlayer.App.Views
             PlaybackTransportStrip.SizeChanged += (_, _) => UpdateSubtitleInset();
             MoreDrawer.SizeChanged += (_, _) => UpdateSubtitleInset();
             ManualDebugPanel.SizeChanged += (_, _) => UpdateOverlayPlacement();
-            MoreMenuViewport.SizeChanged += (_, _) => QueueDrawerReveal();
-            MoreMenuPanel.SizeChanged += (_, _) => QueueDrawerReveal();
+            MoreMenuViewport.SizeChanged += (_, _) => _drawer.QueueReveal();
+            MoreMenuPanel.SizeChanged += (_, _) => _drawer.QueueReveal();
             Loaded += PlaybackPage_OnLoaded;
             Unloaded += PlaybackPage_OnUnloaded;
 
@@ -524,13 +524,9 @@ namespace NoiraPlayer.App.Views
             await RunPlaybackCommandAsync(StopPlaybackAsync);
         }
 
-        private void Track_OnClick(object sender, RoutedEventArgs e)
+        private void Option_OnClick(object sender, RoutedEventArgs e)
         {
-            if (TryGetTransportTarget(sender, out var target))
-            {
-                if (target == PlaybackTransportFocusTarget.Source && OfferRenewal(target)) return;
-                ShowOverlay(true, false, target);
-            }
+            if (TryGetTransportTarget(sender, out var target)) OpenPlaybackOptions(target);
         }
 
         private void SeekBack_OnClick(object sender, RoutedEventArgs e)
@@ -558,7 +554,7 @@ namespace NoiraPlayer.App.Views
                 UpdateInfo();
             }
 
-            FocusDrawerRow(DrawerRows.FindIndex(row => row.Kind == PlaybackMoreDrawerFocusTarget.Info));
+            _drawer.Focus(Array.FindIndex(_drawer.Fields, row => row.Kind == PlaybackMoreDrawerFocusTarget.Info));
         }
 
         private void StreamUrlBox_OnTextChanged(object sender, TextChangedEventArgs e)
@@ -647,15 +643,9 @@ namespace NoiraPlayer.App.Views
             RefreshScrub();
         }
 
-        private void More_OnClick(object sender, RoutedEventArgs e)
+        private void CloseOptions_OnClick(object sender, RoutedEventArgs e)
         {
-            if (_moreVisible)
-            {
-                CloseMoreDrawer();
-                return;
-            }
-
-            ShowOverlay(true);
+            if (_moreVisible) CloseMoreDrawer();
         }
 
         private bool OnTimeline => _transportNavigation.Current == PlaybackTransportFocusTarget.Timeline;
@@ -669,6 +659,7 @@ namespace NoiraPlayer.App.Views
                 UpdateProgressSlider();
             }
             _transportNavigation.Focus(target);
+            if (_playback.Busy) UpdateTrackShortcuts();
             UpdateTransportFocusVisuals(target);
         }
 
@@ -692,7 +683,7 @@ namespace NoiraPlayer.App.Views
 
         private bool NativeControlOwnsKey(VirtualKey key)
         {
-            if (_moreVisible && IsAnyMoreDrawerComboBoxOpen()) return true;
+            if (_moreVisible && _drawer.Editing) return true;
             if (key is not (VirtualKey.Enter or VirtualKey.Space)) return false;
             var focused = FocusManager.GetFocusedElement();
             return ReferenceEquals(focused, StreamUrlBox) || ReferenceEquals(focused, ManualStartButton);
@@ -716,7 +707,7 @@ namespace NoiraPlayer.App.Views
             }
 
             if (args.KeyStatus.WasKeyDown && (args.VirtualKey == VirtualKey.Space || args.VirtualKey == VirtualKey.Enter || args.VirtualKey == VirtualKey.X)
-                && !IsAnyMoreDrawerComboBoxOpen() && !ReferenceEquals(FocusManager.GetFocusedElement(), StreamUrlBox))
+                && !_drawer.Editing && !ReferenceEquals(FocusManager.GetFocusedElement(), StreamUrlBox))
             {
                 args.Handled = true;
                 return;
@@ -974,7 +965,7 @@ namespace NoiraPlayer.App.Views
                 _transportNavigation.Current != PlaybackTransportFocusTarget.Route &&
                 key is VirtualKey.GamepadA or VirtualKey.Enter or VirtualKey.Space) return true;
             if (_opening != null && phase == InputPhase.Pressed) _openingInteraction = true;
-            if (!PlaybackOverlayInputPolicy.CanHandlePageInput(_moreVisible, IsAnyMoreDrawerComboBoxOpen()))
+            if (!PlaybackOverlayInputPolicy.CanHandlePageInput(_moreVisible, _drawer.Editing))
                 return false;
             if (key is VirtualKey.GamepadX or VirtualKey.X)
             {
@@ -1177,7 +1168,7 @@ namespace NoiraPlayer.App.Views
                 return false;
             }
 
-            FocusDrawerRow(PlaybackMoreDrawerFocusPolicy.Move(FocusedDrawerIndex(), direction.Value, DrawerRows));
+            _drawer.Move(direction.Value);
             return true;
         }
 
@@ -1239,14 +1230,14 @@ namespace NoiraPlayer.App.Views
                     shortcut.Value,
                     _seekGesture.IsPreviewing,
                     _moreVisible,
-                    IsAnyMoreDrawerComboBoxOpen(),
+                    _drawer.Editing,
                     previewOwnsAccept);
         }
 
         private bool ShouldProcessMoreDrawerDirectionalKey(VirtualKey key)
         {
             return _moreVisible &&
-                !IsAnyMoreDrawerComboBoxOpen() &&
+                !_drawer.Editing &&
                 TryMapMoreDrawerFocusDirection(key).HasValue;
         }
 
@@ -1295,7 +1286,7 @@ namespace NoiraPlayer.App.Views
 
         private async void Page_OnPointerPressed(object sender, PointerRoutedEventArgs e)
         {
-            if (_moreVisible && !IsAnyMoreDrawerComboBoxOpen())
+            if (_moreVisible && !_drawer.Editing)
             {
                 var point = e.GetCurrentPoint(MoreDrawer).Position;
                 if (point.X < 0 || point.Y < 0 || point.X > MoreDrawer.ActualWidth || point.Y > MoreDrawer.ActualHeight)
@@ -1398,7 +1389,7 @@ namespace NoiraPlayer.App.Views
                     return;
 
                 case PlaybackOverlayInputAction.ShowMore:
-                    ShowOverlay(true);
+                    OpenPlaybackOptions(PlaybackTransportFocusTarget.More);
                     return;
 
                 case PlaybackOverlayInputAction.CloseMore:
@@ -1427,7 +1418,7 @@ namespace NoiraPlayer.App.Views
                     return;
 
                 case PlaybackOverlayInputAction.ActivateDrawerControl:
-                    await ActivateDrawerRowAsync(FocusedDrawerIndex());
+                    await ActivateDrawerRowAsync(_drawer.FocusedIndex);
                     return;
 
                 case PlaybackOverlayInputAction.ActivateFocusedControl:
@@ -1543,22 +1534,17 @@ namespace NoiraPlayer.App.Views
 
         private async void SourceBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (_updatingStreamControls)
-            {
-                return;
-            }
+            if (!_updatingStreamControls && SourceBox.SelectedItem is TrackOption option)
+                await SelectSourceAsync(option);
+        }
 
-            var option = SourceBox.SelectedItem as SourceOption;
-            if (option == null)
-            {
-                return;
-            }
-
+        private async Task SelectSourceAsync(TrackOption option)
+        {
             // The popup can still contain preview rows while PlaybackInfo has
             // already replaced the menu. Do not disturb the active graph.
             var choices = MenuDescriptor is { } menu
                 ? PlaybackOrchestrator.SelectableSources(menu.AvailableSources) : _recoverySources;
-            if (!choices.Any(source => source.Id == option.Id))
+            if (!choices.Any(source => source.Id == option.SourceId))
             {
                 SourceBox.IsDropDownOpen = false;
                 UpdateStreamControls();
@@ -1574,47 +1560,76 @@ namespace NoiraPlayer.App.Views
             if (_opening != null)
             {
                 _openingInteraction = true;
-                _opening.SelectSource(option.Id);
+                _opening.SelectSource(option.SourceId);
                 UpdateStreamControls();
                 UpdateTrackSummary();
                 return;
             }
             if (_retryAvailable)
             {
-                await RetryPlaybackAsync(option.Id);
+                await RetryPlaybackAsync(option.SourceId);
                 return;
             }
-            await RunPlaybackCommandAsync(() => SwitchSourceAsync(option.Id), opening: true);
+            await RunPlaybackCommandAsync(() => SwitchSourceAsync(option.SourceId), opening: true);
         }
 
-        private async void AudioStreamBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+        private async void TrackBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (_updatingStreamControls)
+            if (_updatingStreamControls || sender is not ComboBox { SelectedItem: TrackOption option }) return;
+            var target = ReferenceEquals(sender, AudioStreamBox)
+                ? PlaybackTransportFocusTarget.Audio : PlaybackTransportFocusTarget.Subtitles;
+            await SelectStreamAsync(target, option);
+        }
+
+        private async Task SelectStreamAsync(PlaybackTransportFocusTarget target, TrackOption option)
+        {
+            if (_leaving || MenuDescriptor is not { } descriptor || descriptor.MediaSource.Id != option.SourceId) return;
+            var audio = target == PlaybackTransportFocusTarget.Audio;
+            var tracks = audio ? descriptor.MediaSource.AudioStreams : descriptor.MediaSource.SubtitleStreams.Where(SubtitleSelection.IsSupported);
+            if (option.StreamIndex is int index && !tracks.Any(track => track.Index == index))
             {
+                UpdateStreamControls();
                 return;
             }
-
-            var option = AudioStreamBox.SelectedItem as StreamOption;
-            if (option == null)
-            {
-                return;
-            }
-
             if (_opening != null)
             {
                 _openingInteraction = true;
-                _opening.SelectTrack(_menuSource, EmbyStreamKind.Audio, option.StreamIndex);
+                _opening.SelectTrack(option.SourceId, audio ? EmbyStreamKind.Audio : EmbyStreamKind.Subtitle, option.StreamIndex);
                 if (_opening.Menu is { } menu) _playback.RememberSelection(menu);
+                UpdateStreamControls();
                 UpdateTrackSummary();
+                return;
+            }
+            if (audio)
+            {
+                await RunPlaybackCommandAsync(async () =>
+                {
+                    await _orchestrator.SwitchAudioStreamAsync(option.StreamIndex);
+                    if (_orchestrator.CurrentDescriptor is { } active)
+                        PlaybackEvents.Current?.Emit(ObservedOpen, "audio-switch " + (active.AudioStreamIndex ?? -1));
+                    _playback.ReportProgress(PlaybackProgressEvent.AudioTrackChange);
+                    UpdateStreamControls();
+                });
                 return;
             }
             await RunPlaybackCommandAsync(async () =>
             {
-                await _orchestrator.SwitchAudioStreamAsync(option.StreamIndex);
-                if (_orchestrator.CurrentDescriptor is { } active)
-                    PlaybackEvents.Current?.Emit(ObservedOpen, "audio-switch " + (active.AudioStreamIndex ?? -1));
-                _playback.ReportProgress(PlaybackProgressEvent.AudioTrackChange);
+                try
+                {
+                    await _orchestrator.SwitchSubtitleStreamAsync(option.StreamIndex);
+                    if (_orchestrator.CurrentDescriptor is { } active)
+                        PlaybackEvents.Current?.Emit(ObservedOpen, "subtitle-switch " + (active.SubtitleStreamIndex ?? -1));
+                }
+                catch (Exception ex)
+                {
+                    PlaybackDiagnosticsLog.WriteLine("Subtitle switch failed " + ex.GetType().Name);
+                    UpdateStreamControls();
+                    UpdateStatus(_orchestrator.State, AppLanguage.Text("字幕切换失败", "Couldn’t switch subtitles"));
+                    return;
+                }
                 UpdateStreamControls();
+                UpdateStatus(_orchestrator.State);
+                _playback.ReportProgress(PlaybackProgressEvent.SubtitleTrackChange);
             });
         }
 
@@ -1694,48 +1709,6 @@ namespace NoiraPlayer.App.Views
                 {
                     if (!_leaving && !_playback.OpenToken.IsCancellationRequested) UpdateStreamControls();
                 }
-            });
-        }
-
-        private async void SubtitleStreamBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
-        {
-            if (_updatingStreamControls)
-            {
-                return;
-            }
-
-            var option = SubtitleStreamBox.SelectedItem as StreamOption;
-            if (option == null)
-            {
-                return;
-            }
-
-            if (_opening != null)
-            {
-                _openingInteraction = true;
-                _opening.SelectTrack(_menuSource, EmbyStreamKind.Subtitle, option.StreamIndex);
-                if (_opening.Menu is { } menu) _playback.RememberSelection(menu);
-                UpdateTrackSummary();
-                return;
-            }
-            await RunPlaybackCommandAsync(async () =>
-            {
-                try
-                {
-                    await _orchestrator.SwitchSubtitleStreamAsync(option.StreamIndex);
-                    if (_orchestrator.CurrentDescriptor is { } active)
-                        PlaybackEvents.Current?.Emit(ObservedOpen, "subtitle-switch " + (active.SubtitleStreamIndex ?? -1));
-                }
-                catch (Exception ex)
-                {
-                    PlaybackDiagnosticsLog.WriteLine("Subtitle switch failed " + ex.GetType().Name);
-                    UpdateStreamControls();
-                    UpdateStatus(_orchestrator.State, AppLanguage.Text("字幕切换失败", "Couldn’t switch subtitles"));
-                    return;
-                }
-                UpdateStreamControls();
-                UpdateStatus(_orchestrator.State);
-                _playback.ReportProgress(PlaybackProgressEvent.SubtitleTrackChange);
             });
         }
 
@@ -2549,20 +2522,32 @@ namespace NoiraPlayer.App.Views
         {
             for (var i = 0; i < 40 && !_keyHandlerAttached; i++) await Task.Delay(25);
             if (_orchestrator.CurrentDescriptor != null || !SourceBox.IsEnabled ||
-                (SourceBox.SelectedItem as SourceOption)?.Id != "fixture-alt" ||
+                (SourceBox.SelectedItem as TrackOption)?.SourceId != "fixture-alt" ||
                 _transportNavigation.Current != PlaybackTransportFocusTarget.Source ||
                 !await RouteHarnessKeyAsync(VirtualKey.GamepadA, "opening") || !_moreVisible)
                 throw new InvalidOperationException("Missing launch picker.");
-            for (var i = 0; i < 30 && !SourceBox.IsDropDownOpen; i++) await Task.Delay(50);
-            if (!SourceBox.IsDropDownOpen) throw new InvalidOperationException("Launch picker did not open.");
-            SourceBox.SelectedItem = SourceBox.Items.OfType<SourceOption>().Single(s => s.Id == "fixture-source");
-            SourceBox.IsDropDownOpen = false;
-            for (var i = 0; i < 30 && _refreshAfterPopup; i++) await Task.Delay(50);
-            if (!SubtitleStreamBox.IsEnabled || SubtitleStreamBox.SelectedIndex != 1)
+            await SelectHarnessOptionAsync(PlaybackTransportFocusTarget.Source, 1, 0);
+            if (!SubtitleStreamBox.IsEnabled || SubtitleStreamBox.SelectedIndex != 1 ||
+                (SourceBox.SelectedItem as TrackOption)?.SourceId != "fixture-source")
                 throw new InvalidOperationException("Missing preview subtitle.");
-            SubtitleStreamBox.SelectedIndex = 0;
-            CloseMoreDrawer();
+            FocusTransportTarget(PlaybackTransportFocusTarget.Subtitles);
+            if (!await HandlePlaybackKeyAsync(VirtualKey.GamepadA, false, InputPhase.Pressed))
+                throw new InvalidOperationException("Missing subtitle shortcut.");
+            await SelectHarnessOptionAsync(PlaybackTransportFocusTarget.Subtitles, 1, 0);
             HarnessSession.Mark("opening-edited");
+        }
+
+        private async Task SelectHarnessOptionAsync(PlaybackTransportFocusTarget origin, int selected, int desired)
+        {
+            for (var i = 0; i < 30 && _drawer.FocusedIndex == null; i++) await Task.Delay(50);
+            if (_transportNavigation.DrawerOrigin != origin || _choicePage != ChoicePage.Tracks ||
+                PlaybackSettings.Visibility != Visibility.Collapsed || _drawer.Editing ||
+                _drawer.FocusedIndex != selected || !_drawer.Rows[selected].Selected)
+                throw new InvalidOperationException("Shortcut did not open its current option.");
+            var key = desired > selected ? VirtualKey.GamepadDPadDown : VirtualKey.GamepadDPadUp;
+            if (!await HandlePlaybackKeyAsync(key, false, InputPhase.Pressed) || _drawer.FocusedIndex != desired ||
+                !await HandlePlaybackKeyAsync(VirtualKey.GamepadA, false, InputPhase.Pressed) || _moreVisible)
+                throw new InvalidOperationException("Shortcut choice was not committed.");
         }
 
         private async Task VerifyScrubRoutingAsync()
@@ -2589,7 +2574,7 @@ namespace NoiraPlayer.App.Views
 
         private async Task VerifySourceSwitchAsync()
         {
-            // Use the transport and native picker, not a direct call to the orchestrator.
+            // Exercise the transport shortcut and the actual list navigation.
             if (!SourceButton.IsEnabled || !SourceBox.IsEnabled || SourceBox.Items.Count != 2)
                 throw new InvalidOperationException("Missing alternative source");
             ShowOverlay();
@@ -2601,21 +2586,18 @@ namespace NoiraPlayer.App.Views
                     throw new InvalidOperationException("Unrouted source action");
                 await HandlePlaybackKeyAsync(key, false, InputPhase.Released);
             }
-            for (int i = 0; i < 30 && !SourceBox.IsDropDownOpen; i++) await Task.Delay(50);
-            HarnessSession.Mark($"source-menu {_transportNavigation.DrawerOrigin} {FocusedDrawerIndex()} {SourceBox.IsDropDownOpen} {SourceBox.SelectedIndex}");
-            if (!SourceBox.IsDropDownOpen || SourceBox.SelectedIndex != 0)
-                throw new InvalidOperationException("Source menu did not open");
             var before = GetCurrentPositionTicks();
             HarnessSession.Mark("source-picker " + before);
-            // XAML owns the popup. Simulate its commit, exercising the real SelectionChanged path.
-            SourceBox.SelectedIndex = 1;
-            SourceBox.IsDropDownOpen = false;
+            await SelectHarnessOptionAsync(PlaybackTransportFocusTarget.Source, 0, 1);
             for (int i = 0; i < 100 && (_playback.Busy || _orchestrator.CurrentMediaSource?.Id != "fixture-alt"); i++)
                 await Task.Delay(50);
             var descriptor = _orchestrator.CurrentDescriptor;
             if (descriptor?.MediaSource.Id != "fixture-alt" || descriptor.AvailableSources.Count != 2 ||
                 Math.Abs(descriptor.StartPositionTicks - before) > TimeSpan.TicksPerSecond)
                 throw new InvalidOperationException("Switch failed");
+            if (_transportNavigation.Current != PlaybackTransportFocusTarget.Source ||
+                !ReferenceEquals(FocusManager.GetFocusedElement(), SourceButton))
+                throw new InvalidOperationException("Source shortcut lost focus during the switch.");
             // Return to unobscured playback before comparing captured frame markers.
             // B is handled on press only. Sending it with no overlay would exit.
             if (_moreVisible && (!await HandlePlaybackKeyAsync(VirtualKey.GamepadB, false, InputPhase.Pressed) || _moreVisible))
@@ -3853,12 +3835,9 @@ namespace NoiraPlayer.App.Views
                 _playback.Exit();
                 if (!_leaving && !cancellation.IsCancellationRequested)
                 {
-                    if (_retryAvailable)
-                    {
-                        UpdateStreamControls();
-                        UpdateControlStates();
-                    }
+                    if (_retryAvailable) UpdateStreamControls();
                     else UpdateStreamControlStates();
+                    UpdateControlStates();
                 }
                 PlaybackDiagnosticsLog.WriteLine("Playback command finally");
             }
@@ -4014,37 +3993,28 @@ namespace NoiraPlayer.App.Views
             if (descriptor != null && (_opening == null || _openingInteraction))
                 _playback.RememberSelection(descriptor);
             // Don't replace the collection XAML is currently navigating.
-            _refreshAfterPopup = IsAnyMoreDrawerComboBoxOpen();
+            _refreshAfterPopup = _drawer.Editing;
             if (_refreshAfterPopup) return;
             _updatingStreamControls = true;
             try
             {
+                _trackMenus.Clear();
                 SourceBox.Items.Clear();
                 AudioStreamBox.Items.Clear();
                 SubtitleStreamBox.Items.Clear();
 
                 if (descriptor != null) _recoverySources = PlaybackOrchestrator.SelectableSources(descriptor.AvailableSources);
-                _menuSource = descriptor?.MediaSource.Id ?? _playback.RecoveryRequest?.MediaSourceId ?? "";
-                if (descriptor == null && !_retryAvailable)
+                if (descriptor != null || _retryAvailable)
                 {
-                    UpdateStreamControlStates();
-                    return;
+                    var source = descriptor?.MediaSource.Id ?? _playback.RecoveryRequest?.MediaSourceId ?? "";
+                    BindTrackMenu(SourceBox, PlaybackTrackMenu.Sources(_recoverySources, source, CreateSourceLabel));
                 }
-
-                foreach (var source in _recoverySources)
-                {
-                    var option = new SourceOption(source.Id, CreateSourceLabel(source));
-                    SourceBox.Items.Add(option);
-                    if (string.Equals(source.Id, _menuSource, StringComparison.Ordinal))
-                    {
-                        SourceBox.SelectedItem = option;
-                    }
-                }
-
                 if (descriptor != null)
                 {
-                    AddAudioOptions(descriptor);
-                    AddSubtitleOptions(descriptor);
+                    BindTrackMenu(AudioStreamBox, PlaybackTrackMenu.Streams(PlaybackTransportFocusTarget.Audio,
+                        descriptor, AppLanguage.Text("默认", "Default"), CreateStreamLabel));
+                    BindTrackMenu(SubtitleStreamBox, PlaybackTrackMenu.Streams(PlaybackTransportFocusTarget.Subtitles,
+                        descriptor, AppLanguage.Text("关闭", "Off"), CreateStreamLabel));
                 }
                 UpdateStreamControlStates();
             }
@@ -4052,65 +4022,55 @@ namespace NoiraPlayer.App.Views
             {
                 _updatingStreamControls = false;
             }
+
+            // Replace a preview with authoritative options without switching
+            // categories, stealing focus from another drawer or committing.
+            if (!_leaving && _choicePage == ChoicePage.Tracks && _transportNavigation.DrawerOrigin is { } target)
+                PresentTrackMenu(target);
         }
 
-        private void AddAudioOptions(PlaybackDescriptor descriptor)
+        private bool CanEditTracks => !_leaving && (!_playback.Busy ||
+            _opening?.Menu != null && !_playback.OpenToken.IsCancellationRequested);
+
+        // Temporarily disabling the focused button makes XAML move focus and
+        // risks sending a second A to Pause. Keep just that button focusable.
+        // CanEditTracks still gates commands, and moving away drops the hold.
+        private void UpdateTrackShortcuts()
         {
-            var defaultOption = new StreamOption(null, AppLanguage.Text("默认", "Default"));
-            AudioStreamBox.Items.Add(defaultOption);
-            AudioStreamBox.SelectedItem = defaultOption;
-
-            foreach (var stream in descriptor.MediaSource.AudioStreams)
-            {
-                var option = new StreamOption(stream.Index, CreateStreamLabel(stream));
-                AudioStreamBox.Items.Add(option);
-                if (descriptor.AudioStreamIndex == stream.Index)
-                {
-                    AudioStreamBox.SelectedItem = option;
-                }
-            }
-        }
-
-        private void AddSubtitleOptions(PlaybackDescriptor descriptor)
-        {
-            var offOption = new StreamOption(null, AppLanguage.Text("关闭", "Off"));
-            SubtitleStreamBox.Items.Add(offOption);
-            SubtitleStreamBox.SelectedItem = offOption;
-
-            foreach (var stream in descriptor.MediaSource.SubtitleStreams.Where(SubtitleSelection.IsSupported))
-            {
-                var option = new StreamOption(stream.Index, CreateStreamLabel(stream));
-                SubtitleStreamBox.Items.Add(option);
-                if (descriptor.SubtitleStreamIndex == stream.Index)
-                {
-                    SubtitleStreamBox.SelectedItem = option;
-                }
-            }
+            var held = _playback.Busy && !CanEditTracks ? _transportNavigation.Current : null;
+            SourceButton.IsEnabled = SourceBox.IsEnabled || held == PlaybackTransportFocusTarget.Source;
+            AudioButton.IsEnabled = AudioStreamBox.IsEnabled || held == PlaybackTransportFocusTarget.Audio;
+            SubtitleButton.IsEnabled = SubtitleStreamBox.IsEnabled || held == PlaybackTransportFocusTarget.Subtitles;
         }
 
         private void UpdateStreamControlStates()
         {
             var state = _orchestrator.State;
-            var canEdit = !_leaving && (!_playback.Busy || _opening?.Menu != null && !_playback.OpenToken.IsCancellationRequested);
-            var hasActivePlayback = canEdit && (_opening?.Menu != null ||
+            var hasActivePlayback = CanEditTracks && (_opening?.Menu != null ||
                 _hasPlaybackContext && state != CorePlaybackState.Failed && state != CorePlaybackState.Stopped);
 
-            SourceBox.IsEnabled = canEdit && (_retryAvailable || hasActivePlayback) &&
-                SourceBox.Items.OfType<SourceOption>().Any(option => option.Id != _menuSource);
+            bool HasChoices(PlaybackTransportFocusTarget target) =>
+                _trackMenus.TryGetValue(target, out var menu) && menu.HasAlternative;
+            SourceBox.IsEnabled = (CanEditTracks && _retryAvailable || hasActivePlayback) && HasChoices(PlaybackTransportFocusTarget.Source);
+            AudioStreamBox.IsEnabled = hasActivePlayback && HasChoices(PlaybackTransportFocusTarget.Audio);
+            SubtitleStreamBox.IsEnabled = hasActivePlayback && HasChoices(PlaybackTransportFocusTarget.Subtitles);
+            UpdateTrackShortcuts();
             bool routes = _routeServer?.Routes?.Count > 1;
             RouteButton.Visibility = routes ? Visibility.Visible : Visibility.Collapsed;
             RouteButton.IsEnabled = routes && !_leaving;
-            SourceButton.IsEnabled = SourceBox.IsEnabled;
             Grid.SetColumn(AudioButton, routes ? 6 : 2);
             Grid.SetColumn(SubtitleButton, routes ? 7 : 6);
             Grid.SetColumn(MoreButton, routes ? 8 : 7);
-            AudioButton.IsEnabled = AudioStreamBox.IsEnabled = hasActivePlayback && AudioStreamBox.Items.Count > 1;
-            SubtitleButton.IsEnabled = SubtitleStreamBox.IsEnabled = hasActivePlayback && SubtitleStreamBox.Items.Count > 1;
             var updating = _updatingStreamControls;
             _updatingStreamControls = true;
             try { UpdateSubtitleEncoding(); }
             finally { _updatingStreamControls = updating; }
-            UpdateOverlayPlacement();
+            // A stopped item or a replaced menu can lose its last alternative.
+            // A temporary command lock alone must never dismiss a visible list.
+            if (!_leaving && !_playback.Busy && _choicePage == ChoicePage.Tracks &&
+                _transportNavigation.DrawerOrigin is { } origin && !IsTransportTargetEnabled(origin))
+                CloseMoreDrawer();
+            else UpdateOverlayPlacement();
         }
 
         private void UpdateOverlayPlacement()
@@ -4248,7 +4208,7 @@ namespace NoiraPlayer.App.Views
             if (failed && !_retryAvailable)
             {
                 _retryAvailable = true;
-                if (_moreVisible && _choicePage == null) CloseMoreDrawer();
+                if (_moreVisible && _choicePage is null or ChoicePage.Tracks) CloseMoreDrawer();
                 UpdateStreamControls();
             }
             _retryAvailable = failed;
@@ -4487,60 +4447,17 @@ namespace NoiraPlayer.App.Views
                     return;
 
                 case PlaybackTransportFocusTarget.Route:
-                    ShowRoutes();
-                    return;
-
                 case PlaybackTransportFocusTarget.Source:
-                    if (!OfferRenewal(target)) ShowOverlay(true, false, target);
-                    return;
                 case PlaybackTransportFocusTarget.Audio:
                 case PlaybackTransportFocusTarget.Subtitles:
                 case PlaybackTransportFocusTarget.More:
-                    ShowOverlay(true, false, target);
+                    OpenPlaybackOptions(target);
                     return;
 
                 case PlaybackTransportFocusTarget.Stop:
                     await StopAndReturnAsync();
                     return;
             }
-        }
-
-        private bool _drawerRevealQueued;
-
-        private void QueueDrawerReveal()
-        {
-            if (_drawerRevealQueued || !_moreVisible) return;
-            _drawerRevealQueued = true;
-            _ = Dispatcher.RunAsync(CoreDispatcherPriority.Low, () =>
-            {
-                _drawerRevealQueued = false;
-                // Resolve the current row after XAML's focus scroll and layout.
-                // Never reposition a picker while its popup owns input.
-                if (!ReferenceEquals(Frame?.Content, this) || FocusedDrawerIndex() is not { } index) return;
-                var field = DrawerRows[index];
-                if (field.Control.Parent is not FrameworkElement row) return;
-                var view = MoreMenuViewport;
-                // A picker has a label above it. A choice starts at the top of
-                // its own row. Preserve the actual Orbit image in both directions.
-                var rowTop = row.TransformToVisual(view).TransformPoint(default).Y;
-                var glowTop = field.Layer.TransformToVisual(view).TransformPoint(default).Y;
-                var top = Math.Min(rowTop, glowTop);
-                var bottom = Math.Max(rowTop + row.ActualHeight, glowTop + field.Layer.ActualHeight);
-                var context = field.Kind == PlaybackMoreDrawerFocusTarget.Info && _infoVisible
-                    ? Math.Max(bottom, InfoPanel.TransformToVisual(view).TransformPoint(default).Y + InfoPanel.ActualHeight)
-                    : bottom;
-                var offset = PlaybackOverlayLayout.DrawerOffset(view.VerticalOffset, view.ScrollableHeight,
-                    view.ActualHeight, top, bottom, context);
-                if (Math.Abs(offset - view.VerticalOffset) >= .5)
-                    view.ChangeView(null, offset, null, true);
-            });
-        }
-
-        private bool IsAnyMoreDrawerComboBoxOpen()
-        {
-            return SourceBox.IsDropDownOpen ||
-                AudioStreamBox.IsDropDownOpen ||
-                SubtitleStreamBox.IsDropDownOpen || SubtitleEncodingBox.IsDropDownOpen;
         }
 
         private void HideOverlay()
@@ -4926,42 +4843,6 @@ namespace NoiraPlayer.App.Views
                 (int)position.TotalHours,
                 position.Minutes,
                 position.Seconds);
-        }
-
-        private sealed class SourceOption
-        {
-            public SourceOption(string id, string label)
-            {
-                Id = id ?? "";
-                Label = label ?? "";
-            }
-
-            public string Id { get; }
-
-            public string Label { get; }
-
-            public override string ToString()
-            {
-                return Label;
-            }
-        }
-
-        private sealed class StreamOption
-        {
-            public StreamOption(int? streamIndex, string label)
-            {
-                StreamIndex = streamIndex;
-                Label = label ?? "";
-            }
-
-            public int? StreamIndex { get; }
-
-            public string Label { get; }
-
-            public override string ToString()
-            {
-                return Label;
-            }
         }
     }
 }

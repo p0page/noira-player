@@ -40,12 +40,12 @@ public sealed class PlaybackTransportNavigationTests
     }
 
     [Theory]
-    [InlineData(Target.Audio, PlaybackMoreDrawerFocusTarget.Audio, true)]
-    [InlineData(Target.Subtitles, PlaybackMoreDrawerFocusTarget.Subtitles, true)]
-    [InlineData(Target.Source, PlaybackMoreDrawerFocusTarget.Source, true)]
-    [InlineData(Target.More, PlaybackMoreDrawerFocusTarget.Source, false)]
-    public void Drawer_Owns_Focus_And_Returns_To_Its_Opener(
-        Target origin, PlaybackMoreDrawerFocusTarget expected, bool activate)
+    [InlineData(Target.Audio)]
+    [InlineData(Target.Subtitles)]
+    [InlineData(Target.Source)]
+    [InlineData(Target.Route)]
+    [InlineData(Target.More)]
+    public void Drawer_Owns_Focus_And_Returns_To_Its_Opener(Target origin)
     {
         _navigation.Focus(origin);
         _navigation.OpenDrawer(origin);
@@ -54,24 +54,26 @@ public sealed class PlaybackTransportNavigationTests
         _navigation.Focus(Target.Pause);
         Assert.Null(_navigation.Current);
         Assert.Equal(PlaybackHorizontalAction.Consume, Right());
-        var rows = PlaybackMoreDrawerFocusPolicyTests.Settings();
-        var entry = PlaybackMoreDrawerFocusPolicy.Entry(_navigation.DrawerOrigin, rows);
-        Assert.Equal((expected, activate), (rows[entry.Index].Kind, entry.Activate));
-        Assert.True(_navigation.CanEnterDrawer(generation, false, null, entry.Index));
-        Assert.True(_navigation.CanEnterDrawer(generation, false, entry.Index, entry.Index));
-        Assert.False(_navigation.CanEnterDrawer(generation, true, entry.Index, entry.Index));
-        Assert.False(_navigation.CanEnterDrawer(generation, false, rows.Length - 1, entry.Index));
+        PlaybackMoreDrawerFocusPolicyTests.Row[] rows = origin == Target.More
+            ? PlaybackMoreDrawerFocusPolicyTests.Settings()
+            : [new(PlaybackMoreDrawerFocusTarget.Choice), new(PlaybackMoreDrawerFocusTarget.Choice, Selected:true)];
+        var index = PlaybackMoreDrawerFocusPolicy.Entry(rows);
+        Assert.Equal(origin == Target.More ? 0 : 1, index);
+        Assert.True(_navigation.CanEnterDrawer(generation, false, null, index));
+        Assert.True(_navigation.CanEnterDrawer(generation, false, index, index));
+        Assert.False(_navigation.CanEnterDrawer(generation, true, index, index));
+        Assert.False(_navigation.CanEnterDrawer(generation, false, index == 0 ? 1 : 0, index));
         Assert.Equal(origin, _navigation.CloseDrawer(Target.Pause));
         _navigation.OpenDrawer(origin);
-        Assert.False(_navigation.CanEnterDrawer(generation, false, entry.Index, entry.Index));
+        Assert.False(_navigation.CanEnterDrawer(generation, false, index, index));
     }
 
     [Fact]
     public void Missing_Audio_Does_Not_Activate_The_Fallback_Picker()
     {
         var rows = PlaybackMoreDrawerFocusPolicyTests.Settings(audio:false, subtitles:false);
-        var entry = PlaybackMoreDrawerFocusPolicy.Entry(Target.Audio, rows);
-        Assert.Equal((PlaybackMoreDrawerFocusTarget.Source, false), (rows[entry.Index].Kind, entry.Activate));
+        Assert.Equal(PlaybackMoreDrawerFocusTarget.Source, rows[PlaybackMoreDrawerFocusPolicy.Entry(rows)].Kind);
+        Assert.Equal(-1, PlaybackMoreDrawerFocusPolicy.Entry([]));
     }
 
     [Fact]

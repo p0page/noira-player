@@ -206,7 +206,7 @@
                             </Grid.ColumnDefinitions>
                             <Button x:Name="RouteButton" Grid.Column="0"
                                 AutomationProperties.Name="切换线路" ToolTipService.ToolTip="切换线路"
-                                Click="Route_OnClick" IsEnabled="False" Visibility="Collapsed"
+                                Click="Option_OnClick" IsEnabled="False" Visibility="Collapsed"
                                 GotFocus="TransportControl_OnGotFocus" LostFocus="TransportControl_OnLostFocus"
                                 Style="{StaticResource TvPlaybackTransportButtonStyle}">
                                 <FontIcon FontFamily="Segoe MDL2 Assets" Glyph="&#xE8CE;" />
@@ -215,7 +215,7 @@
                                 x:Name="SourceButton"
                                 Grid.Column="1"
                                 AutomationProperties.Name="切换片源"
-                                Click="Track_OnClick"
+                                Click="Option_OnClick"
                                 GotFocus="TransportControl_OnGotFocus"
                                 LostFocus="TransportControl_OnLostFocus"
                                 Style="{StaticResource TvPlaybackTransportButtonStyle}"
@@ -226,7 +226,7 @@
                                 x:Name="AudioButton"
                                 Grid.Column="2"
                                 AutomationProperties.Name="切换音轨"
-                                Click="Track_OnClick"
+                                Click="Option_OnClick"
                                 GotFocus="TransportControl_OnGotFocus"
                                 LostFocus="TransportControl_OnLostFocus"
                                 Style="{StaticResource TvPlaybackTransportButtonStyle}"
@@ -311,7 +311,7 @@
                                 x:Name="SubtitleButton"
                                 Grid.Column="6"
                                 AutomationProperties.Name="切换字幕"
-                                Click="Track_OnClick"
+                                Click="Option_OnClick"
                                 GotFocus="TransportControl_OnGotFocus"
                                 LostFocus="TransportControl_OnLostFocus"
                                 Style="{StaticResource TvPlaybackTransportButtonStyle}"
@@ -322,7 +322,7 @@
                                 x:Name="MoreButton"
                                 Grid.Column="7"
                                 AutomationProperties.Name="播放选项"
-                                Click="More_OnClick"
+                                Click="Option_OnClick"
                                 GotFocus="TransportControl_OnGotFocus"
                                 LostFocus="TransportControl_OnLostFocus"
                                 Style="{StaticResource TvPlaybackTransportButtonStyle}"
@@ -362,11 +362,11 @@
                                 <TextBlock x:Name="OptionsTitle" Text="播放选项" FontSize="23" FontWeight="SemiBold"
                                     Margin="0,0,50,0" TextWrapping="Wrap" VerticalAlignment="Center" />
                                 <Button x:Name="CloseOptionsButton" HorizontalAlignment="Right" Width="40" Height="40" IsTabStop="False"
-                                    AutomationProperties.Name="关闭" Click="More_OnClick" Style="{StaticResource TvPlaybackTransportButtonStyle}">
+                                    AutomationProperties.Name="关闭" Click="CloseOptions_OnClick" Style="{StaticResource TvPlaybackTransportButtonStyle}">
                                     <SymbolIcon Symbol="Cancel" />
                                 </Button>
                             </Grid>
-                            <TextBlock x:Name="ChoiceDescription" TextWrapping="Wrap"
+                            <TextBlock x:Name="ChoiceDescription" TextWrapping="Wrap" FontSize="15"
                                 Foreground="{StaticResource PlaybackSecondaryBrush}" Visibility="Collapsed" />
                             <StackPanel x:Name="ChoiceRows" Spacing="8" Visibility="Collapsed" />
                             <StackPanel x:Name="PlaybackSettings" Spacing="14">
@@ -398,7 +398,7 @@
                                         HorizontalAlignment="Stretch"
                                         ProcessKeyboardAccelerators="MoreDrawerComboBox_OnProcessKeyboardAccelerators"
                                         Style="{StaticResource TvPlaybackOptionComboBoxStyle}"
-                                        SelectionChanged="AudioStreamBox_OnSelectionChanged" />
+                                        SelectionChanged="TrackBox_OnSelectionChanged" />
                                 </Grid>
                                 <Grid RowSpacing="8">
                                     <Grid.RowDefinitions>
@@ -413,7 +413,7 @@
                                         HorizontalAlignment="Stretch"
                                         ProcessKeyboardAccelerators="MoreDrawerComboBox_OnProcessKeyboardAccelerators"
                                         Style="{StaticResource TvPlaybackOptionComboBoxStyle}"
-                                        SelectionChanged="SubtitleStreamBox_OnSelectionChanged" />
+                                        SelectionChanged="TrackBox_OnSelectionChanged" />
                                 </Grid>
                                 <Grid x:Name="SubtitleEncodingRow" Visibility="Collapsed" RowSpacing="8">
                                     <Grid.RowDefinitions>

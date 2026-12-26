@@ -85,7 +85,7 @@ public sealed class PlaybackPageInputRoutingSourceTests
         var next = 0;
         foreach (var step in new[]
         {
-            "SourceBox.IsDropDownOpen = false",
+            "await SelectHarnessOptionAsync(PlaybackTransportFocusTarget.Source, 0, 1)",
             "if (_moreVisible && (!await HandlePlaybackKeyAsync(VirtualKey.GamepadB, false, InputPhase.Pressed) || _moreVisible))",
             "if (_overlayVisible && (!await HandlePlaybackKeyAsync(VirtualKey.GamepadB, false, InputPhase.Pressed) || _overlayVisible))",
             "source-unobscured",

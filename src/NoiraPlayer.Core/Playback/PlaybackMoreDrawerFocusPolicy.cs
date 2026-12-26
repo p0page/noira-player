@@ -21,33 +21,24 @@ public interface IPlaybackDrawerItem
 
 public static class PlaybackMoreDrawerFocusPolicy
 {
-    public static (int Index, bool Activate) Entry(
-        PlaybackTransportFocusTarget? origin, IReadOnlyList<IPlaybackDrawerItem> rows, string? preferredKey = null)
+    public static int Entry(IReadOnlyList<IPlaybackDrawerItem> rows, string? preferredKey = null)
     {
-        PlaybackMoreDrawerFocusTarget? picker = origin switch
-        {
-            PlaybackTransportFocusTarget.Source => PlaybackMoreDrawerFocusTarget.Source,
-            PlaybackTransportFocusTarget.Audio => PlaybackMoreDrawerFocusTarget.Audio,
-            PlaybackTransportFocusTarget.Subtitles => PlaybackMoreDrawerFocusTarget.Subtitles,
-            _ => null
-        };
         var fallback = -1;
         for (var i = 0; i < rows.Count; i++)
         {
             var row = rows[i];
             if (!row.Enabled) continue;
-            if (preferredKey != null && row.Key == preferredKey) return (i, false);
-            if (row.Kind == picker) return (i, true);
+            if (preferredKey != null && row.Key == preferredKey) return i;
             if (fallback < 0 || row.Selected) fallback = i;
         }
-        return (fallback, false);
+        return fallback;
     }
 
     public static int Move(int? current, PlaybackMoreDrawerFocusDirection direction,
         IReadOnlyList<IPlaybackDrawerItem> rows)
     {
         if (current is not { } index || index < 0 || index >= rows.Count || !rows[index].Enabled)
-            return Entry(null, rows).Index;
+            return Entry(rows);
         var delta = direction == PlaybackMoreDrawerFocusDirection.Down ? 1 : -1;
         for (var i = index + delta; i >= 0 && i < rows.Count; i += delta)
             if (rows[i].Enabled) return i;

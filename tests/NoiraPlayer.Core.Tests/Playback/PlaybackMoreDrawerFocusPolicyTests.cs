@@ -44,9 +44,14 @@ public sealed class PlaybackMoreDrawerFocusPolicyTests
         var drawer = Named("MoreDrawer");
         var viewport = Named("MoreMenuViewport");
         Assert.Contains(drawer, viewport.Ancestors());
-        Assert.Single(drawer.Descendants().Where(node => node.Name.LocalName == "Viewbox"));
+        Assert.Single(drawer.Descendants(), node => node.Name.LocalName == "Viewbox");
         foreach (var name in new[] { "PlaybackSettings", "OptionsTitle", "CloseOptionsButton", "ChoiceRows", "ChoiceDescription" })
             Assert.Contains(viewport, Named(name).Ancestors());
+        // A shortcut is a sibling presentation, never a picker inside settings.
+        Assert.Same(Named("PlaybackSettings").Parent, Named("ChoiceRows").Parent);
+        foreach (var name in new[] { "RouteButton", "SourceButton", "AudioButton", "SubtitleButton", "MoreButton" })
+            Assert.Equal("Option_OnClick", Named(name).Attribute("Click")!.Value);
+        Assert.Equal("CloseOptions_OnClick", Named("CloseOptionsButton").Attribute("Click")!.Value);
         Assert.Equal("Collapsed", Named("ChoiceRows").Attribute("Visibility")!.Value);
         Assert.Equal("Wrap", Named("ChoiceDescription").Attribute("TextWrapping")!.Value);
         Assert.Null(viewport.Attribute("Padding"));
@@ -71,8 +76,7 @@ public sealed class PlaybackMoreDrawerFocusPolicyTests
     public void More_focus_uses_first_available_control_without_expanding_it(bool source, bool audio, bool subtitles, Field first)
     {
         var rows = Settings(source, audio, subtitles);
-        var (index, activate) = PlaybackMoreDrawerFocusPolicy.Entry(Target.More, rows);
-        Assert.False(activate);
+        var index = PlaybackMoreDrawerFocusPolicy.Entry(rows);
         Assert.Equal(first, rows[index].Kind);
     }
 
@@ -103,7 +107,10 @@ public sealed class PlaybackMoreDrawerFocusPolicyTests
     {
         var rows = Enumerable.Range(0, count).Select(i => new Row(Field.Choice, Selected:i == selected)).ToList();
         var expected = Math.Max(selected, 0);
-        Assert.Equal((expected, false), PlaybackMoreDrawerFocusPolicy.Entry(origin, rows));
+        var nav = new PlaybackTransportNavigation();
+        nav.OpenDrawer(origin);
+        Assert.Equal(expected, PlaybackMoreDrawerFocusPolicy.Entry(rows));
+        Assert.Equal(origin, nav.CloseDrawer(Target.Pause));
         Assert.Equal(expected, PlaybackMoreDrawerFocusPolicy.Move(null, Direction.Down, rows));
         for (var i = 0; i < count; i++)
         {
@@ -117,10 +124,10 @@ public sealed class PlaybackMoreDrawerFocusPolicyTests
     {
         Row[] rows = [new(Field.Choice, Selected: true, Key: "b"),
             new(Field.Choice, Enabled: false, Key: "c"), new(Field.Choice, Key: "a")];
-        Assert.Equal((2, false), PlaybackMoreDrawerFocusPolicy.Entry(Target.Route, rows, "a"));
-        Assert.Equal((0, false), PlaybackMoreDrawerFocusPolicy.Entry(Target.Route, rows, "c"));
-        Assert.Equal((0, false), PlaybackMoreDrawerFocusPolicy.Entry(Target.Route, rows, "removed"));
-        Assert.Equal((0, false), PlaybackMoreDrawerFocusPolicy.Entry(Target.Route, rows));
+        Assert.Equal(2, PlaybackMoreDrawerFocusPolicy.Entry(rows, "a"));
+        Assert.Equal(0, PlaybackMoreDrawerFocusPolicy.Entry(rows, "c"));
+        Assert.Equal(0, PlaybackMoreDrawerFocusPolicy.Entry(rows, "removed"));
+        Assert.Equal(0, PlaybackMoreDrawerFocusPolicy.Entry(rows));
     }
 
     [Fact]
@@ -129,8 +136,8 @@ public sealed class PlaybackMoreDrawerFocusPolicyTests
         var navigation = new PlaybackTransportNavigation();
         navigation.OpenDrawer(Target.Route);
         int generation = navigation.DrawerGeneration;
-        var empty = PlaybackMoreDrawerFocusPolicy.Entry(Target.Route, []);
-        Assert.False(navigation.CanEnterDrawer(generation, false, null, empty.Index));
+        var empty = PlaybackMoreDrawerFocusPolicy.Entry([]);
+        Assert.False(navigation.CanEnterDrawer(generation, false, null, empty));
         Assert.False(navigation.CanEnterDrawer(generation, false, 2, 0));
         Assert.True(navigation.CanEnterDrawer(generation, false, null, 2));
         Assert.Equal(Target.Route, navigation.CloseDrawer(Target.Pause));

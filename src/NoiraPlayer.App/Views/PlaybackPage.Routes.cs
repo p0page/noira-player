@@ -51,8 +51,6 @@ public sealed partial class PlaybackPage
         }
     }
 
-    private void Route_OnClick(object sender, RoutedEventArgs args) => ShowRoutes();
-
     private void ShowRoutes()
     {
         if (_moreVisible || _leaving || !RouteButton.IsEnabled ||
@@ -85,7 +83,7 @@ public sealed partial class PlaybackPage
 
     private void ShowRouteSources(string routeId, IReadOnlyList<EmbyMediaSource> sources, string? confirmedUrl)
     {
-        ShowChoices(ChoicePage.Sources, PlaybackTransportFocusTarget.Route, AppLanguage.Text("选择目标线路片源", "Choose a version"),
+        ShowChoices(ChoicePage.RouteSources, PlaybackTransportFocusTarget.Route, AppLanguage.Text("选择目标线路片源", "Choose a version"),
             sources.Select(source => new DrawerChoice(CreateSourceLabel(source), async () =>
             {
                 if (OfferRenewal(PlaybackTransportFocusTarget.Route)) return;
