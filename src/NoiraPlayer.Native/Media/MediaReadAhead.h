@@ -234,6 +234,11 @@ namespace winrt::NoiraPlayer::Native::implementation
             uint64_t Downloaded, DelayedMs;
         };
 #ifdef NOIRA_BUFFER_TEST
+        bool HasPendingRead() const
+        {
+            std::lock_guard lock(m_state->Mutex);
+            return m_state->Pending != nullptr;
+        }
         bool AwaitingDirectRead() const
         {
             std::lock_guard lock(m_state->Mutex);

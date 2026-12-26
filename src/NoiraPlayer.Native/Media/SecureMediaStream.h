@@ -314,6 +314,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         bool Seekable() const noexcept { return m_seekable; }
         int64_t Size() const noexcept { return m_size; }
 #ifdef NOIRA_BUFFER_TEST
+        bool HasPendingRead() const { return m_ahead && m_ahead->HasPendingRead(); }
         uint32_t StagedBytes() const
         {
             return m_staged && m_staged->Ahead ? m_staged->Ahead->Snapshot().Available : 0;
