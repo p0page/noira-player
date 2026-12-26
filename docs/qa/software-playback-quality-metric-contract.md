@@ -1,6 +1,6 @@
 # 播放评测指标契约
 
-[文档首页](../README.md) · [运行验证](playback-core-quality-validation.md) · [样本格式](private/README.md) · [设备验收](../native-playback-smoke-tests.md)
+[文档首页](../README.md) · [运行验证](playback-core-quality-validation.md) · [样本格式](private/README.md) · [设备验收](xbox-playback.md)
 
 先确认用例实际执行，再判读播放结果，最后比较两个版本。报告通过严格校验，仍可能记录播放失败。
 

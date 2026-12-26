@@ -1,6 +1,6 @@
 # 本地 Emby 播放实验
 
-[播放验证](playback-core-quality-validation.md) · [统一 Harness](../../tools/harness/README.md)
+[文档首页](../README.md) · [播放验证](playback-core-quality-validation.md) · [统一 Harness](../../tools/harness/README.md)
 
 在 Windows x64 上对比同一段素材从磁盘、Emby、受限链路读取的表现。普通测试和 CI 不会自动下载服务器、扫描影片或要求登录。沿用原生测试构建、Windows AVIO、运行标识、源码指纹和退出码。只走原生播放图和 Emby 静态原流，未覆盖安装包、Web 登录、选源、转码和外部视听采集，不计入整包或 Xbox 验收。
 
@@ -127,8 +127,8 @@ $lab.attempts | Format-Table round,reader,name,status,reason,videoMs,frames,drop
 | 持续慢速时音频仍在补充，视频长期失去调度机会 | 保留 0.7 倍供给和独立音视频时钟。查看 [120 秒慢速与三档容量实验](../playback-buffering.md)，低供给和彻底停发分开判断 |
 | 一次定位或取消后，旧请求可能继续返回或使用了失效句柄 | 沿用 `--module native` 的停发中定位、停止、永久超时、连续定位、版本切换与证书拒绝测试。不能通过放宽超时或跳过版本检查消除失败 |
 | 结束前的长冻结没有下一帧，普通帧间隔统计看不到它 | 查询末段推进和尾部停滞。正常片尾仍需原生 EOS 观察，片段定时结束不能证明 EOS |
-| 静音、静帧、预打开失败以及没有进入内核的编排错误被混为一谈 | [历史反例](surround-people-network.md#断流与恢复)和[证据契约](software-playback-quality-metric-contract.md)分别保留。声音时钟不代表真实可听，呈现计数不证明屏幕有变化。应用层仍须独立采集 |
-| 设备预算、影片或断点随测试改变 | 核对实测来源、固定哈希和实际事件。沿用[桌面对比和实机边界](../store/verification.md#三档码率对照)，模拟预算不能授权提高 Xbox 内存上限 |
+| 静音、静帧、预打开失败以及没有进入内核的编排错误被混为一谈 | [历史反例](playback-regressions.md#断流与恢复)和[证据契约](software-playback-quality-metric-contract.md)分别保留。声音时钟不代表真实可听，呈现计数不证明屏幕有变化。应用层仍须独立采集 |
+| 设备预算、影片或断点随测试改变 | 核对实测来源、固定哈希和实际事件。沿用[桌面对比和实机边界](playback-regressions.md#三档码率对照)，模拟预算不能授权提高 Xbox 内存上限 |
 
 ## 优化前复现记录
 

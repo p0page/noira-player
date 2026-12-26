@@ -1,12 +1,14 @@
 # Noira Player 1.0 送审准备
 
+[文档首页](../README.md) · [候选验证记录](verification.md) · [开发与验证](../development-workflow.md)
+
 当前是本地候选，**不是可提交包**。商店素材见[中英介绍和审核步骤](listing.md)、[公开隐私说明](https://github.com/p0page/noira-player/blob/main/docs/store/privacy.md)、[公开使用帮助](https://github.com/p0page/noira-player/blob/main/docs/store/support.md)。所有发行方式下，用户自行提供服务器，默认 HTTPS，可主动选 HTTP 或粘贴 HTTP 地址；不会因证书错误降级。HTTPS 连接要求受信任且匹配的证书。原生媒体由 Windows 负责 HTTPS 读取，不接受自动重定向。按音轨与设备扬声器布局选择 48 kHz 双声道、5.1 或 7.1 PCM，未知布局回退到双声道。未支持码流直通，实体环绕声仍需听测。构建默认包含纯 Profile 5 的解码路径，需验证设备扩展和 PQ 输出。不能宣传原生 Dolby Vision 输出。
 
 **自建局域网是受支持的使用场景。** 许多家庭 NAS 仅在局域网提供 HTTP Emby 服务。正式版和调试版均保留手动切换、粘贴完整地址、指定端口和恢复登录。默认 HTTPS，切换到 HTTP 后原位显示明文传输提示，不增加确认弹窗，不因证书错误降级。审核使用授权的独立 HTTPS 服务器，说明中同时披露可选 HTTP。其他应用的上架情况不能代替本应用的审核结论。
 
 审核待确认：[Microsoft Store 政策 10.5.4](https://learn.microsoft.com/en-us/windows/apps/publish/store-policies#105-personal-information) 要求安全传输个人信息。未找到对用户所选服务器的明确豁免，亦未找到全局禁用 HTTP 或强制弹窗的条款。HTTP 登录会明文传输凭据和令牌；在审核说明和隐私政策如实披露，不假设能通过。
 
-本轮已完成的检查及候选包哈希见[验证记录](verification.md)。
+[候选验证记录](verification.md)按版本区分正式身份测试、开发包和本地演练。每次送审都要重新核对待提交文件的摘要与本轮证据。
 
 ## 日常更新
 
@@ -51,7 +53,7 @@ pwsh -NoProfile -File tools/New-NoiraStoreCandidate.ps1 -IdentityPath .private/s
 - `store-listing` 从当前包的 WebCode 复用标志与字标，在包旁新建 `listing-*/`，保存 9 张 PNG 和 `manifest.json`（MSIX 与每张图的 SHA-256）。[Xbox 素材规范](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/screenshots-and-images)：`poster.png` 720×1080、`box.png` 1080×1080、`xbox-key.png` 584×800 和 `xbox-hero.png` 1920×1080 的标题保留在上方 2/3。无标题宣传图为 `promo-square.png` 1080×1080 和 `promo-wide.png` 1920×1080，另有 `tile.png` 300×300。两语言共用这套品牌图。两张 `sign-in-*.png` 是 1920×1080 离线 Web 页面预览，宿主响应为模拟，不能充当设备实测。正式截图按语言分别核对、上传；使用获授权素材，移除个人信息，不叠加营销文字。
 - 关联正式身份后，按[送审清单](https://learn.microsoft.com/en-us/windows/apps/publish/store-readiness-checklist)在干净的独立环境安装 Release 并运行 [WACK](https://learn.microsoft.com/windows/uwp/debug-test-perf/windows-app-certification-kit)。Store 分发由微软签名，不要求自购代码签名证书；本地侧载测试证书仅用于测试。确认实际包启动、登录、退出、过期恢复、图片、字幕、切集、立即续播、挂起恢复、断网重连、证书错误拒绝、播放结束后仍响应。记录包哈希、系统版本、设备和报告；版本号相同不代表受测文件相同。
 - 按[微软 UWP + Native AOT 发布说明](https://learn.microsoft.com/en-us/windows/uwp/dotnet-native/modernize-uwp-apps-with-dotnet#publishing-to-microsoft-store)，本地 WACK 的 unsupported Win32 APIs 提示单独核对，不作为 Partner Center 必然拒审的结论。保留原始结果，不跳过其他检查；须在 AppContainer 中验证受影响功能。
-- 主机测试仅在机主明确允许后执行。按[交互清单](../qa/design-conformance-checklist.md)检查系统键盘、手柄、焦点与返回，按[实机播放清单](../native-playback-smoke-tests.md)检查声画、HDR10、回退和退出后的显示模式。不要用浏览器模拟、Windows 屏幕截图或桌面 HDR 证据替代。
+- 主机测试仅在机主明确允许后执行。按[交互清单](../qa/design-conformance-checklist.md)检查系统键盘、手柄、焦点与返回，按[实机播放清单](../qa/xbox-playback.md)检查声画、HDR10、回退和退出后的显示模式。不要用浏览器模拟、Windows 屏幕截图或桌面 HDR 证据替代。
 
 - `session-isolation` 以 Release 配置链接实际会话存储适配器，使用内存替身模拟系统设置和凭据库，不读真实账号。升级时旧版仅按用户 ID 保存的令牌无法确认归属，要求重新登录；登录成功后清理本机可识别的旧记录。新会话按安装、地址、用户与登录批次隔离。使用[原子组合设置](https://learn.microsoft.com/en-us/uwp/api/windows.storage.applicationdatacompositevalue)保存会话索引，令牌只交给[系统凭据库](https://learn.microsoft.com/en-us/windows/apps/develop/security/credential-locker)。写入设置和凭据库不是一笔跨系统事务；意外中断时可能需要重登。退出失败不可显示成功。
 

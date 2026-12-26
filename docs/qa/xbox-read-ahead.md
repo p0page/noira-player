@@ -1,5 +1,7 @@
 # Xbox Series X 预读实机对照
 
+[文档首页](../README.md) · [Xbox 播放验收](xbox-playback.md) · [预读策略](../playback-buffering.md) · [HDR 开播停顿](xbox-hdr-startup.md)
+
 已验证的 Series X 现允许 Windows 读取路径在高码率且预算充足时使用 256 MiB。常规波动中，64 MiB 仍出现数秒卡顿，128 和 256 MiB 均保持连续。另做的 18 秒停供实验中，256 MiB 在五对测试里都消除了约 4 秒的停顿。下文保留当时的实测条件。实机自动选档验证对应 128 MiB 版本，256 MiB 数据来自手动设档的集成包。新的 256 MiB 自动选档已加入原生回归测试。
 
 ## 实机与模拟条件

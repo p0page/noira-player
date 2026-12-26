@@ -74,100 +74,36 @@
 - `tools/quality-run/long-buffer.mjs` 和 `review-media.mjs` 属于专项实验与素材检查，输入和运行时长由操作者指定。
 - `--emby-lab` 是可选的可控网络参数实验。`seek/` 的分析工具读指定实验记录。旧探针和专用测试包不再参与构建。调试夹具单列，不能给真实应用用例签发通过。
 
-## Existing probes and interpretation
+## 如何判读专项结果
 
+### 原生读取与恢复
 
-The native matrix runs separate FFmpeg and Windows demux recovery challenges.
-Only the headless test build routes the loopback fixture through the Windows
-reader (`windows-loopback-avio`). It must resume at the cut offset with a matching
-If-Range after three forced disconnects, show measured reads and bounded recovery,
-and render again. This is not a successful HTTPS connection or packaged playback.
-The separate transport test rejects an untrusted certificate, checks capped 206
-responses and changes of representation, and compares the recovered bytes.
-Neither test installs a CA or disables certificate validation.
+`native-matrix` 分别验证 FFmpeg 和 Windows 读取器。只有测试构建会把本机 HTTP 回环接到 Windows 读取路径（`windows-loopback-avio`）。强制断开三次后要核对续传偏移、`If-Range`、实际读取、恢复次数和重新呈现。另用传输测试核对限长 206、版本变化、逐字节结果和不受信任证书拒绝。两者都不能证明真实 HTTPS 开播或已安装应用的表现。
 
-`deep-resume` is a required native extra, not a separate acceptance path. A
-generated 20-minute H.264/E-AC-3 MKV is opened at zero and at 18:59 through
-Windows loopback AVIO. The server stalls a cue request, target headers or
-the target body, then checks the exact retried offset and If-Range. A playback
-seek is tested against the same fault. A permanent stall, changed version or
-missing strong validator during a stall must fail before graph-open completes.
-Trickling 1 KiB every 450 ms must not reset the landing deadline;
-process timeout never counts as rejection. The 4 MiB ceiling is specific to
-this synthetic clip (startup seek + first render pass), not a universal
-bitrate limit. The helper reports native graph timing and A/V progression.
+| 原生场景 | 要看的证据 |
+| --- | --- |
+| [深位置续播](deep-resume.mjs) | 20 分钟 H.264/E-AC-3 MKV 从零和 18:59 开始，另测播放中定位。索引、目标响应头或正文停发后核对续传位置与版本。持续停顿、版本改变、缺强校验和每 450 ms 只送 1 KiB 的慢流均应按预期失败。进程超时不能代替拒绝。读取小于 4 MiB 的要求仅用于该样片的定位和首次呈现 |
+| [取消打开](cancel-open.mjs) | 两种读取器分别在响应头和正文未完成时中止，再打开可用线路。核对中断与切换次数、实际读取器、取消耗时及恢复后的时钟 |
+| [MKV 包边界](mkv-recovery.mjs) | 对比本地文件、无故障和限速对照。在同一视频包开头和中部断开，均须一次续传到准确字节。8 秒 24 fps 样本至少呈现 188 帧，音视频时钟均达到 7.8 秒，片尾不能冻结。原生输出下的 `mkv-<run>` 保存追踪记录 |
+| [音轨、慢速和突发断流](../../docs/qa/playback-regressions.md) | 检查目标音轨、时钟、呈现和停止。区分恢复成功与画面连续，性能比较单独运行 |
 
-The native extras also run `mkv-recovery` on a generated H.264/AAC Matroska
-clip with an independent local Range server. It checks both the start and
-middle of the same video packet. File, clean and paced controls must advance,
-and both cuts must resume from the exact next byte in one validated reconnect.
-The eight-second 24 fps replay needs at least 188 frames, both clocks past
-7.8 s and no terminal freeze. A final freeze fails even if the helper exits zero
-and the server has served a valid 206. Inspect the `mkv-<run>` directory in
-the isolated native output. This test needs no Emby installation or user media.
-For the same generator behind real Emby, see the lab's `-Synthetic` option.
+独立的 MKV 回环测试不需要真实媒体库。要让同一生成器经过真实的本地 Emby 服务，见[本地实验](../../docs/qa/local-emby-lab.md)的 `-Synthetic` 用法。无界面实验不能替代已安装应用的恢复测试。
 
-`store-upstream-inputs` reads the candidate MSIX and the pinned NuGet archive
-directly. It checks the FFmpeg revision, DLL bytes and configuration, submodule
-revisions, archive hashes, and license texts. Its local review tar file contains
-the build project, selected dependencies, Git tree and a manifest named by MSIX
-SHA-256. Reassemble for inspection by stripping each source archive's outer
-directory at its manifest `path` relative to the build project. The scripts are
-not executed. A missing cache yields unverified; a mismatch fails. This is
-not publisher patch attestation, a public source offer, or Store clearance.
+### 焦点与窗口
 
-- Playwright serves a fresh isolated source build in Edge or the selected Chromium browser. The installed package
-  is fingerprinted separately (EXE, native DLL and every WebCode file). A Web
-  mismatch or source changes while running prevent acceptance. A local Release publish receipt binds native binaries to the source snapshot.
-- See the [focus maintenance contract](../../docs/qa/design-conformance-checklist.md).
-  `focus-change-contract` runs with F0/F1. It compares the working tree (including
-  staged and untracked files) to HEAD, or HEAD to its first parent on a clean
-  checkout. For a multi-commit change set, set `NOIRA_INTERACTION_BASE` to the
-  pre-change revision. Inspect `progress.json` for the resolved base, changed
-  journeys and missing assertions. Diff checks are conservative signals, not
-  proof that new expectations match the design. F2 also requires observed
-  first-column Left attempts for every registered poster grid.
-  Application runs always include F0/F1. Web, app, input, harness, unknown
-  changes and full runs also select F2. Skipping F2 does not skip required
-  playback checks. The browser independently predicts rail and grid destinations from
-  pre-input rectangles and keeps exact product journeys as separate assertions.
-  The focus-policy receipt reports pure TypeScript tests separately from
-  no-layout App route handoffs (jsdom); both are included in the Web total.
-  A pass requires the historical refresh, removal, retry, favorites and search
-  regressions. Native checks include transport, drawer and manual entry policy.
-  Inspect `<run>/focus.json` and failed-path screenshots for each exact input,
-  expected/actual key, active scope, visibility, highlighter and modal containment.
-  Layout probes using pointer setup are not directional evidence. Native policy
-  tests do not observe the running XAML controls. No Xbox device is implied.
-- Synthetic Debug activation uses an in-memory dummy session with a loopback-only HTTP
-  fixture. A fixed DOM driver clicks the actual card and details button;
-  it does not simulate pointer coordinates or test gamepad routing.
-  Return uses the native frame stack, checks restored Web focus, then sends
-  one Right press/release through the host input adapter. It expects Restart
-  when offered, otherwise Favorite. This does not validate a physical controller.
-- The native counters and out-of-process Windows Graphics Capture / WASAPI
-  observer are separate. The observer cross-checks two inverse rows of a generated
-  640×360 30 fps Gray-code clip and a 997 Hz tone with a short quiet interval
-  each second. It records no raw pixels or audio. Only a central ten-second
-  region is evaluated. The thresholds are smoke-test bounds, not calibrated
-  quality targets. Capture gaps, invalid timing and missing markers cannot pass.
-- Navigation is injected in the Debug dispatcher; other negative controls
-  change the sample itself, not the decoder. Do not attribute an injected
-  source fault to Noira. The same detector is used for the normal control.
-- The local PQ control also samples the black and nominal 1,000-nit marker
-  from a separate FP16 Windows Graphics Capture session. The expected green
-  channel is about 12.5 in scRGB. This measures compositor headroom, not
-  panel brightness. Build it with `tools\harness\build-observer.cmd pq`.
-- Real evidence contains no media, URLs, account or catalog identifiers.
-  The observer hashes two central scanlines and computes process-only audio RMS.
-  This checks changing imagery and audible samples, not exact natural-content
-  lip sync or panel luminance. Capture gaps and prolonged still scenes can
-  yield unverified results. HDR requires PQ/BT.2020 source, active HDR, a
-  10-bit PQ swap chain and validated PQ video processor conversion at every
-  sample. Dolby Vision with an HDR10 base is **not** native DV rendering.
-- The opt-in Emby lab covers the headless Windows reader and static streams.
-  The local server, HTTP faults and native samples cannot prove packaged recovery.
-  Packaged checks require their own actual application attempts. Physical input and Xbox results remain device-specific. No substitute is accepted:
-  the loopback fixture is not Emby Server, scripted methods cannot prove input,
-  and headless scenarios cannot prove compositor output. See the
-  [capability inventory](../../docs/qa/playback-core-quality-validation.md).
+- Playwright 使用独立构建和独立浏览器上下文。另行检查安装目录中的 EXE、原生 DLL 和每个 WebCode 文件。Release 发布回执绑定源码和原生文件。Web 不一致或运行中源码变化时不能验收。
+- [焦点变更检查](../../src/NoiraPlayer.Web/harness/interaction-audit.mjs)随 F0/F1 执行。有本地变更时对比 `HEAD`，包括暂存和未跟踪文件。干净工作树默认对比 `HEAD^`。改动跨多个提交时，用 `NOIRA_INTERACTION_BASE` 指定改动前的提交。检查 `progress.json` 中的基准、旅程和遗漏断言。
+- 对照[界面与手柄清单](../../docs/qa/design-conformance-checklist.md)查看 `focus.json` 和失败截图，核对按键、预期与实际焦点、可见性、高亮和弹窗边界。纯 TypeScript 和 jsdom 交接测试都计入 Web 总数。鼠标布置场景不能证明方向导航，原生策略测试也不能证明运行中的 XAML 控件已响应。
+
+### 模拟信号与真实采样
+
+| 证据 | 可以判断的范围 |
+| --- | --- |
+| Debug 回环夹具 | 内存模拟会话通过 DOM 驱动进入详情并播放，返回时核对原生导航栈和 Web 焦点，再由宿主模拟手柄向右按下和释放各一次。能从头播放时预期落在从头播放，否则落在收藏。导航失败由调试分发器注入，其他反例改动样片。用正常样片复核同一检测器 |
+| 独立声画观测 | [窗口和音频观测器](observer.cpp)与原生计数分开。640 × 360、30 fps 的合成片含两排互逆格雷码及每秒短暂停顿的 997 Hz 音调。只评估中间 10 秒，不留原始像素或音频。采集缺口、无效时间和缺失标记不能判通过 |
+| 本机 PQ 对照 | `tools\harness\build-observer.cmd pq` 构建独立 FP16 采样。比较黑色与标称 1,000 尼特标记，scRGB 绿色通道预期约 12.5。只能说明合成器输出，不能测出面板亮度 |
+| 真实片源 | 中央两行的摘要和进程音频 RMS 用于确认画面变化与声音信号。长时间静景或采集缺口可能导致未验证。HDR10 还需 PQ/BT.2020 来源、HDR 激活、10 位 PQ 交换链和转换证据。HDR10 基础层不能证明原生 Dolby Vision 渲染 |
+
+### 商店上游材料
+
+`store-upstream-inputs` 读取候选 MSIX 和锁定的 NuGet 归档，核对 FFmpeg 版本、DLL、编译配置、子模块、归档摘要和许可。按 MSIX 摘要查找本机归档和清单。复核时去掉各源码归档的外层目录，再按清单 `path` 放到构建项目的相对位置。检查不执行上游脚本。缓存缺失记未验证，内容不符记失败。发布方补丁、公开源码交付和商店许可需[单独核对](../../docs/store/README.md)。

@@ -1,6 +1,6 @@
 # 验证播放质量
 
-[文档首页](../README.md) · [样本与模板](private/README.md) · [报告判读](software-playback-quality-metric-contract.md) · [Xbox 实机](../native-playback-smoke-tests.md)
+[文档首页](../README.md) · [样本与模板](private/README.md) · [报告判读](software-playback-quality-metric-contract.md) · [Xbox 实机](xbox-playback.md)
 
 在仓库根目录打开 PowerShell。整体验收只看[统一 Harness](../../tools/harness/README.md) 的本轮结果。本文后续的 CLI、旧报告比较和 App 专项采集只用于定位，不是另一条验收或自动更新基线的路径。
 
@@ -15,7 +15,7 @@ node tools/harness/run.mjs
 
 定位高码率卡顿时，先按[本地 Emby 实验](local-emby-lab.md)初始化，然后运行 `node tools/harness/run.mjs --emby-lab`。对照文件、静态原流、限速和故障组的交付与出帧时间线。此专项自动登录独立实例，不使用第三方账号。
 
-播放策略改动前后，保留同一套检测器和样片，分别跑 `--module native` 与三轮本地实验。前者含可移植的 MKV 包边界故障回归，后者可分别检查 Windows 和 FFmpeg 读取器。记录真实失败的实验可以用作修复前对照，不得晋升为通过基线。比较长时间的容量和限速策略时，再执行[三档码率和慢速实验](../playback-buffering.md)。保留[以往断流、跳转和静音反例](surround-people-network.md#断流与恢复)。
+播放策略改动前后，保留同一套检测器和样片，分别跑 `--module native` 与三轮本地实验。前者含可移植的 MKV 包边界故障回归，后者可分别检查 Windows 和 FFmpeg 读取器。记录真实失败的实验可以用作修复前对照，不得晋升为通过基线。比较长时间的容量和限速策略时，再执行[三档码率和慢速实验](../playback-buffering.md)。保留[以往断流、跳转和静音反例](playback-regressions.md#断流与恢复)。
 
 ## 能力归属与退役条件
 
