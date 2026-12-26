@@ -68,17 +68,27 @@ public sealed partial class PlaybackPage
             if (!_routeMenuOpen) throw new InvalidOperationException();
             _harnessRouteResume = 0;
             await ChooseRouteAsync(next);
+            // Sample after the first rendered frames, as on a normal reopen.
+            await Task.Delay(500);
             var current = _orchestrator.CurrentDescriptor;
             if (_session.ServerUrl != next.Url || !original.SharesLoginWith(_session) ||
                 current?.MediaSource.Id != before.MediaSource.Id || current.AudioStreamIndex != before.AudioStreamIndex ||
                 current.SubtitleStreamIndex != before.SubtitleStreamIndex ||
                 _orchestrator.State != PlaybackState.Playing || !TryReadQualityRunMetrics(out var first))
                 throw new InvalidOperationException();
-            if (_harnessRouteResume <= 0 || Math.Abs(first.AudioClockTicks - _harnessRouteResume) > TimeSpan.FromSeconds(2).Ticks)
+            var drift = TimeSpan.FromMilliseconds(250).Ticks;
+            if (_harnessRouteResume <= 0 || first.RenderedVideoFrames <= 0 ||
+                Math.Abs(first.AudioClockTicks - _harnessRouteResume) > TimeSpan.FromSeconds(2).Ticks ||
+                Math.Abs(first.VideoPositionTicks - _harnessRouteResume) > TimeSpan.FromSeconds(2).Ticks ||
+                Math.Abs(first.AudioClockTicks - first.VideoPositionTicks) > drift)
                 throw new InvalidOperationException();
             HarnessSession.Mark($"route-open {stage} {_harnessRouteResume} {first.AudioClockTicks}");
+            var interval = System.Diagnostics.Stopwatch.StartNew();
             await Task.Delay(2500);
             if (!TryReadQualityRunMetrics(out var last) || last.VideoPositionTicks <= first.VideoPositionTicks ||
+                Math.Abs(last.AudioClockTicks - last.VideoPositionTicks) > drift ||
+                Math.Abs(last.VideoPositionTicks - first.VideoPositionTicks - interval.Elapsed.Ticks) > TimeSpan.FromMilliseconds(400).Ticks ||
+                Math.Abs(last.AudioClockTicks - first.AudioClockTicks - interval.Elapsed.Ticks) > TimeSpan.FromMilliseconds(400).Ticks ||
                 last.AudioClockTicks <= first.AudioClockTicks || last.RenderedVideoFrames <= first.RenderedVideoFrames)
                 throw new InvalidOperationException();
             HarnessSession.Mark($"route-verified {stage} {last.AudioClockTicks}");

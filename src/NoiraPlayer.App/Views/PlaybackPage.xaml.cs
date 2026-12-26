@@ -2820,9 +2820,9 @@ namespace NoiraPlayer.App.Views
                     return;
                 }
                 var extra = HarnessSession.Scenario == "soak" ? 1140 : 0;
-                var pauseAt = controls ? 23 : 69 + extra;
-                var seekAt = controls ? 26 : 93 + extra;
-                for (var i = 0; i < (remote ? 124 + extra : controls ? 34 : 24) && ReferenceEquals(Frame?.Content, this); i++)
+                var pauseAt = controls ? -1 : 69 + extra;
+                var seekAt = controls ? 34 : 93 + extra;
+                for (var i = 0; i < (remote ? 124 + extra : controls ? seekAt + 8 : 24) && ReferenceEquals(Frame?.Content, this); i++)
                 {
                     await Task.Delay(500);
                     if (_orchestrator.State == CorePlaybackState.Failed || _orchestrator.State == CorePlaybackState.Stopped)
@@ -2836,6 +2836,13 @@ namespace NoiraPlayer.App.Views
                         MarkHarnessPipeline(metrics, i % 10 == 3);
                         if (extra > 0 && (i % 20 == 0 || i == pauseAt))
                             HarnessSession.Mark($"memory {Windows.System.MemoryManager.AppMemoryUsage} {Windows.System.MemoryManager.AppMemoryUsageLimit}");
+                        // Opening the picker takes a variable time. Drive the numbered
+                        // clip from its clock, after the full ten-second capture window.
+                        if (controls && pauseAt < 0 && metrics.AudioClockTicks >= TimeSpan.FromMilliseconds(11500).Ticks)
+                        {
+                            pauseAt = i;
+                            seekAt = i + 3;
+                        }
                         if (i == pauseAt)
                         {
                             HarnessSession.Mark("pause");

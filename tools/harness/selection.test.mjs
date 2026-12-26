@@ -82,6 +82,8 @@ test('the same route evidence requires both real output windows and advancing re
   // An erroneous captured position and its first clock can agree with each
   // other while jumping away from the independently sampled previous stream.
   const check=trace=>verifyRoundTrip({lines:trace,observation:{data}});
+  assert.equal(check(lines.map(l=>l.replace('753000000','728000001'))),false,'audio clock nearly stalled');
+  assert.equal(check(lines.map(l=>l.replace('753000000','762000000'))),false,'audio clock advanced too fast');
   assert.equal(check(lines.map(l=>l.includes('route-open outbound') ? '10 route-open outbound 10000000 11000000' :
     l.includes('route-verified outbound') ? '2510 route-verified outbound 36000000' :
     l.includes('route-open home') ? '3000 route-open home 37000000 38000000' :

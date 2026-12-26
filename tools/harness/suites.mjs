@@ -236,7 +236,7 @@ export function verifyRoundTrip({lines,observation}) {
        start[2]!==name||end[2]!==name ||
        ![start[0],start[3],start[4],end[0],end[3]].every(x=>Number.isSafeInteger(+x) && +x>0) ||
        switchMs<=0 || playMs<2000 || resumeDelta < -2_000_000 || resumeDelta > switchMs*10_000+2_000_000 ||
-       Math.abs(start[4]-start[3])>20_000_000 || advance<=0 || advance>playMs*10_000+20_000_000 ||
+       Math.abs(start[4]-start[3])>20_000_000 || Math.abs(advance/10_000-playMs)>400 ||
        +end[3]<=+previous[3]) return false;
     const window=windowEvidence(observation.data,+start[0],+end[0]);
     return window.changes>=10 && window.videoGapMs<250 && window.audibleMs>=100;

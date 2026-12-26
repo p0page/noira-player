@@ -223,13 +223,14 @@ export function summarize({run,category,lines,observation,confirmedStartTicks}) 
   const quality = rows.filter(r=>r[1]==='quality');
   const issues=[], incomplete=[];
   if(confirmedStartTicks!==undefined || stage('confirmed-start')) {
-    const first=Number(stage('metrics')?.[4]);
+    const first=Number(stage('metrics')?.[4]), video=Number(stage('quality')?.[2]);
     if(!Number.isSafeInteger(confirmedStartTicks) || confirmedStartTicks<=0 ||
         rows.filter(r=>r[1]==='confirmed-start').length!==1 ||
         Number(stage('confirmed-start')?.[2])!==confirmedStartTicks ||
         !(time('confirmed-start')<=time('bridge') && time('bridge')<=time('navigated') &&
           time('navigated')<=time('metrics')) ||
-        !Number.isSafeInteger(first) || Math.abs(first-confirmedStartTicks)>2e7)
+        !Number.isSafeInteger(first) || Math.abs(first-confirmedStartTicks)>2e7 ||
+        !Number.isSafeInteger(video) || Math.abs(video-confirmedStartTicks)>2e7 || Math.abs(video-first)>25e5)
       incomplete.push('confirmed-start');
   }
   const {ms:resumeToSampleMs,limit}=resumeStartup(lines);
@@ -288,6 +289,12 @@ export function summarize({run,category,lines,observation,confirmedStartTicks}) 
     if (elapsed<(name==='play'?30000:9000) || ext.videoGapMs>250 || ext.audioGapMs>60 ||
         ext.changes<elapsed/200 || ext.audibleMs<300 || ext.maxStaticMs>2000 ||
         ext.maxQuietMs>3000) incomplete.push(name+'-output');
+    // These rows come from the very same native sample. Monotonic audio
+    // alone would allow a different video origin or a mid-play clock jump.
+    const audioMs=(m.at(-1)[4]-m[0][4])/10000;
+    if(m.length!==q.length || m.some((row,i)=>Math.abs(row[0]-q[i][0])>250 ||
+        Math.abs(row[4]-q[i][2])>2_500_000 || (i && +q[i][2]<=+q[i-1][2])) ||
+        Math.abs(audioMs-elapsed)>400) issues.push(name+'-clocks');
     if (Math.abs(advanceMs-elapsed)>400 || Number(m.at(-1)[3])<=Number(m[0][3]) || frames<elapsed/100 ||
         m.some((r,i)=>i>0 && (+r[2]<=+m[i-1][2] || +r[4]<=+m[i-1][4])) ||
         drops>continuityLimits.drops.max || maxGapMs>continuityLimits.gap.max ||

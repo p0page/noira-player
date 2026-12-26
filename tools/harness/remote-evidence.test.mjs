@@ -102,10 +102,28 @@ test('explicit QA resume accepts only a blocked play on the exact pinned account
     assert.equal(resolve(changes),undefined);
 });
 
+test('a wrong first video clock or a later audio jump cannot pass a confirmed QA excerpt',()=>{
+  const raw=video('sdr'), start=320000000;
+  const shift=line=>line.replace(/ (metrics \d+ \d+|quality|paused|resume|seek|replay|replay-request|landing first=)( ?)(\d+)\b/,
+    (_,key,space,value)=>' '+key+space+(Number(value)+start))
+    .replace(/ replay-clock (\d+) (\d+)/,(_,v,a)=>' replay-clock '+(+v+start)+' '+(+a+start));
+  const lines=raw.lines.map(shift);
+  lines.splice(lines.findIndex(l=>l.endsWith(' bridge')),0,'6 confirmed-start '+start);
+  const check=trace=>summarize({...raw,lines:trace,confirmedStartTicks:start});
+  assert.equal(check(lines).status,'pass');
+  const zeroVideo=lines.map(l=>+l.split(' ')[0]<31010?l.replace(/ quality (\d+)/,(_,v)=>' quality '+(+v-start)):l);
+  assert.notEqual(check(zeroVideo).status,'pass');
+  for (const shift of [3e6,30e7]) {
+    const jumped=lines.map(l=>+l.split(' ')[0]>1000?l.replace(/( metrics \d+ \d+ )(\d+)/,(_,k,v)=>k+(+v+shift)):l);
+    assert.notEqual(check(jumped).status,'pass');
+  }
+  assert.notEqual(check(lines.filter(l=>!l.startsWith('1000 quality'))).status,'pass');
+});
+
 test('reported QA starting clock must agree with both the confirmed launch and the first media sample',()=>{
   const check=lines=>summarize({lines,category:'sdr',confirmedStartTicks:320000000,observation:{data:[]}}).incomplete;
   const before=['1 confirmed-start 320000000','2 bridge','3 navigated'];
-  assert.ok(!check([...before,'4 metrics 3 33 325000000']).includes('confirmed-start'));
+  assert.ok(!check([...before,'4 metrics 3 33 325000000','4 quality 324900000']).includes('confirmed-start'));
   for(const lines of [before,['1 bridge','2 metrics 3 33 325000000'],[...before,'4 metrics 3 33 1000000'],
     [...before,'4 metrics 3 33 385000000'],['1 confirmed-start 1000000',...before.slice(1),'4 metrics 3 33 325000000']])
     assert.ok(check(lines).includes('confirmed-start'));
@@ -138,7 +156,7 @@ function playback() {
   const samples=(start,seconds,position)=>{
     for(let i=0;i<=seconds*2;++i) {
       const t=start+i*500;
-      mark(t,'metrics '+[15*i,24000*i,i*5000000].join(' '));
+      mark(t,'metrics '+[15*i,24000*i,position+i*5000000].join(' '));
       mark(t,quality(position+i*5000000));
     }
   };
