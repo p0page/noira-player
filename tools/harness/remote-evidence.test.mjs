@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {assessAppMovie} from './app-movies.mjs';
-import {acceptedStops,playbackReturned,checkConsole,hdrEvidence,interruptedPosition,resumeEvidence,summarize} from './remote-evidence.mjs';
+import {acceptedStops,playbackReturned,checkConsole,hdrEvidence,confirmedPosition,interruptedPosition,resumeEvidence,summarize} from './remote-evidence.mjs';
 
 test('a correct, moving replay after a long black screen is still a failed resume',()=>{
   function replay(wait,numbered) {
@@ -89,6 +89,28 @@ test('a correct landing or longer observer window cannot hide a slow seek',()=>{
   }
   assert.ok(!check(2000,2000).issues.includes('seek-recovery'));
 });
+test('explicit QA resume accepts only a blocked play on the exact pinned account, item and source',()=>{
+  const lines=['1 cold-start','2 qa-authenticated','3 route-added','4 card-click','5 progress-failed 320000000','6 play-click'];
+  const raw={run:'one',category:'sdr',selection:'pin',lines};
+  const resolve=updates=>confirmedPosition({...raw,...updates},'one','pin');
+  assert.equal(resolve({}),320000000);
+  for(const changes of [{run:'other'},{category:'hdr'},{selection:'different'},{scenario:'soak'},
+    {lines:lines.slice(2)},{lines:lines.filter(x=>!x.endsWith('route-added'))},
+    {lines:[...lines,'7 progress-failed 320000000']},{lines:[...lines,'7 bridge']},
+    {lines:[...lines,'7 qa-login-failed']},{lines:[...lines,'7 metrics 10 22 320000000']},
+    ...['0','-1','NaN','1.9','9007199254740993'].map(n=>({lines:[...lines.slice(0,4),'5 progress-failed '+n]}))])
+    assert.equal(resolve(changes),undefined);
+});
+
+test('reported QA starting clock must agree with both the confirmed launch and the first media sample',()=>{
+  const check=lines=>summarize({lines,category:'sdr',confirmedStartTicks:320000000,observation:{data:[]}}).incomplete;
+  const before=['1 confirmed-start 320000000','2 bridge','3 navigated'];
+  assert.ok(!check([...before,'4 metrics 3 33 325000000']).includes('confirmed-start'));
+  for(const lines of [before,['1 bridge','2 metrics 3 33 325000000'],[...before,'4 metrics 3 33 1000000'],
+    [...before,'4 metrics 3 33 385000000'],['1 confirmed-start 1000000',...before.slice(1),'4 metrics 3 33 325000000']])
+    assert.ok(check(lines).includes('confirmed-start'));
+});
+
 test('recovery of an interrupted test is scoped to the same recent slot and last real clock',()=>{
   const raw={category:'sdr',selection:'s',run:'r',lines:['1000 metrics 99 2100 486300000',
     '1010 seek 486200000','1020 page-input seek GamepadDPadRight','1800 seek-start 586200000','16000 seek-failed timeout']};

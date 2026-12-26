@@ -709,18 +709,20 @@ namespace NoiraPlayer.App
                     sender.PostWebMessageAsJson(result.PlaybackNavigationFailedResponseJson);
                     return;
                 }
-                if (!HarnessSession.Replaying && launch.StartPositionTicks > 0)
+                var confirmed = HarnessSession.ConfirmedStartTicks;
+                if (!HarnessSession.Replaying && (launch.StartPositionTicks > 0 || confirmed > 0))
                 {
                     if (!SavedHarnessProgress.CanRestart(HarnessSession.LastTestTicks, launch.StartPositionTicks,
                         HarnessSession.RequiresLogin ? null : ApplicationData.Current.LocalSettings.Values,
-                        _webBridge.HarnessAccountId, launch.ItemId, launch.MediaSourceId))
+                        _webBridge.HarnessAccountId, launch.ItemId, launch.MediaSourceId, confirmed))
                     {
                         HarnessSession.Mark("progress-failed " + launch.StartPositionTicks);
                         sender.PostWebMessageAsJson(result.PlaybackNavigationFailedResponseJson);
                         return;
                     }
-                    // Replay the same time window only for the harness's own prior stop.
-                    launch = new PlaybackLaunchRequest(launch.ItemId, launch.ItemName, 0, launch.MediaSourceId, launch.RuntimeTicks, playbackId: launch.PlaybackId);
+                    // Keep an explicitly resumed QA test on its own excerpt, including on repeats.
+                    launch = launch.ForRetry(confirmed);
+                    if (confirmed > 0) HarnessSession.Mark("confirmed-start " + launch.StartPositionTicks);
                 }
             }
 #endif

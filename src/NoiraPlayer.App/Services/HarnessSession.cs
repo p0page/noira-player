@@ -32,6 +32,7 @@ namespace NoiraPlayer.App.Services
         public static string Source { get; private set; } = "";
         public static long[] SeekTargets { get; private set; } = Array.Empty<long>();
         public static long LastTestTicks { get; private set; }
+        public static long ConfirmedStartTicks { get; private set; }
         private static string _title = "";
         private static int _offset = -1;
 
@@ -91,31 +92,30 @@ namespace NoiraPlayer.App.Services
                 Mark("cold-start");
                 try
                 {
-                    using var doc = JsonDocument.Parse(File.ReadAllBytes(Path.ChangeExtension(_trace, "target.json")));
-                    var target = doc.RootElement;
-                    Item = Field(target, "itemId");
-                    Source = Field(target, "sourceId");
-                    // A slow validated route change can extend a successful playback beyond 90s.
-                    // Bound it by capture time plus the ten-second seek. MainPage verifies server progress.
-                    if (target.TryGetProperty("lastTestTicks", out var ticks) && ticks.TryGetInt64(out var last) &&
-                        last > 0 && last < TimeSpan.FromSeconds(Field(target,"scenario") == "soak" ? 840 : 205).Ticks) LastTestTicks = last;
-                    if ((_consoleAddress != null || Windows.ApplicationModel.Package.Current.Id.Name == "Noira.Integration")
-                        && target.TryGetProperty("seekTargets", out var plan))
+                    var target = JsonSerializer.Deserialize(File.ReadAllBytes(Path.ChangeExtension(_trace, "target.json")),
+                        BridgeJson.Default.HarnessPlaybackTarget) ?? throw new InvalidDataException();
+                    Item = target.ItemId;
+                    Source = target.SourceId;
+                    _title = target.Name;
+                    if (target.ConfirmedStartTicks is long start)
                     {
-                        if (plan.GetArrayLength() is < 2 or > 24) throw new InvalidDataException();
-                        var targets = new long[plan.GetArrayLength()];
-                        var index = 0;
-                        foreach (var entry in plan.EnumerateArray())
-                        {
-                            var tick = entry.GetInt64();
-                            if (tick <= 0 || tick > TimeSpan.FromMinutes(10).Ticks) throw new InvalidDataException();
-                            targets[index++] = tick;
-                        }
-                        SeekTargets = targets;
+                        if (!_qaLogin || package != "Noira.Integration" || start <= 0 ||
+                            target.Scenario != null || target.SeekTargets != null) throw new InvalidDataException();
+                        ConfirmedStartTicks = start;
                     }
-                    if (Windows.ApplicationModel.Package.Current.Id.Name == "Noira.Integration" &&
-                        Field(target,"scenario") is "tracks" or "soak") Scenario = Field(target, "scenario");
-                    _title = Field(target, "name");
+                    // Bound the elapsed interval from this run's origin, including the ten-second seek.
+                    if (target.LastTestTicks is long last && last > ConfirmedStartTicks &&
+                        last - ConfirmedStartTicks < TimeSpan.FromSeconds(target.Scenario == "soak" ? 840 : 205).Ticks)
+                        LastTestTicks = last;
+                    if ((_consoleAddress != null || package == "Noira.Integration") && target.SeekTargets is { } plan)
+                    {
+                        if (plan.Count is < 2 or > 24 ||
+                            plan.Exists(tick => tick <= 0 || tick > TimeSpan.FromMinutes(10).Ticks))
+                            throw new InvalidDataException();
+                        SeekTargets = plan.ToArray();
+                    }
+                    if (package == "Noira.Integration" && target.Scenario is "tracks" or "soak")
+                        Scenario = target.Scenario;
                     Remote = System.Text.RegularExpressions.Regex.IsMatch(Item, @"\A[a-zA-Z0-9_-]{1,128}\z")
                         && Source.Length > 0 && _title.Length > 0 && _title.Length <= 250;
                 }

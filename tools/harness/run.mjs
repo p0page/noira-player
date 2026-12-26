@@ -17,6 +17,9 @@ const root=fileURLToPath(new URL('../../',import.meta.url));
 const dir=join(root,'artifacts','harness');
 const run=randomUUID(), folder=join(dir,run);
 const {module,single,qa,flags:args}=requestedScope(process.argv.slice(2));
+if(process.env.NOIRA_CONTINUE_ATTEMPT && (!qa || single!=='playback-route' ||
+    !/^[a-f0-9]{32}$/.test(process.env.NOIRA_CONTINUE_ATTEMPT)))
+  throw Error('Explicit continuation requires a blocked QA playback-route attempt');
 const versions=args.filter(x=>x.startsWith('--store-version='));
 const options=args.filter(x=>x.startsWith('--lab-'));
 const flags=args.filter(x=>!versions.includes(x) && !options.includes(x));

@@ -6,6 +6,19 @@
       "properties": {},
       "required": []
     },
+    "HarnessPlaybackTarget": {
+      "type": "object",
+      "properties": {
+        "itemId": {"type": "string"},
+        "sourceId": {"type": "string"},
+        "name": {"type": "string"},
+        "scenario": {"type": "string"},
+        "lastTestTicks": {"type": "integer", "format": "int64"},
+        "confirmedStartTicks": {"type": "integer", "format": "int64"},
+        "seekTargets": {"type": "array", "items": {"type": "integer", "format": "int64"}}
+      },
+      "required": ["itemId", "sourceId", "name"]
+    },
     "ServerRoute": {
       "type": "object",
       "properties": {

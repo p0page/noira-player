@@ -201,12 +201,37 @@ export function resumeEvidence(lines, observation, numbered=false) {
   return output.changes>=10 && output.videoGapMs<250 && output.audibleMs>=100;
 }
 
-export function summarize({run,category,lines,observation}) {
+// Only an explicit reference to a protected QA attempt that stopped before
+// navigation can authorize continuing at its observed, nonzero position.
+export function confirmedPosition(raw, run, selection) {
+  if (raw?.run!==run || raw.category!=='sdr' || raw.scenario!==undefined ||
+      !selection || raw.selection!==selection || !Array.isArray(raw.lines)) return;
+  const events=raw.lines.filter(l=>/ (?:cold-start|qa-authenticated|route-added|card-click|[\w-]+-failed|bridge|navigated|metrics|replay|returned|system-suspending)\b/.test(l));
+  const expected=['cold-start','qa-authenticated','route-added','card-click','progress-failed'];
+  if(events.length!==expected.length || !events.every((line,i)=>{
+    const [when,name]=line.split(' ');
+    return name===expected[i] && Number.isSafeInteger(+when) && (i===0 || +when>=+events[i-1].split(' ')[0]);
+  })) return;
+  const ticks=Number(/^\d+ progress-failed ([1-9]\d*)$/.exec(events.at(-1))?.[1]);
+  if(Number.isSafeInteger(ticks)) return ticks;
+}
+
+export function summarize({run,category,lines,observation,confirmedStartTicks}) {
   const rows = lines.map(l=>l.split(' '));
   const stage = name => rows.find(r=>r[1]===name);
   const time = name => Number(stage(name)?.[0]);
   const quality = rows.filter(r=>r[1]==='quality');
   const issues=[], incomplete=[];
+  if(confirmedStartTicks!==undefined || stage('confirmed-start')) {
+    const first=Number(stage('metrics')?.[4]);
+    if(!Number.isSafeInteger(confirmedStartTicks) || confirmedStartTicks<=0 ||
+        rows.filter(r=>r[1]==='confirmed-start').length!==1 ||
+        Number(stage('confirmed-start')?.[2])!==confirmedStartTicks ||
+        !(time('confirmed-start')<=time('bridge') && time('bridge')<=time('navigated') &&
+          time('navigated')<=time('metrics')) ||
+        !Number.isSafeInteger(first) || Math.abs(first-confirmedStartTicks)>2e7)
+      incomplete.push('confirmed-start');
+  }
   const {ms:resumeToSampleMs,limit}=resumeStartup(lines);
   if(resumeToSampleMs>limit) issues.push('resume-startup');
   const resume=resumeEvidence(lines, observation);
@@ -279,14 +304,15 @@ export function summarize({run,category,lines,observation}) {
 
 // A killed seek has no normal return receipt. Only use an explicitly identified,
 // recent attempt for the same pin; the host still checks the server within 2 s.
-export function interruptedPosition(raw, run, category, selection, now = Date.now()) {
+export function interruptedPosition(raw, run, category, selection, now = Date.now(), start = 0) {
+  if ((raw.confirmedStartTicks??0)!==start) return;
   if (raw.run!==run || raw.category!==category || !selection || raw.selection!==selection ||
       !/^\d+ seek-failed timeout$/.test(raw.lines.at(-1)) ||
       raw.lines.some(l=>/ (replay|returned|seek-complete|progress-failed)\b/.test(l))) return;
   const last=raw.lines.findLast(l=>l.includes(' metrics '))?.split(' ');
   const seek=raw.lines.findLast(l=>/^\d+ seek \d+$/.test(l))?.split(' ');
   const ticks=Number(last?.[4]);
-  if (!Number.isSafeInteger(ticks) || ticks<=0 || ticks>=90e7 || !seek ||
+  if (!Number.isSafeInteger(ticks) || ticks<=start || ticks-start>=90e7 || !seek ||
       !(+seek[0]>=+last[0] && +seek[0]-last[0]<1000 && Math.abs(ticks-seek[2])<=2e7 &&
         now>=+last[0] && now-last[0]<30*60*1000)) return;
   return ticks;

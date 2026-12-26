@@ -158,6 +158,13 @@ after the native bridge because ExecuteScriptAsync returns asynchronously.
   without an owner cannot authorize a nonzero restart.
   The next run accepts zero progress or a match within two
   seconds of the previous test's last audio clock and restarts the same excerpt.
+  For a QA route run blocked by existing progress, get the operator's explicit
+  permission to continue. Set `NOIRA_CONTINUE_ATTEMPT` to that blocked attempt's
+  32-digit hexadecimal ID for `--case playback-route --target qa` only. The
+  runner verifies the account, item and source. The app requires the exact
+  observed position on the first run. It starts there and verifies the first
+  live clock. Repeat runs use a separate progress receipt and performance
+  profile for that excerpt. Do not edit the pin or manufacture a stop receipt.
   If a test was killed while seeking and left a different server position, an
   operator may pass NOIRA_INTERRUPTED_ATTEMPT with that exact run ID for a
   single remote invocation. This requires the same pinned slot, a seek timeout

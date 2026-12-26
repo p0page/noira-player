@@ -30,6 +30,7 @@
     <Compile Include="..\..\src\NoiraPlayer.App\Storage\PlaybackPreferenceStore.cs" Link="Storage\PlaybackPreferenceStore.cs" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="../contracts/harness-playback.json" Link="Contracts/harness-playback.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../contracts/login-first.json" Link="Contracts/login-first.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../contracts/route.json" Link="Contracts/route.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../contracts/servers.json" Link="Contracts/servers.json" CopyToOutputDirectory="PreserveNewest" />

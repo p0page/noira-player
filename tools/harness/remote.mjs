@@ -5,7 +5,7 @@ import {execFile,execFileSync} from 'node:child_process';
 import {existsSync,readFileSync,writeFileSync,rmSync,mkdirSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
-import {acceptedStops,playbackReturned,summarize,interruptedPosition} from './remote-evidence.mjs';
+import {acceptedStops,playbackReturned,summarize,interruptedPosition,confirmedPosition} from './remote-evidence.mjs';
 import {targetId} from './identity.mjs';
 
 const run = process.env.NOIRA_ATTEMPT_ID;
@@ -26,8 +26,20 @@ const login=qa?readFileSync(0):undefined;
 
 async function play(target,port=1024){
   const selection=targetId(target,login ? JSON.parse(login) : undefined);
-  const receipt=fixed+'.'+selection+'.receipt.json';
+  // Do not trust resume instructions embedded in a pin.
   delete target.lastTestTicks;
+  delete target.confirmedStartTicks;
+  const approved=process.env.NOIRA_CONTINUE_ATTEMPT;
+  if(approved) {
+    if(!qa || scenario!=='sdr' || !/^[a-f0-9]{32}$/.test(approved)) throw Error('Invalid QA continuation');
+    const prior=JSON.parse(readFileSync(out+approved+'.json','utf8'));
+    const ticks=confirmedPosition(prior,approved,selection);
+    if(!ticks) throw Error('Missing proof of blocked QA playback');
+    target.confirmedStartTicks=ticks;
+  }
+  const {confirmedStartTicks}=target;
+  const excerpt=confirmedStartTicks?'.from-'+confirmedStartTicks:'';
+  const receipt=fixed+'.'+selection+excerpt+'.receipt.json';
   if(process.env.NOIRA_TARGET_ID && process.env.NOIRA_TARGET_ID!==selection) throw Error('Pinned selection changed');
   if(existsSync(receipt)){
     const prior=JSON.parse(readFileSync(receipt));
@@ -37,7 +49,7 @@ async function play(target,port=1024){
   if(interrupted) {
     if(!/^[a-f0-9]{32}$/.test(interrupted)) throw Error('Invalid interrupted attempt');
     const raw=JSON.parse(readFileSync(out+interrupted+'.json','utf8'));
-    const ticks=interruptedPosition(raw,interrupted,category,selection);
+    const ticks=interruptedPosition(raw,interrupted,category,selection,Date.now(),confirmedStartTicks);
     if(!ticks) throw Error('Interrupted session does not match');
     target.lastTestTicks=ticks;
   }
@@ -73,12 +85,13 @@ async function play(target,port=1024){
   } finally {
     script('StopFixture.ps1','-ProcessId',String(app.pid),'-Started',app.started);
   }
-  if(playbackReturned(lines) && acceptedStops(lines)) {
+  const startedAsRequested=!confirmedStartTicks || lines.some(l=>l.endsWith(' confirmed-start '+confirmedStartTicks));
+  if(startedAsRequested && playbackReturned(lines) && acceptedStops(lines)) {
     const replay=lines.findLast(l=>l.includes(' route-verified home '))??lines.findLast(l=>l.includes(' replay-clock '));
     const lastTestTicks=Number(replay?replay.split(' ')[3]:lines.findLast(l=>l.includes(' metrics '))?.split(' ')[4]);
-    if(lastTestTicks>0) writeFileSync(receipt,JSON.stringify({selection,lastTestTicks,run}));
+    if(lastTestTicks>(confirmedStartTicks??0)) writeFileSync(receipt,JSON.stringify({selection,lastTestTicks,run}));
   }
-  return {run,category,scenario:movie?scenario:undefined,selection,interrupted,...app,lines,observation:await capture};
+  return {run,category,scenario:movie?scenario:undefined,selection,interrupted,confirmedStartTicks,...app,lines,observation:await capture};
 }
 
 const evidence=movie?await withAppMovie(scenario,play):await play(JSON.parse(readFileSync(fixed)));

@@ -9,6 +9,24 @@ namespace NoiraPlayer.Core.Tests.PlaybackQuality;
 public sealed class SavedHarnessProgressTests
 {
     [Fact]
+    public void Explicit_qa_resume_needs_the_exact_observed_position_or_its_own_later_stop()
+    {
+        const long start = 320_000_000;
+        bool Allowed(long position, long stop = 0) =>
+            SavedHarnessProgress.CanRestart(stop, position, null, null, "movie", "cut", start);
+        Assert.True(Allowed(start));
+        Assert.False(Allowed(0));
+        Assert.False(Allowed(start - 1));
+        Assert.False(Allowed(start + 1));
+        Assert.False(Allowed(start + 1, start - 1));
+        Assert.False(Allowed(start - 1, start + 1));
+        Assert.True(Allowed(start + 600_000_000, start + 599_000_000));
+        Assert.False(Allowed(start + 600_000_000, start + 500_000_000));
+        Assert.False(SavedHarnessProgress.CanRestart(0, start, new Dictionary<string, object>(),
+            Guid.NewGuid().ToString("N"), "movie", "cut", start));
+    }
+
+    [Fact]
     public void Matching_server_time_alone_never_authorizes_replaying_another_saved_account()
     {
         var settings = new Dictionary<string, object>();

@@ -190,7 +190,9 @@ export function runPlayback({root,dir,layout,files,plan,record,localOnly,build,q
         detailPath:verified,internal:verified,external:verified,
         input:result.incomplete.includes('page-input')?'unverified':'page-handler'};
       if(result.status==='pass') {
-        const profile=digest(JSON.stringify([hostname(),category,selection,result.stream,result.display]));
+        const context=[hostname(),category,selection,result.stream,result.display];
+        if(raw.confirmedStartTicks) context.push(raw.confirmedStartTicks);
+        const profile=digest(JSON.stringify(context));
         const sample={run:result.run,environment:evidence.environment,actualPackage:true,detailPath:true,
           internal:true,external:true,build,normal:true,profile,revision:'remote-v1',values:{
           gap:Math.max(...result.segments.map(s=>s.maxGapMs)),drops:Math.max(...result.segments.map(s=>s.drops))}};

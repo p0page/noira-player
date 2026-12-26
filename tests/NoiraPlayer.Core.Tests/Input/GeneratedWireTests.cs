@@ -9,6 +9,18 @@ namespace NoiraPlayer.Core.Tests.Input;
 public class GeneratedWireTests
 {
     [Fact]
+    public void Isolated_playback_target_keeps_explicit_start_separate_from_stop_receipts()
+    {
+        var path = System.IO.Path.Combine(System.AppContext.BaseDirectory, "Contracts", "harness-playback.json");
+        var target = JsonSerializer.Deserialize(System.IO.File.ReadAllText(path), BridgeJson.Default.HarnessPlaybackTarget)!;
+        Assert.Equal("fixture-movie", target.ItemId);
+        Assert.Equal("fixture-cut", target.SourceId);
+        Assert.Equal(320_000_000L, target.ConfirmedStartTicks);
+        Assert.Null(target.LastTestTicks);
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize("{}", BridgeJson.Default.HarnessPlaybackTarget));
+    }
+
+    [Fact]
     public void First_login_accepts_the_omitted_save_only_flag()
     {
         var path = System.IO.Path.Combine(System.AppContext.BaseDirectory, "Contracts", "login-first.json");

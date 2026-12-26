@@ -1,0 +1,6 @@
+{
+  "name": "Test clip",
+  "itemId": "fixture-movie",
+  "sourceId": "fixture-cut",
+  "confirmedStartTicks": 320000000
+}

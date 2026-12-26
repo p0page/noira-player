@@ -14,8 +14,16 @@ internal static class SavedHarnessProgress
     private static string Key(string item, string source) => "Fixture.Clock." + Digest(item + ":" + source);
 
     internal static bool CanRestart(long expected, long position, IDictionary<string, object>? saved,
-        string? owner, string item, string source)
+        string? owner, string item, string source, long confirmedStart = 0)
     {
+        if (confirmedStart != 0)
+        {
+            // A first operator-approved QA resume must match exactly, even if
+            // the server now reports zero. Subsequent runs need their own stop.
+            if (saved != null || confirmedStart < 0 || position < confirmedStart) return false;
+            if (position == confirmedStart) return true;
+            if (expected <= confirmedStart) return false;
+        }
         if (expected <= 0 || position <= 0 || Math.Abs(expected - position) > TimeSpan.FromSeconds(2).Ticks)
             return false;
         // The runner scopes one-shot QA logins to the supplied account and endpoint.
