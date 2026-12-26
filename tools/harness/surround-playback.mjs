@@ -18,6 +18,13 @@ execFileSync('ffmpeg', ['-y','-loglevel','error','-i',join(root,'samples/native-
 const streams = JSON.parse(execFileSync('ffprobe', ['-v','error','-select_streams','a',
   '-show_entries','stream=channels,channel_layout','-of','json',file])).streams;
 assert.deepEqual(streams.map(s=>s.channels), [6,8]);
+for (const cache of [true, false]) {
+  const out = execFileSync(helper, ['--stream-url',pathToFileURL(file).href,
+    '--scenario','paused-audio-switch', ...(cache ? [] : ['--disable-switch-packet-cache'])],
+    {encoding:'utf8',timeout:20000,stdio:['ignore','pipe','pipe']});
+  console.log('paused-audio-switch', out.trim());
+  assert.equal(out.trim(), `stayedPaused=1 changed=1 resumed=1 cacheHit=${Number(cache)}`);
+}
 for (const scenario of ['audio-switch','timeline','pause-resume','end-of-stream']) {
   const options = scenario === 'timeline' ? ['--seek-target-position-ticks','30000000'] :
     scenario === 'pause-resume' ? ['--pause-seconds','1'] : [];
