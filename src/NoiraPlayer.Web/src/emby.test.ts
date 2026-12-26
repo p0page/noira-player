@@ -472,6 +472,15 @@ describe('EmbyWebClient', () => {
     expect(fetcher).toHaveBeenCalledTimes(3);
   });
 
+  it.each(['access-denied','parental-control','server-expired'])('propagates %s during optional latest lookups', async code => {
+    const problem = Object.assign(new Error('refused'), {code});
+    const client = new EmbyWebClient(session, async input => {
+      if (new URL(String(input)).searchParams.has('Ids')) throw problem;
+      return jsonResponse([{Id:'a', Type:'Episode'}]);
+    });
+    await expect(client.getLatestItems()).rejects.toBe(problem);
+  });
+
   it.each([401,403])('propagates %i during optional latest lookups', async status => {
     const client = new EmbyWebClient(session, async input =>
       new URL(String(input)).searchParams.has('Ids')

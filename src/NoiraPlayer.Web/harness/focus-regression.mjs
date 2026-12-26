@@ -17,13 +17,13 @@ const changeLanguage=[...search,['ArrowRight','guide:logout'],['Enter','choice:0
 const tab=['rightShoulder',library], play='details-action:play';
 // An independent path oracle. Every pair specifies exactly ONE input and its destination.
 // Never use click(), focus() or the app's own "nearest" function to obtain an expected key.
+const routeList=[...search,['ArrowRight','guide:logout'],['Enter','choice:0'],
+  ['ArrowDown','choice:1'],['ArrowDown','choice:2'],['Enter','choice:0'],['ArrowDown','choice:1']];
 const paths={
   'server-single':[['start','server:select'],['ArrowRight','server:add'],['ArrowLeft','server:select'],
     ['Enter','auth:password'],['ArrowDown','auth:submit'],['ArrowUp','auth:password'],['Escape','server:select'],['moveRight','server:add'],['accept','auth:server-url'],
     ['back','server:select']],
-  servers:[...search,['ArrowRight','guide:logout'],['Enter','choice:0'],
-    ['ArrowDown','choice:1'],['ArrowDown','choice:2'],['Enter','choice:0'],
-    ['ArrowDown','choice:1'],['ArrowDown','choice:2'],['Enter','route:url'],
+  servers:[...routeList,['ArrowDown','choice:2'],['Enter','route:url'],
     ['ArrowDown','route:https'],['ArrowLeft','route:http'],['ArrowRight','route:https'],['ArrowRight','route:port'],
     ['ArrowDown','route:name'],['ArrowUp','route:port'],['ArrowDown','route:name'],['ArrowDown','route:save'],['ArrowDown','route:cancel'],
     ['Escape','choice:0'],['Escape','choice:0'],['ArrowDown','choice:1'],
@@ -187,7 +187,8 @@ async function mount(page,id){
       const single=id==='server-single';
       const session=single||id.startsWith('login')?null:{serverUrl:'https://media.test',userId:'me',userName:'me',
         accessToken:'fixture',authorization:'fixture'};
-      const ok=!(id==='bootstrap-error' && type==='auth.bootstrap' && !booted);
+      const trust=id==='servers' && type==='servers.change' && payload.action==='route-edit';
+      const ok=!trust && !(id==='bootstrap-error' && type==='auth.bootstrap' && !booted);
       if(type==='auth.bootstrap') booted=true;
       const result=type==='auth.bootstrap'?{session,isXbox:!single,
         ...(single?{revision:'v1',activeServerId:'',servers:[
@@ -201,7 +202,7 @@ async function mount(page,id){
         language:id==='login-store-en'||id==='episodes'?'en-US':sessionStorage.getItem('hostLanguage')??'zh-CN'}:
         type==='emby.setUserData'?{[payload.field]:payload.value}:type==='search.editQuery'?{value:'movie'}:{};
       setTimeout(()=>host.dispatchEvent(new MessageEvent('message',{data:{
-        id:request,ok,result,error:ok?undefined:{code:'test',message:'test'},
+        id:request,ok,result,error:ok?undefined:{code:trust?'route-confirm':'test',message:'test'},
       }})),type==='search.editQuery'?100:0);
     };
     window.chrome.webview=host;
@@ -535,6 +536,9 @@ async function exercise([id,steps,width=1920]){
         snapshot=await page.evaluate(collectFocus);
       }
       const issues=inspect(snapshot,expected);
+      if(action==='Enter' && expected==='route:save' &&
+        !await page.evaluate(()=>document.querySelector('.route-editor [role=alert]')?.textContent.includes('https://alternate.test')))
+        issues.push('missing-route-confirmation');
       if(deck && action==='accept' && !await page.evaluate(()=>!window.browseRoot.isConnected &&
           document.querySelectorAll('main').length===1 && window.pageY()===0))
         issues.push('details-viewport-not-isolated');
@@ -783,6 +787,12 @@ try{
   const queue=Object.entries({...paths,'generated-rails':[['start',resume(0)]],
     'generated-grid':[tab,['Enter',grid(0)]]});
   queue.push(['server-single',paths['server-single'],3840]);
+  // Edit an existing route with a scrollable form. The focused button must fit
+  // inside the form itself, including on the way back from the last action.
+  queue.push(['servers',[...routeList,['Enter','route:url'],['ArrowDown','route:https'],
+    ['ArrowDown','route:name'],['ArrowDown','route:save'],['Enter','route:save'],
+    ['ArrowDown','route:cancel'],['ArrowDown','route:delete'],['ArrowUp','route:cancel'],['ArrowUp','route:save'],
+    ['ArrowUp','route:name'],['ArrowUp','route:port'],['ArrowUp','route:url']],960]);
   queue.push(['viewport-return',paths['viewport-return'],1280]);
   const deepCard='home-card:latest%3Amovies4:media:id1';
   queue.push(['viewport-deep',[...Array.from({length:9},()=>['ArrowDown']),['ArrowUp',deepCard],

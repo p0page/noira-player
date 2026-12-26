@@ -60,7 +60,8 @@ namespace NoiraPlayer.App.Navigation
             string subtitleLanguage = "",
             string? playbackId = null,
             IReadOnlyList<EmbyMediaSource>? preview = null,
-            PlaybackInfoHandoff? playbackInfo = null)
+            PlaybackInfoHandoff? playbackInfo = null,
+            bool requireMediaSource = false)
         {
             Preview = preview ?? Array.Empty<EmbyMediaSource>();
             PlaybackInfo = playbackInfo;
@@ -69,6 +70,7 @@ namespace NoiraPlayer.App.Navigation
             ItemName = itemName ?? "";
             StartPositionTicks = startPositionTicks < 0 ? 0 : startPositionTicks;
             MediaSourceId = mediaSourceId ?? "";
+            RequireMediaSource = requireMediaSource;
             AudioStreamIndex = audioStreamIndex;
             SubtitleStreamIndex = subtitleStreamIndex;
             SubtitleLanguage = subtitleLanguage;
@@ -108,6 +110,7 @@ namespace NoiraPlayer.App.Navigation
         public long StartPositionTicks { get; }
 
         public string MediaSourceId { get; }
+        public bool RequireMediaSource { get; }
 
         public int? AudioStreamIndex { get; }
 

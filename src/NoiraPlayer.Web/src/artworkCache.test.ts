@@ -87,6 +87,20 @@ it('cancels on logout and discards a late success even if the next user requests
   expect(request).toHaveBeenCalledTimes(2);
 });
 
+it('scopes retained Emby cards on each sign-in and leaves other origins and scoped URLs alone', async () => {
+  const request = vi.fn(async (_input: string) => new Response(null, {status:404}));
+  vi.stubGlobal('fetch', request);
+  const root = 'https://art.noira.local/';
+  const path = 'Items/a/Images/Primary?maxWidth=480';
+  const foreign = 'https://example.invalid/' + path;
+  const scoped = root + 'other/' + path;
+  await new ArtworkCache('original').resolve([root + path], false);
+  await new ArtworkCache('renewed').resolve([root + path, foreign, scoped], false);
+  expect(request.mock.calls.map(args => args[0])).toEqual([
+    root + 'original/' + path, root + 'renewed/' + path, foreign, scoped,
+  ]);
+});
+
 it('does not retry authorization failures or treat them as missing images', async () => {
   const request = vi.fn(async () => new Response(null, { status: 401 }));
   vi.stubGlobal('fetch', request);

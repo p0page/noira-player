@@ -108,7 +108,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             AppendNativePlaybackDiagnostic(
                 L"PlaybackGraph.Open MediaSource.Open begin urlLength=" +
                 std::to_wstring(request.DirectStreamUrl.size()));
-            m_mediaSource.Open(request.DirectStreamUrl);
+            m_mediaSource.Open(request.DirectStreamUrl, request.OpenCancelled);
             m_lastVideoSourceSnapshot = m_mediaSource.BestVideoStreamSnapshot();
             auto sourceTracks = m_mediaSource.StreamSnapshots();
             std::vector<int32_t> switchCacheStreams;
@@ -297,6 +297,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                 : L"PlaybackGraph.Open first presentation pending");
             StartVideoDecodeWorkerOrFallback();
             AppendNativePlaybackDiagnostic(L"PlaybackGraph.Open StartRenderLoop begin");
+            if (request.OpenCancelled && request.OpenCancelled->load()) throw winrt::hresult_canceled();
             StartRenderLoop();
             AppendNativePlaybackDiagnostic(L"PlaybackGraph.Open StartRenderLoop end");
             AppendNativePlaybackDiagnostic(L"PlaybackGraph.Open AudioRenderer.Start begin");

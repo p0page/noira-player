@@ -11,7 +11,7 @@ namespace NoiraPlayer.App.Storage;
 // replies can share its completed result but cannot start a second probe.
 internal sealed class SessionRecovery
 {
-    internal enum Result { Valid, Expired, Restricted, Forbidden, Unavailable, Stale }
+    internal enum Result { Valid, Expired, Restricted, Forbidden, Timeout, TlsError, Unavailable, Stale }
 
     internal sealed class Round
     {
@@ -79,6 +79,9 @@ internal sealed class SessionRecovery
         { result = Result.Expired; }
         catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Forbidden)
         { result = Result.Forbidden; }
+        catch (OperationCanceledException) { result = Result.Timeout; }
+        catch (HttpRequestException ex) when (ex.HttpRequestError == HttpRequestError.SecureConnectionError)
+        { result = Result.TlsError; }
         catch (Exception) { result = Result.Unavailable; }
 
         // No lock around I/O, persistence or UI callbacks. The store rechecks

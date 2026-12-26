@@ -14,6 +14,7 @@ export interface HomeCatalog {
   rows: HomeRow[];
   failedKinds: HomeRowKind[];
   deniedKinds?: HomeRowKind[];
+  parentalControl?: boolean;
 }
 
 export interface LibraryLatestCatalog {
@@ -138,13 +139,16 @@ export async function loadHomeCatalog(client: HomeCatalogClient): Promise<HomeCa
   const rows: HomeRow[] = [];
   const failedKinds: HomeRowKind[] = [];
   const deniedKinds: HomeRowKind[] = [];
+  let parentalControl = false;
 
   for (let index = 0; index < loads.length; index += 1) {
     const load = loads[index];
     const result = results[index];
     if (result.status === 'rejected') {
-      if (accessDenied(result.reason)) deniedKinds.push(load.kind);
-      else failedKinds.push(load.kind);
+      if (accessDenied(result.reason)) {
+        deniedKinds.push(load.kind);
+        if (result.reason?.code === 'parental-control') parentalControl = true;
+      } else failedKinds.push(load.kind);
     } else if (result.value.length > 0) {
       rows.push({
         key: load.key,
@@ -155,6 +159,7 @@ export async function loadHomeCatalog(client: HomeCatalogClient): Promise<HomeCa
     }
   }
 
+  if (parentalControl) return { rows, failedKinds, deniedKinds, parentalControl };
   return deniedKinds.length ? { rows, failedKinds, deniedKinds } : { rows, failedKinds };
 }
 

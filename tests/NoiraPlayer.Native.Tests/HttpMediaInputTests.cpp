@@ -302,7 +302,7 @@ int main(int argc, char** argv)
         }
         if (scenario == "capacity" || scenario == "xsx-capacity")
         {
-            auto verifyCapacity = [&](ReadAheadBudget budget, uint64_t rate, uint32_t minimum)
+            auto verifyCapacity = [&](ReadAheadBudget budget, uint64_t rate, uint32_t minimum, bool closeSuspended = false)
             {
                 const auto cap = budget.DeviceMiB;
                 auto signals = std::make_shared<ReadAheadSignals>();
@@ -317,16 +317,55 @@ int main(int argc, char** argv)
                     assert(count > 0);
                     for (int i = 0; i < count; ++i) assert(buffer[i] == (pos+i)%251);
                 };
-                check();
-                const auto pausedAt = stream.Position();
+                // A suspended app must not begin prefetch, even for a manually
+                // paused stream. Demand reads still work and retain byte order.
+                ReadAheadSignals::Suspended = true;
                 signals->Paused = true;
+                check();
+                auto const suspended = stream.BufferSnapshot();
+                assert(suspended.Available == 0 && suspended.Allocated == 0 && suspended.Target == 0);
+                ReadAheadSignals::Resume();
+                signals->Paused = false;
+                check();
+                signals->Paused = true;
+                if (scenario == "xsx-capacity" && cap == 128)
+                {
+                    // Suspend a running producer while the user is paused. Only
+                    // the one pending 64 KiB read may finish after suspension.
+                    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+                    while (stream.BufferSnapshot().Available < 4*mb && std::chrono::steady_clock::now() < until)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    ReadAheadSignals::Suspended = true;
+                    const auto before = stream.BufferSnapshot();
+                    const auto position = stream.Position();
+                    assert(before.Available >= 4*mb && before.Available < minimum/2);
+                    while (stream.BufferSnapshot().Target && std::chrono::steady_clock::now() < until)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                    const auto frozen = stream.BufferSnapshot();
+                    assert(!frozen.Target);
+                    assert(frozen.Available >= before.Available && frozen.Available - before.Available <= buffer.size());
+                    assert(frozen.Downloaded - before.Downloaded == frozen.Available - before.Available);
+                    assert(stream.Position() == position);
+                    if (closeSuspended) return;
+                    ReadAheadSignals::Resume();
+                    // No consumption or play/pause toggle after system resume:
+                    // the existing producer must refill from this exact byte.
+                    assert(signals->Paused && stream.Position() == position);
+                    std::cout << "suspend during prefetch " << before.Available << " -> " << frozen.Available << std::endl;
+                }
+                const auto pausedAt = stream.Position();
+                const auto availableAtPause = stream.BufferSnapshot().Available;
+                assert(availableAtPause < minimum);
                 auto until = std::chrono::steady_clock::now() + std::chrono::seconds(8);
                 while (stream.BufferSnapshot().Available < minimum &&
                     std::chrono::steady_clock::now() < until)
                     std::this_thread::sleep_for(std::chrono::milliseconds(10));
                 auto sample = stream.BufferSnapshot();
                 assert(sample.Target == cap*mb && sample.Peak <= sample.Target);
-                assert(sample.Available >= minimum);
+                assert(sample.Available >= minimum && sample.Available > availableAtPause);
+                assert(sample.Available <= sample.Allocated);
+                if (stream.Size() - pausedAt > cap*mb) assert(sample.Allocated == cap*mb);
                 std::cout << "capacity " << cap << " bytes " << sample.Available << std::endl;
                 assert(stream.Position() == pausedAt);
                 signals->Paused = false;
@@ -335,8 +374,56 @@ int main(int argc, char** argv)
             };
             if (scenario == "xsx-capacity")
             {
+                // A seek may launch a fresh response while AVIO is consuming
+                // historical bytes. Suspend before the producer's first sample.
+                for (bool demand : { false, true })
+                {
+                    using namespace winrt::Windows::Storage::Streams;
+                    InMemoryRandomAccessStream body;
+                    DataWriter writer(body.GetOutputStreamAt(0));
+                    writer.WriteByte(42);
+                    assert(writer.StoreAsync().get() == 1);
+                    auto input = body.GetInputStreamAt(0);
+                    auto signals = std::make_shared<ReadAheadSignals>();
+                    signals->Paused = true;
+                    auto memory = std::make_shared<ReadAheadMemory>();
+                    memory->SetTestBudget({1024ull*mb,500ull*mb,0,32});
+                    MediaReadAhead ahead(1, signals, memory);
+                    ReadAheadSignals::Suspended = true;
+                    ahead.Start(input);
+                    const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+                    while (!ahead.AwaitingDirectRead() && std::chrono::steady_clock::now() < limit)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    assert(ahead.AwaitingDirectRead() && !ahead.Snapshot().Downloaded);
+                    uint8_t value{};
+                    if (demand)
+                        assert(ahead.Read(input, &value, 1, interrupt, std::chrono::seconds(1)) == MediaReadAhead::DirectRead);
+                    ReadAheadSignals::Resume();
+                    if (demand)
+                    {
+                        // Direct I/O has already claimed this stream.
+                        assert(ahead.AwaitingDirectRead() && !ahead.Snapshot().Downloaded);
+                    }
+                    else
+                    {
+                        while (!ahead.Snapshot().Available && std::chrono::steady_clock::now() < limit)
+                            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                        assert(ahead.Snapshot().Available == 1 && ahead.Snapshot().Downloaded == 1);
+                        assert(ahead.Read(input, &value, 1, interrupt, std::chrono::seconds(1)) == 1 && value == 42);
+                    }
+                }
+                std::cout << "empty producer resumed or claimed by direct reader" << std::endl;
                 constexpr auto cap = ReadAheadPolicy::XboxCapMiB(L"XBOX_SCARLETT_AN", L"Xbox Series X");
                 // Use a high synthetic rate so water-level pacing fits the test deadline.
+                // The shorter /ahead fixture runs out of data before reaching 128 MiB.
+                // Closing a suspended response must release its whole budget
+                // before the system resumes. A stale callback cannot reopen it.
+                verifyCapacity({1024ull*mb,500ull*mb,0,128}, 400000000, 127*mb, true);
+                assert(ReadAheadSignals::Suspended && !ReadAheadBlocks::Total());
+                ReadAheadSignals::Resume();
+                assert(!ReadAheadBlocks::Total());
+                std::cout << "suspended response released" << std::endl;
+                verifyCapacity({1024ull*mb,500ull*mb,0,128}, 400000000, 127*mb);
                 verifyCapacity({3328ull*mb,1100ull*mb,0,cap}, 400000000, 255*mb);
             }
             else

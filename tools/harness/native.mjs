@@ -61,7 +61,7 @@ export function runNative(root,revision) {
     result.status='fail';
   }
   const extra = {};
-  for (const test of ['deep-resume','stalled-playback','burst-playback','slow-playback','surround-playback','mkv-recovery']) {
+  for (const test of ['deep-resume','cancel-open','stalled-playback','burst-playback','slow-playback','surround-playback','mkv-recovery']) {
     const run = spawnSync(process.execPath,['tools/harness/'+test+'.mjs',join(root,'artifacts','quality-run',folder),
       ...(test==='mkv-recovery'?[revision]:[])],
       {cwd:root,encoding:'utf8',timeout:test==='mkv-recovery'?390000:120000});

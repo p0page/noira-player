@@ -34,21 +34,29 @@ public sealed class PlaybackTransportFocusPolicyTests
         Assert.Equal(PlaybackTransportFocusTarget.Stop, Move(route, PlaybackTransportFocusDirection.Left));
     }
 
-    [Fact]
-    public void Multiple_routes_keep_transport_centered_and_reachable_in_both_directions()
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void Multiple_routes_keep_available_versions_and_recovery_reachable_in_both_directions(bool versions, bool failed)
     {
-        var order = new[] { PlaybackTransportFocusTarget.Stop, PlaybackTransportFocusTarget.Route,
-            PlaybackTransportFocusTarget.SeekBack, PlaybackTransportFocusTarget.Pause,
-            PlaybackTransportFocusTarget.SeekForward, PlaybackTransportFocusTarget.Audio,
-            PlaybackTransportFocusTarget.Subtitles, PlaybackTransportFocusTarget.More };
+        PlaybackTransportFocusTarget[] order =
+        [
+            PlaybackTransportFocusTarget.Stop, PlaybackTransportFocusTarget.Route,
+            .. versions ? new[] { PlaybackTransportFocusTarget.Source } : System.Array.Empty<PlaybackTransportFocusTarget>(),
+            .. failed ? new[] { PlaybackTransportFocusTarget.Retry } : new[]
+                { PlaybackTransportFocusTarget.SeekBack, PlaybackTransportFocusTarget.Pause,
+                  PlaybackTransportFocusTarget.SeekForward, PlaybackTransportFocusTarget.Audio, PlaybackTransportFocusTarget.Subtitles },
+            PlaybackTransportFocusTarget.More
+        ];
+        PlaybackTransportFocusTarget Move(PlaybackTransportFocusTarget from, PlaybackTransportFocusDirection direction) =>
+            PlaybackTransportFocusPolicy.Move(from, direction, !failed, false, !failed, !failed, true, true,
+                sourceEnabled: versions, audioEnabled: !failed, subtitlesEnabled: !failed, routeEnabled: true, retryEnabled: failed);
         for (var i = 1; i < order.Length; i++)
         {
-            Assert.Equal(order[i], PlaybackTransportFocusPolicy.Move(order[i - 1],
-                PlaybackTransportFocusDirection.Right, true, false, true, true, true, true,
-                audioEnabled: true, subtitlesEnabled: true, routeEnabled: true));
-            Assert.Equal(order[i - 1], PlaybackTransportFocusPolicy.Move(order[i],
-                PlaybackTransportFocusDirection.Left, true, false, true, true, true, true,
-                audioEnabled: true, subtitlesEnabled: true, routeEnabled: true));
+            Assert.Equal(order[i], Move(order[i - 1], PlaybackTransportFocusDirection.Right));
+            Assert.Equal(order[i - 1], Move(order[i], PlaybackTransportFocusDirection.Left));
         }
     }
 

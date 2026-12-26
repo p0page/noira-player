@@ -228,7 +228,7 @@ namespace
             {
                 auto scenario = std::wstring{argv[++index]};
                 if (scenario == L"stall-seek" || scenario == L"stall-stop" || scenario == L"playback" ||
-                    scenario == L"timeline" ||
+                    scenario == L"timeline" || scenario == L"cancel-open" ||
                     scenario == L"audio-switch" ||
                     scenario == L"subtitle-switch" || scenario == L"subtitle-reload" ||
                     scenario == L"pause-resume" ||
@@ -354,6 +354,43 @@ int wmain(int argc, wchar_t** argv)
             request.HasSubtitleStreamIndex = true;
             request.SubtitleStreamIndex = 90;
             request.ExternalSubtitleText = L"1\n00:00:00,000 --> 00:00:12,000\nOriginal\n\n";
+        }
+        if (options.Scenario == L"cancel-open")
+        {
+            // The loopback server signals only after a request is in progress.
+            auto cancelled = std::make_shared<std::atomic_bool>(false);
+            request.OpenCancelled = cancelled;
+            std::chrono::steady_clock::time_point requestedAt{};
+            std::jthread signal([&] {
+                std::string line;
+                if (std::getline(std::cin, line) && line == "cancel")
+                {
+                    requestedAt = std::chrono::steady_clock::now();
+                    cancelled->store(true);
+                }
+            });
+            bool rejected = false;
+            try { graph.Open(request); }
+            catch (...) { rejected = true; }
+            auto const returnedAt = std::chrono::steady_clock::now();
+            signal.join();
+            auto const elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                returnedAt - requestedAt).count();
+            if (!rejected || !cancelled->load() || elapsed < 0 || elapsed >= 1500) return 2;
+            request.OpenCancelled = std::make_shared<std::atomic_bool>(false);
+            request.DirectStreamUrl = options.StreamUrl +
+                (options.StreamUrl.ends_with(L"/windows-media.mp4") ? L"/next/windows-media.mp4" : L".next.mp4");
+            graph.Open(request);
+            auto const until = std::chrono::steady_clock::now() + 4s;
+            while (graph.CurrentPositionTicks() < 3'000'000 &&
+                   std::chrono::steady_clock::now() < until && !playbackFailed)
+                std::this_thread::sleep_for(25ms);
+            auto const resumed = graph.CurrentPositionTicks();
+            auto const provider = graph.QualityMetricsSnapshot().StartupTransportProvider;
+            graph.Stop();
+            std::cout << "cancelMs=" << elapsed << " resumedTicks=" << resumed
+                << " provider=" << provider << std::endl;
+            return resumed >= 3'000'000 && !playbackFailed ? 0 : 2;
         }
         ReportStage("graph-open-started");
         graph.Open(request);

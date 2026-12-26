@@ -22,11 +22,12 @@ interface Props {
   initialIndex?: number;
   gallery?: 'works';
   entries: PanelEntry[];
+  busy?: boolean;
   children?: ReactNode;
   close: () => void;
 }
 
-export function DetailsPanel({ title, entries, children, close, initialIndex, gallery }: Props) {
+export function DetailsPanel({ title, entries, children, close, initialIndex, gallery, busy }: Props) {
   const panel = useRef<HTMLElement>(null);
   const [overflow, setOverflow] = useState(false);
   useEffect(() => {
@@ -79,9 +80,15 @@ export function DetailsPanel({ title, entries, children, close, initialIndex, ga
             <Focusable
               key={keys[index]}
               className="details-choice"
+              aria-disabled={busy || undefined}
               focusKey={keys[index]}
               aria-pressed={entry.selected}
-              onSelect={() => { if (!entry.keepOpen) close(); entry.choose(); }}
+              onSelect={() => {
+                // Preserve the focused row for a retry after an async refusal.
+                if (busy) return;
+                if (!entry.keepOpen) close();
+                entry.choose();
+              }}
             >
               {entry.artwork}
               <span lang={entry.lang}>{entry.title}{entry.detail && <small>{entry.detail}</small>}</span>

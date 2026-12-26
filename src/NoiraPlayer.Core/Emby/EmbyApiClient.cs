@@ -539,14 +539,16 @@ namespace NoiraPlayer.Core.Emby
         private volatile SubtitleBuffer? _lastSubtitle;
 
         public async Task<string> GetSubtitleTextAsync(EmbySession session, string itemId, string sourceId, int index,
-            string language = "", string displayTitle = "", int codePage = SubtitleEncoding.Auto, bool reuseCurrent = false)
+            string language = "", string displayTitle = "", int codePage = SubtitleEncoding.Auto, bool reuseCurrent = false,
+            System.Threading.CancellationToken cancellation = default)
         {
             if (index < 0) throw new ArgumentOutOfRangeException(nameof(index));
             var key = new SubtitleKey(session.ServerUrl, session.UserId, itemId, sourceId, index);
             var buffer = _lastSubtitle;
             if (!reuseCurrent || buffer?.Key != key)
             {
-                buffer = await DownloadSubtitleAsync(session, itemId, sourceId, index, key).ConfigureAwait(false);
+                buffer = await DownloadSubtitleAsync(session, itemId, sourceId, index, key, cancellation).ConfigureAwait(false);
+                cancellation.ThrowIfCancellationRequested();
                 _lastSubtitle = buffer;
             }
             return codePage == SubtitleEncoding.Auto
@@ -555,9 +557,10 @@ namespace NoiraPlayer.Core.Emby
         }
 
         private async Task<SubtitleBuffer> DownloadSubtitleAsync(
-            EmbySession session, string itemId, string sourceId, int index, SubtitleKey key)
+            EmbySession session, string itemId, string sourceId, int index, SubtitleKey key, System.Threading.CancellationToken cancellation)
         {
-            using var timeout = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var timeout = System.Threading.CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            timeout.CancelAfter(TimeSpan.FromSeconds(5));
             using var request = new HttpRequestMessage(HttpMethod.Get,
                 $"Videos/{EscapeUriComponent(itemId)}/{EscapeUriComponent(sourceId)}/Subtitles/{index}/Stream.srt");
             EmbyAuthorization.Apply(request, _options, session);

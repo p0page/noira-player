@@ -345,6 +345,7 @@
           "format": "int64"
         },
         "versions": { "type": "array", "items": { "$ref": "#/$defs/MediaVersion" } },
+        "requireMediaSource": { "type": "boolean" },
         "mediaSourceId": {
           "type": "string"
         },

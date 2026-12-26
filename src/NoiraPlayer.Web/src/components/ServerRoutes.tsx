@@ -5,6 +5,7 @@ import { bilingual as b } from '../i18n';
 import { Focusable } from '../focus/Focusable';
 import { FocusScope } from '../focus/FocusScope';
 import { useRoutePanelInput } from '../focus/useServerInput';
+import { cancelServerWrite } from './serverChanges';
 import { connectionLanes } from '../focus/regionNavigation';
 import { DetailsPanel, type PanelEntry } from '../pages/DetailsPanel';
 import { AuthTextInput, ConnectionInputs, useConnectionEditor } from './AuthViews';
@@ -43,24 +44,40 @@ export function ServerRoutes({ server, directory, xbox, initial, close, openServ
   const [confirmation, confirm] = useState('');
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
+  const cancelling = useRef(false);
   const generation = useRef(0);
   const requestId = useRef('');
-  function cancel() {
-    generation.current++;
-    if (lock.current) {
-      lock.current = false;
-      void requestBridge('servers.change', { action: 'cancel', revision: directory.revision!, serverId: server.id, cancelRequestId:requestId.current }).catch(() => {});
-    }
+  function cancel(unmount = false) {
+    const operation = ++generation.current;
+    if (!lock.current || cancelling.current || (unmount && !requestId.current)) return;
+    cancelling.current = true;
+    const snapshot = cancelServerWrite(directory.revision!, requestId.current);
+    requestId.current = '';
+    void snapshot.then(async updated => {
+      if (unmount || operation !== generation.current || updated.revision === directory.revision) return;
+      // The write might have committed first. Reflect it without replaying
+      // the action, closing the editor or navigating on a stale reply.
+      await onResult(updated);
+      if (operation === generation.current)
+        setError(b('线路列表已更新，请核对当前线路。', 'Routes changed. Check the current route.'));
+    }).catch(() => {
+      if (!unmount && operation === generation.current)
+        setError(b('无法确认取消结果，请检查当前线路。', 'Could not confirm cancellation. Check the current route.'));
+    }).finally(() => {
+      if (!unmount && operation === generation.current) {
+        cancelling.current = lock.current = false;
+        setBusy(false);
+      }
+    });
   }
-  useEffect(() => cancel, []);
+  useEffect(() => () => cancel(true), []);
   const routes = server.routes ?? [];
   const multi = routes.length > 1;
   const title = serverName(server, directory.servers);
   function show(next: View) { confirm(''); setError(''); setView(next); }
   function back() {
     if (lock.current) {
-      cancel();
-      setBusy(false);
+      if (!cancelling.current) cancel();
       return;
     }
     if (view === 'form') show('list');
@@ -71,8 +88,14 @@ export function ServerRoutes({ server, directory, xbox, initial, close, openServ
   useRoutePanelInput(view !== 'form', busy, back);
 
   function selectedRoute(result: BootstrapResult, routeId?: string) {
+    const requested = routes.find(route => route.id === routeId);
     const saved = result.servers?.find(entry => entry.id === server.id);
-    return !!saved?.routes?.some(route => route.id === routeId && route.url === saved.serverUrl);
+    if (!requested || requested.url !== saved?.serverUrl ||
+        !saved.routes?.some(route => route.id === requested.id && route.url === requested.url)) return false;
+    // Managing a different saved server should not switch the signed-in account.
+    return server.id !== directory.activeServerId ||
+      (result.activeServerId === server.id && result.session?.serverUrl === requested.url &&
+        result.session.userId === directory.session?.userId);
   }
 
   async function change(data: Omit<ServerChange, 'revision' | 'serverId'>) {
@@ -81,6 +104,7 @@ export function ServerRoutes({ server, directory, xbox, initial, close, openServ
     const confirmed = confirmation && destination === confirmation ? { confirmedUrl: confirmation } : {};
     confirm('');
     const operation = ++generation.current;
+    requestId.current = '';
     lock.current = true;
     setBusy(true);
     setError('');
@@ -89,6 +113,7 @@ export function ServerRoutes({ server, directory, xbox, initial, close, openServ
         ...data, ...confirmed, revision: directory.revision!, serverId: server.id,
       }, { timeoutMs: 60000, onRequestId: id => { requestId.current = id; } });
       if (operation !== generation.current) return;
+      requestId.current = '';
       await onResult(result);
       if (operation !== generation.current) return;
       if (data.action !== 'route-select') show('list');
@@ -99,8 +124,8 @@ export function ServerRoutes({ server, directory, xbox, initial, close, openServ
       const code = cause instanceof Error && 'code' in cause ? cause.code : '';
       if (code === 'route-confirm' && destination) {
         confirm(destination);
-        setError(b('服务器未提供完整标识。再次确认将向以下地址发送当前登录令牌，仅在信任该地址时继续。',
-          'Server ID missing. Confirm again only if you trust this address with your sign-in token.') + ' ' + destination);
+        setError(b('无法核对服务器标识。再次确认将向以下地址发送当前登录令牌，仅在信任该地址时继续。',
+          'Could not verify server identity. Confirm again only if you trust this address with your sign-in token.') + ' ' + destination);
         return;
       }
       if (code === 'server-expired' && onExpired) {
@@ -108,13 +133,14 @@ export function ServerRoutes({ server, directory, xbox, initial, close, openServ
         onExpired(server.id);
         return;
       }
-      if (!code && requestId.current && cause instanceof Error && /timed out/i.test(cause.message)) void requestBridge('servers.change', {action:'cancel', revision:directory.revision!,
-        cancelRequestId:requestId.current}).catch(() => {});
       if (code === 'server-changed' || !code || code === 'bridge-failed') {
         try {
-          const updated = await requestBridge('auth.bootstrap');
+          const updated = !code && requestId.current && cause instanceof Error && /timed out/i.test(cause.message)
+            ? await cancelServerWrite(directory.revision!, requestId.current)
+            : await requestBridge('auth.bootstrap');
           if (operation !== generation.current) return;
           await onResult(updated);
+          if (operation !== generation.current) return;
           if (data.action === 'route-select' && selectedRoute(updated, data.routeId)) {
             close();
             return;
@@ -127,11 +153,13 @@ export function ServerRoutes({ server, directory, xbox, initial, close, openServ
       }
       setError(code === 'parental-control' ? b('家长控制限制了访问。', 'Access restricted by parental controls.')
         : code === 'access-denied' ? b('当前账号无权访问。', 'Access denied.')
+        : code === 'session-timeout' ? b('验证当前线路超时，请重试。', 'Current route verification timed out. Try again.')
+        : code === 'session-tls' ? b('无法与当前线路建立安全连接，请检查网络或 HTTPS 设置。', 'Could not establish a secure connection to the current route.')
         : code === 'session-unavailable' ? b('暂时无法验证当前线路，原线路未变，请重试。', 'Could not verify the current route. Try again.')
         : code === 'route-duplicate' ? b('该地址已添加。', 'This address is already saved.')
         : code === 'route-address' ? b('请填写有效的 HTTP 或 HTTPS 地址。', 'Enter a valid HTTP or HTTPS address.')
         : code === 'route-mismatch' ? b('无法确认是同一台服务器，已保留原线路。', 'Could not match the server. Original route kept.')
-        : code === 'route-current-identity' ? b('缺少服务器标识，请恢复原线路后重试，或单独添加服务器。', 'Missing server ID. Restore the original route and retry, or add a separate server.')
+        : code === 'route-tls' ? b('无法与目标线路建立安全连接，请检查网络或 HTTPS 设置。', 'Could not establish a secure connection. Check the network or HTTPS settings.')
         : code === 'route-identity-timeout' ? b('验证目标线路超时，请重试。', 'Route verification timed out. Try again.')
         : code === 'route-identity' ? b('无法读取目标线路的 Emby 服务器信息，请检查地址。', 'Could not read Emby server information on this route. Check its address.')
         : code === 'route-redirect' ? b('线路地址发生重定向，请填写最终的 Emby 地址。', 'The route redirects. Enter the final Emby address.')
@@ -155,7 +183,7 @@ export function ServerRoutes({ server, directory, xbox, initial, close, openServ
     const showAddress = view === 'list' || r.alias || r.url !== 'https://' + title;
     return { title, detail: showAddress ? r.url : undefined, keepOpen: true, selected: active(r), choose };
   };
-  if (view === 'form') return <RouteEditor {...{ xbox, target, feedback, busy, back }}
+  if (view === 'form') return <RouteEditor {...{ xbox, target, feedback, busy, back }} confirming={!!confirmation}
     onClearError={() => { setError(''); confirm(''); }} current={!!target && active(target)} remove={multi && target
       ? () => show(active(target) ? 'replace' : 'remove') : undefined}
     save={(routeUrl, alias) => void change({ action: target ? 'route-edit' : 'route-add',
@@ -184,7 +212,7 @@ export function ServerRoutes({ server, directory, xbox, initial, close, openServ
       keepOpen: true, choose: openServers });
   }
   return <div className={'account-panel route-panel route-' + view} aria-busy={busy}>
-    <DetailsPanel key={view} title={heading} entries={entries} close={back}>
+    <DetailsPanel busy={busy} key={view} title={heading} entries={entries} close={back}>
       {view === 'list' && <p>{title}</p>}
       {(view === 'remove' || view === 'replace') && <p>{target?.url}</p>}
       {feedback && <p role="alert">{feedback}</p>}
@@ -193,7 +221,8 @@ export function ServerRoutes({ server, directory, xbox, initial, close, openServ
 }
 
 const routeScope = 'route-editor';
-function RouteEditor({ xbox, target, feedback, busy, current, save, remove, back, onClearError }: {
+function RouteEditor({ xbox, target, feedback, busy, current, save, remove, back, onClearError, confirming }: {
+  confirming: boolean;
   xbox: boolean; target?: ServerRoute; feedback: string; busy: boolean; current: boolean;
   onClearError: () => void;
   save: (url: string, name: string) => void; remove?: () => void; back: () => void;
@@ -204,6 +233,10 @@ function RouteEditor({ xbox, target, feedback, busy, current, save, remove, back
     next: { 'route:url': 'route:name', 'route:port': 'route:name', 'route:name': 'route:save' },
   });
   const { formRef, focus, fields, binding, editorError, nativeEditorPending } = editor;
+  const recover = focus.recover;
+  useEffect(() => {
+    if (confirming && !busy) recover('route:save');
+  }, [confirming, busy, recover]);
   const lanes = connectionLanes('route', fields.protocol, [
     'route:name', 'route:save', 'route:cancel', ...(remove ? ['route:delete'] : []),
   ]);
@@ -223,10 +256,10 @@ function RouteEditor({ xbox, target, feedback, busy, current, save, remove, back
         <p>{current ? b('更改当前地址后会重新连接。', 'Changing the address reconnects this server.')
           : b('仅填写可信地址。沿用原账号，保存后不自动切换。', 'Use a trusted address for this account. Saving does not switch routes.')}</p>
         {(feedback || editorError) && <p role="alert">{editorError || feedback}</p>}
-        <Focusable type="button" focusKey="route:save" onSelect={() => formRef.current?.requestSubmit()}>
-          {target ? b('保存', 'Save') : b('添加', 'Add')}</Focusable>
+        <Focusable type="button" focusKey="route:save" disabled={busy} onSelect={() => formRef.current?.requestSubmit()}>
+          {confirming ? b('信任并保存', 'Trust and save') : target ? b('保存', 'Save') : b('添加', 'Add')}</Focusable>
         <Focusable type="button" focusKey="route:cancel" onSelect={back}>{b('取消', 'Cancel')}</Focusable>
-        {remove && <Focusable type="button" focusKey="route:delete" onSelect={remove}><Trash2 />{b('删除线路', 'Delete route')}</Focusable>}
+        {remove && <Focusable type="button" focusKey="route:delete" disabled={busy} onSelect={remove}><Trash2 />{b('删除线路', 'Delete route')}</Focusable>}
       </form>
     </FocusScope>
   </div>;

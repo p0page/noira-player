@@ -14,22 +14,25 @@ public sealed class PlaybackOpeningSelection
     private readonly long _ticks;
     private IReadOnlyList<EmbyMediaSource> _sources;
     private string _source;
+    private bool _explicitSource;
     private int? _audio, _subtitle;
     private int _revision;
     public PlaybackDescriptor? Menu { get; private set; }
 
     public PlaybackOpeningSelection(string item, long ticks, string source, int? audio, int? subtitle,
-        string language, IReadOnlyList<EmbyMediaSource> preview)
+        string language, IReadOnlyList<EmbyMediaSource> preview, bool requireMediaSource = false)
     {
         (_item, _ticks, _source, _audio, _subtitle, _sources) = (item, ticks, source, audio, subtitle, preview);
         _language = string.IsNullOrWhiteSpace(language) ? SubtitleSelection.UiLanguage : language;
+        _explicitSource = requireMediaSource;
         if (preview.Count > 0) Refresh();
     }
 
     public void SelectSource(string id)
     {
-        if (_source == id || !_sources.Any(s => s.Id == id)) return;
+        if (_source == id || !PlaybackOrchestrator.SelectableSources(_sources).Any(s => s.Id == id)) return;
         _source = id;
+        _explicitSource = true;
         _audio = null;
         if (_subtitle != -1) _subtitle = null;
         Refresh();
@@ -57,6 +60,10 @@ public sealed class PlaybackOpeningSelection
         Action refreshMenu, Func<bool> leaving)
     {
         if (verified.Count == 0) throw new InvalidOperationException("No playable versions.");
+        // The server can replace preview data while the picker is on screen.
+        // A launch preference may fall back, but a user's choice must be unique.
+        if (_explicitSource && !PlaybackOrchestrator.SelectableSources(verified).Any(s => s.Id == _source))
+            throw new InvalidOperationException("The requested media source is unavailable.");
         _sources = verified;
         Refresh();
         refreshMenu();

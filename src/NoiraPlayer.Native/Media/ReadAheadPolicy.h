@@ -4,6 +4,9 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <functional>
+#include <mutex>
+#include <vector>
 #include <string_view>
 
 namespace winrt::NoiraPlayer::Native::implementation
@@ -15,10 +18,36 @@ namespace winrt::NoiraPlayer::Native::implementation
         std::atomic<bool> Presented{}, Paused{};
         // Suspension is process-wide. A user pause only stops consumption.
         inline static std::atomic<bool> Suspended{};
+
+        // Register only producers interrupted by suspension. A concurrent
+        // resume either drains this waiter or makes registration return false.
+        static bool WhenResumed(std::function<void()> restart)
+        {
+            std::lock_guard lock(s_lifecycle);
+            if (!Suspended) return false;
+            s_waiting.push_back(std::move(restart));
+            return true;
+        }
+
+        static void Resume()
+        {
+            std::vector<std::function<void()>> waiting;
+            {
+                std::lock_guard lock(s_lifecycle);
+                Suspended = false;
+                waiting.swap(s_waiting);
+            }
+            for (auto& restart : waiting) restart();
+        }
+
         std::atomic<uint64_t> BitRate{};
         // Set only when the consumer is about to run dry on sustained low
         // supply. The current producer releases the hold on fill or failure.
         std::atomic<bool> Refill{};
+
+    private:
+        inline static std::mutex s_lifecycle;
+        inline static std::vector<std::function<void()>> s_waiting;
     };
 
     struct ReadAheadBudget

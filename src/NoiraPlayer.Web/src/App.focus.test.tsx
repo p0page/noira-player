@@ -15,7 +15,8 @@ vi.mock('./catalog/homeCatalog', async original => ({
 }));
 vi.mock('./transport', () => ({ createEmbyFetchTransport: vi.fn() }));
 
-afterEach(async () => { cleanup(); vi.resetAllMocks(); });
+const lifecycleListeners = new Set<Parameters<typeof subscribeHostLifecycle>[0]>();
+afterEach(async () => { cleanup(); lifecycleListeners.clear(); vi.resetAllMocks(); });
 const target = (key: string) => document.querySelector<HTMLElement>('[data-focus-key="' + key + '"]');
 const active = (key: string) => waitFor(() => expect((document.activeElement as HTMLElement)?.dataset.focusKey).toBe(key));
 const resume = (n: number) => 'home-card:resume:media:id' + n;
@@ -28,6 +29,10 @@ async function open(key: string) {
 }
 
 function setup(failure = false, directory?: unknown) {
+  vi.mocked(subscribeHostLifecycle).mockImplementation(listener => {
+    lifecycleListeners.add(listener);
+    return () => { lifecycleListeners.delete(listener); };
+  });
   const movies = [0,1,2].map(n => ({ Id: 'id' + n, Name: 'Title ' + n, Type: 'Movie' }));
   const catalog = (indices = [0,1,2]) => ({
     failedKinds: [],
@@ -98,7 +103,7 @@ describe('route handoff without measured layout', () => {
 
   const expired = () => ({ ...withRoutes(), activeServerId: '', session: null, revision: 'expired',
     servers: withRoutes().servers.map(s => ({...s, expired:true})) });
-  const notify = (scope = 'alpha') => vi.mocked(subscribeHostLifecycle).mock.calls.slice(-2).forEach(([listener]) => listener({
+  const notify = (scope = 'alpha') => [...lifecycleListeners].forEach(listener => listener({
     type: 'host.lifecycle', event: 'session-expired', scope, serverId: 'alpha',
   }));
 
@@ -126,16 +131,145 @@ describe('route handoff without measured layout', () => {
     act(() => notify());
     await active('auth:password');
     let finish!: (value: unknown) => void;
-    mockBridge().mockImplementationOnce(() => new Promise(resolve => {finish = resolve;}))
+    mockBridge().mockImplementationOnce((_type, _data, options) => {
+      options?.onRequestId?.('login-42');
+      return new Promise(resolve => { finish = resolve; });
+    })
       .mockResolvedValueOnce(expired());
     await open('auth:submit');
     await waitFor(() => expect(mockBridge().mock.calls.at(-1)?.[0]).toBe('auth.login'));
     press('Escape');
     await active('server:select');
-    expect(mockBridge().mock.calls.at(-1)?.[1]).toMatchObject({action:'cancel'});
+    expect(mockBridge().mock.calls.at(-1)?.[1]).toMatchObject({action:'cancel', cancelRequestId:'login-42'});
     await act(async () => finish(withRoutes()));
     expect(target('server:select')).toBeTruthy();
     expect(loadHomeCatalog).toHaveBeenCalledTimes(1);
+  });
+
+  it('unmounts the first sign-in before a fast denial during a pending initial home load', async () => {
+    const catalog = setup(false, {session:null, revision:'empty', servers:[]});
+    await active('auth:server-url');
+    fireEvent.change(target('auth:server-url')!, {target:{value:'alpha.invalid'}});
+    fireEvent.change(target('auth:username')!, {target:{value:'viewer'}});
+    let finish!: (value: ReturnType<typeof catalog>) => void;
+    vi.mocked(loadHomeCatalog).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    mockBridge().mockResolvedValueOnce(withRoutes()).mockResolvedValueOnce(expired());
+    await open('auth:submit');
+    await waitFor(() => expect(loadHomeCatalog).toHaveBeenCalledTimes(1));
+    expect(target('auth:server-url')).toBeNull();
+    act(() => notify());
+    await active('auth:password');
+    expect(document.querySelectorAll('[data-focus-key="auth:password"]')).toHaveLength(1);
+    await act(async () => finish(catalog()));
+    expect(document.querySelector('.session-renewal')).toBeTruthy();
+  });
+
+  it('keeps just one login form while an expiry arrives during Add server', async () => {
+    setup(false, withRoutes());
+    await active(resume(0));
+    await open('guide:logout');
+    await open('choice:3');
+    await active('server:select');
+    await open('server:add');
+    await active('auth:server-url');
+    const input = target('auth:server-url') as HTMLInputElement;
+    fireEvent.change(input, {target:{value:'draft.invalid'}});
+    mockBridge().mockResolvedValueOnce(expired());
+    await act(async () => notify());
+    expect(document.querySelectorAll('[data-focus-key="auth:password"]')).toHaveLength(1);
+    expect(document.querySelector('.session-renewal')).toBeNull();
+    expect(input.value).toBe('draft.invalid');
+    expect(requestBridge).toHaveBeenCalledTimes(1);
+    await open('auth:close');
+    await active('auth:password');
+    expect(document.querySelector('.session-renewal')).toBeTruthy();
+    expect(requestBridge).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([false, true])('reconciles a committed route when cancelling, lost cancel reply %s', async lost => {
+    setup(false, withRoutes());
+    await active(resume(0));
+    await open('guide:logout');
+    await active('choice:0');
+    let finish!: (value: unknown) => void;
+    mockBridge().mockImplementationOnce((_type, _data, options) => {
+      options?.onRequestId?.('route-12');
+      return new Promise(resolve => { finish = resolve; });
+    });
+    let settle!: () => void;
+    mockBridge().mockImplementationOnce(() => new Promise((resolve, reject) => {
+      settle = () => lost ? reject(new Error('reply lost')) : resolve(withRoutes(1));
+    }));
+    if (lost) mockBridge().mockResolvedValueOnce(withRoutes(1));
+    await open('choice:1');
+    expect(target('choice:0')?.getAttribute('aria-disabled')).toBe('true');
+    await open('choice:0');
+    expect(mockBridge()).toHaveBeenCalledTimes(2);
+    expect(target('choice:1')).toBeTruthy();
+    expect(target('choice:close')).toHaveProperty('disabled', false);
+    await open('choice:close');
+    press('Escape');
+    expect(mockBridge()).toHaveBeenCalledTimes(3);
+    await act(async () => settle());
+    await waitFor(() => expect(target('choice:1')?.getAttribute('aria-pressed')).toBe('true'));
+    expect(mockBridge().mock.calls[2][1]).toMatchObject({action:'cancel',cancelRequestId:'route-12'});
+    if (lost) expect(mockBridge().mock.calls[3][0]).toBe('auth.bootstrap');
+    await act(async () => finish(withRoutes()));
+    expect(target('choice:1')?.getAttribute('aria-pressed')).toBe('true');
+    expect(loadHomeCatalog).toHaveBeenCalledTimes(1);
+  });
+
+  it('restores focus to an explicit trust action after delayed identity verification', async () => {
+    setup(false, withRoutes());
+    await active(resume(0));
+    await open('guide:logout');
+    await open('choice:2');
+    await waitFor(() => expect(document.querySelector('.route-list')).toBeTruthy());
+    await open('choice:2');
+    await active('route:url');
+    fireEvent.change(target('route:url')!, {target:{value:'backup.invalid/emby'}});
+    let reply!: (cause: Error) => void;
+    mockBridge().mockImplementationOnce(() => new Promise((_resolve, reject) => { reply = reject; }));
+    await open('route:save');
+    await waitFor(() => expect(target('route:save')).toHaveProperty('disabled', true));
+    await act(async () => reply(Object.assign(new Error('confirm'), {code:'route-confirm'})));
+    await active('route:save');
+    expect(target('route:save')?.textContent).toContain('信任并保存');
+    expect(document.querySelector('.route-editor [role="alert"]')?.textContent).toContain('https://backup.invalid/emby');
+    const saved = withRoutes();
+    saved.revision = 'new';
+    saved.servers[0].routes.push({id:'c', alias:'', url:'https://backup.invalid/emby'});
+    mockBridge().mockResolvedValueOnce(saved);
+    press('Enter');
+    await active('choice:0');
+    expect(mockBridge().mock.calls.at(-1)?.[1]).toMatchObject({action:'route-add',confirmedUrl:'https://backup.invalid/emby'});
+  });
+
+  it('locks the entire submitted address but lets the user cancel validation without losing the draft', async () => {
+    setup(false, withRoutes());
+    await active(resume(0));
+    await open('guide:logout');
+    await open('choice:2');
+    await waitFor(() => expect(document.querySelector('.route-list')).toBeTruthy());
+    await open('choice:1');
+    await active('route:url');
+    const input = target('route:url') as HTMLInputElement;
+    fireEvent.change(input, {target:{value:'draft.invalid'}});
+    let finish!: (value: unknown) => void;
+    mockBridge().mockImplementationOnce((_type, _data, options) => {
+      options?.onRequestId?.('edit-27');
+      return new Promise(resolve => { finish = resolve; });
+    }).mockResolvedValueOnce(withRoutes());
+    await open('route:save');
+    for (const key of ['url','name','http','https','port','save','delete'])
+      expect(target('route:' + key)).toHaveProperty('disabled', true);
+    expect(target('route:cancel')).toHaveProperty('disabled',false);
+    await open('route:cancel');
+    await waitFor(() => expect(input.disabled).toBe(false));
+    expect(mockBridge().mock.calls[2][1]).toMatchObject({action:'cancel',cancelRequestId:'edit-27'});
+    await act(async () => finish(withRoutes(1)));
+    expect(target('route:url')).toBe(input);
+    expect(input.value).toBe('draft.invalid');
   });
 
   it('keeps a route draft through renewal and does not replay a write', async () => {
@@ -229,15 +363,57 @@ describe('route handoff without measured layout', () => {
     expect(target('choice:1')?.getAttribute('aria-pressed')).toBe('true');
   });
 
-  it('distinguishes target account rejection from a connection failure', async () => {
+  it('requires the active session to match the route when the response is recovered from a refresh', async () => {
     setup(false, withRoutes());
     await active(resume(0));
     await open('guide:logout');
     await active('choice:0');
-    mockBridge().mockRejectedValueOnce(Object.assign(new Error('denied'), { code: 'route-account-denied' }));
+    const stale = withRoutes(1);
+    stale.session.serverUrl = withRoutes().session.serverUrl;
+    mockBridge().mockRejectedValueOnce(new Error('lost reply')).mockResolvedValueOnce(stale);
     await open('choice:1');
     await waitFor(() => expect(document.querySelector('.route-panel [role="alert"]')?.textContent)
-      .toContain('拒绝了当前账户'));
+      .toContain('未确认操作结果'));
+    expect(target('choice:1')).not.toBeNull();
+  });
+
+  it('does not confirm a stale route ID when its address has changed', async () => {
+    setup(false, withRoutes());
+    await active(resume(0));
+    await open('guide:logout');
+    await active('choice:0');
+    const changed = withRoutes(1);
+    const saved = changed.servers[0];
+    saved.routes[1].url = saved.serverUrl = changed.session.serverUrl = 'https://replacement.invalid';
+    mockBridge().mockRejectedValueOnce(Object.assign(new Error('stale'), { code: 'server-changed' }))
+      .mockResolvedValueOnce(changed);
+    await open('choice:1');
+    await waitFor(() => expect(document.querySelector('.route-panel [role="alert"]')?.textContent)
+      .toContain('线路列表已更新'));
+    expect(target('choice:1')?.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it.each([
+    ['route-account-denied', '拒绝了当前账户'],
+    ['route-tls', '建立安全连接'],
+    ['route-identity-timeout', '验证目标线路超时'],
+    ['route-mismatch', '无法确认是同一台服务器'],
+    ['route-redirect', '重定向'],
+    ['session-unavailable', '暂时无法验证当前线路'],
+    ['session-timeout', '验证当前线路超时'],
+    ['session-tls', '无法与当前线路建立安全连接'],
+    ['access-denied', '无权访问'],
+    ['parental-control', '家长控制'],
+    ['server-busy', '当前操作结束'],
+  ])('shows %s without closing the route menu or changing the selection', async (code, reason) => {
+    setup(false, withRoutes());
+    await active(resume(0));
+    await open('guide:logout');
+    await active('choice:0');
+    mockBridge().mockRejectedValueOnce(Object.assign(new Error('denied'), { code }));
+    await open('choice:1');
+    await waitFor(() => expect(document.querySelector('.route-panel [role="alert"]')?.textContent)
+      .toContain(reason));
     expect(target('choice:0')?.getAttribute('aria-pressed')).toBe('true');
   });
 
@@ -267,12 +443,16 @@ describe('route handoff without measured layout', () => {
     expect(target('route:port')?.getAttribute('placeholder')).toBe('443');
     expect(target('route:delete')).toBeNull();
     fireEvent.change(target('route:url')!, { target: { value: 'other.invalid/emby' } });
-    mockBridge().mockResolvedValueOnce(withRoutes());
+    const added = withRoutes();
+    added.revision = 'r-added';
+    added.servers[0].routes[1].alias = '';
+    mockBridge().mockResolvedValueOnce(added);
     await open('route:save');
     await active('choice:0');
     expect(requestBridge).toHaveBeenCalledWith('servers.change',
       { action: 'route-add', revision: 'r0', serverId: 'alpha', routeId: undefined, routeUrl: 'https://other.invalid/emby', alias: '' },
       expect.anything());
+    expect(target('choice:1')?.textContent).toContain('https://other.invalid/emby');
     expect(target('choice:0')?.getAttribute('aria-pressed')).toBe('true');
   });
 
@@ -300,12 +480,16 @@ describe('route handoff without measured layout', () => {
     expect(document.querySelector('.route-editor [role="alert"]')?.textContent).toContain('65535');
     expect(requestBridge).toHaveBeenCalledTimes(1);
     fireEvent.change(target('route:port')!, { target: { value: '8097' } });
-    mockBridge().mockResolvedValueOnce(withRoutes());
+    const added = withRoutes();
+    added.revision = 'r-added';
+    added.servers[0].routes.push({id:'c', alias:'', url:'http://192.168.1.10:8097/emby'});
+    mockBridge().mockResolvedValueOnce(added);
     await open('route:save');
     await active('choice:0');
     expect(requestBridge).toHaveBeenCalledWith('servers.change',
       { action: 'route-add', revision: 'r0', serverId: 'alpha', routeId: undefined, routeUrl: 'http://192.168.1.10:8097/emby', alias: '' },
       expect.anything());
+    expect(target('choice:2')?.textContent).toContain('http://192.168.1.10:8097/emby');
   });
 
   it('splits stored and pasted route URLs and restores the whole address when editing is cancelled', async () => {
@@ -336,12 +520,16 @@ describe('route handoff without measured layout', () => {
     press('Enter');
     expect(url.value).toBe('new.invalid/path');
     expect(target('route:https')?.getAttribute('aria-pressed')).toBe('true');
-    mockBridge().mockResolvedValueOnce(withRoutes());
+    const edited = withRoutes();
+    edited.revision = 'r-edited';
+    edited.servers[0].routes[1].url = 'https://new.invalid:8443/path';
+    mockBridge().mockResolvedValueOnce(edited);
     await open('route:save');
     await active('choice:0');
     expect(requestBridge).toHaveBeenCalledWith('servers.change',
       { action: 'route-edit', revision: 'r0', serverId: 'alpha', routeId: 'b', routeUrl: 'https://new.invalid:8443/path', alias: 'Backup' },
       expect.anything());
+    expect(target('choice:1')?.textContent).toContain('https://new.invalid:8443/path');
   });
 
   it('requires choosing another route before removing the current one and hides the last delete action', async () => {

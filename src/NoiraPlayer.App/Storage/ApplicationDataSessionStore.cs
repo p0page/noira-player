@@ -217,11 +217,18 @@ namespace NoiraPlayer.App.Storage
             lock (Sync)
             {
                 var catalog = ReadCatalog();
+                // The current account was already opened. For saved accounts
+                // query vault metadata once, without retrieving their passwords.
+                var resource = Resource(false);
+                var saved = catalog.Entries.Any(e => e.Id != catalog.Active && !e.Expired)
+                    ? _vault.RetrieveAll().Where(c => c.Resource == resource)
+                        .Select(c => c.UserName).ToHashSet(StringComparer.Ordinal)
+                    : null;
                 result.Servers = catalog.Entries.Select(e => new Wire.SavedServer
                 {
                     Id = e.Id, ServerUrl = e.Server, UserName = e.Name, Alias = e.Alias, IconSeed = e.Seed,
                     ServerName = e.ServerName, Number = e.Number, Routes = e.Routes,
-                    Expired = e.Expired || (catalog.Active == e.Id && result.Session == null)
+                    Expired = e.Expired || (catalog.Active == e.Id ? result.Session == null : saved?.Contains(e.Credential) != true)
                 }).ToList();
                 result.ActiveServerId = result.Session == null ? "" : catalog.Active;
                 result.Revision = catalog.Revision;
@@ -237,6 +244,17 @@ namespace NoiraPlayer.App.Storage
             if (revision != null && revision != catalog.Revision)
                 throw new ServerProblem("server-changed");
             return catalog;
+        }
+
+        // Migrate Session.Current before binding the first Web scope. Recovery
+        // and the last playback position both belong to a local account ID.
+        internal EmbySession? ActiveAccount()
+        {
+            lock (Sync)
+            {
+                var catalog = ReadCatalog();
+                return catalog.Active.Length == 0 ? null : Open(catalog.Find(catalog.Active));
+            }
         }
 
         internal EmbySession? Candidate(string id, string revision)
@@ -300,13 +318,19 @@ namespace NoiraPlayer.App.Storage
                 if (session == null) throw new ServerProblem("server-expired");
                 http.Timeout = TimeSpan.FromSeconds(8);
                 if (identity.Length == 0)
-                    identity = await ReadRouteIdentityAsync(http, before.Server, "route-current-identity", cancellation);
-                var target = await ReadRouteIdentityAsync(http, endpoint, "route-identity", cancellation);
+                {
+                    // An unavailable legacy endpoint cannot vouch for the candidate.
+                    // Fall through to explicit consent, never adopt the candidate's ID.
+                    try { identity = await ReadRouteIdentityAsync(http, before.Server, cancellation); }
+                    catch (ServerProblem) { cancellation.ThrowIfCancellationRequested(); }
+                }
+                var target = await ReadRouteIdentityAsync(http, endpoint, cancellation);
                 if (identity.Length > 0 && target.Length > 0)
                 {
                     if (identity != target) throw new ServerProblem("route-mismatch");
                 }
-                else if (change.ConfirmedUrl != endpoint)
+                else if (string.IsNullOrEmpty(change.ConfirmedUrl) ||
+                    ServerRoutes.Normalize(change.ConfirmedUrl) != ServerRoutes.Normalize(endpoint))
                     throw new ServerProblem("route-confirm");
                 // A candidate can never supply a missing identity for the original account.
                 session.ServerUrl = endpoint;
@@ -333,7 +357,7 @@ namespace NoiraPlayer.App.Storage
         }
 
         private static async Task<string> ReadRouteIdentityAsync(HttpClient http, string endpoint,
-            string stage, CancellationToken cancellation)
+            CancellationToken cancellation)
         {
             try
             {
@@ -342,15 +366,21 @@ namespace NoiraPlayer.App.Storage
             }
             catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
             {
-                throw new ServerProblem(stage == "route-identity" ? "route-identity-timeout" : stage);
+                throw new ServerProblem("route-identity-timeout");
+            }
+            catch (ParentalControlException) { throw new ServerProblem("parental-control"); }
+            catch (HttpRequestException error) when (error.StatusCode == System.Net.HttpStatusCode.Forbidden)
+            {
+                throw new ServerProblem("access-denied");
             }
             catch (HttpRequestException error) when ((int?)error.StatusCode is >= 300 and < 400)
             {
-                throw new ServerProblem(stage == "route-identity" ? "route-redirect" : stage);
+                throw new ServerProblem("route-redirect");
             }
             catch (Exception error) when (error is HttpRequestException or System.Text.Json.JsonException)
             {
-                throw new ServerProblem(stage);
+                throw new ServerProblem(error is HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError }
+                    ? "route-tls" : "route-identity");
             }
         }
 
@@ -485,11 +515,7 @@ namespace NoiraPlayer.App.Storage
 #endif
             lock (Sync)
             {
-                if (_settings.Values.ContainsKey(CatalogKey))
-                {
-                    var c = ReadCatalog();
-                    return Task.FromResult(c.Active == "" ? null : Open(c.Find(c.Active)));
-                }
+                if (_settings.Values.ContainsKey(CatalogKey)) return Task.FromResult(ActiveAccount());
                 if (!_settings.Values.TryGetValue(CurrentKey, out var raw) ||
                     raw is not ApplicationDataCompositeValue current ||
                     !current.TryGetValue(ServerUrlKey, out var url) || url is not string server || !Allowed(server) ||

@@ -119,9 +119,15 @@ try {
   for(const size of [32,128]) assert.equal(capacity.stdout.split('capacity '+size+' bytes ').length,6);
   console.log(capacity.stdout.trim());
   received.length=validators.length=0;
-  const xsx=await promisify(execFile)(process.argv[2],['xsx-capacity','http://127.0.0.1:'+server.address().port+'/xsx-capacity'],{timeout:20000});
-  assert.deepEqual(received,[0]);
-  assert.match(xsx.stdout,/capacity 256 bytes /);
+  const xsx=await promisify(execFile)(process.argv[2],['xsx-capacity','http://127.0.0.1:'+server.address().port+'/xsx-capacity'],{timeout:35000});
+  assert.deepEqual(received,[0,0,0]);
+  assert.match(xsx.stdout,/empty producer resumed or claimed by direct reader/);
+  assert.match(xsx.stdout,/suspended response released/);
+  assert.match(xsx.stdout,/suspend during prefetch/);
+  for(const cap of [128,256]) {
+    const available=Number(new RegExp('capacity '+cap+' bytes ([0-9]+)').exec(xsx.stdout)?.[1]);
+    assert.ok(available >= (cap-1)*1024*1024 && available <= cap*1024*1024);
+  }
   console.log(xsx.stdout.trim());
   received.length=validators.length=0;
   const seeks=await promisify(execFile)(process.argv[2],['seek-stress','http://127.0.0.1:'+server.address().port+'/ahead'],{timeout:30000});

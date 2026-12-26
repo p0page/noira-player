@@ -209,9 +209,10 @@ public sealed class AppHostedQualityCaptureContractTests
         Assert.Contains("playbackInfoItemId", startItemPlaybackMethod, StringComparison.Ordinal);
         var compactMethod = new string(startItemPlaybackMethod.Where(value => !char.IsWhiteSpace(value)).ToArray());
         Assert.Contains(
-            "playbackInfoClient.GetPlaybackInfoAsync(playbackInfoSession,playbackInfoItemId,request.IsQualityRun?request.MediaSourceId:string.Empty)",
+            "playbackInfoClient.GetPlaybackInfoAsync(playbackInfoSession,playbackInfoItemId,request.IsQualityRun?request.MediaSourceId:string.Empty,cancellation)",
             compactMethod,
             StringComparison.Ordinal);
+        Assert.Contains("varcancellation=_playback.OpenToken;", compactMethod, StringComparison.Ordinal);
         Assert.Contains("_orchestrator.StartAsync(request.ItemId,sources,request.StartPositionTicks,request.MediaSourceId,", compactMethod, StringComparison.Ordinal);
         Assert.Contains("EmbyRequestTimeoutPolicy.InteractiveRequestTimeout", startItemPlaybackMethod, StringComparison.Ordinal);
     }

@@ -80,6 +80,13 @@ namespace NoiraPlayer.Core.Playback
             _subtitlesDisabled = subtitleStreamIndex == -1;
         }
 
+        // The selection is revalidated against fresh PlaybackInfo. A blank
+        // or ambiguous ID cannot identify the cut the user actually chose.
+        public static IReadOnlyList<EmbyMediaSource> SelectableSources(IReadOnlyList<EmbyMediaSource> sources) =>
+            sources.Where(source => !string.IsNullOrWhiteSpace(source.Id))
+                .GroupBy(source => source.Id, StringComparer.Ordinal)
+                .Where(group => group.Count() == 1).Select(group => group.Single()).ToList();
+
         internal static PlaybackDescriptor ResolveSelection(string itemId, IReadOnlyList<EmbyMediaSource> sources,
             long resumeTicks, string preferredMediaSourceId, int? audioStreamIndex, int? subtitleStreamIndex, string language)
         {
@@ -128,7 +135,13 @@ namespace NoiraPlayer.Core.Playback
             cancellation.ThrowIfCancellationRequested();
             if (CurrentDescriptor?.MediaSource.Id != previous.MediaSource.Id || State != PlaybackState.Playing)
                 throw new InvalidOperationException("The route could not be opened.");
-            if (paused) await PauseAsync().ConfigureAwait(false);
+            if (paused)
+            {
+                await PauseAsync().ConfigureAwait(false);
+                cancellation.ThrowIfCancellationRequested();
+                if (CurrentDescriptor?.MediaSource.Id != previous.MediaSource.Id || State != PlaybackState.Paused)
+                    throw new InvalidOperationException("The reopened route stopped before it could be paused.");
+            }
         }
 
         public async Task SwitchMediaSourceAsync(string mediaSourceId)
@@ -140,7 +153,7 @@ namespace NoiraPlayer.Core.Playback
 
             EnsureStarted();
 
-            var source = _availableSources.FirstOrDefault(candidate =>
+            var source = SelectableSources(_availableSources).FirstOrDefault(candidate =>
                 string.Equals(candidate.Id, mediaSourceId, StringComparison.Ordinal));
 
             if (source == null)
@@ -213,15 +226,18 @@ namespace NoiraPlayer.Core.Playback
         public async Task PauseAsync()
         {
             EnsureStarted();
+            var descriptor = CurrentDescriptor;
             await _backend.PauseAsync().ConfigureAwait(false);
-            SetState(PlaybackState.Paused);
+            // A decoder can fail while the pause request is in flight.
+            if (descriptor != null && ReferenceEquals(descriptor, CurrentDescriptor)) SetState(PlaybackState.Paused);
         }
 
         public async Task ResumeAsync()
         {
             EnsureStarted();
+            var descriptor = CurrentDescriptor;
             await _backend.ResumeAsync().ConfigureAwait(false);
-            SetState(PlaybackState.Playing);
+            if (descriptor != null && ReferenceEquals(descriptor, CurrentDescriptor)) SetState(PlaybackState.Playing);
         }
 
         public Task SeekAsync(long positionTicks)

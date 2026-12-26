@@ -18,11 +18,40 @@ internal static class SessionValidation
             await EmbyClientFactory.Create(http, original).GetUserViewsAsync(original, default, requireItems: true);
         }, () => store.ExpireIfCurrent(ticket, original));
 
+    // Only an ordinary 401 on the candidate warrants a probe of the original
+    // address. Never replay the failed request or cancel another caller's probe.
+    internal static async Task ValidateRouteAsync(Func<Task> request, Func<Task<SessionRecovery.Result>> verifyOriginal,
+        CancellationToken cancellation, bool playbackInfo = false)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        try { await request(); }
+        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
+        { throw new ServerProblem(playbackInfo ? "route-playback-timeout" : "route-account-timeout"); }
+        catch (ParentalControlException) { throw new ServerProblem("parental-control"); }
+        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            var result = await verifyOriginal().WaitAsync(cancellation);
+            throw new ServerProblem(Error(result, route: true));
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Forbidden)
+        { throw new ServerProblem("access-denied"); }
+        catch (HttpRequestException ex) when ((int?)ex.StatusCode is >= 300 and < 400)
+        { throw new ServerProblem("route-redirect"); }
+        catch (HttpRequestException ex) when (ex.HttpRequestError == HttpRequestError.SecureConnectionError)
+        { throw new ServerProblem("route-tls"); }
+        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException)
+        { throw new ServerProblem(playbackInfo ? "route-playback-info" : "route-account"); }
+        cancellation.ThrowIfCancellationRequested();
+    }
+
     internal static string Error(SessionRecovery.Result result, bool route = false) => result switch
     {
         SessionRecovery.Result.Expired => "server-expired",
         SessionRecovery.Result.Stale => "stale-session",
         SessionRecovery.Result.Restricted => "parental-control",
+        SessionRecovery.Result.Timeout => "session-timeout",
+        SessionRecovery.Result.TlsError => "session-tls",
         SessionRecovery.Result.Unavailable => "session-unavailable",
         SessionRecovery.Result.Valid when route => "route-account-denied",
         _ => "access-denied"

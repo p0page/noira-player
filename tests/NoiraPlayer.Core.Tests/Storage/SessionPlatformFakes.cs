@@ -9,7 +9,9 @@ namespace Windows.Storage
 {
     public sealed class ApplicationData
     {
-        public static ApplicationData Current => throw new NotSupportedException();
+        public static ApplicationData Current => new();
+        public Folder LocalFolder => new();
+        public sealed class Folder { public string Path => "."; }
         public ApplicationDataContainer LocalSettings => throw new NotSupportedException();
     }
 
@@ -44,7 +46,7 @@ namespace Windows.Security.Credentials
         }
         public PasswordCredential Retrieve(string resource, string user) =>
             Items.SingleOrDefault(c => c.Resource == resource && c.UserName == user)
-            ?? throw new System.Runtime.InteropServices.COMException("missing", unchecked((int)0x80070490));
+            ?? throw new global::System.Runtime.InteropServices.COMException("missing", unchecked((int)0x80070490));
         public PasswordCredential[] FindAllByResource(string resource) =>
             Items.Where(c => c.Resource == resource).ToArray();
         public PasswordCredential[] RetrieveAll() => Items.ToArray();
@@ -59,5 +61,40 @@ namespace NoiraPlayer.App.Services
         public static bool Remote => false;
         public static bool Discover => false;
         public static EmbySession? Session => null;
+        public static void Mark(string _) => throw new NotSupportedException();
+    }
+
+    internal static class AppLanguage
+    {
+        public static string Current => "en-US";
+        public static string Text(string chinese, string english) => english;
+        public static void Set(string _) => throw new NotSupportedException();
+    }
+}
+
+namespace Windows.System.Profile
+{
+    internal static class AnalyticsInfo
+    {
+        public static VersionInfo VersionInfo => new();
+    }
+    internal sealed class VersionInfo { public string DeviceFamily => "Windows.Desktop"; }
+}
+
+namespace Windows.ApplicationModel
+{
+    internal sealed class Package
+    {
+        internal static Package Current => new();
+        internal Package Id => this;
+        internal Version Version => new(0, 1, 0);
+    }
+}
+
+namespace NoiraPlayer.App.Storage
+{
+    internal sealed class ApplicationDataDeviceIdProvider
+    {
+        internal string GetOrCreate() => "fixture";
     }
 }

@@ -13,6 +13,71 @@ namespace NoiraPlayer.Core.Tests.Playback;
 
 public class PlaybackSessionCoordinatorTests
 {
+    private static PlaybackSessionCoordinator Coordinator() =>
+        new(new PlaybackOrchestrator(new Backend()), () => 0,
+            new PlaybackReportQueue(Assert.Fail, Task.CompletedTask));
+
+    [Fact]
+    public async Task Only_the_latest_route_can_start_after_an_interrupted_open_has_drained()
+    {
+        var c = Coordinator();
+        c.PrepareItem(new PlaybackLaunchRequest("movie", "Title", 54321, "cut"));
+        Assert.True(c.TryEnter(opening: true));
+        var token = c.OpenToken;
+        var generation = c.Generation;
+        var second = c.EnterRouteAsync();
+        var third = c.EnterRouteAsync();
+        Assert.True(token.IsCancellationRequested);
+        Assert.True(c.Generation > generation);
+        var interruptedGeneration = c.Generation;
+        Assert.False(second.IsCompleted);
+        Assert.False(third.IsCompleted);
+        Assert.False(c.TryEnter());
+        c.Exit();
+        Assert.False(await second);
+        Assert.True(await third);
+        Assert.True(c.Generation > interruptedGeneration);
+        Assert.True(c.OpenToken.CanBeCanceled);
+        Assert.False(c.OpenToken.IsCancellationRequested);
+        Assert.Equal(54321, c.RecoveryRequest!.StartPositionTicks);
+        Assert.False(c.TryEnter());
+        c.Exit();
+        Assert.False(c.Busy);
+    }
+
+    [Fact]
+    public async Task A_pending_route_never_restarts_playback_after_teardown()
+    {
+        var c = Coordinator();
+        Assert.True(await c.EnterRouteAsync());
+        var token = c.OpenToken;
+        var pending = c.EnterRouteAsync();
+        Assert.True(c.BeginTeardown());
+        Assert.True(token.IsCancellationRequested);
+        var draining = c.CommandFinished;
+        Assert.False(draining.IsCompleted);
+        c.Exit();
+        await draining;
+        Assert.False(await pending);
+        Assert.False(await c.EnterRouteAsync());
+        Assert.False(c.Busy);
+    }
+
+    [Fact]
+    public async Task A_route_waits_for_a_short_non_open_command_without_interleaving()
+    {
+        var c = Coordinator();
+        Assert.True(c.TryEnter());
+        var pending = c.EnterRouteAsync();
+        Assert.False(pending.IsCompleted);
+        Assert.False(c.OpenToken.CanBeCanceled);
+        c.Exit();
+        Assert.True(await pending);
+        c.Exit();
+        Assert.True(c.TryEnter());
+        c.Exit();
+    }
+
     [Fact]
     public void Retry_before_first_frame_discards_the_failed_handoff_and_respects_teardown()
     {

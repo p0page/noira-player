@@ -4,6 +4,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
+using NoiraPlayer.App.Playback;
 using NoiraPlayer.App.Services;
 using NoiraPlayer.Core.Contracts;
 using NoiraPlayer.Core.Emby;
@@ -21,11 +22,12 @@ namespace NoiraPlayer.App.Views;
 
 public sealed partial class PlaybackPage
 {
-    private readonly CancellationTokenSource _routeLifetime = new();
+    private (EmbyApiClient Client, EmbySession Session)? _openingRoute;
     private Wire.SavedServer? _routeServer;
     private string _routeRevision = "";
     private readonly List<(Button Button, Func<Task> Select)> _routeMenuEntries = new();
-    private bool _replacingRoute;
+    private bool _replacingRoute => _playback.PendingRoute != null;
+    private PlaybackTransportFocusTarget _menuOrigin = PlaybackTransportFocusTarget.Route;
     private bool _routeMenuOpen => RouteMenuLayer.Visibility == Visibility.Visible;
     internal EmbySession? ChangedRoute { get; private set; }
 
@@ -57,6 +59,8 @@ public sealed partial class PlaybackPage
     {
         if (_routeMenuOpen || _leaving || !RouteButton.IsEnabled ||
             _routeServer?.Routes is not { Count: > 1 } routes) return;
+        if (OfferRenewal(PlaybackTransportFocusTarget.Route)) return;
+        _menuOrigin = PlaybackTransportFocusTarget.Route;
         RouteMenuTitle.Text = AppLanguage.Text("切换线路", "Switch route");
         var resources = Application.Current.Resources;
         RouteMenuRows.Children.Clear();
@@ -94,6 +98,31 @@ public sealed partial class PlaybackPage
         OpenRouteMenu(selected);
     }
 
+    // Expiry alone never opens a modal or disturbs playback.
+    private bool OfferRenewal(PlaybackTransportFocusTarget origin)
+    {
+        if (_leaving || _session == null || !SessionRecovery.Shared.IsExpired(_session.LocalAccountId)) return false;
+        if (_moreVisible) CloseMoreDrawer();
+        _menuOrigin = origin;
+        RouteMenuRows.Children.Clear();
+        _routeMenuEntries.Clear();
+        RouteMenuTitle.Text = AppLanguage.Text("需要重新登录", "Sign in again");
+        RouteMenuStatus.Text = AppLanguage.Text("登录已失效。重新登录将退出播放器，登录成功后从当前位置继续。",
+            "Signing in leaves the player. Playback resumes here after sign-in.");
+        RouteMenuStatus.Visibility = Visibility.Visible;
+        var cancel = AddRouteOption(new TextBlock { Text = AppLanguage.Text("取消", "Cancel") },
+            () => { CloseRouteMenu(); return Task.CompletedTask; });
+        AddRouteOption(new TextBlock { Text = AppLanguage.Text("重新登录并继续", "Sign in and resume") }, () =>
+        {
+            if (!_routeMenuOpen || _leaving) return Task.CompletedTask;
+            CloseRouteMenu();
+            ResumeAfterLogin = true;
+            return StopAndReturnAsync();
+        });
+        OpenRouteMenu(cancel);
+        return true;
+    }
+
     private Button AddRouteOption(UIElement content, Func<Task> select)
     {
         var resources = Application.Current.Resources;
@@ -104,7 +133,12 @@ public sealed partial class PlaybackPage
         };
         button.GotFocus += (_, _) => SetMoreDrawerControlVisual(button, layer, true);
         button.LostFocus += (_, _) => SetMoreDrawerControlVisual(button, layer, false);
-        button.Click += async (_, _) => await select();
+        button.Click += async (_, _) =>
+        {
+            // A queued activation can outlive the menu that created it.
+            if (!_leaving && _routeMenuOpen && _routeMenuEntries.Any(entry => entry.Button == button))
+                await select();
+        };
         var row = new Grid();
         row.Children.Add(layer);
         row.Children.Add(button);
@@ -127,10 +161,10 @@ public sealed partial class PlaybackPage
             var button = AddRouteOption(new TextBlock { Text = name, FontSize = 19, TextWrapping = TextWrapping.Wrap },
                 async () =>
                 {
-                    if (!_routeMenuOpen || _leaving || _playback.Busy) return;
+                    if (!_routeMenuOpen || _leaving || OfferRenewal(PlaybackTransportFocusTarget.Route)) return;
                     CloseRouteMenu();
                     // Recheck the directory and get fresh URLs after the user decides.
-                    await RunPlaybackCommandAsync(() => SwitchRouteAsync(routeId, source.Id, confirmedUrl));
+                    await RunPlaybackCommandAsync(() => SwitchRouteAsync(routeId, source.Id, confirmedUrl), route: true);
                 });
             Windows.UI.Xaml.Automation.AutomationProperties.SetName(button, name);
         }
@@ -139,6 +173,9 @@ public sealed partial class PlaybackPage
 
     private void OpenRouteMenu(Button? selected)
     {
+        // The user may hide the controls or open another drawer while the
+        // network request is pending. Never focus a child of a hidden overlay.
+        if (!_overlayVisible || _moreVisible) ShowOverlay(false);
         RouteMenuLayer.Visibility = Visibility.Visible;
         RouteMenuLayer.UpdateLayout();
         var entry = selected ?? _routeMenuEntries[0].Button;
@@ -156,23 +193,35 @@ public sealed partial class PlaybackPage
     private void CloseRouteMenu()
     {
         RouteMenuLayer.Visibility = Visibility.Collapsed;
-        if (!_leaving && _overlayVisible) FocusTransportTarget(PlaybackTransportFocusTarget.Route);
+        if (!_leaving && _overlayVisible)
+            FocusTransportTarget(IsTransportTargetEnabled(_menuOrigin) ? _menuOrigin : GetDefaultTransportFocusTarget());
         _overlayIdle.Restart();
     }
 
     private async Task ChooseRouteAsync(Wire.ServerRoute route)
     {
         if (_leaving || !_routeMenuOpen) return;
-        if (route.Url != _routeServer?.ServerUrl && _playback.Busy)
-        {
-            RouteMenuStatus.Text = AppLanguage.Text("正在处理播放操作，请稍后再切换。", "Wait for the current playback operation to finish.");
-            RouteMenuStatus.Visibility = Visibility.Visible;
-            return;
-        }
-
+        if (route.Url != _routeServer?.ServerUrl && OfferRenewal(PlaybackTransportFocusTarget.Route)) return;
         CloseRouteMenu();
         if (route.Url != _routeServer?.ServerUrl)
-            await RunPlaybackCommandAsync(() => SwitchRouteAsync(route.Id));
+            await RunPlaybackCommandAsync(() => SwitchRouteAsync(route.Id), route: true);
+        else if (_playback.SwitchingRoute)
+            await RunPlaybackCommandAsync(KeepCurrentRouteAsync, opening: true, route: true);
+    }
+
+    private async Task KeepCurrentRouteAsync()
+    {
+        // A → B → A is cancellation even if A still has the check mark.
+        if (!await RestoreCommittedRouteAsync(_playback.OpenToken) || _leaving) return;
+        var retry = _playback.CanRetry && (_retryAvailable || _orchestrator.State == PlaybackState.Failed);
+        if (retry &&
+            !_suspended && _session != null && !SessionRecovery.Shared.IsExpired(_session.LocalAccountId))
+        {
+            await RetryItemAsync(null);
+            return;
+        }
+        UpdateStatus(retry ? PlaybackState.Failed : _orchestrator.State);
+        RefreshAfterSwitch();
     }
 
     private static bool IsRouteMenuKey(VirtualKey key) => key is
@@ -205,20 +254,23 @@ public sealed partial class PlaybackPage
 
     private async Task SwitchRouteAsync(string routeId, string? chosenSource = null, string? confirmedUrl = null)
     {
-        if (_routeServer == null || _session == null || _embyClient == null || _playback.RecoveryRequest is not { } request) return;
+        if (_routeServer == null || _session == null || _embyClient == null || _playback.RecoveryRequest is not { } request)
+        {
+            StatusBlock.Text = AppLanguage.Text("线路信息已更新，请重新选择。", "Routes changed. Select a route again.");
+            StatusBlock.Visibility = Visibility.Visible;
+            return;
+        }
         var oldSession = _session;
         var oldHttp = _httpClient;
         var ticket = SessionRecovery.Shared.Capture(oldSession.LocalAccountId);
-        var nextHttp = new HttpClient(new PlaybackSessionHandler(() => _session, _sessionStore));
-        var token = _routeLifetime.Token;
-        PlaybackDescriptor? original = null;
-        bool replacing = false, paused = false;
-        long position = 0;
+        // Before commit the validation code owns 401 handling, including nested path prefixes.
+        HttpClient? nextHttp = null;
+        var token = _playback.OpenToken;
         StatusBlock.Text = AppLanguage.Text("正在切换线路…", "Switching route…");
         StatusBlock.Visibility = Visibility.Visible;
         try
         {
-            var wasRecovering = _retryAvailable;
+            if (SessionRecovery.Shared.IsExpired(oldSession.LocalAccountId)) throw new ServerProblem("server-expired");
             EmbyApiClient? client = null;
             IReadOnlyList<EmbyMediaSource> sources = Array.Empty<EmbyMediaSource>();
             using var identity = EmbyClientFactory.CreateValidationClient();
@@ -228,45 +280,52 @@ public sealed partial class PlaybackPage
             }, identity, async candidate =>
             {
                 if (!oldSession.SharesLoginWith(candidate)) throw new ServerProblem("route-mismatch");
+                nextHttp = CreatePlaybackHttpClient(candidate);
                 client = EmbyClientFactory.Create(nextHttp, candidate);
-                // Source URLs and signed subtitle links belong to the selected endpoint.
-                try
+                Task<SessionRecovery.Result> VerifyOriginal() => SessionValidation.CheckAsync(ticket, oldSession, _sessionStore);
+                await SessionValidation.ValidateRouteAsync(
+                    () => client.GetUserViewsAsync(candidate, token, requireItems: true), VerifyOriginal, token);
+                await SessionValidation.ValidateRouteAsync(async () =>
                 {
-                    await client.GetUserViewsAsync(candidate, token, requireItems: true);
                     sources = await client.GetPlaybackInfoAsync(candidate, request.ItemId, cancellation: token);
-                }
-                catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Unauthorized)
-                {
-                    token.ThrowIfCancellationRequested();
-                    var outcome = await SessionValidation.CheckAsync(ticket, oldSession, _sessionStore).WaitAsync(token);
-                    throw new ServerProblem(SessionValidation.Error(outcome, route: true));
-                }
+                }, VerifyOriginal, token, playbackInfo: true);
             }, token);
             token.ThrowIfCancellationRequested();
-            if (!plan.ChangesActiveRoute || plan.Session is not { } next || client == null)
+            if (!plan.ChangesActiveRoute || plan.Session is not { } next || client == null || nextHttp == null)
                 throw new ServerProblem("server-changed");
 
-            original = _orchestrator.CurrentDescriptor;
-            if (_leaving || _suspended || (original == null && !wasRecovering) ||
-                _orchestrator.State == PlaybackState.Stopped && !wasRecovering)
+            var original = _playback.PendingRoute is { } pending ? pending.Original : _orchestrator.CurrentDescriptor;
+            // The original can fail while the target is being checked.
+            // Re-evaluate recovery here, but do not restart a naturally ended item.
+            if (_suspended || (!_replacingRoute && !_retryAvailable && _orchestrator.State != PlaybackState.Failed &&
+                (original == null || _orchestrator.State == PlaybackState.Stopped)))
             {
-                UpdateStatus(_orchestrator.State);
+                if (await RestoreCommittedRouteAsync(token))
+                    UpdateStatus(_retryAvailable && _playback.CanRetry ? PlaybackState.Failed : _orchestrator.State);
                 return;
             }
-            paused = original != null && _orchestrator.State == PlaybackState.Paused;
             var sourceId = chosenSource ?? original?.MediaSource.Id ?? request.MediaSourceId;
             if (sources.Count == 0) throw new ServerProblem("route-source");
-            if (sourceId.Length > 0 && !sources.Any(source => source.Id == sourceId))
+            sources = PlaybackOrchestrator.SelectableSources(sources);
+            if (sources.Count == 0) throw new ServerProblem("route-source-id");
+            if ((sourceId.Length > 0 || original != null) && !sources.Any(source => source.Id == sourceId))
             {
+                if (!await RestoreCommittedRouteAsync(token)) return;
                 StatusBlock.Visibility = Visibility.Collapsed;
                 ShowRouteSources(routeId, sources, confirmedUrl);
                 return;
             }
 
-            position = GetCurrentPositionTicks();
-            var stop = _playback.CreateStoppedSessionRequest();
+            await EnsureNativeSurfaceReadyAsync();
+            token.ThrowIfCancellationRequested();
+            if (SessionRecovery.Shared.IsExpired(oldSession.LocalAccountId)) throw new ServerProblem("server-expired");
+            var previous = _playback.BeginRouteOpen();
+            var position = previous.Position;
+            if (_suspended) _playback.SuspendRoute();
+            var paused = previous.Paused;
+            original = previous.Original;
             _progressTimer.Stop();
-            _replacingRoute = replacing = true;
+            _openingRoute = (client, next);
             if (original != null && original.MediaSource.Id == sourceId)
                 await _orchestrator.ReopenRouteAsync(original, sources, position, paused, token);
             else
@@ -274,42 +333,41 @@ public sealed partial class PlaybackPage
                 var choice = request.WithSource(sourceId);
                 await _orchestrator.StartAsync(choice.ItemId, sources, position, sourceId,
                     choice.AudioStreamIndex, choice.SubtitleStreamIndex, choice.SubtitleLanguage);
-                if (_orchestrator.State != PlaybackState.Playing || _orchestrator.CurrentDescriptor == null ||
-                    (sourceId.Length > 0 && _orchestrator.CurrentDescriptor.MediaSource.Id != sourceId))
-                    throw new ServerProblem("route-open");
-                if (paused) await _orchestrator.PauseAsync();
             }
+            var opened = await _playback.ConfirmRouteOpenAsync(sourceId);
             token.ThrowIfCancellationRequested();
+            if (SessionRecovery.Shared.IsExpired(oldSession.LocalAccountId)) throw new ServerProblem("server-expired");
             plan.Commit();
-            replacing = false;
+            // The queue can send synchronously. The handler must already
+            // recognize B, and ignore 401s on A's last stop, at that point.
+            _openingRoute = null;
             _session = next;
             _embyClient = client;
             ChangedRoute = next;
             _httpClient = nextHttp;
-            var changedSession = original == null ||
-                original.MediaSource.PlaySessionId != _orchestrator.CurrentMediaSource?.PlaySessionId;
-            if (changedSession)
-            {
-                _playback.QueuePlaybackStop(stop);
-                _playback.BeginOpen(position);
-            }
-            _playback.Bind(client, next);
-            _playback.Observe(_orchestrator.CurrentDescriptor!.StartPositionTicks, confirmed: true);
+            _playback.CommitRouteOpen(opened, (client, next));
             _hasPlaybackContext = true;
             RefreshTimelineDuration();
-            if (changedSession) _playback.QueuePlaybackStart();
-            else _playback.ReportProgress(PlaybackProgressEvent.QualityChange);
             _ = DisposeAfterReportsAsync(_reports.Pending, oldHttp);
             LoadRoutes();
             UpdateStatus(_orchestrator.State);
         }
         catch (Exception error)
         {
-            if (_httpClient == nextHttp) throw;
+            if (nextHttp != null && _httpClient == nextHttp) throw;
+            _openingRoute = null;
             if (_leaving) return;
+            token.ThrowIfCancellationRequested();
+            if (!await RestoreCommittedRouteAsync(token)) return;
+            if (OfferRenewal(PlaybackTransportFocusTarget.Route))
+            {
+                StatusBlock.Visibility = Visibility.Collapsed;
+                return;
+            }
             if (error is ServerProblem { Code: "route-confirm" } &&
                 _routeServer.Routes?.FirstOrDefault(r => r.Id == routeId) is { } destination)
             {
+                StatusBlock.Visibility = Visibility.Collapsed;
                 RouteMenuRows.Children.Clear();
                 _routeMenuEntries.Clear();
                 RouteMenuTitle.Text = AppLanguage.Text("无法核对服务器标识", "Server ID unavailable");
@@ -321,7 +379,7 @@ public sealed partial class PlaybackPage
                     async () =>
                     {
                         CloseRouteMenu();
-                        await RunPlaybackCommandAsync(() => SwitchRouteAsync(routeId, chosenSource, destination.Url));
+                        await RunPlaybackCommandAsync(() => SwitchRouteAsync(routeId, chosenSource, destination.Url), route: true);
                     });
                 OpenRouteMenu(cancel);
                 return;
@@ -329,46 +387,78 @@ public sealed partial class PlaybackPage
             if (error is ServerProblem { Code: "server-changed" }) LoadRoutes();
             PlaybackDiagnosticsLog.WriteLine("Playback route switch failed " +
                 (error is ServerProblem problem ? problem.Code : error.GetType().Name));
-            if (replacing && original != null)
-            {
-                try
-                {
-                    await _orchestrator.ReopenRouteAsync(original, original.AvailableSources, position, paused, token);
-                    _hasPlaybackContext = true;
-                    RefreshTimelineDuration();
-                }
-                catch (Exception rollbackError)
-                {
-                    if (_leaving) return;
-                    PlaybackDiagnosticsLog.WriteLine("Playback route rollback failed " + rollbackError.GetType().Name);
-                    UpdateStatus(PlaybackState.Failed);
-                    StatusBlock.Text = AppLanguage.Text("切换失败，且原线路未能恢复播放。", "The switch failed and playback could not resume on the original route.");
-                    return;
-                }
-            }
-            else if (replacing && _orchestrator.CurrentDescriptor != null)
-            {
-                // A failed commit after a recovery open must not leave the new route playing.
-                await _orchestrator.StopAsync();
-            }
-            if (_leaving) return;
-            if (_orchestrator.State == PlaybackState.Failed || (replacing && original == null))
-                UpdateStatus(PlaybackState.Failed);
+            if (_playback.CanRetry) UpdateStatus(PlaybackState.Failed);
+            if (!_overlayVisible) ShowOverlay(false);
             StatusBlock.Text = RouteSwitchFailureText(error);
             StatusBlock.Visibility = Visibility.Visible;
         }
         finally
         {
-            _replacingRoute = false;
-            if (_httpClient != nextHttp) nextHttp.Dispose();
-            if (!_leaving)
-            {
-                if (!_suspended && _orchestrator.State is PlaybackState.Playing or PlaybackState.Paused)
-                    _progressTimer.Start();
-                UpdateStreamControls();
-                UpdateControlStates();
-                UpdateProgressSlider();
-            }
+            _openingRoute = null;
+            if (_httpClient != nextHttp) nextHttp?.Dispose();
+            if (!_leaving && !token.IsCancellationRequested) RefreshAfterSwitch();
+        }
+    }
+
+    private async Task SwitchSourceAsync(string sourceId)
+    {
+        if (_orchestrator.CurrentDescriptor == null || _orchestrator.CurrentMediaSource?.Id == sourceId) return;
+        var token = _playback.OpenToken;
+        _playback.BeginRouteOpen();
+        _progressTimer.Stop();
+        try
+        {
+            await _orchestrator.SwitchMediaSourceAsync(sourceId);
+            var opened = await _playback.ConfirmRouteOpenAsync(sourceId);
+            token.ThrowIfCancellationRequested();
+            _playback.CommitRouteOpen(opened);
+            RefreshTimelineDuration();
+            UpdateStatus(_orchestrator.State);
+        }
+        catch (Exception error) when (!token.IsCancellationRequested && _replacingRoute)
+        {
+            if (!await RestoreCommittedRouteAsync(token)) return;
+            PlaybackDiagnosticsLog.WriteLine("Playback source switch failed " + error.GetType().Name);
+            UpdateStatus(_orchestrator.State, AppLanguage.Text("切换片源失败，已恢复原片源。",
+                "Could not switch versions. The original version was restored."));
+            if (!_overlayVisible) ShowOverlay(false);
+        }
+        finally
+        {
+            if (!_leaving && !token.IsCancellationRequested) RefreshAfterSwitch();
+        }
+    }
+
+    private void RefreshAfterSwitch()
+    {
+        if (!_suspended && _orchestrator.State is PlaybackState.Playing or PlaybackState.Paused)
+            _progressTimer.Start();
+        UpdateStreamControls();
+        UpdateControlStates();
+        UpdateProgressSlider();
+    }
+
+    private async Task<bool> RestoreCommittedRouteAsync(CancellationToken token)
+    {
+        if (!_replacingRoute) return true;
+        _pendingEncodingReset = null;
+        try
+        {
+            await _playback.RestoreRouteAsync(_suspended);
+            token.ThrowIfCancellationRequested();
+            _hasPlaybackContext = _orchestrator.CurrentDescriptor != null;
+            if (_hasPlaybackContext) RefreshTimelineDuration();
+            return true;
+        }
+        catch (Exception rollbackError) when (!token.IsCancellationRequested)
+        {
+            if (_leaving) return false;
+            PlaybackDiagnosticsLog.WriteLine("Playback route rollback failed " + rollbackError.GetType().Name);
+            _hasPlaybackContext = false;
+            UpdateStatus(PlaybackState.Failed);
+            if (!_overlayVisible) ShowOverlay(false);
+            StatusBlock.Text = AppLanguage.Text("切换失败，且原线路未能恢复播放。", "The switch failed and playback could not resume on the original route.");
+            return false;
         }
     }
 
@@ -382,15 +472,24 @@ public sealed partial class PlaybackPage
             return AppLanguage.Text("登录已失效。", "Sign-in expired.");
         if (error is ServerProblem { Code: "route-account-denied" or "access-denied" })
             return AppLanguage.Text("线路拒绝访问。", "Access denied.");
+        if (error is HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError })
+            return AppLanguage.Text("无法与目标线路建立安全连接。", "Could not establish a secure connection to this route.");
         if (error is OperationCanceledException)
             return AppLanguage.Text("请求目标线路超时。", "The target route timed out.");
         if (error is HttpRequestException { StatusCode: System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden })
             return AppLanguage.Text("目标线路拒绝了当前账户。", "This route rejected the current account.");
         return (error as ServerProblem)?.Code switch
         {
+            "session-tls" => AppLanguage.Text("无法与当前线路建立安全连接。", "Could not establish a secure connection to the current route."),
+            "session-timeout" => AppLanguage.Text("验证当前线路超时。", "Current route verification timed out."),
+            "route-account-timeout" => AppLanguage.Text("验证目标线路账号超时。", "Target account verification timed out."),
+            "route-playback-timeout" => AppLanguage.Text("获取目标线路片源超时。", "Loading versions on this route timed out."),
+            "route-account" => AppLanguage.Text("无法通过目标线路访问媒体库。", "The library is unavailable on this route."),
+            "route-playback-info" => AppLanguage.Text("无法获取目标线路的片源信息。", "Could not load versions on this route."),
+            "route-source-id" => AppLanguage.Text("目标线路没有可唯一识别的片源。", "No version on this route has a unique ID."),
             "route-source" => AppLanguage.Text("目标线路没有可用片源。", "No versions are available on that route."),
             "route-mismatch" => AppLanguage.Text("无法确认目标线路属于当前服务器。", "The target route could not be matched to the current server."),
-            "route-current-identity" => AppLanguage.Text("无法验证原线路的服务器身份。", "Could not verify the identity of the original server."),
+            "route-tls" => AppLanguage.Text("无法与目标线路建立安全连接。", "Could not establish a secure connection to this route."),
             "route-identity" => AppLanguage.Text("无法读取目标线路的服务器信息。", "Could not read server information on the target route."),
             "route-identity-timeout" => AppLanguage.Text("验证目标线路超时。", "Target route verification timed out."),
             "route-redirect" => AppLanguage.Text("目标线路发生重定向，请在首页编辑地址。", "This route redirects. Edit its address from Home."),

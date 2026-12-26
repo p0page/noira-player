@@ -2,6 +2,7 @@ import { enterFromOrbit } from './components/serverOrbit';
 import { ServerPicker } from './components/ServerPicker';
 import { ServerRoutes, serverName } from './components/ServerRoutes';
 import type { BootstrapResult } from './bridge';
+import type { HostSessionExpiredEvent } from './generated/bridge.generated';
 import { t, bilingual, useLanguage } from './i18n';
 import type { ServerAddress } from './serverAddress';
 import { useEffect, useRef, useState } from 'react';
@@ -20,6 +21,7 @@ import {
   type LibraryLatestCatalog,
 } from './catalog/homeCatalog';
 import { coreRowOrder } from './focus/regionNavigation';
+import { accessDenied } from './embyError';
 import { EmbyRequestError, EmbyWebClient } from './emby';
 import { episodeList, playbackTitle, preferredEpisode } from './episodes';
 import { BrowseTabHost } from './components/BrowseTabHost';
@@ -72,8 +74,10 @@ export function App() {
   const [localStop, setLocalStop] = useState<SessionBootstrap['localStop']>();
   const [renewal, setRenewal] = useState<{id: string; snapshot: BootstrapResult}>();
   const pendingRenewal = useRef('');
+  const [editingLogin, setEditingLogin] = useState(false);
+  const [deferredExpiry, deferExpiry] = useState<HostSessionExpiredEvent>();
   const restoringScope = useRef('');
-  const resumeRequest = useRef<{id:string; source?:string; ticks?:number} | null>(null);
+  const resumeRequest = useRef<{id:string; source?:string; ticks?:number; serverId:string; scope:string} | null>(null);
   const [routeMenu, setRouteMenu] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [accountRequested, setAccountRequested] = useState(false);
@@ -167,8 +171,8 @@ export function App() {
   useEffect(() => {
     return subscribeHostLifecycle((event) => {
       if (event.event === 'session-expired') {
-        if (event.scope && event.scope === activeClient.current?.scope && event.serverId === directory?.activeServerId)
-          void renew(event.serverId);
+        if (event.scope && event.scope === activeClient.current?.scope && event.serverId !== pendingRenewal.current)
+          deferExpiry(event);
         return;
       }
       if (event.event === 'memory-pressure') {
@@ -208,13 +212,15 @@ export function App() {
 
       if (event.playbackId && event.playbackId !== playbackId.current) return;
       if (!playbackLaunchInFlightRef.current) return;
-      if (event.routeDirectory?.session?.scope && event.routeDirectory.session.scope === activeClient.current?.scope)
+      if (event.routeDirectory?.session?.scope && event.routeDirectory.session.scope === activeClient.current?.scope &&
+          event.routeDirectory.activeServerId === directory?.activeServerId)
         setDirectory(event.routeDirectory);
       const launched = playbackItem.current;
       if (event.itemId && event.positionTicks != null) setLocalStop(undefined);
       const ticks = event.positionTicks;
-      resumeRequest.current = event.resumeAfterLogin && launched
-        ? { id: launched.id, source: event.mediaSourceId || launched.mediaSourceId,
+      resumeRequest.current = event.resumeAfterLogin && launched && directory?.activeServerId && activeClient.current?.scope
+        ? { id: launched.id, serverId:directory.activeServerId, scope:activeClient.current.scope,
+            source: event.mediaSourceId || launched.mediaSourceId,
             ticks: ticks ?? launched.startPositionTicks } : null;
       const owner = activeClient.current;
       const correlated = !!event.playbackId && typeof event.completed === 'boolean';
@@ -272,6 +278,18 @@ export function App() {
     });
   }, [directory, routeMenu, pickerOpen, authState, currentRoute.kind, currentRoute.kind === 'details' ? currentRoute.itemId : '']);
 
+  // A scoped notice can arrive just before a launch is rejected. The host
+  // sends it only once. Consume it after playback or another form releases
+  // the UI, and discard it if the user has signed in elsewhere in the meantime.
+  useEffect(() => {
+    if (!deferredExpiry || editingLogin || pendingRenewal.current ||
+        playbackLaunchInFlightRef.current || logoutPendingRef.current) return;
+    deferExpiry(undefined);
+    if (activeClient.current?.scope === deferredExpiry.scope &&
+        directory?.activeServerId === deferredExpiry.serverId)
+      void renew(deferredExpiry.serverId);
+  });
+
   async function renew(id: string) {
     if (pendingRenewal.current || playbackLaunchInFlightRef.current || logoutPendingRef.current) return;
     const owner = activeClient.current;
@@ -294,33 +312,47 @@ export function App() {
       return;
     } catch (cause) { setError(describeError(cause)); }
     finally {
-      if (!presented && pendingRenewal.current === id) pendingRenewal.current = '';
+      if (!presented && pendingRenewal.current === id) {
+        pendingRenewal.current = '';
+        if (resumeRequest.current?.serverId === id) resumeRequest.current = null;
+      }
     }
   }
 
-  function cancelRenewal() {
+  function cancelRenewal(_enter?: boolean, snapshot?: BootstrapResult) {
     if (!renewal) return;
-    pendingRenewal.current = '';
+    // Back always abandons the pending operation, even if login already won
+    // the race. Rebind a committed session without launching playback.
     resumeRequest.current = null;
+    if (snapshot?.session && snapshot.revision !== renewal.snapshot.revision) {
+      void signedIn(snapshot);
+      return;
+    }
+    const latest = snapshot ?? renewal.snapshot;
+    pendingRenewal.current = '';
     setRenewal(undefined);
     if (routeMenu || pickerOpen) {
       // Keep the mounted editor and its unsaved draft. Never retry it on Back.
-      setDirectory(previous => previous && ({...previous, revision: renewal.snapshot.revision,
-        servers: renewal.snapshot.servers}));
+      setDirectory(previous => previous && ({...previous, revision: latest.revision,
+        servers: latest.servers}));
       return;
     }
-    void applyServers(renewal.snapshot);
+    void applyServers(latest);
   }
 
   async function signedIn(result: BootstrapResult) {
     if (!renewal || pendingRenewal.current !== renewal.id || !mountedRef.current) return;
     const previous = directory?.session;
-    const resume = resumeRequest.current;
+    const request = resumeRequest.current;
+    const resume = request?.serverId === renewal.id && request.scope === previous?.scope ? request : null;
     pendingRenewal.current = '';
     resumeRequest.current = null;
     setRenewal(undefined);
     if (renewal.id !== directory?.activeServerId) {
-      setDirectory(result);
+      // Renewing a saved account can coincide with expiry of the account
+      // currently being browsed. Preserve that scope for its pending notice.
+      setDirectory(previous => !result.session && previous?.session
+        ? {...previous, servers:result.servers, revision:result.revision} : result);
       return;
     }
     if (!result.session || result.activeServerId !== renewal.id || result.session.userId !== previous?.userId) {
@@ -336,8 +368,17 @@ export function App() {
     try {
       if (resume) {
         const item = await owner.getItem(resume.id);
-        if (isCurrentOperation(generation) && item.id === resume.id)
-          await playNatively({...item, mediaSourceId: resume.source, startPositionTicks: resume.ticks}, undefined, true);
+        if (!isCurrentOperation(generation)) return;
+        if (item.id !== resume.id || (resume.source && item.versions?.length &&
+            !item.versions.some(version => version.id === resume.source))) {
+          if (item.id === resume.id && currentRoute.kind === 'details' && currentRoute.itemId === item.id)
+            setSelectedItem(item);
+          setError(bilingual('原片源已不可用，请重新选择片源。', 'The original version is unavailable. Choose a version again.'));
+          return;
+        }
+        // Item details can omit versions. The native open must still verify
+        // the exact cut against PlaybackInfo before applying its timestamp.
+        await playNatively({...item, mediaSourceId: resume.source, startPositionTicks: resume.ticks}, undefined, 'resume');
       } else if (!routeMenu && !pickerOpen && currentRoute.kind === 'home') {
         await loadHome(owner, generation);
       } else if (!routeMenu && !pickerOpen && currentRoute.kind === 'details') {
@@ -429,6 +470,7 @@ export function App() {
       }
 
       setDirectory(result);
+      setAuthState('loading');
       const nextClient = bindSession(result.session);
       await loadHome(nextClient, generation);
     } catch (cause) {
@@ -761,7 +803,7 @@ export function App() {
     }
   }
 
-  async function playNatively(item: MediaItem, origin?: FocusTarget, explicit = false) {
+  async function playNatively(item: MediaItem, origin?: FocusTarget, position?: 'explicit' | 'resume') {
     if (item.type === 'Series' || item.type === 'Season') {
       if (origin) await loadDetails(item.id, origin);
       return;
@@ -771,7 +813,7 @@ export function App() {
     }
 
     playbackLaunchInFlightRef.current = true;
-    playbackId.current = String(++launchSequence.current);
+    const launchingId = playbackId.current = String(++launchSequence.current);
     activeClient.current?.progress.begin(playbackId.current);
     playbackItem.current = item;
     playbackOriginRef.current = origin ?? null;
@@ -789,9 +831,10 @@ export function App() {
         itemId: item.id,
         itemName: playbackTitle(item),
         playbackId: playbackId.current,
-        startPositionTicks: explicit ? item.startPositionTicks ?? 0 :
+        startPositionTicks: position ? item.startPositionTicks ?? 0 :
           activeClient.current?.progress.resolvePosition(item) ?? 0,
         mediaSourceId: item.mediaSourceId ?? '',
+        ...(position === 'resume' && item.mediaSourceId && { requireMediaSource: true }),
         ...(item.versions?.length && { versions: item.versions }),
         ...(item.audioStreamIndex != null && { audioStreamIndex: item.audioStreamIndex }),
         subtitleLanguage: document.documentElement.lang || 'zh-CN',
@@ -799,7 +842,10 @@ export function App() {
         runtimeTicks: item.runtimeTicks ?? 0,
       });
     } catch (cause) {
+      if (playbackId.current !== launchingId) return;
       playbackLaunchInFlightRef.current = false;
+      playbackId.current = '';
+      playbackItem.current = null;
       playbackOriginRef.current = null;
       focusPolicy.resume();
       if (isCurrentOperation(generation)) {
@@ -812,7 +858,7 @@ export function App() {
         );
       }
     } finally {
-      if (isCurrentOperation(generation)) {
+      if (isCurrentOperation(generation) && (!playbackId.current || playbackId.current === launchingId)) {
         setBusy(false);
       }
     }
@@ -884,12 +930,16 @@ export function App() {
   }
 
   function bindSession(session: SessionBootstrap) {
+    resumeRequest.current = null;
     setReauth(undefined);
     setCredentialError(false);
     setLocalStop(session.localStop);
     const transport = createEmbyFetchTransport(session);
     const nextClient: EmbyWebClient = new EmbyWebClient(session, async (input, init) => {
-      const response = await transport(input, init);
+      const response = await transport(input, init).catch(cause => {
+        if (accessDenied(cause) && activeClient.current === nextClient) nextClient.progress.clearStops();
+        throw cause;
+      });
       if (response.status === 403 && activeClient.current === nextClient) nextClient.progress.clearStops();
       // Directory sessions get a scoped host notice. Only legacy clients handle 401 directly.
       if (response.status === 401 && !nextClient.scope && activeClient.current === nextClient && !logoutPendingRef.current)
@@ -941,6 +991,7 @@ export function App() {
   }
 
   function resetAuthenticatedState() {
+    resumeRequest.current = null;
     playbackId.current = '';
     navigation.clear();
     setPreviewEntry(null);
@@ -966,7 +1017,7 @@ export function App() {
 
   return (
     <div className="app-root" data-device={isXbox ? 'xbox' : 'desktop'} data-auth={authState}>
-      <div className="session-background" inert={!!renewal}>
+      <div className="session-background" inert={!!renewal && !editingLogin}>
       {pill}
       {authState === 'browse' && busy ? (
         <span className="loading-status" role="status">{bilingual('正在加载…', 'Loading…')}</span>
@@ -1109,7 +1160,7 @@ export function App() {
               localStop={localStop}
               restoreRequest={restoreRequest}
               resolvePosition={(item, source) => client?.progress.resolvePosition(item, source) ?? 0}
-              onPlay={(item, explicit) => void playNatively(item, undefined, explicit)}
+              onPlay={(item, position) => void playNatively(item, undefined, position)}
             />
           ) : null}
           </StartLoadingPass.Provider>
@@ -1124,7 +1175,7 @@ export function App() {
           setRestoreRequest(createFocusRestoreRequest({scopeKey:guideScopeKey,focusKey:'guide:logout'}));
         }} />}
       {pickerOpen && directory?.servers?.length ? (
-        <ServerPicker directory={directory} xbox={isXbox} onExpired={renew}
+        <ServerPicker directory={directory} xbox={isXbox} onExpired={renew} onFormChange={setEditingLogin}
           onResult={(result, enter) => enter && result.session
             ? enterFromOrbit(() => applyServers(result)) : applyServers(result)}
           onClose={enter => {
@@ -1141,7 +1192,7 @@ export function App() {
         />
       ) : null}
       </div>
-      {renewal && <ServerPicker key={renewal.id} renewId={renewal.id} directory={renewal.snapshot}
+      {renewal && !editingLogin && <ServerPicker key={renewal.id} renewId={renewal.id} directory={renewal.snapshot}
         saveRenewalOnly={renewal.id !== directory?.activeServerId} xbox={isXbox}
         onSettings={() => {}} onResult={signedIn} onClose={cancelRenewal} />}
     </div>
@@ -1282,6 +1333,7 @@ function resolveSupplementalRows(
 }
 
 function describeCatalogFailures(catalog: HomeCatalog): string {
+  if (catalog.parentalControl) return bilingual('家长控制限制了访问。', 'Access restricted by parental controls.');
   if (catalog.deniedKinds?.length) return t('服务器拒绝访问，请检查账户权限。');
   if (catalog.failedKinds.length === 0) {
     return '';
@@ -1296,6 +1348,8 @@ function describeError(cause: unknown): string {
   switch (loginErrorCode(cause)) {
     case 'parental-control': return bilingual('家长控制限制了访问。', 'Access restricted by parental controls.');
     case 'access-denied': return t('服务器拒绝访问，请检查账户权限。');
+    case 'session-tls': return t('安全连接失败，请检查 HTTPS 设置和服务器证书。');
+    case 'session-timeout': return t('连接超时，请重试。');
     case 'session-unavailable': return bilingual('暂时无法验证账号，请重试。', 'Cannot verify this account. Try again.');
     case 'server-expired': return t('登录已过期，请重新登录。');
   }
@@ -1332,6 +1386,8 @@ function loginErrorCode(cause: unknown) {
 function describeLoginError(cause: unknown): string {
   switch (loginErrorCode(cause)) {
     case 'session-unavailable': return t('无法保存登录信息，请重试。');
+    case 'parental-control':
+    case 'access-denied': return describeError(cause);
     case 'login-credentials': return t('登录被拒绝，请检查用户名、密码或账号权限。');
     case 'login-connection': return t('无法连接，请检查地址、协议和端口。');
     case 'login-tls': return t('安全连接失败，请检查 HTTPS 设置和服务器证书。');

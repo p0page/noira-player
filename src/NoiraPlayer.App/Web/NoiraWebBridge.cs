@@ -234,6 +234,8 @@ namespace NoiraPlayer.App.Web
             { return Result(Error(id, "server-cancelled", "Cancelled.")); }
             catch (OperationCanceledException) { return Result(Error(id, "login-timeout", "Timed out.")); }
             catch (JsonException) { return Result(Error(id, "login-connection", "Invalid server response.")); }
+            catch (HttpRequestException ex) when (ex.HttpRequestError == HttpRequestError.SecureConnectionError)
+            { return Result(Error(id, "login-tls", "Secure connection failed.")); }
             catch (HttpRequestException) { return Result(Error(id, "login-connection", "Unable to connect.")); }
             finally { _writeId = null; _cancellation = null; _write.Release(); }
         }
@@ -248,26 +250,6 @@ namespace NoiraPlayer.App.Web
             if (PlaybackBusy?.Invoke() == true) throw new ServerProblem("server-busy");
         }
 
-        private async Task ValidateRouteAccountAsync(EmbySession session, EmbySession? original, SessionRecovery.Ticket ticket)
-        {
-            try { await ValidateAsync(session); }
-            catch (OperationCanceledException) when (_cancellation?.IsCancellationRequested != true)
-            { throw new ServerProblem("route-account-timeout"); }
-            catch (ParentalControlException) { throw; }
-            catch (HttpRequestException error) when (error.StatusCode == System.Net.HttpStatusCode.Unauthorized && original != null)
-            {
-                _cancellation!.Token.ThrowIfCancellationRequested();
-                var result = await SessionValidation.CheckAsync(ticket, original, Directory!).WaitAsync(_cancellation.Token);
-                throw new ServerProblem(SessionValidation.Error(result, route: true));
-            }
-            catch (HttpRequestException error) when (error.StatusCode == System.Net.HttpStatusCode.Forbidden)
-            { throw new ServerProblem("access-denied"); }
-            catch (HttpRequestException error) when ((int?)error.StatusCode is >= 300 and < 400)
-            { throw new ServerProblem("route-redirect"); }
-            catch (Exception error) when (error is HttpRequestException or JsonException)
-            { throw new ServerProblem("route-account"); }
-        }
-
         private async Task<Wire.BootstrapResult> ChangeServerAsync(Wire.ServerChange change)
         {
             var store = Directory ?? throw new ServerProblem("server-readonly");
@@ -278,7 +260,9 @@ namespace NoiraPlayer.App.Web
                 var ticket = SessionRecovery.Shared.Capture(target);
                 var original = store.Candidate(target, change.Revision);
                 var plan = await store.PrepareRouteAsync(change, http,
-                    session => ValidateRouteAccountAsync(session, original, ticket), _cancellation!.Token);
+                    session => SessionValidation.ValidateRouteAsync(() => ValidateAsync(session),
+                        () => SessionValidation.CheckAsync(ticket, original ?? throw new ServerProblem("server-expired"), store),
+                        _cancellation!.Token), _cancellation!.Token);
                 if (PlaybackBusy?.Invoke() == true) throw new ServerProblem("server-busy");
                 plan.Commit();
                 if (plan.ChangesActiveRoute && plan.Session != null && RefreshRoute(plan.Session) is { } updated) return updated;
@@ -305,7 +289,10 @@ namespace NoiraPlayer.App.Web
         internal Wire.BootstrapResult? RefreshRoute(EmbySession session)
         {
             var old = _artworkContext?.Session;
-            if (old == null || !old.SharesLoginWith(session)) return null;
+            // If playback expired after a switch, preserve the old scope until
+            // PendingExpiry has been delivered. The catalog now has no active entry.
+            if (old == null || old.LocalAccountId != session.LocalAccountId || !old.SharesLoginWith(session) ||
+                SessionRecovery.Shared.IsExpired(session.LocalAccountId)) return null;
             var scope = _scope;
             BindArtwork(session);
             _scope = scope;
@@ -314,9 +301,10 @@ namespace NoiraPlayer.App.Web
 
         private async Task<Wire.BootstrapResult> SnapshotAsync()
         {
-            var session = await _sessionStore.LoadAsync();
+            var session = Directory is { } directory ? directory.ActiveAccount() : await _sessionStore.LoadAsync();
             var old = _artworkContext?.Session;
-            if (old?.ServerUrl != session?.ServerUrl || (session != null && old?.SharesLoginWith(session) != true))
+            if (old?.LocalAccountId != session?.LocalAccountId || old?.ServerUrl != session?.ServerUrl ||
+                (session != null && old?.SharesLoginWith(session) != true))
                 BindArtwork(session);
             return CreateBootstrap(session);
         }
@@ -511,7 +499,8 @@ namespace NoiraPlayer.App.Web
         {
             var play = Wire.ReadPlayPayload(root);
             var itemId = play.ItemId;
-            if (string.IsNullOrWhiteSpace(itemId) || play.PlaybackId?.Length > 64)
+            if (string.IsNullOrWhiteSpace(itemId) || play.PlaybackId?.Length > 64 ||
+                (play.RequireMediaSource == true && string.IsNullOrWhiteSpace(play.MediaSourceId)))
             {
                 return Result(Error(id, "invalid-playback-request", "Playback requires an item id."));
             }
@@ -527,7 +516,8 @@ namespace NoiraPlayer.App.Web
                 subtitleLanguage: play.SubtitleLanguage ?? "",
                 playbackId: play.PlaybackId,
                 preview: PlaybackPreview.FromVersions(play.Versions),
-                playbackInfo: _playbackInfo);
+                playbackInfo: _playbackInfo,
+                requireMediaSource: play.RequireMediaSource == true);
             _playbackInfo = null;
             return new NoiraWebBridgeResult(
                 Wire.ReplyPlaybackNativePlayItem(id, new Wire.PlayResult { Started = true }),

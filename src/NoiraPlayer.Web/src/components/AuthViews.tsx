@@ -150,7 +150,7 @@ export function useConnectionEditor({
   }, [engagedFocusKey]);
 
   const focus = useFormFocus({
-    ...options, root: formRef, editing: !!engagedFocusKey, cancel: cancelEdit,
+    ...options, root: formRef, editing: !!engagedFocusKey && !busy, cancel: cancelEdit,
     blocked: () => busy || nativeEditorPending.current,
     onBack: onBack && (() => { if (!nativeEditorPending.current) onBack(); }),
   });
@@ -211,6 +211,7 @@ export function useConnectionEditor({
   function binding(key: EditorField) {
     return {
       name: fieldByFocusKey[key],
+      disabled: busy,
       focusKey: key,
       engaged: engagedFocusKey === key,
       onOpenNativeEditor: nativeTextEntry ? () => void editNativeField(key) : undefined,

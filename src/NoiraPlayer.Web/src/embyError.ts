@@ -10,5 +10,7 @@ export class EmbyRequestError extends Error {
 }
 
 export function accessDenied(cause: unknown) {
-  return cause instanceof EmbyRequestError && cause.status === 403;
+  return (cause instanceof EmbyRequestError && cause.status === 403) ||
+    (!!cause && typeof cause === 'object' && 'code' in cause &&
+      (cause.code === 'access-denied' || cause.code === 'parental-control'));
 }

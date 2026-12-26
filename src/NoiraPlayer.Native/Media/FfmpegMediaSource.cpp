@@ -503,7 +503,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         return result;
     }
 
-    void FfmpegMediaSource::Open(winrt::hstring const& url)
+    void FfmpegMediaSource::Open(winrt::hstring const& url, std::shared_ptr<std::atomic_bool> cancelled)
     {
         HttpMediaInput::ValidateUrl(url);
 
@@ -514,6 +514,8 @@ namespace winrt::NoiraPlayer::Native::implementation
         m_readRecoveryStartedNanoseconds = 0;
         m_isHttpSource = false;
         m_readRecoveryEnabled = IsDemuxReadRecoveryEnabled();
+        m_openCancelled = std::move(cancelled);
+        if (m_openCancelled && m_openCancelled->load()) throw winrt::hresult_canceled();
         m_interruptRequested.store(false, std::memory_order_release);
         m_seekWaiting.store(false);
         m_seekInterruptedRead = false;
@@ -816,7 +818,8 @@ namespace winrt::NoiraPlayer::Native::implementation
             return 0;
         }
 
-        if (source->m_interruptRequested.load(std::memory_order_acquire))
+        if (source->m_interruptRequested.load(std::memory_order_acquire) ||
+            (source->m_openCancelled && source->m_openCancelled->load(std::memory_order_relaxed)))
         {
             return 1;
         }

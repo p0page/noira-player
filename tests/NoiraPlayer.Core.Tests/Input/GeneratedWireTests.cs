@@ -73,6 +73,7 @@ public class GeneratedWireTests
         using var fixture = JsonDocument.Parse("""{"payload":{"itemId":"example","playbackId":"run-1"}}""");
         using var legacy = JsonDocument.Parse("""{"payload":{"itemId":"example"}}""");
         Assert.Equal("", Wire.ReadPlayPayload(legacy.RootElement).PlaybackId);
+        Assert.Null(Wire.ReadPlayPayload(legacy.RootElement).RequireMediaSource);
         var id = Wire.ReadPlayPayload(fixture.RootElement).PlaybackId;
         Assert.Equal("run-1", id);
         var message = new Wire.HostPlaybackReturnedEvent { PlaybackId = id, MediaSourceId = "source-b",

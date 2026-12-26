@@ -1,5 +1,5 @@
 import { createFocusRestoreRequest } from '../navigation/focusRequests';
-import { useEffect, useMemo, useRef, useState, type FormEvent, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type CSSProperties } from 'react';
 import { Check, Route, ChevronDown, ChevronLeft, Ellipsis, Pencil, Plus, UserRound } from 'lucide-react';
 import {
   requestBridge,
@@ -17,6 +17,7 @@ import { useFormFocus } from '../focus/useFormFocus';
 import { editWithHost } from '../editorBounds';
 import { DetailsPanel } from '../pages/DetailsPanel';
 import { AuthTextInput, LoginView } from './AuthViews';
+import { cancelServerWrite } from './serverChanges';
 import { LoginBrand } from './LoginBrand';
 import { serverOrbit } from './serverOrbit';
 import { Planet } from './Planet';
@@ -39,7 +40,8 @@ interface Props {
   saveRenewalOnly?: boolean;
   onExpired?: (id: string) => void;
   xbox: boolean;
-  onClose: (enter?: boolean) => void;
+  onClose: (enter?: boolean, snapshot?: BootstrapResult) => void;
+  onFormChange?: (visible: boolean) => void;
   onSettings: () => void;
   onResult: (next: BootstrapResult, enter?: boolean) => Promise<void>;
 }
@@ -64,9 +66,13 @@ export function failure(code: string) {
       return b('服务器列表已更新，请重新选择。', 'Server list updated. Select again.');
     case 'server-cancelled':
       return '';
-    case 'login-connection':
+    case 'session-timeout':
     case 'login-timeout':
+      return t('连接超时，请检查服务器地址后重试。');
+    case 'session-tls':
     case 'login-tls':
+      return t('安全连接失败，请检查 HTTPS 设置和服务器证书。');
+    case 'login-connection':
       return b(
         '无法连接，请检查地址、端口及网络。',
         'Connection failed. Check the address, port and network.',
@@ -75,7 +81,7 @@ export function failure(code: string) {
       return b('操作未完成，请重试。', 'Could not complete the operation. Try again.');
   }
 }
-export function ServerPicker({ directory, xbox, onClose, onResult, onSettings, renewId, saveRenewalOnly, onExpired }: Props) {
+export function ServerPicker({ directory, xbox, onClose, onResult, onSettings, renewId, saveRenewalOnly, onExpired, onFormChange }: Props) {
   const list = directory.servers!;
   const single = list.length === 1;
   const narrow = useMemo(() => window.matchMedia?.('(max-width: 680px)'), []);
@@ -102,18 +108,21 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings, r
   const [retrySync, resync] = useState(false);
   const [loginId, setLoginId] = useState<string | undefined>(renewId);
   const running = useRef(false);
+  const cancelling = useRef(false);
   const attempt = useRef(0);
   const requestId = useRef('');
   const onRequestId = (id: string) => { requestId.current = id; };
-  function cancelWrite() {
-    void requestBridge('servers.change', { action:'cancel', revision, cancelRequestId:requestId.current }).catch(() => {});
-  }
   const mounted = useRef(false);
   const entry = useMemo(
     () => createFocusRestoreRequest({ scopeKey: orbitScope, focusKey: returnKey.current }),
     [panel],
   );
   const form = panel === 'add' || panel === 'renew';
+  useLayoutEffect(() => {
+    if (!form || !onFormChange) return;
+    onFormChange(true);
+    return () => onFormChange(false);
+  }, [form, onFormChange]);
   const dialog = panel === 'manage' || panel === 'clear' || panel === 'remove';
   const revision = directory.revision!;
   useEffect(() => {
@@ -121,7 +130,8 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings, r
     return () => {
       mounted.current = false;
       attempt.current++;
-      if (running.current) cancelWrite();
+      if (running.current && !cancelling.current && requestId.current)
+        void cancelServerWrite(revision, requestId.current).catch(() => {});
     };
   }, []);
   const go = (p: Panel) => {
@@ -136,12 +146,26 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings, r
   }
   function back() {
     if (running.current) {
-      attempt.current++;
-      running.current = false;
-      setPending(false);
-      if (renewId) onClose();
-      else if (form) go('orbit');
-      cancelWrite();
+      if (cancelling.current) return;
+      cancelling.current = true;
+      const operation = ++attempt.current;
+      void cancelServerWrite(revision, requestId.current).then(async snapshot => {
+        if (!mounted.current || operation !== attempt.current) return;
+        if (renewId) onClose(false, snapshot);
+        else {
+          if (form) go('orbit');
+          if (snapshot.revision !== revision) await onResult(snapshot);
+        }
+      }).catch(() => {
+        if (!mounted.current || operation !== attempt.current) return;
+        if (renewId) onClose();
+        else { go('orbit'); resync(true); }
+      }).finally(() => {
+        if (mounted.current && operation === attempt.current) {
+          cancelling.current = running.current = false;
+          setPending(false);
+        }
+      });
       return;
     }
     if (renewId) { onClose(); return; }
@@ -158,6 +182,7 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings, r
   async function update(action: ServerChange['action'], alias?: string, login?: LoginPayload) {
     if (running.current) return;
     running.current = true;
+    requestId.current = '';
     const operation = ++attempt.current;
     setPending(true);
     setError('');
@@ -173,6 +198,7 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings, r
               { timeoutMs: 45000, onRequestId },
             );
       if (!mounted.current || operation !== attempt.current) return;
+      requestId.current = '';
       resync(false);
       if (action === 'remove') select(next.servers?.[Math.min(index, next.servers.length - 1)]?.id ?? '');
       if (login?.saveOnly)
@@ -182,7 +208,19 @@ export function ServerPicker({ directory, xbox, onClose, onResult, onSettings, r
     } catch (cause) {
       if (!mounted.current || operation !== attempt.current) return;
       const code = cause instanceof Error && 'code' in cause ? String(cause.code) : '';
-      if (!code && requestId.current && cause instanceof Error && /timed out/i.test(cause.message)) cancelWrite();
+      if (!code && requestId.current && cause instanceof Error && /timed out/i.test(cause.message)) {
+        const snapshot = await cancelServerWrite(revision, requestId.current).catch(() => undefined);
+        if (!mounted.current || operation !== attempt.current) return;
+        if (snapshot) {
+          if (snapshot.revision !== revision) {
+            if (renewId) { onClose(false, snapshot); return; }
+            go('orbit');
+            await onResult(snapshot);
+          }
+          setError(failure('login-timeout'));
+          return;
+        }
+      }
       if (renewId && (code === 'server-changed' || code === 'server-cancelled')) { onClose(); return; }
       if (code === 'server-expired') {
         setLoginId(current.id);

@@ -42,7 +42,7 @@ export interface DetailsPageProps {
   item: MediaItem;
   busy?: boolean;
   restoreRequest?: FocusRestoreRequest | null;
-  onPlay: (item: MediaItem, explicit?: boolean) => void;
+  onPlay: (item: MediaItem, position?: 'explicit' | 'resume') => void;
   resolvePosition?: (item: MediaItem, source?: string) => number;
   onBack?: () => void;
   onUpdate?: (field: 'favorite' | 'played', value: boolean) => Promise<void>;
@@ -193,7 +193,7 @@ export function DetailsPage({
       case 'chapters':
         return (item.chapters ?? []).map((chapter, i) => ({
           title: chapter.name || bilingual(`第 ${i + 1} 章`, `Chapter ${i + 1}`), detail: timestamp(chapter.ticks),
-          choose: () => onPlay(playback(chapter.ticks), true),
+          choose: () => onPlay(playback(chapter.ticks), 'explicit'),
         }));
       default: return [];
     }
@@ -231,7 +231,7 @@ export function DetailsPage({
                 {item.unavailable ? t('暂无片源') : resume ? t('继续播放') : t('播放')}
               </OrbitAction>
               {local && <Focusable focusKey={actionKey('local')} disabled={busy}
-                onSelect={() => onPlay(playback(local), true)}>
+                onSelect={() => onPlay(playback(local), localStop?.mediaSourceId ? 'resume' : 'explicit')}>
                 {bilingual('从本机 ' + minutes(local) + ' 分钟继续', 'Resume locally at ' + minutes(local) + ' min')}
               </Focusable>}
               {showEpisodes && <Focusable focusKey={actionKey('episodes')} aria-haspopup="dialog"
@@ -239,7 +239,7 @@ export function DetailsPage({
                 <ListVideo />{t('选集')}
               </Focusable>}
               {resume && <Focusable className="details-restart" focusKey={actionKey('restart')} aria-label={t('从头播放')}
-                disabled={busy || item.unavailable} onSelect={() => onPlay(playback(0), true)}><RotateCcw /></Focusable>}
+                disabled={busy || item.unavailable} onSelect={() => onPlay(playback(0), 'explicit')}><RotateCcw /></Focusable>}
               {onUpdate && <>
                 <Focusable focusKey={actionKey('favorite')} onSelect={() => void update('favorite')}
                   aria-pressed={!!item.favorite} aria-disabled={saving}>

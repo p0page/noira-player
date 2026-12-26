@@ -135,7 +135,7 @@ namespace winrt::NoiraPlayer::Native::implementation
     class FfmpegMediaSource
     {
     public:
-        void Open(winrt::hstring const& url);
+        void Open(winrt::hstring const& url, std::shared_ptr<std::atomic_bool> cancelled = {});
         void Close() noexcept;
         void Interrupt() noexcept;
         void MarkPresented() noexcept { if (m_bufferSignals) m_bufferSignals->Presented = true; }
@@ -204,6 +204,8 @@ namespace winrt::NoiraPlayer::Native::implementation
         int32_t m_seekReplayVideoStreamIndex{-1};
         bool m_seekReplayCacheEnabled{false};
         uint32_t m_avformatVersion{0};
+        // Only this open owns the cancellation signal, even if an old action is cancelled late.
+        std::shared_ptr<std::atomic_bool> m_openCancelled;
         std::atomic<bool> m_interruptRequested{false};
         std::atomic<bool> m_seekWaiting{false};
         bool m_seekInterruptedRead{false};

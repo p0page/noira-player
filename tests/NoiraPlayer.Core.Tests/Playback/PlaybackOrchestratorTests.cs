@@ -85,6 +85,328 @@ public sealed class PlaybackOrchestratorTests
         Assert.Equal(new[] { "/Sessions/Playing", "/Sessions/Playing/Stopped", "/Sessions/Playing" }, reports);
     }
 
+    [Fact]
+    public async Task Terminal_event_during_route_pause_cannot_be_published_as_a_successful_open()
+    {
+        var backend = new RecordingPlaybackBackend();
+        var player = new PlaybackOrchestrator(backend);
+        await player.StartAsync("item", [Source("cut")], 0);
+        var original = player.CurrentDescriptor!;
+        backend.DuringPause = () => backend.RaiseStateChanged(PlaybackState.Failed);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            player.ReopenRouteAsync(original, [Source("cut")], 640, paused: true));
+        Assert.Null(player.CurrentDescriptor);
+        Assert.Equal(PlaybackState.Failed, player.State);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_superseded_open_never_owns_the_resume_position_or_stop_receipt(bool rollbackFails)
+    {
+        var backend = new RecordingPlaybackBackend { CurrentPositionTicks = 720 };
+        var player = new PlaybackOrchestrator(backend);
+        var session = new PlaybackSessionCoordinator(player, () => backend.CurrentPositionTicks,
+            new PlaybackReportQueue(Assert.Fail, Task.CompletedTask));
+        var reports = new List<string>();
+        using var http = new HttpClient(new TestHttpMessageHandler(message =>
+        {
+            reports.Add(message.RequestUri!.AbsolutePath);
+            return new HttpResponseMessage(HttpStatusCode.NoContent);
+        }));
+        const string server = "https://example.invalid";
+        session.Bind(new EmbyApiClient(http, new EmbyClientOptions { ServerUrl = server, DeviceId = "fixture" }),
+            new EmbySession { ServerUrl = server, UserId = "user", AccessToken = "fixture" });
+        var source = Source("cut", Stream(3, EmbyStreamKind.Audio));
+        source.PlaySessionId = "first";
+        session.PrepareItem(new PlaybackLaunchRequest("item", "Title", 50, "cut"));
+        await player.StartAsync("item", [source], 50, "cut", 3);
+        session.RememberSelection(player.CurrentDescriptor!);
+        session.QueuePlaybackStart();
+        await player.PauseAsync();
+        Assert.True(await session.EnterRouteAsync());
+        var first = session.BeginRouteOpen();
+        Assert.True(first.Paused);
+        Assert.Equal(720, first.Position);
+        var provisional = Source("alternate");
+        provisional.PlaySessionId = "uncommitted";
+        await player.StartAsync("item", [provisional], 0);
+        backend.CurrentPositionTicks = 975;
+        session.Observe(975);
+        session.RememberSelection(player.CurrentDescriptor!);
+        session.ReportProgress(PlaybackProgressEvent.TimeUpdate);
+        session.QueuePlaybackStart();
+        session.Terminal(ended: true);
+        Assert.False(session.Completed);
+        var third = session.EnterRouteAsync();
+        Assert.True(session.OpenToken.IsCancellationRequested);
+        await player.StopAsync();
+        session.Exit();
+        Assert.True(await third);
+        Assert.Same(first, session.BeginRouteOpen());
+        Assert.Equal("first", session.CreateStoppedSessionRequest()!.PlaySessionId);
+        Assert.Equal(720, session.RecoveryRequest!.StartPositionTicks);
+        Assert.Equal("cut", session.RecoveryRequest!.MediaSourceId);
+        Assert.Equal(3, session.RecoveryRequest!.AudioStreamIndex);
+        backend.FailNextStart = rollbackFails;
+        if (rollbackFails)
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => session.RestoreRouteAsync(suspended: false));
+            Assert.Null(session.PendingRoute);
+            Assert.True(session.CanRetry);
+            Assert.Equal(720, session.PrepareRetry()!.StartPositionTicks);
+        }
+        else
+        {
+            await session.RestoreRouteAsync(suspended: false);
+            Assert.Null(session.PendingRoute);
+            backend.CurrentPositionTicks = first.Position;
+            Assert.Equal(PlaybackState.Paused, player.State);
+            Assert.Equal(720, player.CurrentDescriptor!.StartPositionTicks);
+            Assert.Same(source, player.CurrentMediaSource);
+        }
+        session.QueuePlaybackStop();
+        session.Exit();
+        await session.Pending;
+        Assert.Equal("first", session.ReturnProgress!.PlaySessionId);
+        Assert.Equal(720, session.ReturnProgress.PositionTicks);
+        Assert.Equal(new[] { "/Sessions/Playing", "/Sessions/Playing/Stopped" }, reports);
+    }
+
+    [Fact]
+    public async Task A_failed_rollback_pause_must_stop_the_reopened_stream_and_leave_retry_available()
+    {
+        var backend = new RecordingPlaybackBackend { CurrentPositionTicks = 720 };
+        var player = new PlaybackOrchestrator(backend);
+        var session = new PlaybackSessionCoordinator(player, () => backend.CurrentPositionTicks,
+            new PlaybackReportQueue(Assert.Fail, Task.CompletedTask));
+        session.PrepareItem(new PlaybackLaunchRequest("item", "Title", 50, "cut"));
+        await player.StartAsync("item", [Source("cut")], 50);
+        await player.PauseAsync();
+        Assert.True(await session.EnterRouteAsync());
+        session.BeginRouteOpen();
+        await player.StartAsync("item", [Source("alternate")], 0);
+        backend.DuringPause = () => throw new InvalidOperationException("Cannot pause.");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => session.RestoreRouteAsync(suspended: false));
+        Assert.Null(session.PendingRoute);
+        Assert.Equal(PlaybackState.Stopped, player.State);
+        Assert.Null(player.CurrentDescriptor);
+        Assert.True(session.CanRetry);
+        Assert.Equal(720, session.PrepareRetry()!.StartPositionTicks);
+        session.Exit();
+    }
+
+    [Fact]
+    public async Task Superseding_a_rollback_keeps_the_same_snapshot_until_the_last_operation_completes()
+    {
+        var backend = new RecordingPlaybackBackend { CurrentPositionTicks = 720 };
+        var player = new PlaybackOrchestrator(backend);
+        var session = new PlaybackSessionCoordinator(player, () => backend.CurrentPositionTicks,
+            new PlaybackReportQueue(Assert.Fail, Task.CompletedTask));
+        session.PrepareItem(new PlaybackLaunchRequest("item", "Title", 50, "cut"));
+        await player.StartAsync("item", [Source("cut")], 50);
+        await player.PauseAsync();
+        Assert.True(await session.EnterRouteAsync());
+        var original = session.BeginRouteOpen();
+        await player.StartAsync("item", [Source("alternate")], 0);
+        Task<bool>? third = null;
+        backend.DuringPause = () => third = session.EnterRouteAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => session.RestoreRouteAsync(suspended: false));
+        Assert.Same(original, session.PendingRoute);
+        Assert.NotNull(third);
+        Assert.False(third.IsCompleted);
+        await player.StopAsync();
+        session.Exit();
+        Assert.True(await third);
+        Assert.Same(original, session.BeginRouteOpen());
+        backend.DuringPause = null;
+        await session.RestoreRouteAsync(suspended: false);
+        Assert.Null(session.PendingRoute);
+        Assert.Equal("cut", player.CurrentMediaSource!.Id);
+        Assert.Equal(PlaybackState.Paused, player.State);
+        Assert.Equal(720, player.CurrentDescriptor!.StartPositionTicks);
+        session.Exit();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_previous_stop_receipt_cannot_acknowledge_a_new_expired_playback(bool delayed)
+    {
+        var backend = new RecordingPlaybackBackend { CurrentPositionTicks = 120 };
+        var player = new PlaybackOrchestrator(backend);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var queue = new PlaybackReportQueue(Assert.Fail, delayed ? gate.Task : Task.CompletedTask);
+        var session = new PlaybackSessionCoordinator(player, () => backend.CurrentPositionTicks, queue);
+        using var http = new HttpClient(new TestHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.NoContent)));
+        var account = new EmbySession { ServerUrl = "https://example.invalid", UserId = "user",
+            AccessToken = "fixture", LocalAccountId = Guid.NewGuid().ToString("N") };
+        session.Bind(new EmbyApiClient(http, new EmbyClientOptions { ServerUrl = account.ServerUrl, DeviceId = "fixture" }), account);
+        var recovery = NoiraPlayer.App.Storage.SessionRecovery.Shared;
+        try
+        {
+            await player.StartAsync("item", [Source("A")], 0);
+            session.QueuePlaybackStart();
+            session.QueuePlaybackStop();
+            if (!delayed) await session.Pending;
+            session.BeginOpen(120);
+            await player.StartAsync("item", [Source("B")], 120);
+            session.QueuePlaybackStart();
+            gate.TrySetResult();
+            await session.Pending;
+            await recovery.VerifyAsync(recovery.Capture(account.LocalAccountId),
+                () => throw new HttpRequestException(null, null, HttpStatusCode.Unauthorized), () => { });
+            backend.CurrentPositionTicks = 890;
+            session.QueuePlaybackStop();
+            Assert.Equal("B", session.ReturnProgress!.MediaSourceId);
+            Assert.Equal(890, session.ReturnProgress.PositionTicks);
+            Assert.Equal("unknown", await queue.FinishAsync(null));
+        }
+        finally { recovery.Invalidate(account.LocalAccountId); }
+    }
+
+    [Fact]
+    public void Only_stable_unambiguous_version_ids_can_be_confirmed_after_refresh()
+    {
+        var x = Source("X");
+        var y = Source("Y");
+        var choices = PlaybackOrchestrator.SelectableSources(
+            [Source(""), x, Source("duplicate"), Source(" "), y, Source("duplicate")]);
+        Assert.Equal(new[] { x, y }, choices);
+        Assert.DoesNotContain(x, PlaybackOrchestrator.SelectableSources([x, y, Source("X")]));
+        Assert.Empty(PlaybackOrchestrator.SelectableSources([Source(""), Source("a"), Source("a")]));
+    }
+
+    [Fact]
+    public async Task An_uncommitted_pause_is_not_reported_and_natural_completion_is_not_retryable()
+    {
+        var backend = new RecordingPlaybackBackend { CurrentPositionTicks = 720 };
+        var player = new PlaybackOrchestrator(backend);
+        var session = new PlaybackSessionCoordinator(player, () => backend.CurrentPositionTicks,
+            new PlaybackReportQueue(Assert.Fail, Task.CompletedTask));
+        var handler = new TestHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.NoContent));
+        using var http = new HttpClient(handler);
+        const string server = "https://example.invalid";
+        session.Bind(new EmbyApiClient(http, new EmbyClientOptions { ServerUrl = server, DeviceId = "fixture" }),
+            new EmbySession { ServerUrl = server, UserId = "user", AccessToken = "fixture" });
+        session.PrepareItem(new PlaybackLaunchRequest("item", "Title", 50, "cut"));
+        session.BeginOpen(50);
+        await player.StartAsync("item", [Source("cut")], 50);
+        await session.PauseAsync();
+        await session.ResumeAsync();
+        await session.Pending;
+        Assert.Equal(0, handler.RequestCount);
+        session.QueuePlaybackStart();
+        await session.PauseAsync();
+        await session.ResumeAsync();
+        backend.RaiseStateChanged(PlaybackState.Stopped);
+        session.Terminal(ended: true);
+        await session.Pending;
+        Assert.Equal(4, handler.RequestCount);
+        Assert.True(session.Completed);
+        Assert.Null(player.CurrentDescriptor);
+        Assert.False(session.CanRetry);
+        Assert.True(await session.EnterRouteAsync());
+        Assert.Null(session.PrepareRetry());
+        session.Exit();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Rechoosing_the_current_route_supersedes_validation_or_a_provisional_open(bool opened)
+    {
+        var backend = new RecordingPlaybackBackend { CurrentPositionTicks = 720 };
+        var player = new PlaybackOrchestrator(backend);
+        var session = new PlaybackSessionCoordinator(player, () => backend.CurrentPositionTicks,
+            new PlaybackReportQueue(Assert.Fail, Task.CompletedTask));
+        var original = Source("cut");
+        await player.StartAsync("item", [original], 50);
+        Assert.True(await session.EnterRouteAsync());
+        if (opened)
+        {
+            session.BeginRouteOpen();
+            await player.StartAsync("item", [Source("cut")], 720);
+            Assert.NotSame(original, player.CurrentMediaSource);
+        }
+        Assert.True(session.SwitchingRoute);
+        var back = session.EnterRouteAsync();
+        Assert.True(session.OpenToken.IsCancellationRequested);
+        Assert.False(back.IsCompleted);
+        if (opened) await player.StopAsync();
+        session.Exit();
+        Assert.True(await back);
+        await session.RestoreRouteAsync(suspended: false);
+        session.Exit();
+        Assert.False(session.SwitchingRoute);
+        Assert.Same(original, player.CurrentMediaSource);
+        Assert.Equal(opened ? 720 : 50, player.CurrentDescriptor!.StartPositionTicks);
+        Assert.Equal(PlaybackState.Playing, player.State);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Suspension_during_a_switch_keeps_the_result_paused_even_if_the_app_resumes(bool rollback)
+    {
+        var backend = new RecordingPlaybackBackend { CurrentPositionTicks = 720 };
+        var player = new PlaybackOrchestrator(backend);
+        var session = new PlaybackSessionCoordinator(player, () => backend.CurrentPositionTicks,
+            new PlaybackReportQueue(Assert.Fail, Task.CompletedTask));
+        await player.StartAsync("item", [Source("original")], 0);
+        Assert.True(await session.EnterRouteAsync());
+        session.BeginRouteOpen();
+        await player.StartAsync("item", [Source("alternate")], 720);
+        session.SuspendRoute();
+        if (rollback) await session.RestoreRouteAsync(suspended: false);
+        else session.CommitRouteOpen(await session.ConfirmRouteOpenAsync("alternate"));
+        session.Exit();
+        Assert.Null(session.PendingRoute);
+        Assert.Equal(rollback ? "original" : "alternate", player.CurrentMediaSource!.Id);
+        Assert.Equal(PlaybackState.Paused, player.State);
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task Switch_reports_a_start_unless_the_same_play_session_was_already_started(bool changed, bool started)
+    {
+        var backend = new RecordingPlaybackBackend { CurrentPositionTicks = 720 };
+        var player = new PlaybackOrchestrator(backend);
+        var session = new PlaybackSessionCoordinator(player, () => backend.CurrentPositionTicks,
+            new PlaybackReportQueue(Assert.Fail, Task.CompletedTask));
+        var reports = new List<string>();
+        using var http = new HttpClient(new TestHttpMessageHandler(message =>
+        {
+            reports.Add(message.RequestUri!.AbsolutePath);
+            return new HttpResponseMessage(HttpStatusCode.NoContent);
+        }));
+        const string server = "https://example.invalid";
+        session.Bind(new EmbyApiClient(http, new EmbyClientOptions { ServerUrl = server, DeviceId = "fixture" }),
+            new EmbySession { ServerUrl = server, UserId = "user", AccessToken = "fixture" });
+        var original = Source("cut");
+        original.PlaySessionId = "first";
+        var alternate = Source("alternate");
+        alternate.PlaySessionId = changed ? "second" : "first";
+        session.PrepareItem(new PlaybackLaunchRequest("item", "Title", 50, "cut"));
+        await player.StartAsync("item", [original, alternate], 50, "cut");
+        if (started) session.QueuePlaybackStart();
+        Assert.True(session.TryEnter(opening: true));
+        session.BeginRouteOpen();
+        await player.SwitchMediaSourceAsync("alternate");
+        session.CommitRouteOpen(await session.ConfirmRouteOpenAsync("alternate"));
+        session.Exit();
+        session.QueuePlaybackStop();
+        await session.Pending;
+        Assert.Equal("alternate", session.RecoveryRequest!.MediaSourceId);
+        Assert.NotNull(session.ReturnProgress);
+        Assert.Equal(alternate.PlaySessionId, session.ReturnProgress.PlaySessionId);
+        const string start = "/Sessions/Playing", stop = start + "/Stopped";
+        Assert.Equal(!started ? new[] { start, stop } :
+            changed ? new[] { start, stop, start, stop } : new[] { start, start + "/Progress", stop }, reports);
+    }
+
     [Theory]
     [InlineData(false, 12)]
     [InlineData(true, -1)]
@@ -821,6 +1143,66 @@ public sealed class PlaybackOrchestratorTests
         Assert.Null(backend.LastDescriptor.SubtitleStreamIndex);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_explicit_preview_choice_cannot_silently_open_another_or_ambiguous_cut(bool duplicate)
+    {
+        var backend = new RecordingStreamSwitchingPlaybackBackend();
+        var player = new PlaybackOrchestrator(backend);
+        var intent = new PlaybackOpeningSelection("movie", 123, "a", null, null, "en", [Source("a"), Source("b")]);
+        intent.SelectSource("b");
+        EmbyMediaSource[] actual = duplicate ? [Source("a"), Source("b"), Source("b")] : [Source("a")];
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            intent.OpenAsync(player, actual, () => { }, () => false));
+        Assert.Equal(0, backend.StartCount);
+        Assert.Null(player.CurrentDescriptor);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_late_choice_from_an_open_picker_cannot_use_missing_or_duplicate_ids(bool duplicate)
+    {
+        var backend = new RecordingStreamSwitchingPlaybackBackend();
+        var player = new PlaybackOrchestrator(backend);
+        var intent = new PlaybackOpeningSelection("movie", 123, "a", null, null, "en", [Source("a"), Source("b")]);
+        EmbyMediaSource[] actual = duplicate ? [Source("a"), Source("b"), Source("b")] : [Source("a")];
+        // An open XAML dropdown may still dispatch an old choice after verification.
+        await intent.OpenAsync(player, actual, () => intent.SelectSource("b"), () => false);
+        Assert.Same(actual[0], player.CurrentMediaSource);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => player.SwitchMediaSourceAsync("b"));
+        Assert.Same(actual[0], player.CurrentMediaSource);
+        Assert.Equal(1, backend.StartCount);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_resume_after_renewal_must_not_apply_a_timestamp_to_a_different_cut(bool ambiguous)
+    {
+        var backend = new RecordingStreamSwitchingPlaybackBackend();
+        var player = new PlaybackOrchestrator(backend);
+        var intent = new PlaybackOpeningSelection("movie", 123, "a", null, null, "en",
+            [Source("a")], requireMediaSource: true);
+        EmbyMediaSource[] actual = ambiguous ? [Source("b"), Source("a"), Source("a")] : [Source("b")];
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            intent.OpenAsync(player, actual, () => { }, () => false));
+        Assert.Equal(0, backend.StartCount);
+        Assert.Null(player.CurrentDescriptor);
+    }
+
+    [Fact]
+    public async Task Untouched_preview_still_accepts_the_servers_default_version()
+    {
+        var backend = new RecordingStreamSwitchingPlaybackBackend();
+        var player = new PlaybackOrchestrator(backend);
+        var intent = new PlaybackOpeningSelection("movie", 123, "a", null, null, "en", [Source("a")]);
+        await intent.OpenAsync(player, [Source("b")], () => { }, () => false);
+        Assert.Equal(1, backend.StartCount);
+        Assert.Equal("b", player.CurrentDescriptor!.MediaSource.Id);
+    }
+
     [Fact]
     public async Task Opening_validates_preview_and_applies_late_track_edits_without_reopening()
     {
@@ -900,7 +1282,12 @@ public sealed class PlaybackOrchestratorTests
             return Task.CompletedTask;
         }
 
-        public Task PauseAsync() => Task.CompletedTask;
+        public Action? DuringPause { get; set; }
+        public Task PauseAsync()
+        {
+            DuringPause?.Invoke();
+            return Task.CompletedTask;
+        }
 
         public Task ResumeAsync() => Task.CompletedTask;
 

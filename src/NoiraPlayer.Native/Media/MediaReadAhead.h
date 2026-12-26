@@ -66,12 +66,28 @@ namespace winrt::NoiraPlayer::Native::implementation
             ReadAheadBlocks Blocks;
             bool Direct{};
             bool Running{false};
+            Stream ResumeStream{nullptr};
             bool Stopped{false};
             std::atomic_bool Failed{false};
             Windows::Foundation::IAsyncInfo Pending{nullptr};
         };
 
         std::shared_ptr<State> m_state;
+
+        static void Restart(std::weak_ptr<State> pending)
+        {
+            auto state = pending.lock();
+            if (!state) return;
+            Stream stream{nullptr};
+            {
+                std::lock_guard lock(state->Mutex);
+                stream = std::move(state->ResumeStream);
+                if (!stream || state->Stopped || state->Running || state->Failed || !state->Left) return;
+                state->Direct = false;
+                state->Running = true;
+            }
+            Fill(state, std::move(stream));
+        }
 
         static winrt::fire_and_forget Fill(std::shared_ptr<State> state, Stream stream)
         {
@@ -98,8 +114,16 @@ namespace winrt::NoiraPlayer::Native::implementation
                             state->Running = false;
                             co_return;
                         }
+                        // A manually paused consumer may not release another
+                        // block. Resume this producer without retaining a closed
+                        // response, polling in the background or starting playback.
+                        if (ReadAheadSignals::Suspended &&
+                            ReadAheadSignals::WhenResumed([weak = std::weak_ptr{state}] { Restart(weak); }))
+                        {
+                            state->ResumeStream = std::move(stream);
+                            target = 0;
+                        }
                         state->Target = target;
-                        if (ReadAheadSignals::Suspended) target = 0;
                         count = state->Blocks.Reserve(static_cast<uint32_t>((std::min<int64_t>)(Chunk, state->Left)),
                             target, target, state->Left);
                         if (!count)
@@ -202,6 +226,13 @@ namespace winrt::NoiraPlayer::Native::implementation
             uint32_t Target, Allocated, Peak, Available;
             uint64_t Downloaded, DelayedMs;
         };
+#ifdef NOIRA_BUFFER_TEST
+        bool AwaitingDirectRead() const
+        {
+            std::lock_guard lock(m_state->Mutex);
+            return m_state->Direct;
+        }
+#endif
         uint32_t FailedTail() const noexcept
         {
             if (!m_state->Failed) return 0;
@@ -231,6 +262,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             {
                 std::lock_guard lock(m_state->Mutex);
                 m_state->Stopped = true;
+                m_state->ResumeStream = nullptr;
                 m_state->Signals->Refill = false;
                 pending = std::move(m_state->Pending);
             }
@@ -299,7 +331,13 @@ namespace winrt::NoiraPlayer::Native::implementation
             std::unique_lock lock(state.Mutex);
             while (!state.Blocks.Used())
             {
-                if (state.Direct) return DirectRead;
+                if (state.Direct)
+                {
+                    // A consumer can claim an empty response during suspension.
+                    // Revoke the pending restart before releasing the same lock.
+                    state.ResumeStream = nullptr;
+                    return DirectRead;
+                }
                 if (!state.Running && !state.Failed && state.Left)
                 {
                     state.Running = true;

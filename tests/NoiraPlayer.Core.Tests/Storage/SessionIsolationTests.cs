@@ -1,12 +1,17 @@
 using System;
 using System.IO;
+using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
+using System.Text;
 using System.Threading;
 using NoiraPlayer.Core.Storage;
 using System.Text.Json;
 using NoiraPlayer.Core.Contracts;
 using System.Threading.Tasks;
 using NoiraPlayer.App.Storage;
+using NoiraPlayer.App.ViewModels;
+using NoiraPlayer.App.Web;
 using NoiraPlayer.Core.Emby;
 using Windows.Security.Credentials;
 using Windows.Storage;
@@ -23,6 +28,88 @@ public sealed class SessionIsolationTests
     {
         ServerUrl = "https://" + server + ".test", UserId = "same", UserName = server, AccessToken = server + "-token"
     };
+
+    private static async Task<JsonElement> BootstrapAsync(NoiraWebBridge bridge)
+    {
+        const string source = "https://shell.invalid/";
+        var reply = await bridge.HandleAsync(source, new Uri(source),
+            """{"id":"test","type":"auth.bootstrap","payload":{}}""");
+        var response = JsonSerializer.Deserialize<JsonElement>(reply.ResponseJson);
+        Assert.True(response.GetProperty("ok").GetBoolean());
+        return response.GetProperty("result");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task First_bootstrap_binds_the_migrated_account_before_progress_and_expiry(bool switchRoute)
+    {
+        await Store.SaveAsync(Account("home"));
+        var bridge = new NoiraWebBridge(Store);
+        var initial = await BootstrapAsync(bridge);
+        var scope = initial.GetProperty("session").GetProperty("scope").GetString();
+        var id = initial.GetProperty("activeServerId").GetString()!;
+        Assert.NotEmpty(id);
+        Assert.Equal(id, Store.ActiveAccount()!.LocalAccountId);
+        if (switchRoute)
+        {
+            var directory = await DirectoryAsync();
+            var change = new Wire.ServerChange { ServerId = id, Revision = directory.Revision!,
+                Action = "route-edit", RouteId = directory.Servers![0].Routes![0].Id, RouteUrl = "https://edge.test" };
+            using var http = new HttpClient(new IdentityHandler());
+            (await Store.PrepareRouteAsync(change, http, AcceptFixtureAccount, default)).Commit();
+        }
+        var playback = Store.ActiveAccount()!;
+        var recovery = SessionRecovery.Shared;
+        try
+        {
+            var ticket = recovery.Capture(id);
+            var result = await recovery.VerifyAsync(ticket,
+                () => throw new HttpRequestException(null, null, System.Net.HttpStatusCode.Unauthorized),
+                () => Store.ExpireIfCurrent(ticket, playback));
+            Assert.Equal(SessionRecovery.Result.Expired, result);
+            Assert.Null(Store.ActiveAccount());
+            Assert.Null(bridge.RefreshRoute(playback));
+            Assert.Equal(id, bridge.PendingExpiry()!.ServerId);
+            Assert.Equal(scope, bridge.PendingExpiry()!.Scope);
+            await bridge.RememberStopAsync(new Wire.HostPlaybackReturnedEvent
+                { ItemId = "item", MediaSourceId = "cut", PositionTicks = 411 }, Task.FromResult("unknown"));
+            var expired = await DirectoryAsync();
+            var login = Login("home", expired.Revision!);
+            login.ServerId = id;
+            login.ServerUrl = playback.ServerUrl;
+            playback.AccessToken = "renewed";
+            Store.SaveProfile(playback, login);
+            var renewed = await BootstrapAsync(bridge);
+            Assert.Null(bridge.PendingExpiry());
+            var session = renewed.GetProperty("session");
+            Assert.NotEqual(scope, session.GetProperty("scope").GetString());
+            Assert.Equal(switchRoute ? "https://edge.test" : "https://home.test", session.GetProperty("serverUrl").GetString());
+            Assert.Equal(411, session.GetProperty("localStop").GetProperty("positionTicks").GetInt64());
+        }
+        finally { recovery.Invalidate(id); }
+    }
+
+    [Theory]
+    [InlineData(401, false, "login-credentials")]
+    [InlineData(401, true, "parental-control")]
+    [InlineData(403, true, "parental-control")]
+    [InlineData(403, false, "access-denied")]
+    public async Task Login_distinguishes_restrictions_from_bad_credentials(int status, bool restricted, string code)
+    {
+        var handler = new TestHttpMessageHandler(_ =>
+        {
+            var response = new HttpResponseMessage((System.Net.HttpStatusCode)status);
+            if (restricted) response.Headers.Add("X-Application-Error-Code", "ParentalControl");
+            return response;
+        });
+        var login = new LoginViewModel(Store, _ => new HttpClient(handler), () => "fixture")
+            { ServerUrl = "https://home.test", UserName = "fixture" };
+        Assert.False(await login.ConnectAsync());
+        Assert.Equal(1, handler.RequestCount);
+        Assert.Equal(code, login.ErrorCode);
+        Assert.Null(await Store.LoadAsync());
+    }
 
     [Fact]
     public async Task RenewalRejectsEditedEndpointAndStaleRevisionBeforeSendingCredentials()
@@ -62,18 +149,122 @@ public sealed class SessionIsolationTests
         public int Calls;
         public string Id = "fixture";
         public string? OfflineHost;
+        public string? TlsFailureHost;
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             Calls++;
             Assert.EndsWith("/System/Info/Public", request.RequestUri!.AbsolutePath);
             Assert.DoesNotContain("token", request.Headers.ToString(), StringComparison.OrdinalIgnoreCase);
             Assert.Null(request.Headers.Authorization);
+            if (request.RequestUri.Host == TlsFailureHost)
+                throw new HttpRequestException(HttpRequestError.SecureConnectionError);
             if (request.RequestUri.Host == OfflineHost)
                 return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable));
             return Task.FromResult(new HttpResponseMessage
             {
                 Content = new StringContent("{\"Id\":\"" + Id + "\",\"ServerName\":\"Other name\"}")
             });
+        }
+    }
+
+    [Theory]
+    [InlineData("cut", true)]
+    [InlineData("", false)]
+    public async Task Scoped_resume_requires_a_version_and_keeps_it_in_the_native_handoff(string version, bool valid)
+    {
+        await Store.SaveAsync(Account("home"));
+        var bridge = new NoiraWebBridge(Store);
+        var snapshot = await BootstrapAsync(bridge);
+        var scope = snapshot.GetProperty("session").GetProperty("scope").GetString();
+        const string source = "https://shell.invalid/";
+        var payload = new { scope, itemId = "film", startPositionTicks = 810, mediaSourceId = version,
+            requireMediaSource = true };
+        var reply = await bridge.HandleAsync(source, new Uri(source),
+            JsonSerializer.Serialize(new { id = "resume", type = "playback.nativePlayItem", payload }));
+        var result = JsonSerializer.Deserialize<JsonElement>(reply.ResponseJson);
+        Assert.Equal(valid, result.GetProperty("ok").GetBoolean());
+        if (!valid)
+        {
+            Assert.Null(reply.PlaybackRequest);
+            Assert.Equal("invalid-playback-request", result.GetProperty("error").GetProperty("code").GetString());
+            return;
+        }
+        Assert.NotNull(reply.PlaybackRequest);
+        Assert.True(reply.PlaybackRequest.RequireMediaSource);
+        Assert.Equal(version, reply.PlaybackRequest.MediaSourceId);
+        Assert.Equal(810, reply.PlaybackRequest.StartPositionTicks);
+    }
+
+    [Theory]
+    [InlineData(401, 200, "route-account-denied")]
+    [InlineData(401, 401, "server-expired")]
+    [InlineData(403, 0, "access-denied")]
+    public async Task Route_change_checks_the_actual_HTTP_destinations_before_expiring_the_account(
+        int candidateStatus, int originalStatus, string expected)
+    {
+        // Use the real WebBridge, transport, token headers and recovery coordinator.
+        // Separate prefixes make a probe of B instead of A observable on the wire.
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var origin = "http://" + listener.LocalEndpoint;
+        var account = Account("home");
+        account.EmbyServerId = "fixture";
+        account.ServerUrl = origin + "/a";
+        var login = Login("home", (await DirectoryAsync()).Revision!);
+        login.ServerUrl = account.ServerUrl;
+        Store.SaveProfile(account, login);
+        var bridge = new NoiraWebBridge(Store);
+        var initial = await BootstrapAsync(bridge);
+        var id = initial.GetProperty("activeServerId").GetString()!;
+        const string source = "https://shell.invalid/";
+        try
+        {
+            var payload = new { action = "route-add", serverId = id, revision = initial.GetProperty("revision"),
+                routeUrl = origin + "/b", alias = "backup" };
+            var change = bridge.HandleAsync(source, new Uri(source),
+                JsonSerializer.Serialize(new { id = "add", type = "servers.change", payload }));
+            await RespondAsync("/b/System/Info/Public", 200, """{"Id":"fixture"}""", authenticated: false);
+            await RespondAsync("/b/Users/same/Views", candidateStatus, "");
+            if (originalStatus != 0) await RespondAsync("/a/Users/same/Views", originalStatus, """{"Items":[]}""");
+            var reply = await change.WaitAsync(deadline.Token);
+            var result = JsonSerializer.Deserialize<JsonElement>(reply.ResponseJson);
+            Assert.False(result.GetProperty("ok").GetBoolean());
+            Assert.Equal(expected, result.GetProperty("error").GetProperty("code").GetString());
+            Assert.False(listener.Pending());
+            Assert.Equal(originalStatus == 401, Store.ActiveAccount() == null);
+            Assert.Equal(originalStatus == 401, bridge.PendingExpiry() != null);
+            var server = Assert.Single((await DirectoryAsync()).Servers!);
+            Assert.Equal(account.ServerUrl, Assert.Single(server.Routes!).Url);
+        }
+        finally { SessionRecovery.Shared.Invalidate(id); }
+
+        async Task RespondAsync(string path, int status, string body, bool authenticated = true)
+        {
+            using var connection = await listener.AcceptTcpClientAsync(deadline.Token);
+            var stream = connection.GetStream();
+            using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
+            var request = await reader.ReadLineAsync(deadline.Token);
+            Assert.StartsWith("GET ", request);
+            var target = request!.Split(' ')[1];
+            Assert.Equal(path, authenticated ? target.Split('?')[0] : target);
+            var hasToken = false;
+            while (await reader.ReadLineAsync(deadline.Token) is { Length: > 0 } header)
+            {
+                if (!authenticated)
+                {
+                    Assert.False(header.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase));
+                    Assert.False(header.StartsWith("X-Emby-Authorization:", StringComparison.OrdinalIgnoreCase));
+                    Assert.False(header.StartsWith("Cookie:", StringComparison.OrdinalIgnoreCase));
+                }
+                if (!header.StartsWith("X-Emby-Token:", StringComparison.OrdinalIgnoreCase)) continue;
+                Assert.False(hasToken);
+                Assert.Equal(account.AccessToken, header.Split(':', 2)[1].Trim());
+                hasToken = true;
+            }
+            Assert.Equal(authenticated, hasToken);
+            var response = $"HTTP/1.1 {status} Test\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n{body}";
+            await stream.WriteAsync(Encoding.ASCII.GetBytes(response), deadline.Token);
         }
     }
 
@@ -103,6 +294,52 @@ public sealed class SessionIsolationTests
         Assert.Equal("fixture", (await Store.LoadAsync())!.EmbyServerId);
     }
 
+    [Fact]
+    public async Task The_confirmed_destination_is_compared_as_a_URL_including_the_prefix_and_port()
+    {
+        Store.SaveProfile(Account("home"), Login("home", (await DirectoryAsync()).Revision!));
+        var saved = await DirectoryAsync();
+        var add = new Wire.ServerChange { ServerId = saved.ActiveServerId, Revision = saved.Revision!,
+            Action = "route-add", RouteUrl = "https://edge.test:9443/%65mby" };
+        var sent = 0;
+        async Task Prepare(string confirmed)
+        {
+            add.ConfirmedUrl = confirmed;
+            using var http = new HttpClient(new IdentityHandler { Id = "" });
+            await Store.PrepareRouteAsync(add, http, _ => { sent++; return Task.CompletedTask; }, default);
+        }
+        Assert.Equal("route-confirm", (await Assert.ThrowsAsync<ServerProblem>(() => Prepare("https://edge.test/emby"))).Code);
+        Assert.Equal("route-confirm", (await Assert.ThrowsAsync<ServerProblem>(() => Prepare("https://edge.test:9443/other"))).Code);
+        Assert.Equal(0, sent);
+        await Prepare(add.RouteUrl);
+        Assert.Equal(1, sent);
+    }
+
+    [Theory]
+    [InlineData(false, "access-denied")]
+    [InlineData(true, "parental-control")]
+    public async Task A_restricted_public_identity_never_sends_the_shared_token(bool restricted, string code)
+    {
+        var original = Account("home");
+        original.EmbyServerId = "fixture";
+        Store.SaveProfile(original, Login("home", (await DirectoryAsync()).Revision!));
+        var saved = await DirectoryAsync();
+        var add = new Wire.ServerChange { ServerId = saved.ActiveServerId, Revision = saved.Revision!,
+            Action = "route-add", RouteUrl = "https://edge.test" };
+        var handler = new TestHttpMessageHandler(_ =>
+        {
+            var response = new HttpResponseMessage(System.Net.HttpStatusCode.Forbidden);
+            if (restricted) response.Headers.Add("X-Application-Error-Code", "ParentalControl");
+            return response;
+        });
+        using var http = new HttpClient(handler);
+        var problem = await Assert.ThrowsAsync<ServerProblem>(() =>
+            Store.PrepareRouteAsync(add, http, _ => throw new InvalidOperationException(), default));
+        Assert.Equal(1, handler.RequestCount);
+        Assert.Equal(code, problem.Code);
+        Assert.Equal(saved.Revision, (await DirectoryAsync()).Revision);
+    }
+
     private static Task AcceptFixtureAccount(EmbySession _) => Task.CompletedTask;
 
     [Fact]
@@ -124,15 +361,18 @@ public sealed class SessionIsolationTests
         edit.Revision = saved.Revision!;
         edit.Action = "route-add";
         edit.Alias = "";
+        int accountsChecked = 0;
         using (var http = new HttpClient(handler, false))
         {
             var added = await Store.PrepareRouteAsync(edit, http, candidate =>
             {
+                accountsChecked++;
                 Assert.Equal(1, handler.Calls);
                 Assert.Equal(edit.RouteUrl, candidate.ServerUrl);
                 Assert.Equal(initial.AccessToken, candidate.AccessToken);
                 return Task.CompletedTask;
             }, default);
+            Assert.Equal(1, accountsChecked);
             Assert.False(added.ChangesActiveRoute);
             Assert.Single(Assert.Single((await DirectoryAsync()).Servers!).Routes!);
             added.Commit();
@@ -204,6 +444,95 @@ public sealed class SessionIsolationTests
         using (var http = new HttpClient(identity, false))
             (await Store.PrepareRouteAsync(change, http, AcceptFixtureAccount, default)).Commit();
         Assert.Equal(change.RouteUrl, (await Store.LoadAsync())!.ServerUrl);
+    }
+
+    [Fact]
+    public async Task Offline_original_without_identity_requires_consent_and_checks_the_backup_account()
+    {
+        var home = Account("home");
+        Store.SaveProfile(home, Login("home", (await DirectoryAsync()).Revision!));
+        var saved = await DirectoryAsync();
+        var change = new Wire.ServerChange
+        {
+            Action = "route-add", Revision = saved.Revision!, ServerId = saved.ActiveServerId!,
+            RouteUrl = "https://edge.test/emby"
+        };
+        var identity = new IdentityHandler { OfflineHost = "home.test" };
+        int checkedAccounts = 0;
+        async Task<ApplicationDataSessionStore.RoutePlan> Prepare()
+        {
+            using var http = new HttpClient(identity, false);
+            return await Store.PrepareRouteAsync(change, http, candidate =>
+            {
+                checkedAccounts++;
+                Assert.Equal(home.AccessToken, candidate.AccessToken);
+                Assert.Equal(change.RouteUrl, candidate.ServerUrl);
+                return Task.CompletedTask;
+            }, default);
+        }
+        Assert.Equal("route-confirm", (await Assert.ThrowsAsync<ServerProblem>(Prepare)).Code);
+        change.ConfirmedUrl = "https://unrelated.test";
+        Assert.Equal("route-confirm", (await Assert.ThrowsAsync<ServerProblem>(Prepare)).Code);
+        Assert.Equal(0, checkedAccounts);
+        Assert.Equal(saved.Revision, (await DirectoryAsync()).Revision);
+
+        change.ConfirmedUrl = change.RouteUrl;
+        var plan = await Prepare();
+        Assert.Equal(1, checkedAccounts);
+        Assert.Equal(saved.Revision, (await DirectoryAsync()).Revision);
+        plan.Commit();
+        Assert.Equal(home.ServerUrl, (await Store.LoadAsync())!.ServerUrl);
+        Assert.Empty((await Store.LoadAsync())!.EmbyServerId);
+        var pair = await DirectoryAsync();
+        change.Action = "route-select";
+        change.Revision = pair.Revision!;
+        change.RouteId = Assert.Single(pair.Servers!).Routes![1].Id;
+        (await Prepare()).Commit();
+        Assert.Equal(2, checkedAccounts);
+        Assert.Equal(change.RouteUrl, (await Store.LoadAsync())!.ServerUrl);
+    }
+
+    [Fact]
+    public async Task Editing_inactive_route_checks_exact_new_address_and_preserves_catalog_on_rejection()
+    {
+        var home = Account("home");
+        home.EmbyServerId = "fixture";
+        Store.SaveProfile(home, Login("home", (await DirectoryAsync()).Revision!));
+        var saved = await DirectoryAsync();
+        var change = new Wire.ServerChange { Action = "route-add", Revision = saved.Revision!,
+            ServerId = saved.ActiveServerId!, RouteUrl = "https://edge.test" };
+        var handler = new IdentityHandler();
+        using (var http = new HttpClient(handler, false))
+            (await Store.PrepareRouteAsync(change, http, AcceptFixtureAccount, default)).Commit();
+        var pair = await DirectoryAsync();
+        change.Action = "route-edit";
+        change.Revision = pair.Revision!;
+        change.RouteId = Assert.Single(pair.Servers!).Routes![1].Id;
+        change.RouteUrl = "https://other.test:9443/emby";
+        int accountsChecked = 0;
+        Task Reject(EmbySession candidate)
+        {
+            accountsChecked++;
+            Assert.Equal(change.RouteUrl, candidate.ServerUrl);
+            Assert.Equal(home.UserId, candidate.UserId);
+            Assert.Equal(home.AccessToken, candidate.AccessToken);
+            throw new HttpRequestException("Denied", null, System.Net.HttpStatusCode.Unauthorized);
+        }
+
+        handler.TlsFailureHost = "other.test";
+        using (var http = new HttpClient(handler, false))
+            Assert.Equal("route-tls", (await Assert.ThrowsAsync<ServerProblem>(
+                () => Store.PrepareRouteAsync(change, http, Reject, default))).Code);
+        Assert.Equal(0, accountsChecked);
+        handler.TlsFailureHost = null;
+        using (var http = new HttpClient(handler, false))
+            await Assert.ThrowsAsync<HttpRequestException>(() => Store.PrepareRouteAsync(change, http, Reject, default));
+        Assert.Equal(1, accountsChecked);
+        var unchanged = await DirectoryAsync();
+        Assert.Equal(pair.Revision, unchanged.Revision);
+        Assert.Equal("https://edge.test", Assert.Single(unchanged.Servers!).Routes![1].Url);
+        Assert.Equal(home.ServerUrl, unchanged.Session!.ServerUrl);
+        Assert.Single(_vault.Items);
     }
 
     [Fact]
@@ -302,6 +631,26 @@ public sealed class SessionIsolationTests
         Store.Change("clear", null, null, remainder.Revision!);
         Assert.Empty(_vault.Items);
         Assert.Empty((await DirectoryAsync()).Servers!);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Inactive_account_missing_from_the_vault_is_expired_in_the_next_snapshot(bool withActiveAccount)
+    {
+        if (withActiveAccount)
+            Store.SaveProfile(Account("home"), Login("home", (await DirectoryAsync()).Revision!));
+        Store.SaveProfile(Account("away"), Login("away", (await DirectoryAsync()).Revision!, saveOnly: true));
+        var before = await DirectoryAsync();
+        Assert.DoesNotContain(before.Servers!, server => server.Expired);
+        _vault.Remove(Assert.Single(_vault.Items, entry => entry.Password == "away-token"));
+        var after = await DirectoryAsync();
+        var missing = Assert.Single(after.Servers!, server => server.UserName == "away");
+        Assert.True(missing.Expired);
+        Assert.Equal(before.ActiveServerId, after.ActiveServerId);
+        Assert.Equal(before.Revision, after.Revision);
+        if (withActiveAccount)
+            Assert.False(Assert.Single(after.Servers!, server => server.UserName == "home").Expired);
     }
 
     [Fact]
