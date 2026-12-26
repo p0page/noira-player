@@ -1,5 +1,7 @@
 #pragma once
 
+#include "AudioFrameTimeline.h"
+
 #include <cstdint>
 #include <optional>
 #include <utility>
@@ -11,7 +13,7 @@ namespace winrt::NoiraPlayer::Native::implementation
     {
         std::vector<uint8_t> PcmData;
         uint32_t SampleCount{0};
-        int64_t PositionTicks{0};
+        AudioFramePosition Position{};
     };
 
     class AudioBufferAccumulator
@@ -22,7 +24,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         std::optional<AccumulatedAudioBuffer> Append(
             std::vector<uint8_t> const& pcmData,
             uint32_t sampleCount,
-            int64_t positionTicks)
+            AudioFramePosition position)
         {
             if (pcmData.empty() || sampleCount == 0)
             {
@@ -31,7 +33,7 @@ namespace winrt::NoiraPlayer::Native::implementation
 
             if (m_pcmData.empty())
             {
-                m_positionTicks = positionTicks;
+                m_position = position;
             }
 
             m_pcmData.insert(m_pcmData.end(), pcmData.begin(), pcmData.end());
@@ -54,10 +56,10 @@ namespace winrt::NoiraPlayer::Native::implementation
             AccumulatedAudioBuffer buffer;
             buffer.PcmData = std::move(m_pcmData);
             buffer.SampleCount = m_sampleCount;
-            buffer.PositionTicks = m_positionTicks;
+            buffer.Position = m_position;
             m_pcmData.clear();
             m_sampleCount = 0;
-            m_positionTicks = 0;
+            m_position = {};
             return buffer;
         }
 
@@ -65,12 +67,12 @@ namespace winrt::NoiraPlayer::Native::implementation
         {
             m_pcmData.clear();
             m_sampleCount = 0;
-            m_positionTicks = 0;
+            m_position = {};
         }
 
     private:
         std::vector<uint8_t> m_pcmData;
         uint32_t m_sampleCount{0};
-        int64_t m_positionTicks{0};
+        AudioFramePosition m_position{};
     };
 }

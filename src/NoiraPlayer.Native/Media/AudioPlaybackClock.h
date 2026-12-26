@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AudioFrameTimeline.h"
 #include "AudioOutput.h"
 
 #include <cstdint>
@@ -33,15 +34,20 @@ namespace winrt::NoiraPlayer::Native::implementation
             return ticks > maximum - *m_baseTicks ? maximum : *m_baseTicks + ticks;
         }
 
-        void Complete(int64_t positionTicks, uint32_t sampleCount) noexcept
+        void Complete(AudioFramePosition position, uint32_t sampleCount) noexcept
         {
-            auto const expected = Position(m_completedSamples);
-            if (!expected) return;
+            if (!Started()) return;
+            if (position.HasTimestamp) Observe(position.Ticks);
+            m_completedSamples += sampleCount;
+        }
 
+    private:
+        void Observe(int64_t positionTicks) noexcept
+        {
             // Compare each buffer start with the cumulative sample clock.
             // Ignore rounding, preroll trims and backwards timestamps. A
             // single bad PTS must never cause video to skip to that point.
-            auto const gap = positionTicks - *expected;
+            auto const gap = positionTicks - *Position(m_completedSamples);
             if (gap < MinimumGapTicks)
             {
                 m_confirmations = 0;
@@ -56,10 +62,8 @@ namespace winrt::NoiraPlayer::Native::implementation
             {
                 Start(positionTicks, m_completedSamples);
             }
-            m_completedSamples += sampleCount;
         }
 
-    private:
         static constexpr int64_t MinimumGapTicks = 800'000; // 80 ms
         static constexpr int64_t AgreementTicks = 50'000; // 5 ms
         std::optional<int64_t> m_baseTicks;

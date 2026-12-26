@@ -24,7 +24,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         void Resume() noexcept;
         void Stop() noexcept;
         void SwitchStream(int32_t audioStreamIndex);
-        void Flush() noexcept;
+        void Flush();
         bool SubmitFrame(DecodedAudioFrame const& frame);
         bool DrainPendingFrame();
         size_t QueuedBufferCount() const;
@@ -49,7 +49,9 @@ namespace winrt::NoiraPlayer::Native::implementation
             AudioRenderer& m_owner;
         };
 
+        HRESULT CreateSourceVoice(IXAudio2SourceVoice** target) noexcept;
         void CloseAudioDevice() noexcept;
+        void ResetBuffers() noexcept;
         void ReleaseBuffer(void* context, bool played) noexcept;
         bool SubmitAccumulatedBuffer(AccumulatedAudioBuffer buffer);
         uint64_t CurrentSamplesPlayed() const noexcept;

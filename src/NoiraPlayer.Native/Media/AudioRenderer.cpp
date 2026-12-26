@@ -52,16 +52,11 @@ namespace winrt::NoiraPlayer::Native::implementation
         m_masteringVoice->GetVoiceDetails(&details);
         m_output = SUCCEEDED(m_masteringVoice->GetChannelMask(&speakers))
             ? AudioOutput::Select(inputMask, speakers, details.InputChannels) : AudioOutput{};
-        auto createVoice = [&] {
-            auto wave = m_output.Format();
-            return m_audioEngine->CreateSourceVoice(&m_sourceVoice, &wave.Format,
-                0, XAUDIO2_DEFAULT_FREQ_RATIO, &m_voiceCallback);
-        };
-        auto result = createVoice();
+        auto result = CreateSourceVoice(&m_sourceVoice);
         if (FAILED(result) && m_output.Channels > 2)
         {
             m_output = {};
-            result = createVoice();
+            result = CreateSourceVoice(&m_sourceVoice);
         }
         CheckXAudioResult(result, L"Could not create XAudio2 source voice.");
 
@@ -71,6 +66,13 @@ namespace winrt::NoiraPlayer::Native::implementation
         m_started = false;
         m_paused = false;
         return m_output;
+    }
+
+    HRESULT AudioRenderer::CreateSourceVoice(IXAudio2SourceVoice** target) noexcept
+    {
+        auto wave = m_output.Format();
+        return m_audioEngine->CreateSourceVoice(target, &wave.Format,
+            0, XAUDIO2_DEFAULT_FREQ_RATIO, &m_voiceCallback);
     }
 
     void AudioRenderer::Start()
@@ -147,13 +149,35 @@ namespace winrt::NoiraPlayer::Native::implementation
         m_hasSelection = true;
     }
 
-    void AudioRenderer::Flush() noexcept
+    void AudioRenderer::Flush()
     {
-        if (m_sourceVoice != nullptr)
+        if (m_sourceVoice != nullptr && QueuedBufferCount() != 0)
         {
-            m_sourceVoice->FlushSourceBuffers();
-        }
+            // Flushing queued buffers can deliver OnBufferEnd out of order,
+            // even after the next submit. Build a replacement first so failures
+            // leave the old voice intact. A paused graph must stay paused.
+            IXAudio2SourceVoice* next{};
+            CheckXAudioResult(CreateSourceVoice(&next), L"Could not reset XAudio2 source voice.");
+            if (m_started && !m_paused)
+            {
+                auto result = next->Start(0);
+                if (FAILED(result))
+                {
+                    next->DestroyVoice();
+                    throw winrt::hresult_error(result, L"Could not start replacement XAudio2 source voice.");
+                }
+            }
 
+            // DestroyVoice waits for all reads and callbacks. Never hold the
+            // buffer mutex here, as the callback needs it to release its PCM.
+            m_sourceVoice->DestroyVoice();
+            m_sourceVoice = next;
+        }
+        ResetBuffers();
+    }
+
+    void AudioRenderer::ResetBuffers() noexcept
+    {
         std::lock_guard lock(m_bufferMutex);
         m_audioBufferAccumulator.Reset();
         m_submittedBuffers.clear();
@@ -181,7 +205,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             accumulatedBuffer = m_audioBufferAccumulator.Append(
                 frame.PcmData,
                 frame.SampleCount,
-                frame.PositionTicks);
+                frame.Position);
         }
 
         return !accumulatedBuffer || SubmitAccumulatedBuffer(std::move(*accumulatedBuffer));
@@ -221,7 +245,7 @@ namespace winrt::NoiraPlayer::Native::implementation
 
             if (!m_clock.Started())
             {
-                m_clock.Start(pcmBuffer->PositionTicks, CurrentSamplesPlayed());
+                m_clock.Start(pcmBuffer->Position.Ticks, CurrentSamplesPlayed());
                 establishedClockBase = true;
             }
 
@@ -279,8 +303,6 @@ namespace winrt::NoiraPlayer::Native::implementation
     {
         if (m_sourceVoice != nullptr)
         {
-            m_sourceVoice->Stop(0);
-            m_sourceVoice->FlushSourceBuffers();
             m_sourceVoice->DestroyVoice();
             m_sourceVoice = nullptr;
         }
@@ -297,13 +319,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         }
 
         m_audioEngine.Reset();
-
-        {
-            std::lock_guard lock(m_bufferMutex);
-            m_audioBufferAccumulator.Reset();
-            m_submittedBuffers.clear();
-            m_clock = {};
-        }
+        ResetBuffers();
     }
 
     void AudioRenderer::ReleaseBuffer(void* context, bool played) noexcept
@@ -318,7 +334,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             });
         if (buffer != m_submittedBuffers.end())
         {
-            if (played) m_clock.Complete((*buffer)->PositionTicks, (*buffer)->SampleCount);
+            if (played) m_clock.Complete((*buffer)->Position, (*buffer)->SampleCount);
             m_submittedBuffers.erase(buffer);
         }
     }

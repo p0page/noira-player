@@ -57,10 +57,16 @@ try {
   const tail = samples.filter(s=>s.queued && s.audio >= gapMs+3500 && s.audio < gapMs+6500);
   assert.ok(tail.length >= 6 && tail.at(-1).video - tail[0].video >= 1500);
   const last = samples.at(-1);
+  // The video timestamp can advance before Present succeeds. Require actual
+  // frame presentations through both halves of recovery and up to the end.
+  const middle = tail[Math.floor(tail.length / 2)];
+  assert.ok(tail[0].frames < middle.frames && middle.frames < tail.at(-1).frames);
+  assert.ok(last.frames > tail.at(-1).frames);
   const worstMs = Math.max(...tail.map(s=>Math.abs(s.audio-s.video)));
   console.log({gapMs, stallMs:+fields.maxFrameGapMs, worstMs, last});
   assert.ok(worstMs < 100);
   assert.ok(Math.abs(last.audio-duration*1000) < 5);
+  assert.ok(Math.abs(last.video-duration*1000) < 100);
 } finally {
   server.closeAllConnections();
   server.close();
