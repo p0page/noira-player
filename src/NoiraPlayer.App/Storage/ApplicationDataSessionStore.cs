@@ -274,10 +274,10 @@ namespace NoiraPlayer.App.Storage
             }
         }
 
-        private Catalog Checked(string? revision, bool route = false)
+        private Catalog Checked(string? revision, bool allowTestRoutes = false)
         {
 #if DEBUG
-            if (Services.HarnessSession.Active && !(route && _testRoutes != null)) throw new InvalidOperationException("Diagnostic session is read-only.");
+            if (Services.HarnessSession.Active && !(allowTestRoutes && _testRoutes != null)) throw new InvalidOperationException("Diagnostic session is read-only.");
 #endif
             var catalog = ReadCatalog();
             if (revision != null && revision != catalog.Revision)
@@ -339,7 +339,7 @@ namespace NoiraPlayer.App.Storage
             EmbySession? session;
             lock (Sync)
             {
-                var catalog = Checked(change.Revision, route: true);
+                var catalog = Checked(change.Revision, allowTestRoutes: true);
                 before = catalog.Find(change.ServerId);
                 active = catalog.Active == before.Id;
                 routes = new ServerRoutes(before.Server, before.Routes).Change(change);
@@ -383,7 +383,7 @@ namespace NoiraPlayer.App.Storage
                 cancellation.ThrowIfCancellationRequested();
                 lock (Sync)
                 {
-                    var catalog = Checked(change.Revision, route: true);
+                    var catalog = Checked(change.Revision, allowTestRoutes: true);
                     var index = catalog.Entries.IndexOf(catalog.Find(before.Id));
                     catalog.Entries[index] = before with
                     {
@@ -427,7 +427,9 @@ namespace NoiraPlayer.App.Storage
         {
             lock (Sync)
             {
-                var catalog = Checked(revision);
+                // An expired test route belongs to the volatile catalog. All other
+                // account mutations must remain disabled during harness playback.
+                var catalog = Checked(revision, allowTestRoutes: action == "expire");
                 var previous = catalog.Active;
                 var removed = action == "clear" ? catalog.Entries.Select(x => x.Id).ToArray() : Array.Empty<string>();
                 if (action == "clear") { catalog.Entries.Clear(); catalog.Active = ""; }

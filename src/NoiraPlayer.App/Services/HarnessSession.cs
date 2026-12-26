@@ -210,7 +210,7 @@ namespace NoiraPlayer.App.Services
         private static async Task AuthenticateAsync(string address, string user, string password, bool qa)
         {
             var endpoint = new EmbySession { ServerUrl = address };
-            using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
+            using var client = EmbyClientFactory.CreateValidationClient();
             Session = await EmbyClientFactory.Create(client, endpoint).AuthenticateAsync(user, password);
             Mark(qa ? "qa-authenticated" : "lab-authenticated");
         }
@@ -222,8 +222,8 @@ namespace NoiraPlayer.App.Services
             {
                 var session = _qaLogin ? Session : await new ApplicationDataSessionStore().LoadAsync();
                 if (session == null) { Mark("session-missing"); return; }
-                using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
-                    { Timeout = TimeSpan.FromSeconds(15) };
+                using var http = EmbyClientFactory.CreateValidationClient();
+                http.Timeout = TimeSpan.FromSeconds(15);
                 var url = session.ServerUrl.TrimEnd('/') + "/Users/" + Uri.EscapeDataString(session.UserId) +
                     "/Items?Recursive=true&IncludeItemTypes=Movie&Fields=MediaSources,MediaStreams,UserData&EnableImages=false&Limit=40&Filters=IsUnplayed&EnableUserData=true";
                 if (_offset >= 0) url += "&SortBy=CommunityRating&SortOrder=Descending&StartIndex=" + _offset;

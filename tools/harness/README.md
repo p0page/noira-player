@@ -17,7 +17,7 @@ active. Application runs **play pinned media and update progress**. Full regress
 | `--module routes` | Run the Web form and route tests, then the real bridge against five loopback addresses, plus Core recovery, account isolation and playback tests. No package required. |
 | `--case routes-live --target qa` | Authenticate once on main. Add and select each alternate, verify the same account, authorization and library, then return to main. |
 | `--module routes --target qa` | Add live checks and a packaged SDR route round trip to the offline checks. |
-| `--case playback-route --target qa` | Switch to the first configured alternate and back after reopening the pinned SDR version. |
+| `--case playback-route --target qa` | Switch to the first configured alternate and back after reopening the pinned SDR version. Compare each resume point with the preceding audio clock and elapsed time as well as the new clock. |
 | `--case remote-dv5 --target qa` | Verify the actual pure Profile 5 decoder, hardware and PQ RGB output on both opens. No alternate app, slot or fallback. |
 | `--module playback` | Run the packaged playback cases and native matrix. Use `--target qa` for protected account input. |
 | `--full --target qa` | Run the full application plan. The route round trip shares the SDR attempt. The codec matrix reuses all three real media attempts. |
@@ -149,7 +149,11 @@ after the native bridge because ExecuteScriptAsync returns asynchronously.
   pin an approved choice with `node tools/harness/discover.mjs --pin hdr hdr-40 0`
   (slot name sdr, hdr or dv, candidate file stem, zero-based index). Pinning does not play media.
   Existing slots cannot be replaced by that command. The normal session API
-  reports progress. The next run accepts zero progress or a match within two
+  reports progress. Progress receipts and interrupted attempts are scoped to the
+  pinned item and source. QA includes the main address and username in the local
+  digest to isolate test accounts from each other and from the saved session.
+  Earlier unscoped receipts do not authorize a replay.
+  The next run accepts zero progress or a match within two
   seconds of the previous test's last audio clock and restarts the same excerpt.
   If a test was killed while seeking and left a different server position, an
   operator may pass NOIRA_INTERRUPTED_ATTEMPT with that exact run ID for a

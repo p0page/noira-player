@@ -703,8 +703,7 @@ namespace NoiraPlayer.App
 #if DEBUG
             if (HarnessSession.Remote)
             {
-                if (launch.ItemId != HarnessSession.Item ||
-                    (!string.IsNullOrEmpty(launch.MediaSourceId) && launch.MediaSourceId != HarnessSession.Source))
+                if (launch.ItemId != HarnessSession.Item || launch.MediaSourceId != HarnessSession.Source)
                 {
                     HarnessSession.Mark("selection-failed");
                     sender.PostWebMessageAsJson(result.PlaybackNavigationFailedResponseJson);

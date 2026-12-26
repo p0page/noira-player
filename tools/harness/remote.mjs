@@ -22,14 +22,16 @@ const fixed=local('../../.private/harness/'+prefix+category+'-fixed.json');
 const out=local('../../artifacts/harness/');
 mkdirSync(out,{recursive:true});
 mkdirSync(local('../../.private/harness/'),{recursive:true});
-const receipt=fixed+'.receipt.json';
+const login=qa?readFileSync(0):undefined;
 
 async function play(target,port=1024){
-  const selection=targetId(target);
+  const selection=targetId(target,login ? JSON.parse(login) : undefined);
+  const receipt=fixed+'.'+selection+'.receipt.json';
+  delete target.lastTestTicks;
   if(process.env.NOIRA_TARGET_ID && process.env.NOIRA_TARGET_ID!==selection) throw Error('Pinned selection changed');
   if(existsSync(receipt)){
     const prior=JSON.parse(readFileSync(receipt));
-    if(prior.itemId===target.itemId && prior.sourceId===target.sourceId) target.lastTestTicks=prior.lastTestTicks;
+    if(prior.selection===selection) target.lastTestTicks=prior.lastTestTicks;
   }
   const interrupted=!movie && process.env.NOIRA_INTERRUPTED_ATTEMPT;
   if(interrupted) {
@@ -40,7 +42,7 @@ async function play(target,port=1024){
     target.lastTestTicks=ticks;
   }
   const script=(name,...args)=>execFileSync('pwsh.exe',['-NoProfile','-File',local(name),'-Run',run,...args],{
-    encoding:'utf8',windowsHide:true,stdio:'pipe',input:qa&&name==='Activate.ps1'?readFileSync(0):undefined,
+    encoding:'utf8',windowsHide:true,stdio:'pipe',input:name==='Activate.ps1'?login:undefined,
     env:movie?{...process.env,NOIRA_INTEGRATION_LAB:lab}:process.env
   });
   const once=fixed+'.'+run;
@@ -74,7 +76,7 @@ async function play(target,port=1024){
   if(playbackReturned(lines) && acceptedStops(lines)) {
     const replay=lines.findLast(l=>l.includes(' route-verified home '))??lines.findLast(l=>l.includes(' replay-clock '));
     const lastTestTicks=Number(replay?replay.split(' ')[3]:lines.findLast(l=>l.includes(' metrics '))?.split(' ')[4]);
-    if(lastTestTicks>0) writeFileSync(receipt,JSON.stringify({itemId:target.itemId,sourceId:target.sourceId,lastTestTicks,run}));
+    if(lastTestTicks>0) writeFileSync(receipt,JSON.stringify({selection,lastTestTicks,run}));
   }
   return {run,category,scenario:movie?scenario:undefined,selection,interrupted,...app,lines,observation:await capture};
 }

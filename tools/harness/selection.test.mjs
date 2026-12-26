@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {requestedScope,select,gate,localGroups,remoteSlots,previewRequirements} from './policy.mjs';
 import {verifyRoundTrip} from './suites.mjs';
+import {targetId} from './identity.mjs';
 import {recovered,withFault,soakMemory} from './app-movies.mjs';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
@@ -55,8 +56,21 @@ test('codec matrix requires distinct verified playback attempts, including a rea
   assert.equal(evaluate(),'fail');
 });
 
+test('a test resume receipt belongs to one QA account, endpoint and pinned source',()=>{
+  const pin={itemId:'movie',sourceId:'cut-a'};
+  const qa={serverUrl:'https://main.test/emby',username:'first'};
+  const selection=targetId(pin,qa);
+  assert.match(selection,/^[0-9A-F]{64}$/);
+  assert.notEqual(selection,targetId(pin));
+  assert.notEqual(selection,targetId(pin,{...qa,username:'second'}));
+  assert.notEqual(selection,targetId(pin,{...qa,serverUrl:'https://other.test/emby'}));
+  assert.notEqual(selection,targetId({...pin,sourceId:'cut-b'},qa));
+  assert.equal(selection,targetId(pin,{...qa,password:'changed'}));
+  assert.throws(()=>targetId(pin,{username:'first'}));
+});
+
 test('the same route evidence requires both real output windows and advancing return clock',()=>{
-  const lines=['0 route-added','10 route-open outbound 700000000 701000000','2510 route-verified outbound 726000000',
+  const lines=['0 route-added','1 replay-clock 699000000 700000000 21','10 route-open outbound 700000000 701000000','2510 route-verified outbound 726000000',
     '3000 route-open home 727000000 728000000','5500 route-verified home 753000000'];
   const data=['t 0 0'];
   for(let i=0;i<560;i++) data.push('a '+i*100000+' 50 480 0','v '+i*100000+' '+i);
@@ -65,6 +79,18 @@ test('the same route evidence requires both real output windows and advancing re
     const reset=lines.map(line=>line.replace(clock,'1000000'));
     assert.equal(verifyRoundTrip({lines:reset,observation:{data}}),false);
   }
+  // An erroneous captured position and its first clock can agree with each
+  // other while jumping away from the independently sampled previous stream.
+  const check=trace=>verifyRoundTrip({lines:trace,observation:{data}});
+  assert.equal(check(lines.map(l=>l.includes('route-open outbound') ? '10 route-open outbound 10000000 11000000' :
+    l.includes('route-verified outbound') ? '2510 route-verified outbound 36000000' :
+    l.includes('route-open home') ? '3000 route-open home 37000000 38000000' :
+    l.includes('route-verified home') ? '5500 route-verified home 63000000' : l)),false,'restarted from one second');
+  assert.equal(check(lines.map(l=>l.includes('route-open home') ? '3000 route-open home 1327000000 1328000000' :
+    l.includes('route-verified home') ? '5500 route-verified home 1353000000' : l)),false,'jumped forward a minute');
+  assert.equal(check(lines.filter(l=>!l.includes('replay-clock'))),false);
+  assert.equal(check(lines.map(l=>l.replace('1 replay-clock','11 replay-clock'))),false);
+  assert.equal(check(lines.map(l=>l.replace('753000000','3753000000'))),false);
   assert.equal(verifyRoundTrip({lines,observation:{data:data.slice(0,580)}}),false);
   assert.equal(verifyRoundTrip({lines:lines.slice(1),observation:{data}}),false);
   assert.equal(verifyRoundTrip({lines:lines.slice(0,-1),observation:{data}}),false);

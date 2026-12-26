@@ -20,7 +20,10 @@ export function routeEvidence({status,stdout},live,count) {
   let n=0;
   while(n<expected.length && lines[n]===expected[n]) n++;
   const validated=status===0 && n===expected.length && lines.length===n && count>=2;
-  return {status:validated?'pass':'fail',validated,routeCount:count,completed:expected.slice(0,n),
+  const category=lines[n]?.split(' ')[1];
+  const known=!validated && expected[n] && lines[n]==='failed-'+expected[n]+' '+category &&
+    ['tls','timeout','identity','denied','expired','redirect','unavailable'].includes(category);
+  return {...(known?{category}:{}),status:validated?'pass':'fail',validated,routeCount:count,completed:expected.slice(0,n),
     ...(validated ? {} : {reason:'route-probe-'+(expected[n]??'exit'),...(live ? {} : {cleanup:lines.at(-1)==='cleanup'})})};
 }
 

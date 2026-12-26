@@ -25,6 +25,20 @@ test('offline evidence includes rejection, expiry and renewal after five-route r
     assert.equal(routeEvidence(output(steps.filter(s=>s!==step)),false,5).validated,false);
 });
 
+test('reports a known error category only at the exact failed step',()=>{
+  const evidence=message=>routeEvidence(output(['first-login',message],1),true,2);
+  for(const code of ['tls','timeout','identity','denied','expired','redirect','unavailable']){
+    const result=evidence('failed-add-1 '+code);
+    assert.equal(result.validated,false);
+    assert.equal(result.reason,'route-probe-add-1');
+    assert.equal(result.category,code);
+  }
+  for(const message of ['failed-add-1 private','failed-add-1 tls private','failed-select-1 tls']){
+    assert.equal(evidence(message).category,undefined);
+    assert.doesNotMatch(JSON.stringify(evidence(message)),/private/);
+  }
+});
+
 test('unexpected probe output is discarded even on cleanup failure',()=>{
   const result=routeEvidence(output(['first-login','failed-add-1 private-data','failed-cleanup'],1),false,5);
   assert.equal(result.reason,'route-probe-add-1');

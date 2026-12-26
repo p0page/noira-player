@@ -9,6 +9,7 @@ using Windows.Storage;
 
 // Dedicated process. Keep secrets on stdin and in memory. Emit only fixed stage names and indices.
 var stage = "setup";
+var category = "";
 EmbySession? cleanup = null;
 static void Require(bool condition)
 {
@@ -25,11 +26,12 @@ static async Task Logout(EmbySession session)
     Require(reply.IsSuccessStatusCode);
 }
 
+// Dispose after the failure handler has had a chance to log out its local session.
+await using var server = args is ["loopback"] ? new Loopback() : null;
 try
 {
     bool live = args is ["live"];
     Require(live || args is ["loopback"]);
-    await using var server = live ? null : new Loopback();
     string username, password;
     string[] urls;
     if (server != null)
@@ -69,7 +71,23 @@ try
             return default;
         }
 
-        Require(root.GetProperty("ok").GetBoolean());
+        if (!root.GetProperty("ok").GetBoolean())
+        {
+            // The host pre-classifies these failures. Never log response bodies,
+            // identifiers, addresses or the server's own error strings.
+            category = Field(root.GetProperty("error"), "code") switch
+            {
+                "login-tls" or "route-tls" or "session-tls" => "tls",
+                "login-timeout" or "route-identity-timeout" or "route-account-timeout" or "session-timeout" => "timeout",
+                "route-mismatch" or "route-confirm" => "identity",
+                "login-credentials" or "route-account-denied" or "access-denied" or "parental-control" => "denied",
+                "server-expired" => "expired",
+                "route-redirect" => "redirect",
+                "login-connection" or "route-identity" or "route-account" or "session-unavailable" => "unavailable",
+                _ => ""
+            };
+            throw new InvalidOperationException();
+        }
         return root.GetProperty("result").Clone();
     }
 
@@ -164,14 +182,27 @@ try
     var sessionToClose = cleanup;
     cleanup = null;
     await Logout(sessionToClose);
-    Require(server == null || server.Verified && notices == 1);
+    Require(server != null && server.Verified && notices == 1);
+#if DEBUG
+    // The isolated package uses a separate in-memory route directory. A real
+    // denial after local logout must expire it without touching the vault.
+    var isolatedSettings = new ApplicationDataContainer();
+    var isolatedVault = new PasswordVault();
+    var isolated = new ApplicationDataSessionStore(isolatedSettings, isolatedVault);
+    HarnessSession.Session = sessionToClose;
+    isolated.BeginRouteTest(sessionToClose);
+    var ticket = SessionRecovery.Shared.Capture(sessionToClose.LocalAccountId);
+    Require(await SessionValidation.CheckAsync(ticket, sessionToClose, isolated) == SessionRecovery.Result.Expired);
+    Require(await isolated.LoadAsync() == null && isolatedSettings.Values.Count == 0 &&
+        isolatedVault.Items.Count == 0 && SpinWait.SpinUntil(() => Volatile.Read(ref notices) == 2, 1000));
+#endif
     Console.WriteLine(stage);
     return 0;
 }
 catch
 {
     // Never print raw server errors, session data, responses or exception messages.
-    Console.WriteLine("failed-" + stage);
+    Console.WriteLine("failed-" + stage + (category == "" ? "" : " " + category));
     if (args is ["loopback"] && cleanup != null)
     {
         try { await Logout(cleanup); Console.WriteLine("cleanup"); }

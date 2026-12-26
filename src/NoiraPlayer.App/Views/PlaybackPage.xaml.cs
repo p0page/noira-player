@@ -1939,11 +1939,15 @@ namespace NoiraPlayer.App.Views
 #endif
             await PlaybackDiagnosticsLog.WriteLineAsync("PlaybackInfo source count=" + sources.Count);
             cancellation.ThrowIfCancellationRequested();
-#if DEBUG
-            if (HarnessSession.Remote)
-                sources = sources.Where(s => s.Id == HarnessSession.Source).ToList();
-#endif
             _recoverySources = PlaybackOrchestrator.SelectableSources(sources);
+#if DEBUG
+            // Check the pin without modifying the sources that production selection sees.
+            if (HarnessSession.Remote && !_recoverySources.Any(s => s.Id == HarnessSession.Source))
+            {
+                HarnessSession.Mark("selection-failed");
+                throw new InvalidOperationException("The pinned source is missing or ambiguous.");
+            }
+#endif
             if (_retrying && request.MediaSourceId.Length > 0 && !_recoverySources.Any(s => s.Id == request.MediaSourceId))
                 throw new InvalidOperationException("The requested media source is unavailable.");
             if (sources.Count == 0)

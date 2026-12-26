@@ -178,7 +178,8 @@ export function runPlayback({root,dir,layout,files,plan,record,localOnly,build,q
       let target;
       try { target=JSON.parse(readFileSync(path)); }
       catch { return {status:'unverified',reason:'invalid-selection'}; }
-      const raw=attempt('remote','category',category,targetId(target));
+      const selection=targetId(target,qa ? {serverUrl:account.lines.get('main'),username:account.username} : undefined);
+      const raw=attempt('remote','category',category,selection);
       const blocked=interruption(raw,'remote-emby');
       if(blocked) return blocked;
       if(qa&&!raw.lines.some(l=>l.endsWith(' qa-authenticated'))) return {status:'fail',reason:'qa-login-not-observed'};
@@ -189,7 +190,7 @@ export function runPlayback({root,dir,layout,files,plan,record,localOnly,build,q
         detailPath:verified,internal:verified,external:verified,
         input:result.incomplete.includes('page-input')?'unverified':'page-handler'};
       if(result.status==='pass') {
-        const profile=digest(JSON.stringify([hostname(),qa?'qa':'saved',category,target.itemId,target.sourceId,result.stream,result.display]));
+        const profile=digest(JSON.stringify([hostname(),category,selection,result.stream,result.display]));
         const sample={run:result.run,environment:evidence.environment,actualPackage:true,detailPath:true,
           internal:true,external:true,build,normal:true,profile,revision:'remote-v1',values:{
           gap:Math.max(...result.segments.map(s=>s.maxGapMs)),drops:Math.max(...result.segments.map(s=>s.drops))}};
@@ -218,13 +219,23 @@ function trackPerformance(dir,sample) {
 
 export function verifyRoundTrip({lines,observation}) {
   if(!lines.some(l=>l.endsWith(' route-added')) || !observation?.data || observation.error) return false;
+  // A bad resume position and the resulting decoder clock can agree. Bound
+  // both handoffs against the old stream's last observed 1x audio clock.
+  const replay=lines.findLastIndex(l=>l.includes(' replay-clock '));
+  if(replay<0 || lines.slice(0,replay).some(l=>/ (route-open|route-verified) /.test(l))) return false;
+  const anchor=lines[replay].split(' ');
+  if(anchor.length!==5 || !Number.isSafeInteger(+anchor[0]) || !Number.isSafeInteger(+anchor[3]) || +anchor[3]<=0) return false;
   const rows=lines.filter(l=>/ (route-open|route-verified) /.test(l)).map(l=>l.split(' '));
   return rows.length===4 && ['outbound','home'].every((name,i)=>{
-    const start=rows[2*i],end=rows[2*i+1];
-    if(start[1]!=='route-open'||end[1]!=='route-verified'||start[2]!==name||end[2]!==name||
-       !(+start[3]>0 && +start[4]>0 && Math.abs(start[4]-start[3])<=20_000_000 &&
-         +end[3]>+start[4] && end[0]-start[0]>=2000) ||
-       (i && !(+start[0]>+rows[1][0] && +start[3]>=+rows[1][3]-2_000_000 && +end[3]>+rows[1][3]))) return false;
+    const previous=i===0?anchor:rows[1],start=rows[2*i],end=rows[2*i+1];
+    const switchMs=start[0]-previous[0],playMs=end[0]-start[0];
+    const resumeDelta=start[3]-previous[3],advance=end[3]-start[4];
+    if(start.length!==5 || end.length!==4 || start[1]!=='route-open'||end[1]!=='route-verified'||
+       start[2]!==name||end[2]!==name ||
+       ![start[0],start[3],start[4],end[0],end[3]].every(x=>Number.isSafeInteger(+x) && +x>0) ||
+       switchMs<=0 || playMs<2000 || resumeDelta < -2_000_000 || resumeDelta > switchMs*10_000+2_000_000 ||
+       Math.abs(start[4]-start[3])>20_000_000 || advance<=0 || advance>playMs*10_000+20_000_000 ||
+       +end[3]<=+previous[3]) return false;
     const window=windowEvidence(observation.data,+start[0],+end[0]);
     return window.changes>=10 && window.videoGapMs<250 && window.audibleMs>=100;
   });

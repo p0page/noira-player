@@ -3,9 +3,13 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const digest = data => createHash('sha256').update(data).digest('hex').toUpperCase();
-export function targetId(target) {
+export function targetId(target,qa) {
   if(!target?.itemId || !target?.sourceId) throw Error('Missing pinned identity');
-  return digest(JSON.stringify([target.itemId,target.sourceId]));
+  if(qa!==undefined && (!qa?.serverUrl || !qa.username)) throw Error('Missing QA identity');
+  // Receipts and interrupted runs must never cross between saved and QA use.
+  // Keep credentials and plaintext account details out of artifacts.
+  const origin=qa===undefined?['saved']:['qa',qa.serverUrl,qa.username];
+  return digest(JSON.stringify([...origin,target.itemId,target.sourceId]));
 }
 export function matchesWeb(outDir,files) {
   const built=readdirSync(outDir,{recursive:true,withFileTypes:true}).filter(e=>e.isFile())
