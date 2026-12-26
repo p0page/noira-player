@@ -222,6 +222,12 @@ Noira 的[读包恢复状态](../src/NoiraPlayer.Native/Media/FfmpegReadRecovery
 
 [媒体源](../src/NoiraPlayer.Native/Media/FfmpegMediaSource.cpp)限制单包恢复总预算为 24 秒。`ETIMEDOUT` 不进入读包重试。HTTP 读取器已接管重试时，外层仅对 `EAGAIN` 和 `EINTR` 这样的暂时性错误再试。FFmpeg 协议层的 `reconnect_max_retries=3` 属于另一层，不能把两个次数相乘来预测播放等待时间。
 
+### 定位与缓存命中
+
+排查定位偏差时，分开记录用户目标时间、解封装器的实际起点和首个呈现帧。[Kodi 的 SeekTime](https://github.com/xbmc/xbmc/blob/f0232910490189b97717bc5d309aec2e5751d6d3/xbmc/cores/VideoPlayer/DVDDemuxers/DVDDemuxFFmpeg.cpp#L1211)接收时间目标，[VLC 的 DEMUX_SET_TIME](https://github.com/videolan/vlc/blob/8e476d86cfbbb00833dfd9deb2f5324b074f3ca0/modules/demux/avformat/demux.c#L1171-L1184)换算时间并向前寻找可解码起点。定位请求成功后仍要测首帧偏差。
+
+[mpv 的缓存定位](https://github.com/mpv-player/mpv/blob/e5486b96d7d06dd148337899bfdc46bf25101663/demux/demux.c#L3769-L3839)先检查可定位的时间范围，普通定位还会按所选视频流的关键帧调整目标。排查缓存命中时要看目标附近的包能否开始解码。Noira 的 Windows 读取器另有字节范围复用，仍须按第 3.6 节核对资源版本和续读偏移。
+
 ### 设备验证边界
 
 [Series X 实机对照](qa/xbox-read-ahead.md)覆盖了 32、64、128 和 256 MiB。实机自动选档测试使用当时上限为 128 MiB 的版本，256 MiB 实测使用手动设档的集成包。当前 256 MiB 自动选档由[原生回归测试](../tests/NoiraPlayer.Native.Tests/HttpMediaInputTests.cpp)覆盖，仍需用发行包在实机复测。其他 Xbox 正式包上限保持 32 MiB。普通 HTTP 及其他播放后端不随 HTTPS 策略切换，分别记录覆盖范围。

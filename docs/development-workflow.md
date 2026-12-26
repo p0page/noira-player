@@ -4,27 +4,35 @@
 
 ## 工作树与合并
 
-主目录保留在 `main`。先在主目录运行 `git worktree list`，已有任务工作树时直接复用。新任务从 `origin/main` 开始，下例用 `fix-audio` 作为任务名。
+主目录保留在 `main`。先在主目录运行 `git worktree list`，已有任务工作树时直接复用。新任务从 `origin/main` 开始，按[分支命名与评审规则](../AGENTS.md#worktrees-and-reviews)选择前缀。下例用 `fix/audio-resume` 作为分支名，工作树目录为 `.worktrees/audio-resume`。
 
 ```powershell
 git fetch origin
-git worktree add --no-track -b fix-audio .worktrees/fix-audio origin/main
-Set-Location -LiteralPath .worktrees/fix-audio
+git worktree add --no-track -b fix/audio-resume .worktrees/audio-resume origin/main
+Set-Location -LiteralPath .worktrees/audio-resume
 node tools/harness/run.mjs --plan
 ```
 
-需要真实账号时按[样本配置](qa/private/README.md)设置 `NOIRA_QA_CONFIG`，只传主目录中配置文件的绝对路径。按[评审规则](../AGENTS.md#worktrees-and-reviews)自查改动和测试结果，完成独立评审。只推送任务分支，通过 PR 合入 `main`。
+需要真实账号时按[样本配置](qa/private/README.md)设置 `NOIRA_QA_CONFIG`，只传主目录中配置文件的绝对路径。自查改动和测试结果，完成独立评审。只推送任务分支，通过 PR 合入 `main`。
 
-在 GitHub 确认 PR 已合并后，回到主目录，用 `git status --short --branch` 确认仍在 `main` 且工作区干净。先同步，再核对任务目录和安装位置。
+在 GitHub 确认 PR 已合并后，回到主目录，用 `git status --short --branch` 确认仍在 `main` 且工作区干净，然后同步主干。
 
 ```powershell
 git fetch origin
 git merge --ff-only origin/main
-git -C .worktrees/fix-audio status --short --ignored
+```
+
+### 清理工作树
+
+PR 合并后仍保留工作树。用户明确说任务已完成或允许清理后，再检查任务提交、目录和安装位置。
+
+```powershell
+git -C .worktrees/audio-resume log --oneline origin/main..HEAD
+git -C .worktrees/audio-resume status --short --ignored
 Get-AppxPackage -Name '*Noira*' | Select-Object Name, InstallLocation
 ```
 
-确认没有进程或已注册的应用使用该目录，先保留独有的改动、未跟踪文件和本机验证记录。有疑问就保留工作树。确认安全后执行 `git worktree remove .worktrees/fix-audio`，再用 `git worktree list` 核对。
+检查仍使用该目录的进程和已注册应用。逐项确认尚未合入的提交、未跟踪文件和忽略项，保留独有的工作与验证记录。有疑问就保留工作树。确认安全后执行 `git worktree remove .worktrees/audio-resume`，再用 `git worktree list` 核对。
 
 ## Modern .NET / VS2026
 
