@@ -711,8 +711,9 @@ namespace NoiraPlayer.App
                 }
                 if (!HarnessSession.Replaying && launch.StartPositionTicks > 0)
                 {
-                    if (HarnessSession.LastTestTicks <= 0 ||
-                        Math.Abs(launch.StartPositionTicks - HarnessSession.LastTestTicks) > TimeSpan.FromSeconds(2).Ticks)
+                    if (!SavedHarnessProgress.CanRestart(HarnessSession.LastTestTicks, launch.StartPositionTicks,
+                        HarnessSession.RequiresLogin ? null : ApplicationData.Current.LocalSettings.Values,
+                        _webBridge.HarnessAccountId, launch.ItemId, launch.MediaSourceId))
                     {
                         HarnessSession.Mark("progress-failed " + launch.StartPositionTicks);
                         sender.PostWebMessageAsJson(result.PlaybackNavigationFailedResponseJson);

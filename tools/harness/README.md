@@ -14,7 +14,7 @@ active. Application runs **play pinned media and update progress**. Full regress
 
 | Arguments to run.mjs | Scope |
 | --- | --- |
-| `--module routes` | Run the Web form and route tests, then the real bridge against five loopback addresses, plus Core recovery, account isolation and playback tests. No package required. |
+| `--module routes` | Run the Web form and route tests, then the real bridge against five loopback addresses in Release and Debug, plus Core recovery, account isolation and playback tests. Debug must also expire the isolated in-memory directory without writing user settings or credentials. No package required. |
 | `--case routes-live --target qa` | Authenticate once on main. Add and select each alternate, verify the same account, authorization and library, then return to main. |
 | `--module routes --target qa` | Add live checks and a packaged SDR route round trip to the offline checks. |
 | `--case playback-route --target qa` | Switch to the first configured alternate and back after reopening the pinned SDR version. Compare each resume point with the preceding audio clock and elapsed time as well as the new clock. |
@@ -152,7 +152,10 @@ after the native bridge because ExecuteScriptAsync returns asynchronously.
   reports progress. Progress receipts and interrupted attempts are scoped to the
   pinned item and source. QA includes the main address and username in the local
   digest to isolate test accounts from each other and from the saved session.
-  Earlier unscoped receipts do not authorize a replay.
+  For a saved sign-in the isolated package also checks its own record of
+  the account, item, source and exact clock at the previous replay or interrupted
+  seek. Only opaque digests are stored in its local settings. An old receipt
+  without an owner cannot authorize a nonzero restart.
   The next run accepts zero progress or a match within two
   seconds of the previous test's last audio clock and restarts the same excerpt.
   If a test was killed while seeking and left a different server position, an

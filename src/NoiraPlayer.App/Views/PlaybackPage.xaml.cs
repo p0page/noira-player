@@ -2786,17 +2786,26 @@ namespace NoiraPlayer.App.Views
                     }
                     HarnessSession.Mark("source-pinned");
                 }
+                void RememberSavedClock(long ticks)
+                {
+                    if (remote && !HarnessSession.RequiresLogin)
+                        SavedHarnessProgress.Record(ApplicationData.Current.LocalSettings.Values,
+                            _session?.LocalAccountId, HarnessSession.Item, HarnessSession.Source, ticks);
+                }
                 if (HarnessSession.Replaying)
                 {
+                    long lastClock = 0;
                     for (int i = 0; i < 6; i++)
                     {
                         await Task.Delay(500);
                         if (TryReadQualityRunMetrics(out var replay))
                         {
+                            lastClock = replay.AudioClockTicks;
                             HarnessSession.Mark($"replay-clock {replay.VideoPositionTicks} {replay.AudioClockTicks} {replay.RenderedVideoFrames}");
                             if (remote) MarkHarnessPipeline(replay, i == 3);
                         }
                     }
+                    RememberSavedClock(lastClock);
                     if (HarnessSession.TestRoute) await VerifyHarnessRoutesAsync();
                     if (controls)
                         await VerifyScrubRoutingAsync();
@@ -2849,6 +2858,7 @@ namespace NoiraPlayer.App.Views
                         }
                         if (i == seekAt)
                         {
+                            RememberSavedClock(metrics.AudioClockTicks);
                             HarnessSession.Mark("seek " + GetCurrentPositionTicks());
                             // Two forward taps and a correction must land at +10 s in one seek.
                             if (!await RouteHarnessKeyAsync(VirtualKey.GamepadDPadRight, "seek")) return;

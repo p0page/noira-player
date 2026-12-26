@@ -129,7 +129,8 @@ export function gate(plan, reports, build, run) {
          r.manifest.run!==run || r.manifest.source!==build ||
          r.attempts.some(a=>!a.attempt || a.status!=='pass' || !(a.frames>0))) missing.push(name);
     } else if (name==='routes-bridge' || name==='routes-live') {
-      if(!r.validated || r.environment!==(name==='routes-live'?'bridge-live':'bridge-loopback')) missing.push(name);
+      if(!r.validated || r.environment!==(name==='routes-live'?'bridge-live':'bridge-loopback') ||
+         name==='routes-bridge' && r.isolatedExpiry!==true) missing.push(name);
     } else if(name==='playback-route') {
       if(r.environment!=='remote-emby' || !r.actualPackage || !r.detailPath || !r.external || !r.internal ||
          !r.attempt || !r.roundTrip || r.input!=='page-handler' || r.category!=='sdr') missing.push(name);

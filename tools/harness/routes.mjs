@@ -12,10 +12,10 @@ const required=[
 ];
 
 // Derive evidence from a strict, ordered transcript. Never pass child output through to the report.
-export function routeEvidence({status,stdout},live,count) {
+export function routeEvidence({status,stdout},live,count,debug=false) {
   const indices=Array.from({length:count-1},(_,i)=>i+1);
   const expected=['first-login',...indices.map(i=>'add-'+i),...indices.map(i=>'select-'+i),
-    'select-0',...(live?[]:['reject','expiry','renew','logout'])];
+    'select-0',...(live?[]:['reject','expiry','renew','logout']),...(!live&&debug?['isolated-expiry']:[])];
   const lines=(stdout||'').trim().split(/\r?\n/);
   let n=0;
   while(n<expected.length && lines[n]===expected[n]) n++;
@@ -31,7 +31,8 @@ export function runRoutes(root,folder,record,{qa,account,cases}) {
   const env={...process.env,DOTNET_CLI_TELEMETRY_OPTOUT:'1',DOTNET_CLI_UI_LANGUAGE:'en-US',VSLANG:'1033',DOTNET_NOLOGO:'1'};
   const dotnet=(args,input)=>spawnSync('dotnet',args,{cwd:root,env,encoding:'utf8',input,
     stdio:'pipe',windowsHide:true,timeout:180000,maxBuffer:8388608});
-  const release=['-c','Release','--disable-build-servers','-p:NuGetAudit=false'];
+  const build=['--disable-build-servers','-p:NuGetAudit=false'];
+  const release=['-c','Release',...build];
   let built;
   function run(live) {
     const invalid=reason=>({status:'fail',validated:false,reason});
@@ -52,7 +53,16 @@ export function runRoutes(root,folder,record,{qa,account,cases}) {
     const input=live ? JSON.stringify({username:account.username,password:account.password,urls:[account.lines.get('main'),
       ...[...account.lines].filter(([name])=>name!=='main').map(([,url])=>url)]}) : undefined;
     const result=dotnet([probe+'/bin/Release/net10.0/NoiraPlayer.Core.Tests.dll',live?'live':'loopback'],input);
-    return {...routeEvidence(result,live,live ? account.lines.size : 5),corePassed};
+    const evidence={...routeEvidence(result,live,live ? account.lines.size : 5),corePassed};
+    if(live || !evidence.validated) return evidence;
+
+    // Release exercises normal storage. The package uses the separate DEBUG directory.
+    if(dotnet(['build',probe+'/RouteProbe.csproj','-c','Debug',...build,'--verbosity','quiet']).status!==0)
+      return invalid('route-debug-build');
+    const debug=dotnet([probe+'/bin/Debug/net10.0/NoiraPlayer.Core.Tests.dll','loopback']);
+    const isolated=routeEvidence(debug,false,5,true);
+    if(!isolated.validated) return {...isolated,reason:'debug-'+isolated.reason};
+    return {...evidence,isolatedExpiry:true};
   }
   for(const [name,live] of [['routes-bridge',false],['routes-live',true]]) {
     if(cases.includes(name)) record(name,()=>{

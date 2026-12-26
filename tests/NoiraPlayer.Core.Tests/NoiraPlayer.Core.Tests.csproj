@@ -20,6 +20,7 @@
     <Compile Include="..\..\src\NoiraPlayer.App\Web\WebInputSession.cs" Link="Input\WebInputSession.cs" />
     <Compile Include="..\..\src\NoiraPlayer.App\Web\WebHostControlMessage.cs" Link="Input\WebHostControlMessage.cs" />
     <Compile Include="..\..\src\NoiraPlayer.App\Storage\SessionRecovery.cs" Link="Storage\SessionRecovery.cs" />
+    <Compile Include="..\..\src\NoiraPlayer.App\Services\SavedHarnessProgress.cs" Link="PlaybackQuality/SavedHarnessProgress.cs" />
     <Compile Include="..\..\src\NoiraPlayer.App\Services\SessionValidation.cs" Link="Services\SessionValidation.cs" />
     <Compile Include="..\..\src\NoiraPlayer.App\Services\EmbyClientFactory.cs" Link="Services\EmbyClientFactory.cs" />
     <Compile Include="..\..\src\NoiraPlayer.App\Web\NoiraWebBridge.cs" Link="Web\NoiraWebBridge.cs" />

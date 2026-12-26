@@ -43,6 +43,9 @@ namespace NoiraPlayer.App.Web
             catch (Exception) { /* A missing receipt leaves the stop unconfirmed. */ }
         }
         private (EmbySession Session, EmbyClientOptions Options)? _artworkContext;
+#if DEBUG
+        internal string? HarnessAccountId => _artworkContext?.Session.LocalAccountId;
+#endif
         internal Func<string, string, EditorBounds, Task<string?>>? EditTextField { get; set; }
 
         public NoiraWebBridge()

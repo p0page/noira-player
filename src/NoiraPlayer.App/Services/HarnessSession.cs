@@ -177,7 +177,9 @@ namespace NoiraPlayer.App.Services
             }
             catch (Exception e)
             {
-                Mark($"{(_qaLogin ? "qa" : "lab")}-login-failed {e.GetType().Name} 0x{e.HResult:X8}");
+                // Log a fixed transport classification, never a URL or server exception text.
+                var transport = e is HttpRequestException http ? " " + http.HttpRequestError : "";
+                Mark($"{(_qaLogin ? "qa" : "lab")}-login-failed {e.GetType().Name} 0x{e.HResult:X8}{transport}");
                 throw;
             }
         }

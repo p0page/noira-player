@@ -183,7 +183,9 @@ try
     cleanup = null;
     await Logout(sessionToClose);
     Require(server != null && server.Verified && notices == 1);
+    Console.WriteLine(stage);
 #if DEBUG
+    stage = "isolated-expiry";
     // The isolated package uses a separate in-memory route directory. A real
     // denial after local logout must expire it without touching the vault.
     var isolatedSettings = new ApplicationDataContainer();
@@ -195,8 +197,8 @@ try
     Require(await SessionValidation.CheckAsync(ticket, sessionToClose, isolated) == SessionRecovery.Result.Expired);
     Require(await isolated.LoadAsync() == null && isolatedSettings.Values.Count == 0 &&
         isolatedVault.Items.Count == 0 && SpinWait.SpinUntil(() => Volatile.Read(ref notices) == 2, 1000));
-#endif
     Console.WriteLine(stage);
+#endif
     return 0;
 }
 catch

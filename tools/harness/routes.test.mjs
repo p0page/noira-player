@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gate } from './policy.mjs';
 import { routeEvidence, runRoutes } from './routes.mjs';
 
 const live=['first-login','add-1','select-1','select-0'];
@@ -23,6 +24,23 @@ test('offline evidence includes rejection, expiry and renewal after five-route r
   assert.equal(routeEvidence(output(steps),false,5).validated,true);
   for(const step of steps)
     assert.equal(routeEvidence(output(steps.filter(s=>s!==step)),false,5).validated,false);
+});
+
+test('offline routes also require the Debug-only isolated-directory expiry proof',()=>{
+  const release=['first-login','add-1','select-1','select-0','reject','expiry','renew','logout'];
+  const debug=[...release,'isolated-expiry'];
+  assert.equal(routeEvidence(output(release),false,2,true).validated,false);
+  assert.equal(routeEvidence(output(debug),false,2,true).validated,true);
+  assert.equal(routeEvidence(output(debug),false,2).validated,false);
+  assert.equal(routeEvidence(output([...debug,'isolated-expiry']),false,2,true).validated,false);
+  assert.equal(routeEvidence(output(debug,1),false,2,true).validated,false);
+
+  const report={case:'routes-bridge',status:'pass',evidence:true,validated:true,
+    build:'b',run:'r',environment:'bridge-loopback'};
+  const assess=()=>gate({cases:['routes-bridge']},[report],'b','r').status;
+  assert.equal(assess(),'unverified');
+  report.isolatedExpiry=true;
+  assert.equal(assess(),'pass');
 });
 
 test('reports a known error category only at the exact failed step',()=>{
