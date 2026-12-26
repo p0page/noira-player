@@ -2670,6 +2670,13 @@ namespace NoiraPlayer.App.Views
             if (descriptor?.MediaSource.Id != "fixture-alt" || descriptor.AvailableSources.Count != 2 ||
                 Math.Abs(descriptor.StartPositionTicks - before) > TimeSpan.TicksPerSecond)
                 throw new InvalidOperationException("Switch failed");
+            // Return to unobscured playback before comparing captured frame markers.
+            // B is handled on press only. Sending it with no overlay would exit.
+            if (_moreVisible && (!await HandlePlaybackKeyAsync(VirtualKey.GamepadB, false, InputPhase.Pressed) || _moreVisible))
+                throw new InvalidOperationException("Source drawer did not close");
+            if (_overlayVisible && (!await HandlePlaybackKeyAsync(VirtualKey.GamepadB, false, InputPhase.Pressed) || _overlayVisible))
+                throw new InvalidOperationException("Transport did not close");
+            HarnessSession.Mark("source-unobscured");
             for (var i = 0; i < 3; ++i)
             {
                 await Task.Delay(450);
