@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using NoiraPlayer.App.Storage;
 using Microsoft.Web.WebView2.Core;
 using NoiraPlayer.Core.Emby;
+using NoiraPlayer.Core.Contracts;
 using NoiraPlayer.Core.Input;
 using Windows.Storage;
 
@@ -17,10 +18,12 @@ namespace NoiraPlayer.App.Services
     {
         private static string? _trace;
         private static bool _started;
+        public static bool TestRoute { get; private set; }
         public static bool Active => _trace != null;
         public static EmbySession? Session { get; private set; }
         public static bool FailNavigation { get; private set; }
         public static bool Discover { get; private set; }
+        public static string Scenario { get; private set; } = "";
         public static bool Remote { get; private set; }
         public static bool Replaying { get; private set; }
         public static long ExpectedResume { get; set; }
@@ -40,7 +43,9 @@ namespace NoiraPlayer.App.Services
 
         public static void Initialize(string arguments)
         {
-            if (Windows.ApplicationModel.Package.Current.Id.Name == "Noira.DV5.XboxIntegration")
+            var package = Windows.ApplicationModel.Package.Current.Id.Name;
+            if (package is not ("Noira.Integration" or "Noira.XboxIntegration")) return;
+            if (package == "Noira.XboxIntegration")
             {
                 var path = Path.Combine(ApplicationData.Current.LocalFolder.Path, "integration.json");
                 if (!File.Exists(path)) return;
@@ -58,20 +63,29 @@ namespace NoiraPlayer.App.Services
                 _consolePassword = Field(data, "password");
                 var targetPath = Path.Combine(ApplicationData.Current.LocalFolder.Path, $"fixture-{id:N}.target.json");
                 File.WriteAllText(targetPath, data.GetProperty("selection").GetRawText());
-                arguments = $"noira-fixture:{id:N}:{serverPort}:remote";
+                arguments = $"noira-fixture:{id:N}:{serverPort}:remote:lab";
             }
             var parts = (arguments ?? "").Split(':');
-            if (parts.Length != 4 || parts[0] != "noira-fixture" ||
+            if (parts.Length != 5 || parts[4] is not ("none" or "qa" or "lab") ||
+                (parts[4] == "qa" && (package != "Noira.Integration" || parts[3] is not ("discover" or "hdr" or "remote"))) ||
+                (parts[4] == "lab" && parts[3] != "remote") ||
+                parts[0] != "noira-fixture" ||
                 !Guid.TryParseExact(parts[1], "N", out var run) ||
                 !ushort.TryParse(parts[2], out var port) || port < 1024 ||
                 (parts[3] != "normal" && parts[3] != "navigation" && parts[3] != "discover" &&
                  parts[3] != "hdr" && parts[3] != "remote" && parts[3] != "controls")) return;
+            _qaLogin = parts[4] == "qa";
+            if (parts[4] != "none") _labPort = port;
             Controls = parts[3] == "controls";
             _trace = Path.Combine(ApplicationData.Current.LocalFolder.Path, $"fixture-{run:N}.log");
             FailNavigation = parts[3] == "navigation";
             Discover = parts[3] == "discover" || parts[3] == "hdr";
             if (parts[3] == "hdr") _offset = port - 1024;
-            if (Discover) { Mark("cold-start"); return; }
+            if (Discover)
+            {
+                Mark("cold-start");
+                return;
+            }
             if (parts[3] == "remote")
             {
                 Mark("cold-start");
@@ -81,9 +95,11 @@ namespace NoiraPlayer.App.Services
                     var target = doc.RootElement;
                     Item = Field(target, "itemId");
                     Source = Field(target, "sourceId");
+                    // A slow validated route change can extend a successful playback beyond 90s.
+                    // Bound it by capture time plus the ten-second seek. MainPage verifies server progress.
                     if (target.TryGetProperty("lastTestTicks", out var ticks) && ticks.TryGetInt64(out var last) &&
-                        last > 0 && last < TimeSpan.FromSeconds(90).Ticks) LastTestTicks = last;
-                    if ((_consoleAddress != null || Windows.ApplicationModel.Package.Current.Id.Name == "Noira.DV5.Integration")
+                        last > 0 && last < TimeSpan.FromSeconds(Field(target,"scenario") == "soak" ? 840 : 205).Ticks) LastTestTicks = last;
+                    if ((_consoleAddress != null || Windows.ApplicationModel.Package.Current.Id.Name == "Noira.Integration")
                         && target.TryGetProperty("seekTargets", out var plan))
                     {
                         if (plan.GetArrayLength() is < 2 or > 24) throw new InvalidDataException();
@@ -97,14 +113,14 @@ namespace NoiraPlayer.App.Services
                         }
                         SeekTargets = targets;
                     }
+                    if (Windows.ApplicationModel.Package.Current.Id.Name == "Noira.Integration" &&
+                        Field(target,"scenario") is "tracks" or "soak") Scenario = Field(target, "scenario");
                     _title = Field(target, "name");
                     Remote = System.Text.RegularExpressions.Regex.IsMatch(Item, @"\A[a-zA-Z0-9_-]{1,128}\z")
                         && Source.Length > 0 && _title.Length > 0 && _title.Length <= 250;
                 }
                 catch (Exception) { Remote = false; }
                 if (!Remote) Mark("target-failed");
-                else if (_consoleAddress != null || Windows.ApplicationModel.Package.Current.Id.Name == "Noira.DV5.Integration")
-                    _labPort = port;
                 return;
             }
             Session = new EmbySession {
@@ -116,11 +132,13 @@ namespace NoiraPlayer.App.Services
 
         // Local Emby uses the packaged app's real HTTP and auth client. Only the
         // dedicated debug identity may consume the one-shot user-protected login.
+        public static bool RequiresLogin => _labPort != 0;
         private static ushort _labPort;
+        private static bool _qaLogin;
 
         public static async Task ConnectLabAsync()
         {
-            if (!Remote || _labPort == 0 || Session != null || _trace == null) return;
+            if ((!Remote && !Discover) || _labPort == 0 || Session != null || _trace == null) return;
             var file = Path.ChangeExtension(_trace, "login");
             try
             {
@@ -129,7 +147,7 @@ namespace NoiraPlayer.App.Services
                     var secret = _consolePassword;
                     _consolePassword = null;
                     if (string.IsNullOrEmpty(secret)) throw new InvalidDataException();
-                    await AuthenticateLabAsync(_consoleAddress, "NoiraXbox", secret);
+                    await AuthenticateAsync($"http://{_consoleAddress}:{_labPort}/emby", "NoiraXbox", secret, false);
                     return;
                 }
                 var bytes = File.ReadAllBytes(file);
@@ -139,21 +157,62 @@ namespace NoiraPlayer.App.Services
                 var clear = await protector.UnprotectAsync(input);
                 var password = Windows.Security.Cryptography.CryptographicBuffer.ConvertBinaryToString(
                     Windows.Security.Cryptography.BinaryStringEncoding.Utf8, clear);
-                await AuthenticateLabAsync("127.0.0.1", "NoiraLab", password);
+                if (!_qaLogin)
+                {
+                    if (!System.Text.RegularExpressions.Regex.IsMatch(password, @"\A[A-F0-9]{64}\z"))
+                        throw new InvalidDataException();
+                    await AuthenticateAsync($"http://127.0.0.1:{_labPort}/emby", "NoiraLab", password, false);
+                    return;
+                }
+                using var payload = JsonDocument.Parse(password);
+                var data = payload.RootElement;
+                var address = Field(data, "serverUrl");
+                if (Path.GetFileNameWithoutExtension(file) != "fixture-" + Field(data,"run") ||
+                    !Uri.TryCreate(address, UriKind.Absolute, out var url) || url.Scheme != Uri.UriSchemeHttps ||
+                    url.UserInfo.Length != 0 || url.Query.Length != 0 || url.Fragment.Length != 0)
+                    throw new InvalidDataException();
+                await AuthenticateAsync(address, Field(data,"username"), Field(data,"password"), true);
+                if (Field(data, "alternate") is { Length: > 0 } alternate)
+                    await AddAlternateAsync(alternate);
             }
             catch (Exception e)
             {
-                Mark($"lab-login-failed {e.GetType().Name} 0x{e.HResult:X8}");
+                Mark($"{(_qaLogin ? "qa" : "lab")}-login-failed {e.GetType().Name} 0x{e.HResult:X8}");
                 throw;
             }
         }
 
-        private static async Task AuthenticateLabAsync(string address, string user, string password)
+        private static async Task AddAlternateAsync(string alternate)
         {
-            var endpoint = new EmbySession { ServerUrl = $"http://{address}:{_labPort}/emby" };
+            if (Session == null || !Uri.TryCreate(alternate, UriKind.Absolute, out var url) ||
+                url.Scheme != Uri.UriSchemeHttps || url.UserInfo.Length != 0 || url.Query.Length != 0 ||
+                url.Fragment.Length != 0) throw new InvalidDataException();
+            var store = new ApplicationDataSessionStore();
+            store.BeginRouteTest(Session);
+            var directory = new Wire.BootstrapResult { Session = null };
+            store.Describe(directory);
+            using var http = EmbyClientFactory.CreateValidationClient();
+            using var client = EmbyClientFactory.CreateValidationClient();
+            using var timeout = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var plan = await store.PrepareRouteAsync(new Wire.ServerChange
+            {
+                Action = "route-add", ServerId = Session.LocalAccountId, Revision = directory.Revision ?? throw new InvalidDataException(),
+                RouteUrl = alternate, Alias = "QA"
+            }, http, async candidate =>
+            {
+                await EmbyClientFactory.Create(client, candidate).GetUserViewsAsync(candidate, timeout.Token, requireItems: true);
+            }, timeout.Token);
+            plan.Commit();
+            TestRoute = true;
+            Mark("route-added");
+        }
+
+        private static async Task AuthenticateAsync(string address, string user, string password, bool qa)
+        {
+            var endpoint = new EmbySession { ServerUrl = address };
             using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
             Session = await EmbyClientFactory.Create(client, endpoint).AuthenticateAsync(user, password);
-            Mark("lab-authenticated");
+            Mark(qa ? "qa-authenticated" : "lab-authenticated");
         }
 
         // Read only catalog metadata, never PlaybackInfo, streams, or watch-state endpoints.
@@ -161,7 +220,7 @@ namespace NoiraPlayer.App.Services
         {
             try
             {
-                var session = await new ApplicationDataSessionStore().LoadAsync();
+                var session = _qaLogin ? Session : await new ApplicationDataSessionStore().LoadAsync();
                 if (session == null) { Mark("session-missing"); return; }
                 using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
                     { Timeout = TimeSpan.FromSeconds(15) };
@@ -209,53 +268,55 @@ namespace NoiraPlayer.App.Services
                     }
                     if (!detail.TryGetProperty("MediaSources", out var sources) || sources.ValueKind != JsonValueKind.Array ||
                         sources.GetArrayLength()==0) continue;
-                    var source = sources[0];
-                    if (!source.TryGetProperty("MediaStreams", out var streams) || streams.ValueKind != JsonValueKind.Array || streams.GetArrayLength()==0)
+                    foreach (var source in sources.EnumerateArray())
                     {
-                        if (sources.GetArrayLength()!=1 || !detail.TryGetProperty("MediaStreams", out streams) ||
-                            streams.ValueKind!=JsonValueKind.Array || streams.GetArrayLength()==0) continue;
-                    }
-                    withStreams++;
-                    var audio = 0; var subs = 0; var width = 0; var codec = ""; var range = "";
-                    var transfer = ""; var primaries = ""; var dvHint = false; var hdrHint = false;
-                    foreach (var stream in streams.EnumerateArray())
-                    {
-                        switch (Field(stream, "Type"))
+                        if (!source.TryGetProperty("MediaStreams", out var streams) || streams.ValueKind != JsonValueKind.Array || streams.GetArrayLength()==0)
                         {
-                            case "Audio": audio++; break;
-                            case "Subtitle": subs++; break;
-                            case "Video" when width == 0:
-                                codec = Field(stream, "Codec");
-                                range = Field(stream, "VideoRangeType");
-                                if (range == "") range = Field(stream, "VideoRange");
-                                transfer = Field(stream, "ColorTransfer");
-                                primaries = Field(stream, "ColorPrimaries");
-                                hdrHint = System.Text.RegularExpressions.Regex.IsMatch(
-                                    Field(source,"Name")+" "+Field(stream,"DisplayTitle")+" "+Field(source,"Path"),
-                                    @"(?i)\b(HDR(10)?|HLG)\b");
-                                dvHint = System.Text.RegularExpressions.Regex.IsMatch(
-                                    Field(source,"Name")+" "+Field(stream,"DisplayTitle")+" "+range+" "+Field(stream,"ExtendedVideoSubTypeDescription"),
-                                    @"(?i)\b(DV|DoVi|Dolby[ ._-]?Vision)\b");
-                                if (stream.TryGetProperty("Width", out var w) && w.ValueKind == JsonValueKind.Number)
-                                    width = w.GetInt32();
-                                break;
+                            if (sources.GetArrayLength()!=1 || !detail.TryGetProperty("MediaStreams", out streams) ||
+                                streams.ValueKind!=JsonValueKind.Array || streams.GetArrayLength()==0) continue;
                         }
+                        withStreams++;
+                        var audio = 0; var subs = 0; var width = 0; var codec = ""; var range = "";
+                        var transfer = ""; var primaries = ""; var dvHint = false; var hdrHint = false;
+                        foreach (var stream in streams.EnumerateArray())
+                        {
+                            switch (Field(stream, "Type"))
+                            {
+                                case "Audio": audio++; break;
+                                case "Subtitle": subs++; break;
+                                case "Video" when width == 0:
+                                    codec = Field(stream, "Codec");
+                                    range = Field(stream, "VideoRangeType");
+                                    if (range == "") range = Field(stream, "VideoRange");
+                                    transfer = Field(stream, "ColorTransfer");
+                                    primaries = Field(stream, "ColorPrimaries");
+                                    hdrHint = System.Text.RegularExpressions.Regex.IsMatch(
+                                        Field(source,"Name")+" "+Field(stream,"DisplayTitle")+" "+Field(source,"Path"),
+                                        @"(?i)\b(HDR(10)?|HLG)\b");
+                                    dvHint = System.Text.RegularExpressions.Regex.IsMatch(
+                                        Field(source,"Name")+" "+Field(stream,"DisplayTitle")+" "+range+" "+Field(stream,"ExtendedVideoSubTypeDescription"),
+                                        @"(?i)\b(DV|DoVi|Dolby[ ._-]?Vision)\b");
+                                    if (stream.TryGetProperty("Width", out var w) && w.ValueKind == JsonValueKind.Number)
+                                        width = w.GetInt32();
+                                    break;
+                            }
+                        }
+                        if (width<=0 || audio==0 || Field(source,"Id")=="" || Field(item,"Id")=="") continue;
+                        writer.WriteStartObject();
+                        writer.WriteString("name", Field(item,"Name"));
+                        writer.WriteString("itemId", Field(item,"Id"));
+                        writer.WriteString("sourceId", Field(source,"Id"));
+                        writer.WriteString("codec",codec);
+                        writer.WriteString("range",range);
+                        writer.WriteString("transfer",transfer);
+                        writer.WriteString("primaries",primaries);
+                        writer.WriteBoolean("dvHint",dvHint);
+                        writer.WriteBoolean("hdrHint",hdrHint);
+                        writer.WriteNumber("width",width);
+                        writer.WriteNumber("audio",audio);
+                        writer.WriteNumber("subtitles",subs);
+                        writer.WriteEndObject();
                     }
-                    if (width<=0 || audio==0 || Field(source,"Id")=="" || Field(item,"Id")=="") continue;
-                    writer.WriteStartObject();
-                    writer.WriteString("name", Field(item,"Name"));
-                    writer.WriteString("itemId", Field(item,"Id"));
-                    writer.WriteString("sourceId", Field(source,"Id"));
-                    writer.WriteString("codec",codec);
-                    writer.WriteString("range",range);
-                    writer.WriteString("transfer",transfer);
-                    writer.WriteString("primaries",primaries);
-                    writer.WriteBoolean("dvHint",dvHint);
-                    writer.WriteBoolean("hdrHint",hdrHint);
-                    writer.WriteNumber("width",width);
-                    writer.WriteNumber("audio",audio);
-                    writer.WriteNumber("subtitles",subs);
-                    writer.WriteEndObject();
                 }
                 writer.WriteEndArray();
                 writer.Flush();
@@ -328,38 +389,44 @@ namespace NoiraPlayer.App.Services
                     Mark("search");
                 }
                 var card = Remote ? ".media-card[data-item-id=\"" + Item + "\"]" : ".media-card[data-item-id=fixture]";
-                foreach (var selector in new[] { card, ".details-page__play" })
+                if (!await WaitForScriptAsync(core, "const b=document.querySelector('" + card + "');" +
+                    "if(!b||b.disabled||!b.getClientRects().length)return false;b.focus();b.click();return true;"))
                 {
-                    var clicked = false;
-                    for (var i = 0; i < 100 && !clicked; i++)
+                    if (Remote)
                     {
-                        var result = await core.ExecuteScriptAsync(
-                            "(() => {const b=document.querySelector('" + selector + "');" +
-                            "if (!b || b.disabled || !b.getClientRects().length) return false;" +
-                            "b.focus();b.click();return true;})()");
-                        clicked = result == "true";
-                        if (!clicked) await Task.Delay(100);
+                        // Record only structural state. Never put the query, titles or server in the trace.
+                        var reason = await core.ExecuteScriptAsync(
+                            "(() => {const p=document.querySelector('.search-page');" +
+                            "if(!p)return 'not-search';if(p.querySelector('[role=alert]'))return 'request-error';" +
+                            "if(p.matches('[aria-busy=true]'))return 'loading';" +
+                            "if(!p.querySelector('input')?.value)return 'no-query';" +
+                            "return 'cards-'+p.querySelectorAll('.media-card').length;})()");
+                        Mark("search-state " + reason);
                     }
-                    if (!clicked)
-                    {
-                        if (Remote)
-                        {
-                            // Record only structural state. Never put the query, titles or server in the trace.
-                            var reason = await core.ExecuteScriptAsync(
-                                "(() => {const p=document.querySelector('.search-page');" +
-                                "if(!p)return 'not-search';if(p.querySelector('[role=alert]'))return 'request-error';" +
-                                "if(p.matches('[aria-busy=true]'))return 'loading';" +
-                                "if(!p.querySelector('input')?.value)return 'no-query';" +
-                                "return 'cards-'+p.querySelectorAll('.media-card').length;})()");
-                            Mark("search-state " + reason);
-                        }
-                        Mark("missing-control");
-                        return;
-                    }
-                    Mark(selector.StartsWith(".media", StringComparison.Ordinal) ? "card-click" : "play-click");
+                    Mark("missing-control");
+                    return;
                 }
+                Mark("card-click");
+                if (await PlayDetailsAsync(core)) Mark("play-click");
+                else Mark(Remote ? "selection-failed" : "missing-control");
             }
             catch (Exception ex) { Mark("driver-failed " + ex.GetType().Name); }
+        }
+
+        private static async Task<bool> PlayDetailsAsync(CoreWebView2 core)
+        {
+            const string click = "if(!b||!b.getClientRects().length)return false;b.focus();b.click();return true;";
+            const string play = "const b=document.querySelector('.details-layout:not([inert]) .details-page__play:enabled');";
+            if (!Remote) return await WaitForScriptAsync(core, play + click);
+
+            // Use the actual source picker on both launches. Compare IDs as values, never as selectors.
+            var target = "const id=\"" + JsonEncodedText.Encode(Source) + "\";";
+            return await WaitForScriptAsync(core,
+                "const b=document.querySelector('[data-focus-key=\"details-action:source\"]:enabled');" + click)
+                && await WaitForScriptAsync(core, target +
+                    "const choices=[...document.querySelectorAll('.details-panel .details-choice:enabled')]" +
+                    ".filter(x=>x.dataset.sourceId===id);if(choices.length!==1)return false;const b=choices[0];" + click)
+                && await WaitForScriptAsync(core, target + play + "if(b?.dataset.sourceId!==id)return false;" + click);
         }
 
         private static async Task<bool> WaitForScriptAsync(CoreWebView2 core, string body)
@@ -404,8 +471,7 @@ namespace NoiraPlayer.App.Services
                             if (ExpectedResume <= 0) { Mark("snapshot-failed"); return; }
                             Replaying = true;
                             Mark("replay " + ExpectedResume);
-                            if (!await WaitForScriptAsync(core,
-                                "const b=document.querySelector('.details-page__play:enabled');if(!b)return false;b.click();return true;"))
+                            if (!await PlayDetailsAsync(core))
                                 Mark("replay-failed");
                             return;
                         }

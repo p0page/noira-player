@@ -23,6 +23,17 @@ int main()
     assert(intervalTracker.Observe(resumedFirstFrameAt + std::chrono::milliseconds(42)).value() == 42.0);
 
     PlaybackQualityMetrics metrics;
+#ifdef NOIRA_ENABLE_DV5
+    metrics.RecordVideoRenderPhaseSample({VideoRenderPath::RgbShader});
+    metrics.RecordVideoRenderPhaseSample({VideoRenderPath::RgbShader});
+    auto const shader = metrics.Snapshot();
+    assert(shader.VideoRenderRgbShaderFrameCount == 2);
+    assert(shader.VideoRenderPostProcessFrameCount == 2);
+    assert(shader.VideoRenderVideoProcessorFrameCount == 0);
+    assert(shader.VideoProcessorSetupCpuSampleCount == 0);
+    assert(shader.VideoProcessorPostProcessCpuSampleCount == 0);
+    metrics.ResetRuntimeSamplesPreservingOpenTiming();
+#endif
     metrics.RecordRenderIntervalMs(10.0);
     metrics.RecordRenderIntervalMs(41.0);
     metrics.RecordRenderIntervalMs(42.0);
@@ -230,6 +241,7 @@ int main()
     assert(snapshot.VideoRenderDirectCopyFrameCount == 1);
     assert(snapshot.VideoRenderVideoProcessorFrameCount == 2);
     assert(snapshot.VideoRenderBgraFrameCount == 1);
+    assert(snapshot.VideoRenderRgbShaderFrameCount == 0);
     assert(snapshot.VideoRenderPostProcessFrameCount == 1);
     assert(snapshot.VideoProcessorSetupCpuSampleCount == 2);
     assert(snapshot.VideoProcessorSetupCpuDurationMsP50 == 1.0);

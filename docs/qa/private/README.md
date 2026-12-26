@@ -19,21 +19,19 @@
 }
 ```
 
+`serverUrl` 对应主线路 `main`，其他线路填写同一账号信任的 HTTPS API 根地址，可保留路径前缀。别名限 1 至 40 个小写英文字母、数字、下划线或连字符，以字母或数字开头。请勿使用含密码、查询或片段的地址。多工作树可显式设置 `NOIRA_QA_CONFIG` 指向同一份本地文件，只传路径，不复制内容。
+
 ```powershell
-node tools/emby.mjs qa list                     # 仅列出线路别名，不联网
-node tools/emby.mjs qa                          # 主线路登录、媒体库元数据探测和退出
-node tools/emby.mjs qa --route backup           # 只检查指定线路
-node tools/emby.mjs qa --all                    # 逐条检查，任一失败则最终返回非零
-node tools/emby.mjs qa manifest                 # 生成或覆盖主线路的播放清单
-node tools/emby.mjs qa manifest --route backup  # 为指定线路单独生成或覆盖清单
-node tools/emby.mjs local                       # 本地实验账号登录和样片 Range 校验
+node tools/harness/run.mjs --module routes --plan
+node tools/harness/run.mjs --module routes
+node tools/harness/run.mjs --case routes-live --target qa
+node tools/harness/run.mjs --case playback-route --target qa
+node tools/harness/run.mjs --full --target qa
 ```
 
-`serverUrl` 对应 `main`。单线路可省略 `routes`。其他别名会出现在输出和文件名中，请使用不含隐私信息的短名称，限 1 至 40 个小写英文字母、数字、下划线或连字符，以字母或数字开头。
+`tools/emby.mjs` 只导出 `readAccount()`。Harness 仅在明确选择 QA 之后调用它。五线路的本地测试使用合成账号。真实桥接测试在主线路登录一次，逐一添加并选择同账号的备用线路，读取媒体库后切回主线路。未配置主线路和至少一条备用线时，该项标为未验证。远端测试不撤销用户的服务端会话。
 
-所有线路共用同一账号，只填写你信任的同一台 Emby 服务器的 HTTPS API 根地址，保留路径前缀。脚本不跟随重定向，不在失败后自动切线。`--all` 会继续检查余下线路，仅用于探测。清单写入 `docs/qa/private/`，主线路使用 `emby-reference-manifest.local.json`，其他线路使用 `emby-reference-manifest.<别名>.local.json`。
-
-[本地实验](../local-emby-lab.md)沿用自己的账号。已安装应用继续使用自己的登录会话。
+应用播放使用[隔离的测试包](../../../tools/harness/integration/README.md)，会更新观看进度。首次选片见 [Harness 说明](../../../tools/harness/README.md)。播放切线使用配置顺序中的第一条备用线路，和全量中的 SDR 播放共享一次执行。跨线路会话检查与每个独立的应用冷启动分别登录，禁止在候选地址用密码重试。
 
 ## 界面样本
 

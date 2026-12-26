@@ -7,6 +7,7 @@
     [string]$OutputPath = '',
     [string]$SearchTerm = '',
     [int]$Limit = 300,
+    [switch]$DisableDv5,
     [int]$MinBufferingBitrate = 40000000
 )
 
@@ -123,12 +124,8 @@ function Get-DolbyVisionCompatibilityId([string]$Combined, [Nullable[int]]$Profi
         }
     }
 
-    if ($Combined -match '(?i)(?:compat|compatibility)\s*(?:id)?\s*[:=]?\s*1') {
-        return 1
-    }
-
-    if ($Combined -match '(?i)(?:compat|compatibility)\s*(?:id)?\s*[:=]?\s*4') {
-        return 4
+    if ($Combined -match '(?i)(?:compat|compatibility)\s*(?:id)?\s*[:=]?\s*(\d+)\b') {
+        return Get-NullableInt $Matches[1]
     }
 
     if ($Profile -eq 8 -and (Test-ContainsAny $Combined @('hdr10'))) {
@@ -222,10 +219,18 @@ function Get-HdrProfile([object]$VideoStream) {
             $hasHlg = $true
         }
 
-        if ($dvProfile -eq 5 -and -not $hasHdr10 -and -not $hasHlg) {
-            $profile.kind = 'DolbyVisionUnsupported'
-            $profile.strategy = 'Dolby Vision unsupported'
-            $profile.isDirectPlayable = $false
+        if ($dvProfile -eq 5) {
+            # PQ transfer and BT.2020 primaries alone do not establish a compatible base layer.
+            if (($null -ne $compat -and $compat -ne 0) -or $hasHlg -or
+                (Test-ContainsAny $videoRange @('hdr10')) -or $codec -notmatch '^(?:hevc|h265|dvhe|dvh1)(?:\.|$)') {
+                $profile.kind = 'UnknownHdr'
+                $profile.strategy = 'Unknown HDR'
+                $profile.isDirectPlayable = $false
+                return [pscustomobject]$profile
+            }
+            $profile.kind = 'DolbyVisionProfile5'
+            $profile.strategy = 'Dolby Vision Profile 5 via system extension'
+            $profile.dolbyVisionCompatibilityId = 0
             return [pscustomobject]$profile
         }
 
@@ -245,6 +250,7 @@ function Get-HdrProfile([object]$VideoStream) {
 
         $profile.kind = 'UnknownHdr'
         $profile.strategy = 'Unknown HDR'
+        $profile.isDirectPlayable = $false
         return [pscustomobject]$profile
     }
 
@@ -363,7 +369,26 @@ function New-Expected(
         $expected.hasHlgBaseLayer = [bool]$HdrProfile.hasHlgBaseLayer
     }
 
-    if ($HdrProfile.isHdr -and $HdrProfile.isDirectPlayable) {
+    if ($HdrProfile.kind -eq 'DolbyVisionProfile5') {
+        # The native decoder reports the codec and the output of the system effect.
+        $expected.codec = 'hevc'
+        $expected.videoRange = 'Dolby Vision'
+        if ($DisableDv5) {
+            $expected.hdrKind = 'DolbyVisionUnsupported'
+            $expected.hdrPlaybackStrategy = 'Dolby Vision unsupported'
+            $expected.isDirectPlayable = $false
+            return [pscustomobject]$expected
+        }
+        $expected.dxgiInput = 'RGB_FULL_G2084_NONE_P2020'
+        $expected.sdrDisplayFallback = [ordered]@{
+            hdrOutput = 'Sdr'
+            dxgiInputAnyOf = @('RGB_FULL_G22_NONE_P709')
+            dxgiOutput = 'RGB_FULL_G22_NONE_P709'
+            requireValidatedConversion = $true
+            requiredConversionStatus = 'validated'
+        }
+    }
+    elseif ($HdrProfile.isHdr -and $HdrProfile.isDirectPlayable) {
         $expected.sdrDisplayFallback = [ordered]@{
             hdrOutput = 'Sdr'
             dxgiInputAnyOf = @(
@@ -402,6 +427,7 @@ function New-ReferenceCase(
     $severity = if (($Purpose -contains 'sdr-smoke') -or
         ($Purpose -contains 'hdr-output') -or
         ($Purpose -contains 'hdr-force-sdr') -or
+        ($Purpose -contains 'dv5') -or
         ($Purpose -contains 'dv-fallback') -or
         ($Purpose -contains 'cadence-23.976') -or
         ($Purpose -contains 'timeline') -or
@@ -664,7 +690,9 @@ function Select-FirstCandidate([object[]]$Candidates, [scriptblock]$Predicate, [
 }
 
 function New-ReferenceManifest([object[]]$Items) {
-    $candidates = @(ConvertTo-Candidates $Items)
+    $all = @(ConvertTo-Candidates $Items)
+    # Keep conditional DV5 playback out of the generic bitrate, cadence and interaction slots.
+    $candidates = @($all | Where-Object { $_.HdrProfile.kind -ne 'DolbyVisionProfile5' })
     $cases = @()
 
     $sdr = Select-FirstCandidate $candidates { $_.HdrProfile.kind -eq 'Sdr' } { $_.Bitrate }
@@ -742,9 +770,14 @@ function New-ReferenceManifest([object[]]$Items) {
         $cases += New-ReferenceCase $buffering 'buffering' @('buffering') 3 $false $false
     }
 
-    $dvReject = Select-FirstCandidate $candidates { $_.HdrProfile.kind -eq 'DolbyVisionUnsupported' } { $_.Bitrate }
-    if ($null -ne $dvReject) {
-        $cases += New-ReferenceCase $dvReject 'dv-reject' @('dv-reject', 'unsupported-source') 3 $false $false
+    $dv5 = Select-FirstCandidate $all { $_.HdrProfile.kind -eq 'DolbyVisionProfile5' } { $_.Bitrate }
+    if ($null -ne $dv5) {
+        if ($DisableDv5) {
+            $cases += New-ReferenceCase $dv5 'dv-reject' @('dv-reject', 'unsupported-source') 3 $false $false
+        }
+        else {
+            $cases += New-ReferenceCase $dv5 'dv5' @('dv5') 3 $false $false
+        }
     }
 
     $dvFallback = Select-FirstCandidate $candidates { $_.HdrProfile.kind -eq 'DolbyVisionWithHdr10Fallback' } { $_.Bitrate }

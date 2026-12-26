@@ -42,6 +42,20 @@ public sealed class PlaybackTransportNavigationTests
             PlaybackMoreDrawerFocusPolicy.Entry(Target.Audio, true, false, false));
     }
 
+    [Fact]
+    public void Switching_From_Audio_To_Subtitles_Ignores_Delayed_Audio_Focus()
+    {
+        _navigation.Focus(Target.Audio);
+        _navigation.OpenDrawer(Target.Audio);
+        var audio = _navigation.DrawerGeneration;
+        Assert.Equal(Target.Audio, _navigation.CloseDrawer(Target.Pause));
+        _navigation.Focus(Target.Subtitles);
+        _navigation.OpenDrawer(Target.Subtitles);
+        Assert.False(_navigation.CanEnterDrawer(audio, false, null, PlaybackMoreDrawerFocusTarget.Audio));
+        Assert.True(_navigation.CanEnterDrawer(_navigation.DrawerGeneration, false, null, PlaybackMoreDrawerFocusTarget.Subtitles));
+        Assert.Equal(Target.Subtitles, _navigation.CloseDrawer(Target.Pause));
+    }
+
     private void Vertical(bool up, bool seekable = true) =>
         _navigation.Focus(_navigation.VerticalTarget(up, seekable, Target.Pause));
 

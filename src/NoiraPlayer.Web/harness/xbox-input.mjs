@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { preview } from 'vite';
 
-// --focus supplies the actual C# wire trace. Standalone layout runs have no native evidence.
+// The focus-native case supplies the actual C# wire trace. Standalone layout runs have no native evidence.
 const replay = process.argv[3] ? JSON.parse(readFileSync(join(process.argv[3],'gamepad.json'),'utf8')) : null;
 const server = await preview({ build: { outDir: process.argv[2] ?? 'dist' }, preview: { host: '127.0.0.1', port: 0 } });
 let browser;
@@ -53,7 +53,7 @@ try {
               Math.abs(payload.fontSize * scale - size) <= scale && payload.fontSize > 0))
           throw Error('Editor geometry mismatch: ' + input.name);
       }
-      window.chrome.webview = host;
+      (window.chrome ??= {}).webview = host;
     });
     const terms = [];
     const detailRequests = [];

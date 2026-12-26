@@ -6,8 +6,6 @@
     <BaseIntermediateOutputPath>obj\Modern\</BaseIntermediateOutputPath>
     <BaseOutputPath Condition="'$(NoiraEnableDv5)' == 'true'">bin\Dv5\</BaseOutputPath>
     <BaseIntermediateOutputPath Condition="'$(NoiraEnableDv5)' == 'true'">obj\Dv5\</BaseIntermediateOutputPath>
-    <BaseOutputPath Condition="'$(NoiraDv5Lab)' == 'true'">bin\Dv5Lab\</BaseOutputPath>
-    <BaseIntermediateOutputPath Condition="'$(NoiraDv5Lab)' == 'true'">obj\Dv5Lab\</BaseIntermediateOutputPath>
     <DefaultItemExcludes>$(DefaultItemExcludes);$(MSBuildProjectDirectory)\bin\**;$(MSBuildProjectDirectory)\obj\**</DefaultItemExcludes>
   </PropertyGroup>
 </Project>

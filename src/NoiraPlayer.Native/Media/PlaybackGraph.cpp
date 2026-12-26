@@ -1,6 +1,6 @@
 ﻿#include "pch.h"
 #ifdef NOIRA_SEEK_PROBE
-#include "../../../tools/experiments/dv5/SeekProbe.h"
+#include "../../../tools/harness/seek/SeekProbe.h"
 #endif
 #include "PlaybackGraph.h"
 #include "FramePacing.h"

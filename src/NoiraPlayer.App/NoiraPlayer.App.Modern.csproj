@@ -28,17 +28,9 @@
     <NoiraWebClientDirectory>$(MSBuildProjectDirectory)\..\NoiraPlayer.Web\</NoiraWebClientDirectory>
   </PropertyGroup>
 
-  <PropertyGroup Condition="'$(NoiraEnableDv5)' == 'true' or '$(NoiraDv5Lab)' == 'true'">
+  <PropertyGroup Condition="'$(NoiraEnableDv5)' == 'true'">
     <DefineConstants>$(DefineConstants);NOIRA_ENABLE_DV5</DefineConstants>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(NoiraDv5Lab)' == 'true'">
-    <DefineConstants>$(DefineConstants);NOIRA_DV5_LAB</DefineConstants>
-    <ApplicationManifest>$(MSBuildProjectDirectory)\..\..\.private\dv5\Package.appxmanifest</ApplicationManifest>
-  </PropertyGroup>
-  <ItemGroup Condition="'$(NoiraDv5Lab)' == 'true'">
-    <AppxManifest Include="$(ApplicationManifest)" />
-    <Compile Include="..\..\tools\experiments\dv5\Dv5Lab.cs" />
-  </ItemGroup>
 
   <ItemGroup>
     <NoiraWebClientInput Include="..\..\contracts\**\*.json" />

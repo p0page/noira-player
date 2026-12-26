@@ -72,10 +72,12 @@ BOOL CALLBACK visit(HWND window, LPARAM arg) {
 }
 
 int main(int argc, char** argv) try {
-    const bool natural = argc == 3 && strcmp(argv[2], "natural") == 0;
-    const bool fp16 = argc == 3 && strcmp(argv[2], "pq") == 0;
+    const bool soak = argc == 3 && strcmp(argv[2], "soak") == 0;
+    const bool marked = argc == 3 && (strcmp(argv[2], "marked") == 0 || strcmp(argv[2], "marked-pq") == 0);
+    const bool natural = soak || (argc == 3 && strcmp(argv[2], "natural") == 0);
+    const bool fp16 = argc == 3 && (strcmp(argv[2], "pq") == 0 || strcmp(argv[2], "marked-pq") == 0);
     const bool controls = argc == 3 && strcmp(argv[2], "controls") == 0;
-    if (argc != 2 && !natural && !fp16 && !controls) return 2;
+    if (argc != 2 && !natural && !fp16 && !controls && !marked) return 2;
     init_apartment();
     Target target{static_cast<DWORD>(strtoul(argv[1], nullptr, 10))};
     for (int i=0; i<100 && !target.window; ++i) {
@@ -104,7 +106,7 @@ int main(int argc, char** argv) try {
     check_hresult(client->Start());
     com_ptr<ID3D11Texture2D> sample;
     const auto start = GetTickCount64();
-    if (natural || controls) {
+    if (natural || controls || marked) {
         FILETIME utc{};
         LARGE_INTEGER counter{}, frequency{};
         QueryPerformanceFrequency(&frequency);
@@ -116,7 +118,7 @@ int main(int argc, char** argv) try {
         printf("t %.3f %.3f\n", counter.QuadPart*1000.0/frequency.QuadPart,
             (fileTime.QuadPart-116444736000000000ull)/10000.0);
     }
-    while (GetTickCount64()-start < (natural ? 185000u : controls ? 36000u : 18000u) && IsWindow(target.window)) {
+    while (GetTickCount64()-start < (soak ? 820000u : (natural || marked) ? 185000u : controls ? 36000u : 18000u) && IsWindow(target.window)) {
         UINT32 count{};
         check_hresult(audio->GetNextPacketSize(&count));
         while (count) {

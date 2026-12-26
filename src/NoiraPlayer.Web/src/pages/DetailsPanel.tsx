@@ -9,6 +9,7 @@ import { createFocusRestoreRequest } from '../navigation/focusRequests';
 
 export interface PanelEntry {
   title: string;
+  sourceId?: string;
   lang?: string;
   artwork?: ReactNode;
   detail?: string;
@@ -80,6 +81,7 @@ export function DetailsPanel({ title, entries, children, close, initialIndex, ga
               key={keys[index]}
               className="details-choice"
               focusKey={keys[index]}
+              data-source-id={entry.sourceId}
               aria-pressed={entry.selected}
               onSelect={() => { if (!entry.keepOpen) close(); entry.choose(); }}
             >

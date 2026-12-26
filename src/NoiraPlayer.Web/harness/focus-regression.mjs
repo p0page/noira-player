@@ -204,7 +204,7 @@ async function mount(page,id){
         id:request,ok,result,error:ok?undefined:{code:'test',message:'test'},
       }})),type==='search.editQuery'?100:0);
     };
-    window.chrome.webview=host;
+    (window.chrome ??= {}).webview = host;
   },id);
   const stress=id==='tab-performance' || id==='viewport-deep';
   const views=stress ? Array.from({length:8},(_,i)=>({Id:'movies'+i,Name:'Movies '+i,CollectionType:'movies'}))
@@ -504,12 +504,6 @@ async function exercise([id,steps,width=1920]){
         await page.locator('[data-focus-scope="home-row:latest%3Amovies"]').waitFor();
       } else if(action==='start') {
         await page.waitForFunction(()=>document.activeElement?.dataset.focusKey);
-        // Sample the first settled frame after finite ancestor entrance animations,
-        // not a hidden frame while concurrent pages are waiting for their first paint.
-        await page.waitForFunction(() => !document.getAnimations().some(animation =>
-          animation.playState === 'running' && animation.effect?.target?.contains(document.activeElement) &&
-          animation.effect.getTiming().iterations !== Infinity));
-        if(await page.evaluate(()=>window.readyId)!==0) errors.push('missing-start-ack');
       } else if(action==='Enter' && ((id==='language' && expected===resume(0)) ||
           (id==='login-language' && expected==='auth:language'))){
         expectedLanguage=origin==='choice:1'?'en-US':'zh-CN';
@@ -525,6 +519,16 @@ async function exercise([id,steps,width=1920]){
         // Like initial bootstrap, the new shell mounts after async catalog requests.
         // Start the settle interval on mount, not while the retry is still loading.
         await page.locator('.tv-shell').waitFor();
+      }
+      const openingLogin=origin?.startsWith('server:') && expected.startsWith('auth:');
+      if(openingLogin) await page.locator('.server-stage .login-form').waitFor({state:'attached'});
+      if(action==='start' || openingLogin){
+        // The server picker delays the login entrance. Wait for finite animations
+        // on the focused control's ancestors before sampling its actual visibility.
+        await page.waitForFunction(() => !document.getAnimations().some(animation =>
+          animation.playState === 'running' && animation.effect?.target?.contains(document.activeElement) &&
+          animation.effect.getTiming().iterations !== Infinity));
+        if(action==='start' && await page.evaluate(()=>window.readyId)!==0) errors.push('missing-start-ack');
       }
       await page.waitForTimeout(410);
       let snapshot=await page.evaluate(collectFocus);

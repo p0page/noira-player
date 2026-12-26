@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {hdrEvidence,interruptedPosition,resumeEvidence,summarize} from './remote-evidence.mjs';
+import {assessAppMovie} from './app-movies.mjs';
+import {acceptedStops,playbackReturned,checkConsole,hdrEvidence,interruptedPosition,resumeEvidence,summarize} from './remote-evidence.mjs';
 
 test('a correct, moving replay after a long black screen is still a failed resume',()=>{
   function replay(wait,numbered) {
@@ -98,4 +99,170 @@ test('recovery of an interrupted test is scoped to the same recent slot and last
     {lines:['1000 metrics 99 2100 800000000',...raw.lines.slice(1)]}])
     assert.equal(recover(changes),undefined);
   assert.equal(recover({},2000000),undefined);
+});
+
+const rgb='RGB_FULL_G2084_NONE_P2020';
+const processor='display status=On available=True active=True tenBit=True format=R10G10B10A2_UNORM '+
+  'swap='+rgb+' input='+rgb+' output='+rgb+' validated=True';
+const shader=processor.replace('validated=True','validated=False');
+const stream='stream hevc 3840x1920 23.976 range=DolbyVisionProfile5 dv=True profile=5 compatibility=0 hdr10base=False';
+const stages=['cold-start','web-ready','session-loaded','search-entry','search','card-click','play-click','bridge','navigated'];
+
+// Build two distinct opens, three measured windows and independent observer data.
+function playback() {
+  const lines=stages.map((s,i)=>i+' '+s);
+  const mark=(t,event)=>lines.push(t+' '+event);
+  const quality=ticks=>'quality '+ticks+' 0 0 1 0 41.6 41.6 0 0 Playing';
+  const samples=(start,seconds,position)=>{
+    for(let i=0;i<=seconds*2;++i) {
+      const t=start+i*500;
+      mark(t,'metrics '+[15*i,24000*i,i*5000000].join(' '));
+      mark(t,quality(position+i*5000000));
+    }
+  };
+  mark(10,'source-pinned');mark(11,stream);mark(12,processor);
+  samples(1000,30,0);
+  mark(31010,'pause');mark(31015,'page-input pause GamepadA');mark(31020,'paused 300000000');
+  mark(33000,'resume 300000000');mark(33001,'page-input resume GamepadA');
+  samples(33010,10,300000000);
+  mark(43020,'seek 400000000');
+  for (const [i,dir] of ['Right','Right','Left'].entries()) mark(43021+i*120,'page-input seek GamepadDPad'+dir);
+  mark(44000,'seek-start');mark(44050,'seek-complete');mark(44051,'landing first=500000000 recovery=50');
+  samples(44060,10,500000000);
+  mark(54100,'stop-report accepted play');mark(54200,'return-focus');mark(54400,'return-key');
+  mark(60000,'replay 600000000');mark(60001,'replay-request 600000000');
+  mark(60100,'source-pinned');mark(60200,stream);mark(60201,processor);
+  for(let i=1;i<=6;++i) {
+    const ticks=600000000+i*5000000;
+    mark(60100+i*500,'replay-clock '+[ticks,ticks,15*i].join(' '));
+    mark(60100+i*500,quality(ticks));
+  }
+  mark(63500,'stop-report accepted replay');mark(63700,'returned');
+  const data=['t 0 0'];
+  for(let t=0;t<=64000;t+=40) data.push('v '+t*10000+' '+t,'a '+t*10000+' 10 480 0');
+  return {lines,category:'dv',observation:{data}};
+}
+
+function video(category) {
+  const raw=playback();
+  if(category==='dv') return raw;
+  const source=category==='hdr'?pq.slice(2):'stream h264 1920x1080 30.000 range=Sdr primaries=bt709 transfer=bt709 dv=False';
+  const output=category==='hdr'?display.slice(2):'display status=Off active=False swap=RGB_FULL_G22_NONE_P709';
+  return {...raw,category,lines:raw.lines.map(l=>l.replace(stream,source).replace(processor,output))};
+}
+
+test('SDR and HDR require matching source, stream, display and pin evidence on each open',()=>{
+  for(const category of ['sdr','hdr']) {
+    const raw=video(category);
+    const check=lines=>summarize({...raw,lines});
+    const xbox=lines=>checkConsole(['0 lab-authenticated','0 console-search-input',...lines],false,category);
+    assert.equal(check(raw.lines).status,'pass');
+    assert.equal(xbox(raw.lines).path,category);
+    for(const missing of ['10 source-pinned','60100 source-pinned','11 stream','12 display','60200 stream','60201 display']) {
+      const lines=raw.lines.filter(l=>!l.startsWith(missing));
+      assert.equal(check(lines).status,'unverified',missing);
+      assert.throws(()=>xbox(lines));
+    }
+    const moved=raw.lines.filter(l=>!l.startsWith('60200 stream') && !l.startsWith('60201 display'))
+      .flatMap(l=>l.startsWith('12 display')?[l,raw.lines.find(row=>row.startsWith('11 stream')).replace('11 ','13 '),l.replace('12 ','14 ')]:[l]);
+    assert.equal(check(moved).status,'unverified');
+    const duplicate=raw.lines.flatMap(l=>l.startsWith('60100 source-pinned')?[l,l]:[l]);
+    assert.equal(check(duplicate).status,'unverified');
+    const changed=raw.lines.map(l=>l.startsWith('60200 stream')?l.replace(/\d+x\d+/,'640x360'):l);
+    assert.ok(check(changed).issues.includes('stream-changed'));
+    assert.throws(()=>xbox(changed));
+    for(const field of ['60200 stream','60201 display']) {
+      const bad=raw.lines.map(l=>l.startsWith(field)?l.replace('range=','range=Wrong').replace('swap=','swap=Wrong'):l);
+      assert.equal(check(bad).status,'fail');
+    }
+  }
+});
+
+test('two asynchronous stop receipts survive replay and return, never substitute for each other',()=>{
+  for(const category of ['sdr','hdr','dv']) {
+    const raw=video(category);
+    const check=lines=>summarize({...raw,lines}).status;
+    const pending=raw.lines.filter(l=>!l.includes(' stop-report '));
+    assert.ok(playbackReturned(pending));
+    assert.equal(acceptedStops(pending),false);
+    const play='64500 stop-report accepted play',replay='64000 stop-report accepted replay';
+    const late=[...pending,replay,play];
+    assert.ok(playbackReturned(late) && acceptedStops(late));
+    assert.equal(check(late),'pass');
+    assert.equal(checkConsole(['0 lab-authenticated','0 console-search-input',...late],false,category).segments.length,3);
+    for(const bad of [[...pending,replay],[...pending,replay,replay],[...late,play],
+        [...pending,replay,'64500 stop-report accepted'],[...pending,play,'65000 stop-report rejected replay'],
+        [...late,'65000 unexpected'],['0 stop-report accepted replay',...pending,play]])
+      assert.notEqual(check(bad),'pass');
+  }
+});
+
+test('local PQ highlights use the first uninterrupted play window on the observer clock',()=>{
+  const raw={...video('hdr'),scenario:'pq',savedTicks:630000000};
+  raw.lines.splice(1,0,'0 lab-authenticated');
+  const qpc=125000,utc=17000;
+  const check=keep=>{
+    const data=['t '+qpc+' '+utc];
+    for(let t=0;t<=64000;t+=40) {
+      const clock=(t+qpc-utc)*10000;
+      data.push('v '+clock+' '+t,'a '+clock+' 10 480 0');
+      if(keep(t) && ((t>=1000 && t<=31000) || (t>=33000 && t<=43000) ||
+          (t>=44060 && t<=54060) || (t>=60600 && t<=63100))) data.push('p '+clock+' 12 0.01');
+    }
+    return assessAppMovie({...raw,observation:{data}}).hdr;
+  };
+  assert.equal(check(()=>true).status,'pass');
+  // A real 400 ms gap in the opening play is still a failure even with intact
+  // audio and motion, and highlights from a later window cannot fill it.
+  const gap=check(t=>t<12000 || t>12400);
+  assert.equal(gap.detailPath,true);
+  assert.equal(gap.status,'fail');
+  assert.equal(check(t=>t>=33000).status,'fail');
+});
+
+test('normal remote playback needs pure DV5 and verified hardware RGB output on both opens',()=>{
+  const raw=playback();
+  const check=lines=>summarize({...raw,lines});
+  assert.equal(check(raw.lines).status,'pass');
+  assert.equal(check(raw.lines).dv5Path,'video-processor');
+  const scaled=raw.lines.flatMap(l=>l.endsWith(processor)?
+    [l.replace(processor,shader),l.replace(processor,'rgb-shader-scale')]:[l]);
+  assert.equal(check(scaled).status,'pass');
+  assert.equal(check(scaled).dv5Path,'rgb-shader-scale');
+  assert.equal(check(scaled.filter(l=>!l.startsWith('60201 rgb-'))).status,'fail');
+  for(const [stamp,from,to] of [
+    [11,'profile=5','profile=8'],[60200,'profile=5','profile=8'],[60200,'compatibility=0','compatibility=1'],
+    [60200,'hdr10base=False','hdr10base=True'],[60200,'Profile5','WithHdr10Fallback'],[60200,'hevc','h264'],
+    [60201,'active=True','active=False'],[60201,rgb,'RGB_FULL_G22_NONE_P709'],
+    [12,processor,shader],[60600,'1 0 41.6','0 1 41.6'],[1000,'1 0 41.6','0 1 41.6']
+  ]) assert.equal(check(raw.lines.map(l=>l.startsWith(stamp+' ')?l.replace(from,to):l)).status,'fail',stamp+' '+to);
+  for(const missing of ['10 source-pinned','60100 source-pinned','60200 stream','60201 display','63500 stop-report','54100 stop-report'])
+    assert.equal(check(raw.lines.filter(l=>!l.startsWith(missing))).status,'unverified',missing);
+  assert.equal(check(raw.lines.filter(l=>!l.includes(' quality ') || +l.split(' ')[0]<60000)).status,'unverified');
+  assert.throws(()=>checkConsole(raw.lines));
+  const xbox=['0 lab-authenticated','0 console-search-input',...raw.lines];
+  assert.equal(checkConsole(xbox).path,'video-processor');
+  assert.throws(()=>checkConsole(xbox,false,'hdr'));
+  assert.throws(()=>checkConsole(xbox,false,'sdr'));
+  assert.throws(()=>checkConsole(xbox,false,'unknown'));
+  assert.equal(check(raw.lines.map(l=>l.replace('available=True active=True','available=False active=False'))).status,'unverified');
+});
+
+test('only intentional disabled control accepts explicit P5 rejection without presentation',()=>{
+  const source=stream.replace('Profile5','Unsupported');
+  const lines=[...stages.map((s,i)=>i+' '+s),'9 lab-authenticated','10 console-search-input','11 '+source,'11 dv5-disabled','12 open-failed Failed'];
+  const result=rows=>summarize({category:'dv',lines:rows,observation:{data:[]}}).status;
+  assert.equal(result(lines),'unverified');
+  assert.equal(result(lines.filter(l=>!l.endsWith(' dv5-disabled'))),'fail');
+  const missing=lines.map(l=>l.replace('dv5-disabled','dv5-extension-unavailable'));
+  assert.equal(result(missing),'unverified');
+  assert.throws(()=>checkConsole(missing,true));
+  assert.equal(checkConsole(lines,true).path,'unsupported');
+  assert.throws(()=>checkConsole(lines));
+  for(const row of [processor,'system-suspending','metrics 1 1 1','rgb-shader-scale'])
+    assert.throws(()=>checkConsole([...lines.slice(0,-1),'11 '+row,lines.at(-1)],true));
+  for(const invalid of [source.replace('profile=5','profile=8'),stream])
+    assert.throws(()=>checkConsole(lines.map(l=>l.replace(source,invalid)),true));
+  for(const event of ['lab-authenticated','console-search-input','open-failed Failed'])
+    assert.throws(()=>checkConsole(lines.filter(l=>!l.endsWith(event)),true));
 });

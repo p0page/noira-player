@@ -9,7 +9,9 @@ namespace Windows.Storage
 {
     public sealed class ApplicationData
     {
-        public static ApplicationData Current => throw new NotSupportedException();
+        public static ApplicationData Current => new();
+        public sealed class Folder { public string Path => AppContext.BaseDirectory; }
+        public Folder LocalFolder => new();
         public ApplicationDataContainer LocalSettings => throw new NotSupportedException();
     }
 
@@ -44,7 +46,7 @@ namespace Windows.Security.Credentials
         }
         public PasswordCredential Retrieve(string resource, string user) =>
             Items.SingleOrDefault(c => c.Resource == resource && c.UserName == user)
-            ?? throw new System.Runtime.InteropServices.COMException("missing", unchecked((int)0x80070490));
+            ?? throw new global::System.Runtime.InteropServices.COMException("missing", unchecked((int)0x80070490));
         public PasswordCredential[] FindAllByResource(string resource) =>
             Items.Where(c => c.Resource == resource).ToArray();
         public PasswordCredential[] RetrieveAll() => Items.ToArray();
@@ -55,6 +57,9 @@ namespace NoiraPlayer.App.Services
 {
     internal static class HarnessSession
     {
+        public static void Mark(string stage) { }
+        public static bool TestRoute => false;
+        public static bool RequiresLogin => false;
         public static bool Active => false;
         public static bool Remote => false;
         public static bool Discover => false;

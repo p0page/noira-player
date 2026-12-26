@@ -249,24 +249,34 @@
       "tier": 3,
       "executionRequirement": { "minimumEvidenceLevel": "native-playback", "scenario": "playback" },
       "purpose": [
-        "dv-reject",
-        "unsupported-source"
+        "dv5"
       ],
       "expected": {
         "codec": "hevc",
         "width": 3840,
         "height": 2160,
         "frameRate": 60.0,
-        "hdrKind": "DolbyVisionUnsupported",
+        "hdrKind": "DolbyVisionProfile5",
         "videoRange": "Dolby Vision",
-        "hdrPlaybackStrategy": "Dolby Vision unsupported",
+        "hdrPlaybackStrategy": "Dolby Vision Profile 5 via system extension",
         "isHdr": true,
-        "isDirectPlayable": false,
+        "isDirectPlayable": true,
         "isDolbyVision": true,
         "dolbyVisionProfile": 5,
+        "dolbyVisionCompatibilityId": 0,
         "hasHdr10BaseLayer": false,
         "hasHlgBaseLayer": false,
-        "maxStartupDurationMs": 3000.0,
+        "hdrOutput": "Hdr10",
+        "dxgiInput": "RGB_FULL_G2084_NONE_P2020",
+        "dxgiOutput": "RGB_FULL_G2084_NONE_P2020",
+        "sdrDisplayFallback": {
+          "hdrOutput": "Sdr",
+          "dxgiInputAnyOf": ["RGB_FULL_G22_NONE_P709"],
+          "dxgiOutput": "RGB_FULL_G22_NONE_P709",
+          "requireValidatedConversion": true,
+          "requiredConversionStatus": "validated"
+        },
+        "maxStartupDurationMs": 7000.0,
         "requireValidatedConversion": true,
         "requireMatchedDisplayRefreshRate": false
       }

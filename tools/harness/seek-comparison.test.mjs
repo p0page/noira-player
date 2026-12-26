@@ -1,8 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {compare,timing} from '../experiments/dv5/compare-seeks.mjs';
-import {plan} from '../experiments/dv5/seek-plan.mjs';
-import {checkStages,checkAgainstReference,checkSeeks,summarizePairs} from '../experiments/dv5/check-seeks.mjs';
+import {compare,timing} from './seek/compare-seeks.mjs';
+import {plan} from './seek/seek-plan.mjs';
+import {checkStages,checkAgainstReference,checkSeeks,summarizePairs} from './seek/check-seeks.mjs';
 
 const sample={codec:'hevc',width:3840,height:2160,profile:0,pq:true,rate:24,
   plan:plan([0,16,34,55,73,89],24)};

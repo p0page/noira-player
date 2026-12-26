@@ -28,7 +28,7 @@ try {
       if (type === 'emby.setUserData') Object.assign(result, { [payload.field]: payload.value });
       queueMicrotask(() => host.dispatchEvent(new MessageEvent('message', { data: { id, ok: true, result } })));
     };
-    window.chrome.webview = host;
+    (window.chrome ??= {}).webview = host;
   });
   const item = {
     Id: 'movie', Name: '复仇者联盟3：无限战争', Type: 'Movie', OriginalTitle: 'Avengers: Infinity War',
@@ -323,8 +323,10 @@ try {
     await checkGlow(i);
   }
   await key('ArrowDown');
+  assert.equal(await page.locator('.details-choice:focus').getAttribute('data-source-id'), 'version1');
   await key('Enter');
   await focus('source');
+  assert.equal(await page.locator('.details-page__play').getAttribute('data-source-id'), 'version1');
   await page.locator('.details-options button').nth(1).click();
   await checkGlow(0);
   await page.locator('.details-choice').nth(1).click();

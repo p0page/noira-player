@@ -90,6 +90,28 @@ describe('DetailsPage focus and actions', () => {
     expect(onPlay).toHaveBeenCalledTimes(1);
     expect(onPlay.mock.calls[0]?.[0]).toBe(item);
   });
+
+  it('selects the pinned second source by ID even after reopening with reordered versions', () => {
+    const first = { id: 'default', name: 'Same label', tracks: [] };
+    const second = { id: 'second-"[cut]"\\2', name: first.name, tracks: [] };
+    const onPlay = vi.fn();
+    for (const versions of [[first, second], [second, first]]) {
+      const view = renderDetails(createItem({ mediaSourceId: first.id, versions }), { onPlay });
+      const play = screen.getByRole('button', { name: '播放' });
+      expect(play.dataset.sourceId).toBe(first.id);
+      fireEvent.click(document.querySelector('[data-focus-key="details-action:source"]')!);
+      const choices = [...screen.getByRole('dialog').querySelectorAll<HTMLElement>('.details-choice:enabled')]
+        .filter(choice => choice.dataset.sourceId === second.id);
+      expect(choices).toHaveLength(1);
+      fireEvent.click(choices[0]!);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(play.dataset.sourceId).toBe(second.id);
+      fireEvent.click(play);
+      expect(onPlay).toHaveBeenLastCalledWith(expect.objectContaining({ mediaSourceId: second.id }));
+      view.unmount();
+    }
+    expect(onPlay).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('DetailsPage content and atmosphere', () => {

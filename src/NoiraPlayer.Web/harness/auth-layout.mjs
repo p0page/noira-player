@@ -28,7 +28,7 @@ try {
             new MessageEvent('message', { data: { id, ok: true, result: { session: null, isXbox, servers } } }));
         }
       };
-      window.chrome.webview = host;
+      (window.chrome ??= {}).webview = host;
     }, isXbox);
     await page.goto(server.resolvedUrls.local[0]);
     await page.waitForFunction(() => Boolean(window.showLogin));

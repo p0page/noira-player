@@ -1,10 +1,6 @@
 #pragma once
 #include "../VideoRenderer.h"
 #include "InputSurface.h"
-#ifdef NOIRA_DV5_LAB
-#include "Comparison.h"
-#include "Timings.h"
-#endif
 extern "C"
 {
 #include <libavutil/pixfmt.h>
@@ -55,12 +51,6 @@ class Pipeline
     bool discontinuity = false;
     Output primed;
     std::weak_ptr<void> primedSource;
-#ifdef NOIRA_DV5_LAB
-    Ptr<IMFTransform> reference;
-    Timings timings;
-    Comparison comparison;
-    unsigned remaining = CompareEnabled() ? 36 : 0;
-#endif
 
     Output Transform(IMFTransform *transform, DecodedVideoFrame const &frame, ID3D11Texture2D *texture, UINT index)
     {
@@ -74,20 +64,10 @@ class Pipeline
         winrt::check_hresult(input->SetSampleTime(timestamp));
         winrt::check_hresult(input->SetSampleDuration(frame.DolbyDurationTicks));
         Forward(input.Get(), {frame.DolbyRpu.data(), frame.DolbyRpu.size()}, timestamp);
-#ifdef NOIRA_DV5_LAB
-        auto start = Timings::Clock::now();
-#endif
         winrt::check_hresult(transform->ProcessInput(0, input.Get(), 0));
-#ifdef NOIRA_DV5_LAB
-        auto accepted = Timings::Clock::now();
-        if (transform == effect.Get()) timings.processInputMs += Timings::Elapsed(start, accepted);
-#endif
         MFT_OUTPUT_DATA_BUFFER ob{};
         DWORD status{};
         HRESULT hr = transform->ProcessOutput(0, 1, &ob, &status);
-#ifdef NOIRA_DV5_LAB
-        if (transform == effect.Get()) timings.processOutputMs += Timings::Elapsed(accepted, Timings::Clock::now());
-#endif
         Output out;
         out.sample.Attach(ob.pSample);
         if (ob.pEvents)
@@ -122,10 +102,6 @@ class Pipeline
         winrt::check_hresult(MFCreateDXGIDeviceManager(&token, &manager));
         winrt::check_hresult(manager->ResetDevice(dev.Get(), token));
         effect = CreateEffect(manager.Get(), w, h, num, den, hdr);
-#ifdef NOIRA_DV5_LAB
-        if (remaining)
-            reference = CreateEffect(manager.Get(), w, h, num, den, hdr);
-#endif
     }
 
     bool Matches(DecodedVideoFrame const &frame, bool pq) const noexcept
@@ -156,37 +132,11 @@ class Pipeline
         {
             winrt::check_hresult(effect->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0));
             winrt::check_hresult(effect->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0));
-#ifdef NOIRA_DV5_LAB
-            if (reference)
-            {
-                winrt::check_hresult(reference->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0));
-                winrt::check_hresult(reference->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0));
-            }
-            timings = {};
-#endif
         }
         discontinuity = false;
         last = frame.PositionTicks;
-#ifdef NOIRA_DV5_LAB
-        auto begin = Timings::Clock::now();
-#endif
         auto local = surface.Copy(dev.Get(), frame.Texture.Get(), frame.TextureArrayIndex, w, h);
-#ifdef NOIRA_DV5_LAB
-        timings.prepareMs += Timings::Elapsed(begin, Timings::Clock::now());
-#endif
         auto out = Transform(effect.Get(), frame, local, 0);
-#ifdef NOIRA_DV5_LAB
-        if (remaining)
-        {
-            auto direct = Transform(reference.Get(), frame, frame.Texture.Get(), frame.TextureArrayIndex);
-            comparison.Check(last, direct.texture.Get(), direct.slice, out.texture.Get(), out.slice);
-            if (--remaining == 0)
-            {
-                reference.Reset();
-                comparison = {};
-            }
-        }
-#endif
         return out;
     }
 
@@ -202,9 +152,6 @@ class Pipeline
             primed = {};
             out = Convert(frame);
         }
-#ifdef NOIRA_DV5_LAB
-        auto scaleStart = Timings::Clock::now();
-#endif
         VideoColorMetadata metadata{};
         metadata.ColorRange = AVCOL_RANGE_JPEG;
         metadata.ColorSpace = AVCOL_SPC_RGB;
@@ -221,10 +168,6 @@ class Pipeline
             useShader = true;
             rendered.Path = VideoRenderPath::RgbShader;
         }
-#ifdef NOIRA_DV5_LAB
-        timings.scaleMs += Timings::Elapsed(scaleStart, Timings::Clock::now());
-        timings.Report(last);
-#endif
         return rendered;
     }
 };

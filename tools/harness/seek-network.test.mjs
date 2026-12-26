@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {profilesFor,summarize} from '../experiments/dv5/seek-network.mjs';
+import {profilesFor,summarize} from './seek/seek-network.mjs';
 
 const header={sample:'a'.repeat(64),reference:'b'.repeat(64),candidate:'c'.repeat(64),
   target:300000000,cut:10000000,depth:62,rounds:1,readers:['windows'],cases:['disconnect'],
