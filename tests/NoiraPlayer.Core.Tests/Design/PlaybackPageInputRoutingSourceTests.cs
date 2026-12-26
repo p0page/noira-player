@@ -74,6 +74,32 @@ public sealed class PlaybackPageInputRoutingSourceTests
         Assert.DoesNotContain("typeof(LoginPage)", mainPageSource, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Source_Switch_Fixture_Closes_Only_Visible_Layers_Before_Sampling()
+    {
+        var views = Path.Combine(FindRepositoryRoot(), "src", "NoiraPlayer.App", "Views");
+        var source = File.ReadAllText(Path.Combine(views, "PlaybackPage.xaml.cs"));
+        var start = source.IndexOf("private async Task VerifySourceSwitchAsync()", StringComparison.Ordinal);
+        var end = source.IndexOf("private async Task ObserveSeekComparisonAsync()", start, StringComparison.Ordinal);
+        var change = source[start..end];
+        var next = 0;
+        foreach (var step in new[]
+        {
+            "SourceBox.IsDropDownOpen = false",
+            "if (_moreVisible && (!await HandlePlaybackKeyAsync(VirtualKey.GamepadB, false, InputPhase.Pressed) || _moreVisible))",
+            "if (_overlayVisible && (!await HandlePlaybackKeyAsync(VirtualKey.GamepadB, false, InputPhase.Pressed) || _overlayVisible))",
+            "source-unobscured",
+            "source-clock",
+        })
+        {
+            var position = change.IndexOf(step, next, StringComparison.Ordinal);
+            Assert.True(position >= next, $"Missing or out-of-order source switch step: {step}");
+            next = position + step.Length;
+        }
+        Assert.Equal(2, change.Split("VirtualKey.GamepadB").Length - 1);
+        Assert.DoesNotContain("Frame.GoBack", change, StringComparison.Ordinal);
+    }
+
     private static string FindRepositoryRoot()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);

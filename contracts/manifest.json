@@ -1,5 +1,6 @@
 {
   "diagnostics": { "playback": "playback-diagnostics.json" },
+  "fixtures": { "localSeekTarget": "LocalSeekTarget" },
   "rpc": {
     "auth.bootstrap": [
       "Empty",

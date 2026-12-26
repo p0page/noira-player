@@ -1,0 +1,6 @@
+{
+  "itemId": "fixture-movie",
+  "sourceId": "fixture-cut",
+  "name": "Test clip",
+  "seekTargets": [320000000, 6000000000, 190000000]
+}

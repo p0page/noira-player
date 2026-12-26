@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 
 export function plan(keys,rate,deep=62) {
@@ -20,11 +19,11 @@ export function plan(keys,rate,deep=62) {
   }));
 }
 
-if(import.meta.main){
-  const [work]=process.argv.slice(2);
-  const items=JSON.parse(readFileSync(join(work,'samples.json')));
+export function buildPlans(work,items){
+  assert(Array.isArray(items) && items.length>=2,'Need distinct comparison clips');
   for(const sample of items){
-    const file=join(work,'.private','emby','movies',sample.hash+'.mkv');
+    assert(/^[a-z0-9-]{1,32}$/.test(sample.label) && /^[A-F0-9]{64}$/.test(sample.hash),'Invalid clip');
+    const file=join(work,'movies',sample.hash+'.mkv');
     const probe=JSON.parse(execFileSync('ffprobe',['-v','error','-select_streams','v:0','-show_entries',
       'packet=pts_time,flags:stream=codec_name,width,height,avg_frame_rate,color_transfer:stream_side_data=dv_profile:format=start_time,duration',
       '-of','json',file],{maxBuffer:16e6}));
@@ -41,5 +40,5 @@ if(import.meta.main){
     console.log(sample.label, sample.codec, sample.profile, sample.rate.toFixed(3));
     sample.plan=plan(keys,sample.rate,sample.deep);
   }
-  writeFileSync(join(work,'plans.json'),JSON.stringify(items,null,2));
+  return items;
 }

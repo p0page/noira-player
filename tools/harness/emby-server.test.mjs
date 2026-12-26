@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { ensureLibraries, lab, xboxLab } from './emby-server.mjs';
+import { ensureLibraries, lab, seekLab } from './emby-server.mjs';
 
 function catalog() {
   const folders=[];
@@ -27,12 +27,12 @@ test('the existing video library survives movie library setup and repeated launc
   await assert.rejects(ensureLibraries(api,'movies','media'),/unexpected-library/);
 });
 
-test('Xbox sessions stay separate and only index their selected movies',async()=>{
+test('Local seek sessions stay separate and only index their selected movies',async()=>{
   const {folders,api}=catalog();
-  const session='xbox-'+'a'.repeat(32);
-  const root=xboxLab(session);
-  assert.equal(root,join(lab,'../integration',session,'.private/emby'));
-  for(const invalid of ['../'+session,session+'/..','',session+'1',null]) assert.throws(()=>xboxLab(invalid));
+  const session='seek-'+'a'.repeat(32);
+  const root=seekLab(session);
+  assert.equal(root,join(lab,'../integration',session));
+  for(const invalid of ['../'+session,session+'/..','',session+'1',session.replace('seek','xbox'),null]) assert.throws(()=>seekLab(invalid));
   await ensureLibraries(api,join(root,'movies'));
   assert.deepEqual(folders.map(f=>[f.CollectionType,...f.Locations]),[['movies',join(root,'movies')]]);
 });

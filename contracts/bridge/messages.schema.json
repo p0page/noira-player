@@ -6,6 +6,21 @@
       "properties": {},
       "required": []
     },
+    "LocalSeekTarget": {
+      "type": "object",
+      "properties": {
+        "itemId": {"type": "string", "pattern": "^[a-zA-Z0-9_-]{1,128}$"},
+        "sourceId": {"type": "string", "minLength": 1},
+        "name": {"type": "string", "minLength": 1, "maxLength": 250},
+        "seekTargets": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 24,
+          "items": {"type": "integer", "format": "int64", "minimum": 1, "maximum": 6000000000}
+        }
+      },
+      "required": ["itemId", "sourceId", "name", "seekTargets"]
+    },
     "ServerRoute": {
       "type": "object",
       "properties": {

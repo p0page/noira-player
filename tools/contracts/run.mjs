@@ -21,6 +21,8 @@ const dto = json('emby/models.schema.json').$defs;
 const bridge = json('bridge/messages.schema.json').$defs;
 const groups = { bridge, emby: dto };
 compatible(json('v1.json'), inventory(manifest, groups));
+assert.equal(manifest.fixtures.localSeekTarget, 'LocalSeekTarget');
+for (const fixture of Object.values(manifest.fixtures)) assert(Object.hasOwn(bridge, fixture), 'Missing fixture '+fixture);
 const rpc = Object.entries(manifest.rpc);
 const commands = rpc.map(([name])=>name);
 const types = new Set(Object.keys({...dto,...bridge}));

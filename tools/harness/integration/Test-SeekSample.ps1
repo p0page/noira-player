@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidatePattern('^xbox-[a-f0-9]{32}$')][string]$SessionFolder,
+    [Parameter(Mandatory)][ValidatePattern('^seek-[a-f0-9]{32}$')][string]$SessionFolder,
     [string]$SeekReference,
     [Parameter(Mandatory)][ValidatePattern('^[a-z0-9-]{1,32}$')][string]$SeekSample)
 $ErrorActionPreference = 'Stop'

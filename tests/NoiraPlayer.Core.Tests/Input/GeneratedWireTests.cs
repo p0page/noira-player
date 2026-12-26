@@ -9,6 +9,26 @@ namespace NoiraPlayer.Core.Tests.Input;
 public class GeneratedWireTests
 {
     [Fact]
+    public void Local_seek_target_preserves_order_and_64_bit_ticks()
+    {
+        var path = System.IO.Path.Combine(System.AppContext.BaseDirectory, "Contracts", "local-seek-target.json");
+        var target = JsonSerializer.Deserialize(System.IO.File.ReadAllBytes(path), BridgeJson.Default.LocalSeekTarget)!;
+        Assert.Equal("fixture-movie", target.ItemId);
+        Assert.Equal("fixture-cut", target.SourceId);
+        Assert.Equal("Test clip", target.Name);
+        Assert.Equal(new[] { 320_000_000L, 6_000_000_000L, 190_000_000L }, target.SeekTargets);
+    }
+
+    [Theory]
+    [InlineData("""{"itemId":"a","sourceId":"b","name":"Test clip"}""")]
+    [InlineData("""{"itemId":"a","sourceId":"b","name":"Test clip","seekTargets":[1,"2"]}""")]
+    [InlineData("""{"itemId":"a","sourceId":"b","name":"Test clip","seekTargets":[1,2.5]}""")]
+    public void Local_seek_target_requires_an_integer_seek_plan(string json)
+    {
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize(json, BridgeJson.Default.LocalSeekTarget));
+    }
+
+    [Fact]
     public void First_login_accepts_the_omitted_save_only_flag()
     {
         var path = System.IO.Path.Combine(System.AppContext.BaseDirectory, "Contracts", "login-first.json");

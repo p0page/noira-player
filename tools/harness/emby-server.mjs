@@ -11,6 +11,12 @@ const version = '4.10.3.0';
 const ps = (cwd,script) => execFileSync('pwsh.exe', ['-NoProfile','-NonInteractive','-Command',script],
   {cwd, encoding:'utf8', windowsHide:true, stdio:'pipe', timeout:15000}).trim();
 
+function readPassword(root, file) {
+  const password=ps(root,'$s=Get-Content -Raw '+file+'; [Net.NetworkCredential]::new("",(ConvertTo-SecureString $s.Trim())).Password');
+  if(!/^[A-F0-9]{64}$/.test(password)) throw Error('invalid-secret');
+  return password;
+}
+
 function prepare(root, port, initialize) {
   const file = join(root, 'data/config/system.xml');
   if (!Number.isInteger(port) || port<1024 || port>65534) throw Error('invalid-port');
@@ -36,9 +42,9 @@ function prepare(root, port, initialize) {
   return ready;
 }
 
-export function xboxLab(session) {
-  if (typeof session!=='string'||!/^xbox-[a-f0-9]{32}$/.test(session)) throw Error('invalid-xbox-session');
-  return join(lab,'../integration',session,'.private/emby');
+export function seekLab(session) {
+  if (typeof session!=='string'||!/^seek-[a-f0-9]{32}$/.test(session)) throw Error('invalid-seek-session');
+  return join(lab,'../integration',session);
 }
 
 export async function ensureLibraries(api, movies, media) {
@@ -59,12 +65,12 @@ export async function ensureLibraries(api, movies, media) {
   await ensureLibrary('NoiraMovies','movies',movies);
 }
 
-export async function withServer(config, action, initialize=false, xboxSession, {appLogin=false}={}) {
-  const root = xboxSession ? xboxLab(xboxSession) : lab;
+export async function withServer(config, action, initialize=false, seekSession, {appLogin=false}={}) {
+  const root = seekSession ? seekLab(seekSession) : lab;
   const {port,sample} = config;
   if (config.version!==version || !/^[A-F0-9]{64}$/.test(sample)) throw Error('invalid-pin');
   const media = join(root,'media'), movies = join(root,'movies');
-  const file = join(xboxSession ? movies : media,sample+'.mkv');
+  const file = join(seekSession ? movies : media,sample+'.mkv');
   const size = statSync(file).size;
   const ready = prepare(root, port, initialize);
   if(ps(root,'[Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port -contains '+port)!=='False')
@@ -97,8 +103,10 @@ export async function withServer(config, action, initialize=false, xboxSession, 
       throw Error('wrong-instance');
     verified=true;
     stage='credential';
-    const password=ps(root,'$s=Get-Content -Raw password.dpapi; [Net.NetworkCredential]::new("",(ConvertTo-SecureString $s.Trim())).Password');
-    if(!/^[A-F0-9]{64}$/.test(password)) throw Error('invalid-secret');
+    const password=readPassword(root,'password.dpapi');
+    // The isolated seek fixture always signs in with its own non-admin viewer.
+    const credentials = seekSession ? {username:'NoiraXbox',password:readPassword(root,'viewer.dpapi')} :
+      appLogin && !initialize ? {username:'NoiraLab',password} : undefined;
     if(!ready) {
       stage='wizard';
       await api('/Startup/User',{Name:'NoiraLab',Password:password});
@@ -111,12 +119,12 @@ export async function withServer(config, action, initialize=false, xboxSession, 
     headers['X-Emby-Token']=login.AccessToken;
     stage='library';
     mkdirSync(movies,{recursive:true});
-    await ensureLibraries(api, movies, xboxSession ? null : media);
+    await ensureLibraries(api, movies, seekSession ? null : media);
     stage='scan';
     if(initialize) await api('/Library/Refresh',{});
     let item;
     for(let i=0;i<(initialize?90:5);i++) {
-      const result=await api('/Items?Recursive=true&Fields=Path&IncludeItemTypes='+(xboxSession?'Movie':'Video')+'&SearchTerm='+sample);
+      const result=await api('/Items?Recursive=true&Fields=Path&IncludeItemTypes='+(seekSession?'Movie':'Video')+'&SearchTerm='+sample);
       item=result.Items.find(x=>x.Path?.toLowerCase()===file.toLowerCase());
       if(item) break;
       await sleep(500);
@@ -135,9 +143,7 @@ export async function withServer(config, action, initialize=false, xboxSession, 
       if(readSync(fd,prefix)!==prefix.length || !chunk.equals(prefix)) throw Error('bad-range');
     } finally { closeSync(fd); }
     stage='playback';
-    // Only a local packaged run needs to type these credentials into the normal UI.
-    return await action({url,headers,size,file,version,api,base,login,movies},
-      appLogin && !initialize && !xboxSession ? {username:'NoiraLab',password} : undefined);
+    return await action({url,headers,size,file,version,api,base,login,movies},credentials);
   } catch(e) {
     if(stage==='playback') throw e;
     throw Error('emby-'+stage+(/^http-\d+$/.test(e.message)?'-'+e.message:''));

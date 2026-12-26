@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {mkdtempSync,readFileSync,writeFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,sep} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -56,6 +56,20 @@ test('a single authorized metadata page creates private candidates and pins with
   await assert.rejects(discover(args,offline));
   await assert.rejects(discover(['hdr','40','--target','qa'],f));
   assert.equal(f.calls.length,4);
+});
+
+test('unbound historical candidates cannot occupy a new fixed slot',async t=>{
+  const f=fixture(t);
+  const pending=new URL('pending.json',f.directory);
+  const args=['--pin','sdr','pending','0'];
+  const old={name:'Example',itemId:'42',sourceId:'source'};
+  for(const selection of [undefined,'',123,'unbound']) {
+    writeFileSync(pending,JSON.stringify([{...old,selection}]));
+    await assert.rejects(discover(args,f),/unbound candidate/);
+  }
+  writeFileSync(pending,JSON.stringify([{...old,selection:targetId(old,f.login)}]));
+  assert.equal((await discover(args,f)).status,'pinned');
+  assert.equal(f.calls.length,0);
 });
 
 test('performance restart accepts an unplayed version or a recent matching position only',async t=>{

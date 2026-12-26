@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][guid]$Run,
-    [Parameter(Mandatory)][ValidatePattern('^xbox-[a-f0-9]{32}$')][string]$SessionFolder
+    [Parameter(Mandatory)][ValidatePattern('^seek-[a-f0-9]{32}$')][string]$SessionFolder
 )
 $ErrorActionPreference = 'Stop'
 try {
@@ -10,7 +10,7 @@ try {
     $package = Get-FixturePackage
     $id = $Run.ToString('N')
     $destination = Join-Path $env:LOCALAPPDATA "Packages\$($package.PackageFamilyName)\LocalState\fixture-$id.login"
-    $lab = Join-Path $PSScriptRoot "..\..\..\.private\integration\$SessionFolder\.private\emby"
+    $lab = Join-Path $PSScriptRoot "..\..\..\.private\integration\$SessionFolder"
     $secret = Get-Content -LiteralPath (Join-Path $lab 'viewer.dpapi') -Raw
     $payload = [Net.NetworkCredential]::new('', (ConvertTo-SecureString $secret.Trim())).Password
     if ($payload -cnotmatch '^[A-F0-9]{64}$') { throw 'Invalid lab login.' }

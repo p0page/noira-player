@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory)][guid]$Run,
     [Parameter(Mandatory, ParameterSetName='Fixture')][ValidateRange(1024,65535)][int]$Port,
     [ValidateSet('normal','navigation','controls','seek')][string]$Mode = 'normal',
-    [Parameter(Mandatory, ParameterSetName='Seek')][ValidatePattern('^xbox-[a-f0-9]{32}$')][string]$SessionFolder,
+    [Parameter(Mandatory, ParameterSetName='Seek')][ValidatePattern('^seek-[a-f0-9]{32}$')][string]$SessionFolder,
     [Parameter(Mandatory, ParameterSetName='Seek')][ValidatePattern('^[a-z0-9-]{1,32}$')][string]$SeekSample
 )
 $ErrorActionPreference = 'Stop'
@@ -51,7 +51,7 @@ $protected = $false
 try {
     if ($Mode -eq 'seek') {
         $work = Join-Path $PSScriptRoot "..\..\.private\integration\$SessionFolder"
-        $cfg = Get-Content -LiteralPath "$work\.private\emby\lab.local.json" -Raw | ConvertFrom-Json
+        $cfg = Get-Content -LiteralPath "$work\lab.local.json" -Raw | ConvertFrom-Json
         if ($cfg.port -notmatch '^\d{4,5}$' -or $cfg.version -notmatch '^\d+(\.\d+){3}$') { throw 'Invalid lab.' }
         $Port = $cfg.port
         if ($Port -lt 1024 -or $Port -gt 65535) { throw 'Invalid lab port.' }

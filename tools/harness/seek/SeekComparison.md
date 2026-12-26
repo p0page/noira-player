@@ -1,14 +1,16 @@
 # Xbox 与 PC 定位恢复对照
 
-本页保留历史实验方法和结论。当前验证入口与适用范围见[测试手册](../README.md)。
+本页说明如何在 PC 上复测定位恢复，并保留历次 Xbox 和 PC 实验结论。当前验证入口与适用范围见[测试手册](../README.md)。
 
 首轮用原生库相同的 Debug 驱动判断长定位是否集中在纯 DV5。第二轮把计时加入独立的原生诊断构建，并在不带探针的 Release 原生库上验收。
 
 手柄合并窗口的历史依据、预滚中注入网络故障的对照方法和结果见[手柄定位与弱网对照](SeekNetwork.md)。
 
-## 本地定位专项
+## PC 本地定位专项
 
-先按 [集成说明](../integration/README.md)准备本地 Emby 以及当前工作树的普通 PC Debug 布局。此实验的临时服务使用专用局域网，仅限自己的设备。把片源清单放到 `.private/integration/comparison.local.json`，不提交路径和媒体。每个片段长于 100 秒，实际只要求开头约 90 秒包含足够的关键帧。使用本地已配置的 Emby 样片或无重编码的独立 MKV。以下仅为配置格式，路径由维护者指定。
+先按[本地 Emby 实验](../../../docs/qa/local-emby-lab.md)完成初始化，再按[集成说明](../integration/README.md)准备当前工作树的普通 PC Debug 布局和回环权限。实验只通过 `127.0.0.1` 访问独立的临时 Emby 实例，沿用禁用远程访问、禁用 UPnP 和限制本地子网为回环的配置。Emby 自身可能使用通配监听地址，无需放行防火墙入站访问。无需 Xbox 或局域网地址。
+
+在 `.private/integration/comparison.local.json` 列出至少两个不同的本地 MKV，标签不能重复。每个片段长于 100 秒，开头约 90 秒应有足够的关键帧。脚本会复制片段并校验哈希。不要提交路径、媒体或会话文件。
 
 ```json
 [
@@ -18,17 +20,18 @@
 ```
 
 ```powershell
-$integration = './tools/harness/integration'
 $manifest = '.private/integration/comparison.local.json'
-& "$integration/Start-XboxEmby.ps1" -Console $env:NOIRA_XBOX -Address $env:NOIRA_PC -Comparison $manifest
+& ./tools/harness/integration/Start-SeekEmby.ps1 -Comparison $manifest
 ```
 
-等待 `Ready for console`，在另一终端输入服务打印的会话目录名。服务开放约 25 分钟，提前结束时创建 stop 文件。若有同一片源、同一组目标的完整预滚原始日志，可给 `Test-SeekSample.ps1` 加 `-SeekReference $reference`。
+服务默认使用端口 18942，可用 `-Port` 指定其他空闲端口。等待 `Ready for PC seek comparison`，在另一终端输入脚本打印的 `SessionFolder` 值。服务最长等待约 25 分钟。下例按清单标签分别执行，结束时创建 `stop` 文件关闭服务。若有同一片源、同一组目标的完整预滚原始日志，可给 `Test-SeekSample.ps1` 加 `-SeekReference $reference`。
 
 ```powershell
 $session = Read-Host 'SessionFolder'
 try {
-    & ./tools/harness/integration/Test-SeekSample.ps1 -SessionFolder $session -SeekSample dv5
+    foreach ($label in 'dv5','hdr10') {
+        & ./tools/harness/integration/Test-SeekSample.ps1 -SessionFolder $session -SeekSample $label
+    }
 } finally {
     New-Item -ItemType File -Path ".private/integration/$session/stop" -Force
 }

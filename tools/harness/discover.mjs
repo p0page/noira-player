@@ -136,10 +136,10 @@ export async function discover(args,{directory=dir,account=readAccount,request=f
     try {
       const rows=JSON.parse(readFileSync(new URL(file+'.json',directory),'utf8'));
       const pick=Array.isArray(rows)&&rows[Number(index)];
-      if(!identifiable(pick)) throw Error();
+      if(!identifiable(pick)||typeof pick.selection!=='string'||!/^[0-9A-F]{64}$/.test(pick.selection)) throw Error();
       writeFileSync(new URL(slot+'-fixed.json',directory),JSON.stringify(pick),{flag:'wx'});
       return {status:'pinned',slot};
-    } catch { throw Error('Missing candidate or existing fixed selection'); }
+    } catch { throw Error('Missing or unbound candidate, or existing fixed selection'); }
   }
   if(args.at(-2)!=='--target'||args.at(-1)!=='qa') throw Error('Discovery requires --target qa');
   const flags=args.slice(0,-2);

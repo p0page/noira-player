@@ -32,6 +32,7 @@
   <ItemGroup>
     <None Include="../../contracts/playback-diagnostics.json" Link="Contracts/playback-diagnostics.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../contracts/login-first.json" Link="Contracts/login-first.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../contracts/local-seek-target.json" Link="Contracts/local-seek-target.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../contracts/route.json" Link="Contracts/route.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../contracts/servers.json" Link="Contracts/servers.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../contracts/playback-info.json" Link="Contracts/playback-info.json" CopyToOutputDirectory="PreserveNewest" />

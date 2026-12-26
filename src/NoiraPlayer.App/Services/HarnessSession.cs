@@ -4,6 +4,7 @@ using System.IO;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Web.WebView2.Core;
+using NoiraPlayer.Core.Contracts;
 using NoiraPlayer.Core.Emby;
 using NoiraPlayer.Core.Input;
 using Windows.Storage;
@@ -44,25 +45,19 @@ namespace NoiraPlayer.App.Services
                 Mark("cold-start");
                 try
                 {
-                    using var doc = JsonDocument.Parse(File.ReadAllBytes(Path.ChangeExtension(_trace, "target.json")));
-                    var target = doc.RootElement;
-                    Item = Field(target, "itemId");
-                    Source = Field(target, "sourceId");
+                    var target = JsonSerializer.Deserialize(File.ReadAllBytes(Path.ChangeExtension(_trace, "target.json")),
+                        BridgeJson.Default.LocalSeekTarget) ?? throw new InvalidDataException();
+                    if (target.ItemId == null || !System.Text.RegularExpressions.Regex.IsMatch(target.ItemId, @"\A[a-zA-Z0-9_-]{1,128}\z") ||
+                        string.IsNullOrEmpty(target.SourceId) || target.Name is not { Length: >= 1 and <= 250 } ||
+                        target.SeekTargets is not { Count: >= 2 and <= 24 } ||
+                        target.SeekTargets.Exists(tick => tick <= 0 || tick > TimeSpan.FromMinutes(10).Ticks))
+                        throw new InvalidDataException();
+                    Item = target.ItemId;
+                    Source = target.SourceId;
+                    _title = target.Name;
+                    SeekTargets = target.SeekTargets.ToArray();
                     _labPort = port;
-                    var plan = target.GetProperty("seekTargets");
-                    if (plan.GetArrayLength() is < 2 or > 24) throw new InvalidDataException();
-                    var targets = new long[plan.GetArrayLength()];
-                    var index = 0;
-                    foreach (var entry in plan.EnumerateArray())
-                    {
-                        var tick = entry.GetInt64();
-                        if (tick <= 0 || tick > TimeSpan.FromMinutes(10).Ticks) throw new InvalidDataException();
-                        targets[index++] = tick;
-                    }
-                    SeekTargets = targets;
-                    _title = Field(target, "name");
-                    LocalSeek = System.Text.RegularExpressions.Regex.IsMatch(Item, @"\A[a-zA-Z0-9_-]{1,128}\z")
-                        && Source.Length > 0 && _title.Length > 0 && _title.Length <= 250;
+                    LocalSeek = true;
                 }
                 catch (Exception) { LocalSeek = false; }
                 if (!LocalSeek) Mark("target-failed");
@@ -102,10 +97,6 @@ namespace NoiraPlayer.App.Services
                 throw;
             }
         }
-
-        private static string Field(JsonElement value, string name) =>
-            value.TryGetProperty(name, out var field) && field.ValueKind == JsonValueKind.String
-                ? field.GetString() ?? "" : "";
 
         public static void Mark(string stage)
         {

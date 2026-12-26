@@ -1,7 +1,11 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {mkdtempSync,readFileSync,readdirSync,rmSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
 import {compare,timing} from './seek/compare-seeks.mjs';
-import {plan} from './seek/seek-plan.mjs';
+import {plan,buildPlans} from './seek/seek-plan.mjs';
+import {prepareSelections} from './integration/serve-seek.mjs';
 import {checkStages,checkAgainstReference,checkSeeks,summarizePairs} from './seek/check-seeks.mjs';
 
 const sample={codec:'hevc',width:3840,height:2160,profile:0,pq:true,rate:24,
@@ -21,6 +25,52 @@ const trace=[
 test('seek plan balances the order and requires room before the next keyframe',()=>{
   assert.deepEqual(sample.plan.map(p=>p.depth),[8,62,8,62,62,8,62,8]);
   assert.throws(()=>plan([0,16,17,34,35,55,56,73,74],24));
+});
+
+test('the PC seek fixture writes only the planned viewer targets, in plan order',async t=>{
+  const work=mkdtempSync(join(tmpdir(),'Noira-seek-'));
+  t.after(()=>rmSync(work,{recursive:true,force:true}));
+  const movies=join(work,'movies');
+  const plans=['first','second'].map((label,i)=>({label,hash:String(i).repeat(64),
+    plan:plan([0,16,34,55,73,89],24,62-i)}));
+  const credentials={username:'NoiraXbox',password:'test-viewer'};
+  const user={Id:'7',HasPassword:true,Policy:{IsAdministrator:false}};
+  const items=plans.map(({hash},i)=>({Id:String(10+i),Path:join(movies,hash+'.mkv')}));
+  const api=async (path,body)=>{
+    if(path==='/Users/New') {
+      assert.deepEqual(body,{Name:credentials.username,Password:credentials.password});
+      return user;
+    }
+    if(path==='/Users/AuthenticateByName'){
+      assert.deepEqual(body,{Username:credentials.username,Pw:credentials.password});
+      return {User:user};
+    }
+    if(path.startsWith('/Users/7/Items?')) return {Items:items.toReversed()};
+    const item=items.find(m=>path==='/Users/7/Items/'+m.Id);
+    assert(item);
+    return {...item,Name:'Movie '+item.Id,MediaSources:[{Id:'source-'+item.Id}]};
+  };
+  const prepare=()=>prepareSelections(work,plans,{api,movies},credentials);
+  user.Policy.IsAdministrator=true;
+  await assert.rejects(prepare(),/non-admin/);
+  assert.deepEqual(readdirSync(work),[]);
+  user.Policy.IsAdministrator=false;
+  await prepare();
+  assert.deepEqual(readdirSync(work).sort(),['first.selection.json','second.selection.json']);
+  const schema=JSON.parse(readFileSync(new URL('../../contracts/bridge/messages.schema.json',import.meta.url)));
+  for(const [i,{label,plan}] of plans.entries()){
+    const id=items[i].Id;
+    const pin=JSON.parse(readFileSync(join(work,label+'.selection.json')));
+    assert.deepEqual(Object.keys(pin).sort(),schema.$defs.LocalSeekTarget.required.toSorted());
+    assert.deepEqual(pin,
+      {itemId:id,sourceId:'source-'+id,name:'Movie '+id,seekTargets:plan.map(p=>p.target)});
+  }
+});
+
+test('the seek comparison rejects a single clip or unsafe paths before probing media',()=>{
+  assert.throws(()=>buildPlans('',[{}]),/distinct/);
+  assert.throws(()=>buildPlans('',[{hash:'A'.repeat(64),label:'../escape'},{}]),/Invalid clip/);
+  assert.throws(()=>buildPlans('',[{hash:'../movie',label:'valid'},{}]),/Invalid clip/);
 });
 
 test('seek report counts complete pairs and drops both sides of a contaminated pair',()=>{
