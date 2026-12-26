@@ -96,7 +96,7 @@ test('native source switch needs alternate bytes, advancing new video and audio,
   const events=['stream-alt'];
   const reports=[{kind:'start',source:'fixture-source'},{kind:'progress',source:'fixture-alt',ticks:270000000},
     {kind:'stopped',source:'fixture-alt',ticks:283000000}];
-  const lines=['1 source-picker 270000000',...[1,2,3].map(i=>
+  const lines=['1 source-picker 270000000','2 source-unobscured',...[1,2,3].map(i=>
     (i*450)+' source-clock 320 '+(270000000+i*4500000)+' '+(270000000+i*4500000)+' '+(i*12))];
   const observation={data:['t 1000 0',...Array.from({length:28},(_,i)=>{
     const frame=824+i;
@@ -109,7 +109,7 @@ test('native source switch needs alternate bytes, advancing new video and audio,
   assert.ok(!verify(lines,events,reports.slice(0,-1)));
   assert.ok(!verify(lines,events,reports.map(r=>({...r,ticks:0}))));
   assert.ok(!verify(lines,events,[...reports.slice(0,-1),{...reports.at(-1),source:'fixture-source'}]));
-  for(const fault of [lines.map(l=>l.replace('320 ','640 ')),[...lines.slice(0,3),lines[2]],
+  for(const fault of [lines.filter(l=>!l.endsWith(' source-unobscured')),lines.map(l=>l.replace('320 ','640 ')),[...lines.slice(0,3),lines[2]],
     ['1 source-picker 100000000',...lines.slice(1)]])
     assert.ok(!verify(fault,events,reports));
 });

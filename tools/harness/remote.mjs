@@ -2,18 +2,18 @@
 // and release-evidence owns the verdict. No app-side login payload or target files.
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { restartAllowed } from './discover.mjs';
+import { playbackProgress } from './discover.mjs';
 import { driveRelease } from './release-driver.mjs';
-import { assessPlayback, assessRoutes, interruptedPosition } from './release-evidence.mjs';
+import { assessPlayback, assessRoutes, firstStopPosition, interruptedPosition } from './release-evidence.mjs';
 import { withAppMovie, assessAppMovie } from './app-movies.mjs';
 import { digest, packageFiles, targetId } from './identity.mjs';
 
-function observe(dir,pid,scenario){
+function observe(dir,pid,scenario,signal){
   const mode=({pq:'marked-pq',marked:'marked',soak:'soak',tracks:'tracks'})[scenario]??'natural';
   return new Promise(resolve=>execFile(join(dir,scenario==='pq'?'observer-pq.exe':'observer.exe'),[String(pid),mode],
-    {timeout:scenario==='soak'?850000:210000,maxBuffer:16000000,windowsHide:true},(error,stdout)=>resolve({
+    {signal,timeout:scenario==='soak'?850000:210000,maxBuffer:16000000,windowsHide:true},(error,stdout)=>resolve({
       error:error?'observer-failed':null,data:stdout.trim().split(/\r?\n/)})));
 }
 
@@ -28,16 +28,20 @@ export async function exercise({root,dir,pkg,account,category,scenario,switchRou
   const run=randomUUID().replaceAll('-','');
   const qa=qaLogin(account);
   const routes=scenario==='routes', local=!!scenario&&!routes;
-  let restorePending=false;
+  const performance=process.env.NOIRA_PERF_SAMPLE==='1';
+  let restorePending=false,expectedTicks,serverTicks,onFirstStop,authorizeRestart;
   const gap=reason=>({attempt:run,status:'unverified',reason,...(restorePending?{restorePending}:{})});
   const play=async(target,port,login=qa)=>{
     let capture;
     if(!login) return {release:gap('missing-qa-primary')};
     const previous=local&&qa?{username:qa.username,serverUrl:qa.serverUrl,lines:qa.lines}:undefined;
     if(switchRoute&&login.lines.length>1) login={...login,alternate:login.lines[1]};
-    const app=await driveRelease({run,...pkg,login,previous,target,scenario,category,port,performance:process.env.NOIRA_PERF_SAMPLE==='1',
-      onCapture:({pid})=>{capture=observe(dir,pid,scenario);}});
+    const observer=new AbortController();
+    const app=await driveRelease({run,...pkg,login,previous,target,scenario,category,port,performance,expectedTicks,serverTicks,onFirstStop,authorizeRestart,
+      onCapture:({pid})=>{capture=observe(dir,pid,scenario,observer.signal);}});
     restorePending=app.restorePending===true || app.reason==='restore-failed';
+    // If UI control is lost, do not wait for the remaining soak or close the user's app.
+    if(app.status!=='pass') observer.abort();
     const observation=capture?await capture:{error:'capture-not-started',data:[]};
     if(app.status!=='pass'){
       if(app.lines?.some(l=>/ (dv5-disabled|route-rollback|dv5-conversion-failed)$/.test(l)))
@@ -81,22 +85,47 @@ export async function exercise({root,dir,pkg,account,category,scenario,switchRou
       if(existsSync(previousFile)) {
         try { previous=JSON.parse(readFileSync(previousFile,'utf8')); } catch { /* No verified prior stop. */ }
       }
-      if(process.env.NOIRA_PERF_SAMPLE==='1'){
+      let progress;
+      try { progress=await playbackProgress(account,target,previous); }
+      catch { return gap('server-progress-unavailable'); }
+      if(!progress||performance&&!progress.restartEligible) return gap('unmatched-server-progress');
+      serverTicks=progress.ticks;
+      expectedTicks=performance?0:serverTicks;
+      const pinned=()=>{
+        const pin=JSON.parse(readFileSync(fixed,'utf8'));
+        return pin.selection===selection&&targetId(pin,qa)===selection;
+      };
+      if(performance) authorizeRestart=async()=>{
         try {
-          if(!await restartAllowed(account,target,previous)) return gap('unmatched-server-progress');
-        } catch { return gap('server-progress-unavailable'); }
-      }
+          const current=await playbackProgress(account,target,previous);
+          return current?.restartEligible&&current.ticks===serverTicks&&pinned();
+        } catch { return false; }
+      };
+      const save=(stage,fields)=>{
+        const temporary=previousFile+'.'+run+'.tmp';
+        writeFileSync(temporary,JSON.stringify({selection,run,stage,...fields}),{flag:'wx'});
+        renameSync(temporary,previousFile);
+      };
+      let staged=false;
+      onFirstStop=app=>{
+        const ticks=firstStopPosition(app,qa,target,expectedTicks);
+        if(!ticks||!pinned()) return;
+        save('first-stop',{lastTestTicks:ticks});
+        staged=true;
+      };
       raw=await play(target);
       if(!restorePending){
-        if(selection!==targetId(JSON.parse(readFileSync(fixed,'utf8')),qa)) return gap('selection-changed');
-        if(raw.release.startTicks>0) raw.release.previousTestPosition=previous?.selection===selection&&
-          Number.isSafeInteger(previous.lastTestTicks)&&Math.abs(raw.release.startTicks-previous.lastTestTicks)<=2e7&&
-          (previous.interruptedAt===undefined||Number.isSafeInteger(previous.interruptedAt)&&
-            Date.now()>=previous.interruptedAt&&Date.now()-previous.interruptedAt<30*60*1000);
-        if(raw.release.status==='pass'&&raw.release.stops&&raw.release.lastTicks>0){
-          writeFileSync(previousFile,JSON.stringify({selection,lastTestTicks:raw.release.lastTicks,run}));
-        } else if(raw.interrupted){
-          writeFileSync(previousFile,JSON.stringify({selection,...raw.interrupted,run}));
+        if(!pinned()) return gap('selection-changed');
+        raw.release.firstStopRecorded=staged;
+        if(raw.release.startTicks>0) {
+          raw.release.previousTestPosition=!!progress.stage;
+          raw.release.previousStage=progress.stage;
+        }
+        if(raw.release.status==='pass'&&raw.release.stops&&raw.release.lastTicks>0&&
+           (!switchRoute||raw.release.route?.status==='pass')){
+          save('complete',{lastTestTicks:raw.release.lastTicks,restartEligible:progress.restartEligible});
+        } else if(!staged&&raw.interrupted){
+          save('interrupted',raw.interrupted);
         }
       }
     }

@@ -1,7 +1,7 @@
 // Bind app-emitted facts to the actual process. The script's expected values never enter Noira.
 import { readFileSync } from 'node:fs';
 import { digest } from './identity.mjs';
-import { summarize, windowEvidence } from './remote-evidence.mjs';
+import { coherentClocks, summarize, windowEvidence } from './remote-evidence.mjs';
 import { hostname } from 'node:os';
 
 const schema=JSON.parse(readFileSync(new URL('../../contracts/playback-diagnostics.json',import.meta.url)));
@@ -130,7 +130,9 @@ export function interruptedPosition(app,login,target,now=Date.now()) {
      !active(rows.findLast(e=>e.name==='session'&&e.seq<open.seq),login,login.serverUrl)) return;
   const actions=app.actions?.filter(a=>a.t<=start.t);
   if(!sequence(actions,['play-click','seek-right','seek-right','seek-left'])) return;
-  const last=samples(rows.filter(e=>e.id===1&&e.seq>open.seq&&e.seq<origin.seq)).at(-1);
+  const preceding=samples(rows.filter(e=>e.id===1&&e.seq>open.seq&&e.seq<origin.seq)).slice(-3);
+  if(preceding.length<3||!coherentClocks(preceding)) return;
+  const last=preceding.at(-1);
   if(!last||last.state!=='Playing'||last.audio<=0||!num(origin.args[0])||origin.t-last.t>=1000||
      now<start.t||now-last.t>=30*60*1000||Math.abs(last.audio-Number(origin.args[0]))>2e7) return;
   return {lastTestTicks:last.audio,interruptedAt:last.t};
@@ -143,6 +145,29 @@ function receipted(rows,id,last) {
   return r.name==='stop-report'?r.args[0]==='accepted':id>=2&&id<last&&+r.args[0]===id+1;
 }
 
+// Before a second open can fail, retain proof of the first accepted stop.
+// The last paired sample is an estimate. Only a fresh server read can confirm it.
+export function firstStopPosition(app,login,target,expectedTicks) {
+  const groups=diagnostics(app.lines,app.starts,app.version);
+  if(groups?.length!==1||!sequence(app.actions,['source-select','play-click','back','return-focus','return-key'])) return;
+  const [rows]=groups, opened=rows.filter(r=>r.name==='open');
+  if(opened.length!==1||opened[0].id!==1||!actualSource(opened[0],login,target,login.serverUrl)||
+    +opened[0].args[4]!==expectedTicks||!active(rows.findLast(r=>r.name==='session'&&r.seq<opened[0].seq),login,login.serverUrl)||
+    !receipted(rows,1,1)) return;
+  const first=rows.filter(e=>e.id===1), stop=first.find(e=>e.name==='stop-report');
+  const returned=first.find(e=>e.name==='returned'), clocks=samples(first);
+  const last=clocks.at(-1), tail=clocks.slice(-3);
+  if(!returned||tail.length<3||tail.some(s=>s.state!=='Playing')||!coherentClocks(tail)||
+     !atPosition(clocks[0],expectedTicks)||last.t>Math.min(stop.t,returned.t)||last.audio<=expectedTicks||
+     Math.abs(app.actions.find(a=>a.action==='back').t-last.t)>2000) return;
+  return last.audio;
+}
+
+function atPosition(sample,ticks,tolerance=2e7) {
+  return Number.isSafeInteger(ticks)&&ticks>=0&&Math.abs(sample.audio-ticks)<=tolerance&&
+    Math.abs(sample.video-ticks)<=tolerance;
+}
+
 // Check UI, authorization and the new stream for each direction independently.
 export function roundTrip(rows,actions,login,observation){
   if(rows.some(e=>e.name==='route-rollback')) return failure('route-rolled-back');
@@ -151,6 +176,11 @@ export function roundTrip(rows,actions,login,observation){
     return missing('route-input-or-output');
   const replay=rows.find(e=>e.name==='open'&&e.id===2);
   if(!replay) return missing('route-replay');
+  const replayClocks=samples(rows.filter(e=>e.id===2)).filter(s=>s.state==='Playing');
+  if(replayClocks.length<5) return missing('route-replay-samples');
+  if(!coherentClocks(replayClocks)||!atPosition(replayClocks[0],+replay.args[4],1.5e7))
+    return failure('route-replay-clock');
+  let previous=replayClocks.at(-1);
   for(const id of [3,4]){
     const url=id===3?login.alternate:login.serverUrl;
     const group=rows.filter(e=>e.id===id);
@@ -162,15 +192,14 @@ export function roundTrip(rows,actions,login,observation){
        check.args[0]!==tag(check,endpoint(url))||commit.args[0]!==check.args[0]||
        !active(open,login,url)||open.args.slice(5).join()!==replay.args.slice(5).join())
       return failure('route-target-or-tracks');
-    const previous=samples(rows.filter(e=>e.id===id-1&&e.seq<open.seq)).at(-1);
     const clocks=samples(group).filter(s=>s.state==='Playing'&&s.t>=commit.t);
     const first=clocks[0],last=clocks.at(-1);
     if(!previous||!first||clocks.length<5||last.t-first.t<1900) return missing('route-clock-samples');
-    const ticks=+open.args[4], advance=last.audio-first.audio, delta=ticks-previous.audio;
+    const ticks=+open.args[4], delta=ticks-previous.audio;
     if(previous.t>=open.t||delta< -2e6||delta>(open.t-previous.t)*10000+2e6||
-       Math.abs(first.audio-ticks)>(first.t-open.t)*10000+2e7||
-       Math.abs(first.video-first.audio)>2e7||advance<=0||last.audio<=previous.audio||
-       advance>(last.t-first.t)*10000+2e7||last.video<=first.video) return failure('route-clock');
+       !coherentClocks(clocks)||!atPosition(first,ticks)||last.audio<=previous.audio)
+      return failure('route-clock');
+    previous=last;
     const signal=windowEvidence(observation.data,first.t,last.t);
     if(signal.changes<10 || signal.videoGapMs>=250 || signal.audibleMs<100) return missing('route-output');
   }
@@ -201,8 +230,8 @@ export function assessPlayback({app,login,target,category,scenario,observation,r
      returned[1].id!==opens.at(-1).id||returned[1].seq<=opens.at(-1).seq) return reject(missing('two-returns-required'));
   const stops=opens.every(o=>receipted(rows,o.id,opens.length)&&
     rows.find(r=>r.id===o.id&&r.name.startsWith('stop-'))?.seq>o.seq);
-  const detailPath=sequence(actions,['launched','search-entry','search','card-click','play-click','pause','resume',
-    'seek-right','seek-right','seek-left','back','return-focus','return-key','replay-click','back','return-focus','return-key','returned','stopped']);
+  const detailPath=sequence(actions,['launched','search-entry','search','card-click','source-select','play-click','pause','resume',
+    'seek-right','seek-right','seek-left','back','return-focus','return-key','source-select','replay-click','back','return-focus','return-key','returned','stopped']);
   if(!detailPath) return reject(missing('external-detail-path'));
   const action=name=>actions.find(a=>a.action===name)?.t;
   const find=name=>rows.find(e=>e.name===name);
@@ -211,6 +240,7 @@ export function assessPlayback({app,login,target,category,scenario,observation,r
       rows.filter(e=>e.name==='seek-start').length!==1) return reject(missing('input-correlation'));
   const first=samples(rows.filter(e=>e.id===1)), replay=samples(rows.filter(e=>e.id===2)).filter(e=>e.state==='Playing');
   if(!first.length||!replay.length||!find('seek-origin')) return reject(missing('missing-clocks'));
+  if(!atPosition(first[0],+opens[0].args[4])) return reject(failure('initial-position'));
   const stop=first.at(-1).audio;
   if(stop<=0||+opens[1].args[4]<=0||Math.abs(+opens[1].args[4]-stop)>2e7) return reject(failure('resume-position'));
   const lines=[];

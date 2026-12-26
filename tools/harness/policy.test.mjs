@@ -25,7 +25,7 @@ test('a test-only change schedules its actual worker, even outside full regressi
 const plan=select(['src/NoiraPlayer.App/MainPage.xaml.cs']);
 const reports=plan.cases.map(name=>({case:name,run:'r',build:'b',status:'pass',evidence:true,
   environment:({'core-dotnet':'offline','focus-logic':'logic','focus-web':'browser','focus-native':'native-policy','remote-base':'remote-emby','remote-hdr':'remote-emby'})[name]??'local-emby',
-  validated:true,actualPackage:true,detailPath:true,internal:true,external:true,input:'external-ui',
+  migratedRoute:true,isolatedExpiry:true,validated:true,actualPackage:true,detailPath:true,internal:true,external:true,input:'external-ui',
   results:[{}],category:({'remote-base':'sdr','remote-hdr':'hdr'})[name],resume:true,stops:true,platform:'windows',
   attempt:'test',configuration:'Release',identityVerified:true,sessionVerified:true,packageHash:'b'}));
 const evaluate=rows=>gate(plan,rows,'b','r').status;
@@ -66,4 +66,12 @@ test('focus layers are additive without relaxing playback evidence',()=>{
   const logic=select([],{single:'focus-logic'});
   assert.deepEqual(logic.cases,['focus-logic','focus-native']);
   assert.equal(gate(logic,reports.filter(r=>r.case!=='focus-logic'),'b','r').status,'unverified');
+});
+
+test('route proof includes both current storage and the independent migrated account',()=>{
+  const row={run:'r',build:'b',case:'routes-bridge',evidence:true,environment:'bridge-loopback',
+    status:'pass',validated:true,migratedRoute:true,isolatedExpiry:true};
+  const check=change=>gate({cases:[row.case]},[{...row,...change}],'b','r').status;
+  assert.equal(check({}),'pass');
+  for(const key of ['migratedRoute','isolatedExpiry']) assert.equal(check({[key]:false}),'unverified');
 });

@@ -385,6 +385,7 @@ namespace
 
     bool IsInstrumentedAvioEnabled() noexcept
     {
+#ifdef NOIRA_HEADLESS_MEDIA_TEST
         char* value = nullptr;
         size_t valueLength = 0;
         if (_dupenv_s(&value, &valueLength, "NOIRAPLAYER_NATIVE_INSTRUMENTED_AVIO") != 0)
@@ -395,10 +396,14 @@ namespace
         auto enabled = value == nullptr || std::string_view(value) != "0";
         std::free(value);
         return enabled;
+#else
+        return true;
+#endif
     }
 
     bool IsDemuxReadRecoveryEnabled() noexcept
     {
+#ifdef NOIRA_HEADLESS_MEDIA_TEST
         char* value = nullptr;
         size_t valueLength = 0;
         if (_dupenv_s(&value, &valueLength, "NOIRAPLAYER_QA_DISABLE_DEMUX_READ_RECOVERY") != 0)
@@ -409,6 +414,9 @@ namespace
         auto disabled = value != nullptr && std::string_view(value) == "1";
         std::free(value);
         return !disabled;
+#else
+        return true;
+#endif
     }
 
     void SetFfmpegOption(AVDictionary** options, char const* name, char const* value)

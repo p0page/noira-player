@@ -4,7 +4,7 @@ import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,sep} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {discover,restartAllowed} from './discover.mjs';
+import {discover,playbackProgress} from './discover.mjs';
 import {targetId} from './identity.mjs';
 
 function fixture(t) {
@@ -61,18 +61,25 @@ test('a single authorized metadata page creates private candidates and pins with
 test('performance restart accepts an unplayed version or a recent matching position only',async t=>{
   const f=fixture(t),account=f.account(),target={name:'movie',itemId:'42',sourceId:'source'};
   target.selection=targetId(target,f.login);
-  const receipt={selection:target.selection,lastTestTicks:640000000};
-  const check=(ticks,r=receipt)=>restartAllowed(account,target,r,async(url,options)=>{
+  const receipt={selection:target.selection,lastTestTicks:640000000,stage:'complete',run:'a'.repeat(32),restartEligible:true};
+  const read=(ticks,r=receipt)=>playbackProgress(account,target,r,async(url,options)=>{
     const response=await f.request(url,options);
     if(!url.includes('/Items/42?')) return response;
     const item=await response.json();
     item.UserData.PlaybackPositionTicks=ticks;
     return {ok:true,json:async()=>item};
   });
+  const check=async(...args)=>(await read(...args))?.restartEligible===true;
+  for(const stage of ['first-stop','interrupted']){
+    const r=await read(640000000,{...receipt,stage,interruptedAt:Date.now()});
+    assert.equal(r.stage,stage);
+    assert.equal(r.restartEligible,false);
+  }
+  assert.deepEqual(await read(640000000,null),{ticks:640000000,stage:undefined,restartEligible:false});
   assert.equal(await check(0,null),true);
   assert.equal(await check(640000000,null),false);
   assert.equal(await check(620000000),true);
-  assert.equal(await check(640000000,{...receipt,interruptedAt:Date.now()}),false);
+  assert.equal(await check(640000000,{...receipt,restartEligible:false}),false);
   assert.equal(await check(660000001),false);
   assert.equal(await check(640000000,{...receipt,selection:'foreign'}),false);
   delete target.selection;

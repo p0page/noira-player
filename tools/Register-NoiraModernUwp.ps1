@@ -246,18 +246,6 @@ foreach ($requiredFile in @(
     }
 }
 
-if (!$ValidateOnly -and $useDefaultLayout) {
-    $registeredLayout = Join-Path $layoutRoot 'NativeAot'
-    if (Test-Path -LiteralPath $registeredLayout) {
-        Assert-NoiraLayout $registeredLayout
-        Assert-NoiraStopped
-        Remove-Item -LiteralPath $registeredLayout -Recurse -Force
-    }
-    [IO.Directory]::Move($LayoutDirectory, $registeredLayout)
-    $LayoutDirectory = $registeredLayout
-    $manifestPath = Join-Path $LayoutDirectory 'AppxManifest.xml'
-}
-
 $report = [ordered]@{
     configuration = $Configuration
     platform = $Platform
@@ -288,8 +276,36 @@ $installedPackages = @(Get-AppxPackage -Name $packageName)
 $sameVersionPackages = @($installedPackages |
     Where-Object { $null -ne $_.Version -and ([version]$_.Version) -eq $packageVersion })
 
-Assert-NoiraStopped
-Add-AppxPackage -Register $manifestPath
+# Keep the previous layout intact until Windows accepts the replacement.
+$backup = $null
+$staged = $report.layoutDirectory
+try {
+    if ($useDefaultLayout) {
+        $registeredLayout = Join-Path $layoutRoot 'NativeAot'
+        if (Test-Path -LiteralPath $registeredLayout) {
+            Assert-NoiraLayout $registeredLayout
+            Assert-NoiraStopped
+            $backup = Join-Path $layoutRoot "Previous-$([guid]::NewGuid().ToString('N'))"
+            [IO.Directory]::Move($registeredLayout, $backup)
+        }
+        [IO.Directory]::Move($staged, $registeredLayout)
+        $report.layoutDirectory = $registeredLayout
+        $report.manifestPath = Join-Path $registeredLayout 'AppxManifest.xml'
+    }
+    Assert-NoiraStopped
+    Add-AppxPackage -Register $report.manifestPath
+}
+catch {
+    if ($backup -and (Test-Path -LiteralPath $backup)) {
+        # Never move an active layout. A new instance may have started during registration.
+        Assert-NoiraStopped
+        if ($report.layoutDirectory -eq $registeredLayout) {
+            [IO.Directory]::Move($registeredLayout, $staged)
+        }
+        [IO.Directory]::Move($backup, $registeredLayout)
+    }
+    throw
+}
 
 $package = Get-AppxPackage -Name $packageName | Where-Object {
     ([version]$_.Version) -eq $packageVersion -and $_.InstallLocation -and
@@ -297,6 +313,11 @@ $package = Get-AppxPackage -Name $packageName | Where-Object {
 } | Select-Object -First 1
 if ($null -eq $package) {
     throw "Could not verify the registered package version and layout: $packageName"
+}
+
+if ($backup) {
+    Assert-NoiraLayout $backup
+    Remove-Item -LiteralPath $backup -Recurse -Force
 }
 
 $appUserModelId = "$($package.PackageFamilyName)!$applicationId"

@@ -15,7 +15,7 @@ const required=[
 export function routeEvidence({status,stdout},live,count) {
   const indices=Array.from({length:count-1},(_,i)=>i+1);
   const expected=['first-login',...indices.map(i=>'add-'+i),...indices.map(i=>'select-'+i),
-    'select-0',...(live?[]:['reject','expiry','renew','logout'])];
+    'select-0',...(live?[]:['reject','expiry','renew','legacy-route','logout','isolated-expiry'])];
   const lines=(stdout||'').trim().split(/\r?\n/);
   let n=0;
   while(n<expected.length && lines[n]===expected[n]) n++;
@@ -24,6 +24,7 @@ export function routeEvidence({status,stdout},live,count) {
   const known=!validated && expected[n] && lines[n]==='failed-'+expected[n]+' '+category &&
     ['tls','timeout','identity','denied','expired','redirect','unavailable'].includes(category);
   return {...(known?{category}:{}),status:validated?'pass':'fail',validated,routeCount:count,completed:expected.slice(0,n),
+    ...(validated&&!live?{migratedRoute:true,isolatedExpiry:true}:{}),
     ...(validated ? {} : {reason:'route-probe-'+(expected[n]??'exit'),...(live ? {} : {cleanup:lines.at(-1)==='cleanup'})})};
 }
 

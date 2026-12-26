@@ -127,12 +127,13 @@ async function runChecks() {
     record('media-transport',()=>{
       const output=command(root,'pwsh.exe',['-NoProfile','-File','tools/quality-run/run-http-media-input-test.ps1']);
       if(!output.includes('AudioOutputTests passed.') || !output.includes('stall-permanent passed') ||
+         !output.includes('seek-index passed') || !output.includes('seek-index-stall passed') ||
          !output.includes('seek-stress passed') || !output.includes('stall-cancel passed') || !output.includes('stall-changed passed') ||
          !output.includes('Rejected 80072f0d') || !output.includes('HttpMediaInputTests passed.') ||
          !output.includes('Media segments, validators and interrupted read passed.'))
         throw Error('Missing native media transport evidence');
       return {status:'pass',environment:'native-loopback',untrustedCa:'80072f0d',ranges:true,
-        boundedSegments:true,sequentialSeeks:100,interruptedRead:true,versionChangeRejected:true,stalls:true,pcmLayouts:true};
+        boundedSegments:true,sequentialSeeks:100,indexSeeks:48,stallIndexSeeks:48,confirmedPendingReads:6,interruptedRead:true,versionChangeRejected:true,stalls:true,pcmLayouts:true};
     });
   }
   if(store) {

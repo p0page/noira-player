@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync, mkdirSync, writeFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {diagnostics,interruptedPosition,assessPlayback,assessRoutes} from './release-evidence.mjs';
+import {diagnostics,firstStopPosition,interruptedPosition,assessPlayback,assessRoutes} from './release-evidence.mjs';
 import {execFileSync} from 'node:child_process';
 import {digest,verifyRelease,releaseSource,recordPublish} from './identity.mjs';
 import {gate} from './policy.mjs';
@@ -138,4 +138,59 @@ test('Release accepts only this worktree NativeAOT and Dv5 build pair',t=>{
   writeFileSync(project,'v2');
   assert.ok(!verifyRelease(root,pair('release','dv')));
   assert.throws(()=>recordPublish(root,source),/changed/);
+});
+
+function assessClockOffset(offset) {
+  const f=fixture();
+  const rows=f.events.map(([t,id,s])=>{
+    const fields=s.split(' '), name=fields[0];
+    const index={open:5,metrics:3,quality:1}[name];
+    if(index) fields[index]=+fields[index]+offset(id,name,t);
+    return [t,id,fields.join(' ')];
+  });
+  return assessPlayback({...f,app:{...f.app,lines:trace(rows)}}).release;
+}
+
+test('Release compares the first paired clocks with the actual opening position',()=>{
+  assert.equal(assessClockOffset((id,name)=>name==='quality'?800000:0).status,'pass');
+  // Both clocks progress perfectly from zero despite a nonzero requested start.
+  const wrong=assessClockOffset((id,name)=>id===1&&name==='open'?300000000:0);
+  assert.notEqual(wrong.status,'pass');
+});
+
+test('a bad replay clock cannot become the reference for two otherwise consistent handoffs',()=>{
+  for(const both of [false,true]) {
+    const release=assessClockOffset((id,name,t)=>{
+      if(id===2 && t>=61500 && (both||name==='metrics')) return 300000000;
+      return id>=3?300000000:0; // Both new opens and their samples follow the wrong audio.
+    });
+    assert.notEqual(release.status,'pass','replay');
+    assert.notEqual(release.route?.status,'pass','route');
+  }
+});
+
+test('both route handoffs require the prior position, paired clocks and real-time progress',()=>{
+  for(const [open,first] of [[3,66500],[4,71000]]) {
+    const check=(offset,why)=>assert.equal(assessClockOffset(offset).route.status,'fail',open+' '+why);
+    check(id=>id>=open?300000000:0,'wrong open and matching samples');
+    for(const stamp of [first,first+1500]) {
+      check((id,name,t)=>id===open&&t===stamp&&name==='quality'?3000000:0,'300 ms A/V skew at '+stamp);
+    }
+    // One clock gains 490 ms, the other 245 ms. They stay within 250 ms of one another.
+    for(const faster of ['metrics','quality']) {
+      check((id,name,t)=>id===open&&t>=first?(t-first)*(name===faster?1400:700):0,faster+' drift');
+    }
+  }
+});
+
+test('the accepted first stop is retained without claiming a successful second open',()=>{
+  const {app,events}=fixture();
+  const rows=events.filter(([t])=>t<=54101);
+  const first=(events,pin=target)=>firstStopPosition({...app,lines:trace(events),
+    actions:app.actions.filter(a=>a.t<epoch+56000)},login,pin,0);
+  assert.equal(first(rows),600000000);
+  assert.equal(first(rows.slice(0,-1)),undefined);
+  assert.equal(first(rows,{...target,itemId:'other'}),undefined);
+  assert.equal(first([...rows,[54103,1,'stop-report accepted']]),undefined);
+  assert.equal(first([...rows.slice(0,-1),[54102,1,'stop-report failed']]),undefined);
 });

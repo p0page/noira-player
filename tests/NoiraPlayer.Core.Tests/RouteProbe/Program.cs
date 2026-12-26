@@ -58,11 +58,11 @@ try
     var bridge = new NoiraWebBridge(store, transport);
     int sequence = 0, notices = 0;
     SessionRecovery.Shared.Expired += _ => Interlocked.Increment(ref notices);
-    async Task<JsonElement> Send(string type, object payload, string? expectedError = null)
+    async Task<JsonElement> Send(string type, object payload, string? expectedError = null, NoiraWebBridge? via = null)
     {
         const string origin = "https://app.noira.local";
         var json = JsonSerializer.Serialize(new { id = (++sequence).ToString(), type, payload });
-        var reply = await bridge.HandleAsync(origin, new Uri(origin), json);
+        var reply = await (via ?? bridge).HandleAsync(origin, new Uri(origin), json);
         using var parsed = JsonDocument.Parse(reply.ResponseJson);
         var root = parsed.RootElement;
         if (expectedError != null)
@@ -178,11 +178,54 @@ try
     // Live verification ends after returning to main. The in-memory test vault dies with
     // this process; never revoke any session on a shared QA server.
     if (live) return 0;
+
+    // A second install shares the fake vault, but starts with only Session.Current.
+    // Bootstrap must migrate the credential before binding the first route scope.
+    stage = "legacy-route";
+    var sessionToClose = cleanup ?? throw new InvalidOperationException();
+    var primaryCredential = vault.Items.Single();
+    var settings = new ApplicationDataContainer();
+    var migrated = new ApplicationDataSessionStore(settings, vault);
+    await migrated.SaveAsync(sessionToClose);
+    var legacy = await migrated.LoadAsync() ?? throw new InvalidOperationException();
+    Require(legacy.LocalAccountId.Length == 0 && legacy.SharesLoginWith(sessionToClose) &&
+        settings.Values.ContainsKey("Session.Current") && vault.Items.Count == 2);
+    var migratedBridge = new NoiraWebBridge(migrated, transport);
+    state = await Send("auth.bootstrap", new { }, via: migratedBridge);
+    var migratedId = Field(state, "activeServerId");
+    var migratedScope = Scope();
+    Require(!settings.Values.ContainsKey("Session.Current") && Guid.TryParseExact(migratedId, "N", out _) &&
+        migratedId != account && migratedScope.Length > 0 && Routes().GetArrayLength() == 1);
+    state = await Send("servers.change", new { action = "route-add", serverId = migratedId,
+        revision = Revision(), routeUrl = urls[1], alias = "secondary" }, via: migratedBridge);
+    var alternate = Routes().EnumerateArray().Single(r => Field(r, "alias") == "secondary");
+    state = await Send("servers.change", new { action = "route-select", serverId = migratedId,
+        revision = Revision(), routeId = Field(alternate, "id") }, via: migratedBridge);
+    var reopened = new ApplicationDataSessionStore(settings, vault);
+    var switched = await reopened.LoadAsync() ?? throw new InvalidOperationException();
+    Require(Scope() == migratedScope && switched.LocalAccountId == migratedId &&
+        switched.ServerUrl == urls[1] && switched.SharesLoginWith(sessionToClose) &&
+        (await store.LoadAsync())?.ServerUrl == urls[0] && vault.Items.Count == 2);
+    Console.WriteLine(stage);
+
     stage = "logout";
-    var sessionToClose = cleanup;
     cleanup = null;
     await Logout(sessionToClose);
     Require(server != null && server.Verified && notices == 1);
+    Console.WriteLine(stage);
+
+    // The denied alternate must expire only the migrated account. Removing its
+    // credentials must leave the original install and its vault entry intact.
+    stage = "isolated-expiry";
+    var ticket = SessionRecovery.Shared.Capture(migratedId);
+    Require(await SessionValidation.CheckAsync(ticket, switched, reopened) == SessionRecovery.Result.Expired);
+    Require(SpinWait.SpinUntil(() => Volatile.Read(ref notices) == 2, 1000) &&
+        migratedBridge.PendingExpiry()?.Scope == migratedScope && await migrated.LoadAsync() == null &&
+        !SessionRecovery.Shared.IsExpired(account) && bridge.PendingExpiry() == null);
+    await reopened.ClearAsync();
+    var unaffected = await store.LoadAsync() ?? throw new InvalidOperationException();
+    Require(ReferenceEquals(vault.Items.Single(), primaryCredential) && unaffected.LocalAccountId == account &&
+        unaffected.ServerUrl == urls[0] && unaffected.SharesLoginWith(sessionToClose));
     Console.WriteLine(stage);
     return 0;
 }

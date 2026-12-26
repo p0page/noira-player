@@ -437,6 +437,46 @@ int main(int argc, char** argv)
             }
             return 0;
         }
+        if (scenario == "seek-index" || scenario == "seek-index-stall")
+        {
+            // A deep resume jumps to the index near EOF and immediately back
+            // to a keyframe. The old read may not yet have published Pending.
+            std::array<uint8_t, 32768> sample{};
+            for (int i = 0; i < 48; ++i)
+            {
+                assert(ReadAheadBlocks::Total() == 0);
+                SecureMediaStream stream(argv[2], interrupt);
+                stream.SimulateBudget({1024ull*mb,500ull*mb,0,32});
+                auto readAt = [&](int64_t position, int count)
+                {
+                    assert(stream.Position() == position);
+                    auto n = stream.Read(sample.data(), count);
+                    assert(n > 0 && n <= count);
+                    for (int j = 0; j < n; ++j) assert(sample[j] == (position + j) % 251);
+                };
+                readAt(0, 32768);
+                if (scenario == "seek-index-stall" && i % 8 == 0)
+                {
+                    // The server withholds all data after 64 KiB. Prove that a
+                    // producer really is waiting there before cancelling it.
+                    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+                    while ((stream.BufferSnapshot().Downloaded != 65536 || !stream.HasPendingRead()) &&
+                        std::chrono::steady_clock::now() < deadline)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    assert(stream.BufferSnapshot().Downloaded == 65536 && stream.HasPendingRead());
+                }
+                else if (i % 3) std::this_thread::sleep_for(std::chrono::milliseconds(i % 7));
+                auto index = stream.Size() - 15680;
+                auto keyframe = stream.Size() - 5500000;
+                assert(stream.Seek(index, SEEK_SET, true) == index);
+                readAt(index, 15680);
+                assert(stream.Seek(keyframe, SEEK_SET, true) == keyframe);
+                readAt(keyframe, 32768);
+            }
+            assert(ReadAheadBlocks::Total() == 0);
+            std::cout << scenario << " passed" << std::endl;
+            return 0;
+        }
 #endif
         if (scenario == "seek-stress")
         {

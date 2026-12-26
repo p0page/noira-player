@@ -165,3 +165,25 @@ test('controlled clip uses the normal restart control only on the first open',as
   assert.deepEqual(sent.filter(e=>e.op==='click'&&['details-action:play','details-action:restart'].includes(e.id)).map(e=>e.id),
     ['details-action:restart','details-action:play']);
 });
+
+test('an unexpected resume control or the wrong initial ticks cannot authorize playback',async()=>{
+  for(const [expectedTicks,reason] of [[0,'detail-progress-mismatch'],[300000000,'start-position-mismatch']]){
+    const {io,sent}=desktop();
+    const result=await runDesktop({...opts,expectedTicks,serverTicks:expectedTicks,onCapture:()=>{}},io);
+    assert.equal(result.status,'fail');
+    assert.equal(result.reason,reason);
+    assert.equal(sent.some(c=>c.op==='click'&&c.id==='details-action:restart'),false);
+  }
+});
+
+test('an unexpected or no longer eligible restart is never clicked during performance playback',async()=>{
+  for(const serverTicks of [0,12345]){
+    const {io,sent}=desktop();
+    let checked=false;
+    const result=await runDesktop({...opts,performance:true,expectedTicks:0,serverTicks,onCapture:()=>{},
+      authorizeRestart:async()=>{checked=true;return false;}},io);
+    assert.equal(checked,serverTicks>0);
+    assert.equal(result.reason,serverTicks?'restart-approval-changed':'detail-progress-mismatch');
+    assert.equal(sent.some(c=>c.op==='click'&&c.id==='details-action:restart'),false);
+  }
+});

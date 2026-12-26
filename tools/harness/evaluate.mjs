@@ -112,7 +112,9 @@ export function verifiedSourceSwitch(lines, events, reports, observation) {
   const samples = rows.map(r=>r.slice(2).map(Number));
   const stop = reports.findIndex(r=>r.kind==='stopped');
   const switched = reports.findIndex(r=>r.kind==='progress' && r.source==='fixture-alt');
-  return before>0 && events.includes('stream-alt') && samples.length===3 &&
+  const cleared=lines.findIndex(l=>l.endsWith(' source-unobscured'));
+  return before>0 && cleared>lines.findIndex(l=>l.includes(' source-picker ')) &&
+    cleared<lines.findIndex(l=>l.includes(' source-clock ')) && events.includes('stream-alt') && samples.length===3 &&
     samples.every(([width,video,audio,frames],i)=>width===320 && frames>0 &&
       [video,audio,frames].every(Number.isSafeInteger) &&
       (i ? video>samples[i-1][1] && audio>samples[i-1][2] && frames>samples[i-1][3]

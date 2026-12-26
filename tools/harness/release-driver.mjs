@@ -276,11 +276,20 @@ export async function runDesktop(options,io) {
     // The product's explicit restart action is used only for a controlled
     // workload. Never change normal QA resume or overwrite the saved state.
     const fixed=id===1&&(!!scenario||options.performance===true);
-    const restart=fixed&&await exists({id:'details-action:restart'});
+    const restartAvailable=id===1&&await exists({id:'details-action:restart'});
+    if(id===1&&options.serverTicks!==undefined)
+      verify(restartAvailable===(options.serverTicks>0),'detail-progress-mismatch');
+    const restart=fixed&&restartAvailable;
+    if(restart&&!scenario){
+      requireState(options.serverTicks>0&&await options.authorizeRestart?.(),'restart-approval-changed');
+      requireState(collect()&&sessionIndex(rows.findLast(r=>r.name==='session'),login)===0,'account-changed');
+    }
     if(restart) mark('restart-selected');
     mark(id===1?'play-click':'replay-click');
     await click(restart?'details-action:restart':'details-action:play');
     const opened=await event('open',id,0,40000);
+    if(id===1&&options.expectedTicks!==undefined)
+      verify(opened.args[4]===String(options.expectedTicks),'start-position-mismatch');
     if(fixed) requireState(opened.args[4]==='0','fixed-start-unavailable');
     const expected=[urls[0],login.username,target.itemId,target.sourceId];
     verify(expected.every((v,i)=>opened.args[i]===digest(opened.nonce+'\n'+v)),'unexpected-source');
@@ -370,6 +379,7 @@ export async function runDesktop(options,io) {
     await event('seek-complete',1);
     await sleep(12500);
     await back(1);
+    options.onFirstStop?.({...result,lines:[...latest]});
     await open(2);
     await sleep(5800);
     if(login.alternate){

@@ -125,12 +125,10 @@ public sealed partial class PlaybackPage
 
     private Button AddRouteOption(UIElement content, Func<Task> select)
     {
-        var resources = Application.Current.Resources;
-        var layer = new Image { Style = (Style)resources["OrbitFieldLayer"] };
-        var button = new Button
-        {
-            Style = (Style)resources["TvPlaybackMoreMenuButtonStyle"], Content = content
-        };
+        // Use the styles already resolved by XAML. Under NativeAOT the untyped
+        // resource lookup can return a projection that cannot be cast to Style.
+        var layer = new Image { Style = InfoButtonFocus.Style };
+        var button = new Button { Style = InfoButton.Style, Content = content };
         button.GotFocus += (_, _) => SetMoreDrawerControlVisual(button, layer, true);
         button.LostFocus += (_, _) => SetMoreDrawerControlVisual(button, layer, false);
         button.Click += async (_, _) =>

@@ -109,7 +109,7 @@ function playback() {
   const samples=(start,seconds,position)=>{
     for(let i=0;i<=seconds*2;++i) {
       const t=start+i*500;
-      mark(t,'metrics '+[15*i,24000*i,i*5000000].join(' '));
+      mark(t,'metrics '+[15*i,24000*i,position+i*5000000].join(' '));
       mark(t,quality(position+i*5000000));
     }
   };
@@ -267,4 +267,43 @@ test('local replay cannot use legacy lab markers or another attempt as proof',()
   const release={status:'pass',attempt:'another',input:'external-ui',actualPackage:true,detailPath:true,labAuthenticated:true,
     internal:true,external:true,identityVerified:true,sessionVerified:true,configuration:'Release',lastTicks:1000,stops:true};
   assert.equal(assessAppMovie({...raw,release}).pause.status,'unverified');
+});
+
+test('replay checks each timestamp and each media clock against elapsed time',()=>{
+  const {lines,observation}=video('sdr');
+  const check=change=>{
+    let i=0;
+    const edited=lines.map(line=>{
+      if(!line.includes(' replay-clock ')) return line;
+      const [time,,video,audio,frames]=line.split(' ');
+      const [t,v,a]=change(i++,+time,+video,+audio);
+      return [t,'replay-clock',v,a,frames].join(' ');
+    });
+    return resumeEvidence(edited,observation);
+  };
+  assert.equal(check((i,t,v,a)=>[t,v+800000,a]),true);
+  for(const both of [false,true]) {
+    // Third through sixth samples still increase, with real motion and sound.
+    assert.equal(check((i,t,v,a)=>[t,v+(both&&i>=2?300000000:0),a+(i>=2?300000000:0)]),false);
+  }
+  assert.equal(check((i,t,v,a)=>[i===2?t-500:t,v,a]),false,'duplicate timestamp');
+  assert.equal(check((i,t,v,a)=>[t,v,a+3000000]),false,'constant 300 ms A/V skew');
+  // A transient 450 ms lead leaves both endpoints, ordering and A/V skew valid.
+  for(const audio of [true,false]) {
+    assert.equal(check((i,t,v,a)=>i===2?[t,v+(audio?2250000:4500000),a+(audio?4500000:2250000)]:[t,v,a]),
+      false,audio?'audio drift':'video drift');
+  }
+});
+
+test('play, resume and seek require paired, synchronized samples throughout each window',()=>{
+  const raw=video('sdr');
+  const status=lines=>summarize({...raw,lines}).status;
+  assert.equal(status(raw.lines),'pass');
+  for(const t of [2000,34010,45060]) {
+    const pair=t+' quality ';
+    assert.notEqual(status(raw.lines.filter(line=>!line.startsWith(pair))),'pass','missing video at '+t);
+    assert.notEqual(status(raw.lines.map(line=>line.replace(pair,(t+300)+' quality '))),'pass','unpaired at '+t);
+    const skewed=raw.lines.map(line=>line.startsWith(pair)?line.replace(/quality (\d+)/,(_,v)=>'quality '+(+v+3000000)):line);
+    assert.equal(status(skewed),'fail','300 ms video lead at '+t);
+  }
 });

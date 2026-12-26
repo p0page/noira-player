@@ -2686,6 +2686,13 @@ namespace NoiraPlayer.App.Views
             if (descriptor?.MediaSource.Id != "fixture-alt" || descriptor.AvailableSources.Count != 2 ||
                 Math.Abs(descriptor.StartPositionTicks - before) > TimeSpan.TicksPerSecond)
                 throw new InvalidOperationException("Switch failed");
+            // Return to unobscured playback before comparing captured frame markers.
+            // B is handled on press only. Sending it with no overlay would exit.
+            if (_moreVisible && (!await HandlePlaybackKeyAsync(VirtualKey.GamepadB, false, InputPhase.Pressed) || _moreVisible))
+                throw new InvalidOperationException("Source drawer did not close");
+            if (_overlayVisible && (!await HandlePlaybackKeyAsync(VirtualKey.GamepadB, false, InputPhase.Pressed) || _overlayVisible))
+                throw new InvalidOperationException("Transport did not close");
+            HarnessSession.Mark("source-unobscured");
             for (var i = 0; i < 3; ++i)
             {
                 await Task.Delay(450);
@@ -2747,9 +2754,9 @@ namespace NoiraPlayer.App.Views
                     if (Frame != null && ReferenceEquals(Frame.Content, this) && Frame.CanGoBack) Frame.GoBack();
                     return;
                 }
-                const int pauseAt = 23;
-                const int seekAt = 26;
-                for (var i = 0; i < (controls ? 34 : 24) && ReferenceEquals(Frame?.Content, this); i++)
+                var pauseAt = -1;
+                var seekAt = 34;
+                for (var i = 0; i < (controls ? seekAt + 8 : 24) && ReferenceEquals(Frame?.Content, this); i++)
                 {
                     await Task.Delay(500);
                     if (_orchestrator.State == CorePlaybackState.Failed || _orchestrator.State == CorePlaybackState.Stopped)
@@ -2762,6 +2769,12 @@ namespace NoiraPlayer.App.Views
                         HarnessSession.Mark($"metrics {metrics.RenderedVideoFrames} {metrics.SubmittedAudioFrames} {metrics.AudioClockTicks}");
                         if (i % 10 == 3 && _backend is IPlaybackBackendDiagnostics diagnostics)
                             ObservePipeline(metrics, diagnostics.DisplayStatus, HarnessSession.Mark);
+                        // Allow the numbered clip to play through the capture window after the picker closes.
+                        if (controls && pauseAt < 0 && metrics.AudioClockTicks >= TimeSpan.FromMilliseconds(11500).Ticks)
+                        {
+                            pauseAt = i;
+                            seekAt = i + 3;
+                        }
                         if (controls && i == pauseAt)
                         {
                             HarnessSession.Mark("pause");

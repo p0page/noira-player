@@ -116,7 +116,8 @@ export function runPerformance({root,directory,run,cases,argv,update=false},exec
   const seen=new Set([run]);
   let restorePending=false;
   for(const id of selected) {
-    if(restorePending && ['local-emby','remote-emby'].includes(policies[id].environment)){
+    const application=['local-emby','remote-emby'].includes(policies[id].environment);
+    if(restorePending && application){
       comparisons.push({case:id,samples:0,status:'unverified',reason:'restore-pending'});
       continue;
     }
@@ -128,6 +129,8 @@ export function runPerformance({root,directory,run,cases,argv,update=false},exec
       try {
         const report=execute(root,directory,id,qa && (id.startsWith('remote-')||id==='long-play'));
         row.run=report.run;
+        if(!Array.isArray(report.checks)||!['pass','fail','unverified'].includes(report.status))
+          throw Error('invalid-receipt');
         row.functional=report.status;
         if(report.checks.some(c=>c.restorePending||c.reason==='restore-failed')){
           restorePending=true;
@@ -141,6 +144,8 @@ export function runPerformance({root,directory,run,cases,argv,update=false},exec
         row.values=sample.values;
         samples.push(sample);
       } catch {
+        // Without a child receipt there is no proof that the original account was restored.
+        if(application&&!row.functional) restorePending=row.restorePending=true;
         row.reason='no-eligible-measurement';
         break;
       }

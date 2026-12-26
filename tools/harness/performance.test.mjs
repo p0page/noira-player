@@ -96,6 +96,16 @@ test('mixed performance plans run QA before the lab and carry session ownership 
   assert.deepEqual(calls,cases.flatMap(id=>Array(3).fill([id,true])));
 });
 
+test('lost application child receipts stop later application runs, ordinary functional failures do not',t=>{
+  for(const broken of [()=>{throw Error('runner exited')},()=>({status:'pass'}),id=>({...report(id),status:'fail'})]){
+    const result=runPerformance({run:randomUUID(),directory:scratch(t),cases:['remote-hdr','long-play'],
+      argv:['--target','qa']},(_root,_dir,id)=>broken(id));
+    const failed=result.rounds[0].functional==='fail';
+    assert.equal(result.rounds.length,failed?2:1);
+    assert.equal(result.comparisons.at(-1).reason==='restore-pending',!failed);
+  }
+});
+
 test('failed restoration prevents the remaining application workloads',t=>{
   let calls=0;
   const result=runPerformance({run:randomUUID(),directory:scratch(t),cases:['remote-base','remote-dv5','long-play'],

@@ -207,7 +207,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             Open(0);
         }
 
-        ~SecureMediaStream() { CancelPrepared(); }
+        ~SecureMediaStream() { DiscardResponse(); }
 
         // Only the demux thread may initiate a request. The failed producer
         // will never commit more bytes, so position + unread is stable.
@@ -293,8 +293,11 @@ namespace winrt::NoiraPlayer::Native::implementation
                 // WinHTTP may abort the next send during rapid seeks while the
                 // previous body is being cancelled. Retry a validated GET once
                 // on a fresh filter. Stop, superseding seeks and the outer deadline win.
-                auto const rangeTimeout = timedRange && error.code() == HRESULT_FROM_WIN32(ERROR_CANCELLED);
-                if ((!rangeTimeout && error.code() != E_ABORT) || m_strongTag.empty() || !m_seekable ||
+                // Previous read cancellation can invalidate the next send's handle.
+                // Limit these errors to a reposition before any response is accepted.
+                auto const interruptedRange = timedRange && (error.code() == HRESULT_FROM_WIN32(ERROR_CANCELLED) ||
+                    error.code() == WININET_E_OPERATION_CANCELLED || error.code() == E_HANDLE);
+                if ((!interruptedRange && error.code() != E_ABORT) || m_strongTag.empty() || !m_seekable ||
                     (m_interrupt.callback && m_interrupt.callback(m_interrupt.opaque))) throw;
                 std::this_thread::sleep_for(std::chrono::milliseconds(25));
                 if (m_interrupt.callback && m_interrupt.callback(m_interrupt.opaque)) throw winrt::hresult_canceled();
@@ -311,6 +314,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         bool Seekable() const noexcept { return m_seekable; }
         int64_t Size() const noexcept { return m_size; }
 #ifdef NOIRA_BUFFER_TEST
+        bool HasPendingRead() const { return m_ahead && m_ahead->HasPendingRead(); }
         uint32_t StagedBytes() const
         {
             return m_staged && m_staged->Ahead ? m_staged->Ahead->Snapshot().Available : 0;

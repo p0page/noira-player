@@ -155,7 +155,8 @@ export function gate(plan, reports, build, run, source=build) {
          r.manifest.run!==run || r.manifest.source!==build ||
          r.attempts.some(a=>!a.attempt || a.status!=='pass' || !(a.frames>0))) missing.push(name);
     } else if (name==='routes-bridge' || name==='routes-live') {
-      if(!r.validated || r.environment!==(name==='routes-live'?'bridge-live':'bridge-loopback')) missing.push(name);
+      if(!r.validated || name==='routes-bridge'&&(r.migratedRoute!==true||r.isolatedExpiry!==true) ||
+         r.environment!==(name==='routes-live'?'bridge-live':'bridge-loopback')) missing.push(name);
     } else if(appCase(name)) {
       const remote=Object.hasOwn(remoteSlots,name) || name==='playback-route';
       if(!r.actualPackage || !r.internal || !r.attempt || r.input!=='external-ui' ||

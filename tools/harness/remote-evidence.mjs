@@ -144,31 +144,48 @@ export function resumeStartup(lines) {
   return {ms};
 }
 
-// A matching launch parameter alone is not evidence of actual nonzero playback.
-export function resumeClocks(lines) {
-  const rows=lines.map(line=>line.split(' '));
-  const event=name=>rows.find(r=>r[1]===name);
-  const clocks=rows.filter(r=>r[1]==='replay-clock');
-  const stop=Number(event('replay')?.[2]), target=Number(event('replay-request')?.[2]);
-  const first=clocks[0], last=clocks.at(-1);
-  if (!(stop>0 && target>0 && Math.abs(stop-target)<=2e7) || !Number.isSafeInteger(target) ||
-      !(+event('replay')[0]<=+event('replay-request')[0] && +event('replay-request')[0]<+first?.[0]) ||
-      clocks.length<5 || clocks.some((r,i)=>r.length!==5 || !r.slice(2).every(v=>Number.isSafeInteger(+v)) ||
-        (i && !(+r[2]>+clocks[i-1][2] && +r[3]>+clocks[i-1][3] && +r[4]>+clocks[i-1][4]))) ||
-      Math.abs(first[2]-target)>1.5e7 || Math.abs(first[3]-target)>1.5e7 ||
-      last[2]-first[2]<1.5e7 || last[3]-first[3]<1.5e7) return null;
-  return {first,last};
+// Correlate every paired sample in a continuous playback interval. Endpoints
+// alone cannot detect clocks that jump together and remain on the wrong cut.
+export function coherentClocks(clocks) {
+  const first=clocks[0];
+  return clocks.length>0&&clocks.every(({t,audio,video,frames},i)=>{
+    const prev=clocks[i-1];
+    const elapsed=(t-first.t)*10000;
+    return [t,audio,video,frames].every(n=>Number.isSafeInteger(n)&&n>=0)&&
+      (!prev||t>prev.t&&audio>prev.audio&&video>prev.video&&frames>prev.frames)&&
+      Math.abs(audio-video)<=2500000&&Math.abs(audio-first.audio-elapsed)<=4000000&&
+      Math.abs(video-first.video-elapsed)<=4000000;
+  });
 }
 
-export function resumeEvidence(lines, observation, numbered=false) {
-  const {ms}=resumeStartup(lines);
-  if(!Number.isFinite(ms) || ms<=0) return false;
-  const clocks = resumeClocks(lines);
-  if (!clocks || observation?.error) return false;
-  const {first,last} = clocks;
-  if (numbered) return matchingFrames(observation, +first[0], +last[0], +first[2])>=40;
+function resumeClocks(lines) {
+  const rows=lines.map(line=>line.split(' '));
+  const one=name=>{
+    const matches=rows.filter(r=>r[1]===name);
+    if(matches.length===1) return matches[0];
+  };
+  const stop=one('replay'),request=one('replay-request'),ticks=Number(request?.[2]);
+  const clocks=rows.filter(r=>r[1]==='replay-clock');
+  const first=clocks[0],last=clocks.at(-1);
+  const position=!!first&&Number.isSafeInteger(+stop?.[2])&&+stop[2]>0&&Number.isSafeInteger(ticks)&&ticks>0&&
+    Math.abs(stop[2]-ticks)<=2e7&&+stop[0]<=+request[0]&&+request[0]<+first[0]&&
+    Math.abs(first[2]-ticks)<=1.5e7&&Math.abs(first[3]-ticks)<=1.5e7;
+  const valid=clocks.every(r=>r.length===5&&[r[0],...r.slice(2)].every(v=>/^\d+$/.test(v)))&&
+    coherentClocks(clocks.map(([t,,video,audio,frames])=>({t:+t,video:+video,audio:+audio,frames:+frames})));
+  const advancing=valid&&clocks.length>=5&&last[2]-first[2]>=1.5e7&&last[3]-first[3]>=1.5e7;
+  return {first,last,position,advancing,invalid:!!first&&!valid};
+}
+
+function replayOutput({first,last,advancing},observation,numbered) {
+  if(!advancing||observation?.error||!observation?.data) return false;
+  if(numbered) return matchingFrames(observation,+first[0],+last[0],+first[2])>=40;
   const output=windowEvidence(observation.data,+first[0],+last[0]);
-  return output.changes>=10 && output.videoGapMs<250 && output.audibleMs>=100;
+  return output.changes>=10&&output.videoGapMs<250&&output.audibleMs>=100;
+}
+
+export function resumeEvidence(lines,observation,numbered=false) {
+  const replay=resumeClocks(lines);
+  return replay.position&&replayOutput(replay,observation,numbered);
 }
 
 export function summarize({run,category,lines,observation,release}) {
@@ -178,7 +195,10 @@ export function summarize({run,category,lines,observation,release}) {
   const quality = rows.filter(r=>r[1]==='quality');
   const issues=[], incomplete=[];
   const {ms:resumeToSampleMs}=resumeStartup(lines);
-  const resume=resumeEvidence(lines, observation);
+  const replay=resumeClocks(lines);
+  const resumePosition=replay.position, resumeOutput=replayOutput(replay,observation,false);
+  const resume=resumePosition&&resumeOutput;
+  if(replay.invalid) issues.push('replay-clocks');
   if(!resume) incomplete.push('actual-resume');
   if(!(release?release.stops:acceptedStops(lines))) incomplete.push('stop-report');
   if(!release && !verifiedInputs(lines)) incomplete.push('page-input');
@@ -233,14 +253,16 @@ export function summarize({run,category,lines,observation,release}) {
     if (elapsed<(name==='play'?30000:9000) || ext.videoGapMs>250 || ext.audioGapMs>60 ||
         ext.changes<elapsed/200 || ext.audibleMs<300 || ext.maxStaticMs>2000 ||
         ext.maxQuietMs>3000) incomplete.push(name+'-output');
-    if (Math.abs(advanceMs-elapsed)>400 || Number(m.at(-1)[3])<=Number(m[0][3]) || frames<elapsed/100 ||
-        m.some((r,i)=>i>0 && (+r[2]<=+m[i-1][2] || +r[4]<=+m[i-1][4])) ||
+    if(m.length!==q.length||m.some((r,i)=>+r[0]!==+q[i][0])||
+       !coherentClocks(m.map((r,i)=>({t:+r[0],audio:+r[4],video:+q[i][2],frames:+r[2]}))))
+      issues.push(name+'-clocks');
+    if ( Number(m.at(-1)[3])<=Number(m[0][3]) || frames<elapsed/100 ||
         q.some(r=>r.at(-1)!=='Playing')) issues.push(name+'-continuity');
     if (name==='seek' && (!Number.isFinite(Number(stage('seek')?.[2])) ||
         Math.abs(q[0][2]-stage('seek')[2]-100000000)>20000000)) issues.push('seek-target');
     segments.push({name,advanceMs,frames,drops,maxGapMs,p99Ms:Number(q.at(-1)[8]),...ext});
   }
-  return {run,category,resume,resumeToSampleMs,dv5Path,status:issues.length?'fail':incomplete.length?'unverified':'pass',issues,incomplete,
+  return {run,category,resume,resumePosition,resumeOutput,resumeToSampleMs,dv5Path,status:issues.length?'fail':incomplete.length?'unverified':'pass',issues,incomplete,
     stream:stage('stream')?.slice(2).join(' '),display:stage('display')?.slice(2).join(' '),
     startupToSampleMs:time('metrics')-time('play-click'),seekMs:time('seek-complete')-time('seek'),
     seekCommandMs:time('seek-complete')-time('seek-start'),seekRecoveryMs:Number(landing.recovery),

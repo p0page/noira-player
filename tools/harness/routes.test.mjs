@@ -9,20 +9,35 @@ const live=['first-login','add-1','select-1','select-0'];
 const output=(stages,status=0)=>({stdout:stages.join('\r\n')+'\r\n',status});
 
 test('requires each route, return to primary and clean exit without a live logout',()=>{
-  assert.equal(routeEvidence(output(live),true,2).validated,true);
-  for(const stages of [live.slice(0,-1),live.toReversed(),live.slice(1),[...live,'extra']])
+  const result=routeEvidence(output(live),true,2);
+  assert.equal(result.validated,true);
+  assert.equal(result.migratedRoute,undefined);
+  assert.equal(result.isolatedExpiry,undefined);
+  for(const stages of [live.slice(0,-1),live.toReversed(),live.slice(1),[...live,'extra'],
+      [...live,'legacy-route'],[...live,'logout'],[...live,'isolated-expiry']])
     assert.equal(routeEvidence(output(stages),true,2).validated,false);
   assert.equal(routeEvidence(output(live,1),true,2).validated,false);
   assert.equal(routeEvidence(output(live),true,3).validated,false);
   assert.equal(routeEvidence(output(live),false,2).validated,false);
 });
 
-test('offline evidence includes rejection, expiry and renewal after five-route round trip',()=>{
+test('offline evidence requires migration, a persisted route switch and isolated expiry after renewal',()=>{
   const steps=['first-login','add-1','add-2','add-3','add-4','select-1','select-2','select-3','select-4',
-    'select-0','reject','expiry','renew','logout'];
-  assert.equal(routeEvidence(output(steps),false,5).validated,true);
-  for(const step of steps)
-    assert.equal(routeEvidence(output(steps.filter(s=>s!==step)),false,5).validated,false);
+    'select-0','reject','expiry','renew','legacy-route','logout','isolated-expiry'];
+  const result=routeEvidence(output(steps),false,5);
+  assert.equal(result.validated,true);
+  assert.equal(result.migratedRoute,true);
+  assert.equal(result.isolatedExpiry,true);
+  for(const transcript of [...steps.map(step=>output(steps.filter(s=>s!==step))),
+      output([...steps.slice(0,-3),'logout']),output([...steps,'isolated-expiry']),output(steps,1),
+      output([...steps.slice(0,-3),'logout','legacy-route','isolated-expiry'])]){
+    const rejected=routeEvidence(transcript,false,5);
+    assert.equal(rejected.validated,false);
+    assert.equal(rejected.migratedRoute,undefined);
+    assert.equal(rejected.isolatedExpiry,undefined);
+  }
+  const failed=routeEvidence(output([...steps.slice(0,-1),'failed-isolated-expiry'],1),false,5);
+  assert.equal(failed.reason,'route-probe-isolated-expiry');
 });
 
 test('reports a known error category only at the exact failed step',()=>{

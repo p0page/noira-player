@@ -38,10 +38,14 @@ const server=createServer((req,res)=>{
       'Content-Length':large.length-start,ETag:tag});
     return res.end(large.subarray(start));
   }
-  if(req.url==='/ahead'){
+  if(req.url==='/ahead' || req.url==='/seek-index' || req.url==='/seek-index-stall'){
     validators.push(req.headers['if-range']);
     res.writeHead(206,{'Content-Range':'bytes '+offset+'-'+(large.length-1)+'/'+large.length,
       'Content-Length':large.length-offset,ETag:'"stable"'});
+    if(!offset && req.url==='/seek-index-stall'){
+      res.write(large.subarray(0,65536));
+      return;
+    }
     return res.end(large.subarray(offset));
   }
   if(req.url.startsWith('/stall')){
@@ -145,6 +149,22 @@ try {
   assert.ok(validators.slice(1).every(tag=>tag==='"stable"'));
   console.log(seeks.stdout.trim(),received.length,'requests');
   assert.match(seeks.stdout,/seek-stress passed/);
+  for(const scenario of ['seek-index','seek-index-stall']){
+    received.length=validators.length=0;
+    const url='http://127.0.0.1:'+server.address().port+'/'+scenario;
+    const {stdout}=await promisify(execFile)(process.argv[2],[scenario,url],{timeout:30000});
+    assert.equal(stdout.trim(),scenario+' passed');
+    let cursor=0;
+    for(let i=0;i<48;i++){
+      for(const offset of [0,large.length-15680,large.length-5500000]){
+        assert.equal(received[cursor],offset);
+        assert.equal(validators[cursor++],offset?'"stable"':undefined);
+        if(offset && received[cursor]===offset) assert.equal(validators[cursor++],'"stable"');
+      }
+    }
+    assert.equal(received.length,cursor);
+    console.log(stdout.trim(),received.length,'requests');
+  }
   for (const scenario of ['stall','stall-slow','stall-permanent','stall-cancel','stall-changed']) {
     received.length=validators.length=0;
     const url='http://127.0.0.1:'+server.address().port+'/'+scenario;

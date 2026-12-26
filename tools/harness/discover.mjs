@@ -84,15 +84,23 @@ async function withCatalog(account,request,read) {
   }
 }
 
-export async function restartAllowed(account,target,receipt,request=fetch) {
+// Read the selected item's server state independently of the app and its cached details.
+// Normal playback honors existing progress. A benchmark restart needs stronger evidence.
+export async function playbackProgress(account,target,receipt,request=fetch) {
   const qa={serverUrl:account.lines.get('main'),username:account.username};
-  if(!identifiable(target)||target.selection!==targetId(target,qa)) return false;
+  if(!identifiable(target)||target.selection!==targetId(target,qa)) return;
   return withCatalog(account,request,async(api,path)=>{
     const item=await api(path+'/'+target.itemId+'?Fields=MediaSources,UserData&EnableUserData=true');
-    if(item.Id!==target.itemId||!array(item.MediaSources).some(s=>s.Id===target.sourceId)) return false;
+    if(item.Id!==target.itemId||array(item.MediaSources).filter(s=>s.Id===target.sourceId).length!==1) return;
     const ticks=item.UserData?.PlaybackPositionTicks;
-    return unplayed(item)||Number.isSafeInteger(ticks)&&ticks>0&&receipt?.selection===target.selection&&receipt.interruptedAt===undefined&&
-      Number.isSafeInteger(receipt.lastTestTicks)&&receipt.lastTestTicks>0&&Math.abs(ticks-receipt.lastTestTicks)<=2e7;
+    if(!Number.isSafeInteger(ticks)||ticks<0) return;
+    const previous=ticks>0&&receipt?.selection===target.selection&&/^[0-9a-f]{32}$/.test(receipt.run)&&
+      Number.isSafeInteger(receipt.lastTestTicks)&&receipt.lastTestTicks>0&&
+      Math.abs(ticks-receipt.lastTestTicks)<=2e7;
+    const stage=previous&&(['complete','first-stop'].includes(receipt.stage)||
+      receipt.stage==='interrupted'&&Number.isSafeInteger(receipt.interruptedAt)&&
+      Date.now()>=receipt.interruptedAt&&Date.now()-receipt.interruptedAt<30*60*1000)?receipt.stage:undefined;
+    return {ticks,stage,restartEligible:unplayed(item)||stage==='complete'&&receipt.restartEligible===true};
   });
 }
 
