@@ -17,6 +17,9 @@ test('a test-only change schedules its actual worker, even outside full regressi
     ['src/NoiraPlayer.Core/Playback/Timeline.cs','core-dotnet'],
     ['src/NoiraPlayer.Web/src/App.tsx','web-types'],
     ['tests/NoiraPlayer.Native.Tests/PlaybackQualityMetricsTests.cpp','core-units'],
+    ['tools/harness/native.mjs','native-matrix'],
+    ['tools/harness/surround-playback.mjs','native-matrix'],
+    ['tools\\harness\\mkv-recovery.mjs','native-matrix'],
     ['tests/NoiraPlayer.Native.Tests/AudioOutputTests.cpp','native-matrix'],
     ['tests/NoiraPlayer.Native.Tests/HttpMediaInputTests.cpp','native-matrix'],
     ['tests/NoiraPlayer.Native.Tests/NativePlaybackGraphHeadlessSmokeTests.cpp','native-matrix']

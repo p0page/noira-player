@@ -11,6 +11,7 @@ export const localCases=Object.values(localGroups).flat();
 const matrix=['codec-matrix',...Object.keys(remoteSlots)];
 export const fixtures=['normal','navigation','controls','freeze','mute','late','hdr'].map(s=>'fixture-'+s);
 export const coreCases=['core-dotnet','core-units','core-tools','web-types'];
+export const nativeScenarios=['deep-resume','cancel-open','stalled-playback','burst-playback','slow-playback','surround-playback','mkv-recovery'];
 export const nativeMatrixSources=['AudioOutputTests.cpp','HttpMediaInputTests.cpp','NativePlaybackGraphHeadlessSmokeTests.cpp'];
 const modules={
   fixtures, core:[...coreCases,'focus-logic'],
@@ -82,6 +83,8 @@ export function select(paths,{full=false,lab=false,qa=false,module,single}={}) {
   for (const path of files) {
     if (/^(tests\/noiraplayer\.core\.tests|src\/noiraplayer\.(app|core))\//.test(path)) cases.add('core-dotnet');
     if (/^src\/noiraplayer\.web\/.*\.tsx?$/.test(path)) cases.add('web-types');
+    if (path==='tools/harness/native.mjs' || nativeScenarios.some(name=>path==='tools/harness/'+name+'.mjs'))
+      cases.add('native-matrix');
     if (path.startsWith('tests/noiraplayer.native.tests/')) {
       cases.add(nativeMatrixSources.some(name=>path.endsWith('/'+name.toLowerCase()))?'native-matrix':'core-units');
     }

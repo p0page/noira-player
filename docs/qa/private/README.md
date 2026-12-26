@@ -6,7 +6,7 @@
 
 ## 检查 Emby 账号
 
-使用 Node.js 24 和 PowerShell 7。在每个需要远程测试的工作树根目录创建 `.private/emby-qa.json`，在本机填写一次即可。Git 会忽略这个明文文件。请勿把内容粘贴到对话或日志里。
+使用 Node.js 24 和 PowerShell 7。在主检出目录创建 `.private/emby-qa.json`，只需填写一次。Git 会忽略这个明文文件。请勿把内容粘贴到对话或日志里。
 
 ```json
 {
@@ -19,7 +19,7 @@
 }
 ```
 
-`serverUrl` 对应主线路 `main`，其他线路填写同一账号信任的 HTTPS API 根地址，可保留路径前缀。别名限 1 至 40 个小写英文字母、数字、下划线或连字符，以字母或数字开头。请勿使用含密码、查询或片段的地址。多工作树可显式设置 `NOIRA_QA_CONFIG` 指向同一份本地文件，只传路径，不复制内容。
+`serverUrl` 对应主线路 `main`，其他线路填写同一账号信任的 HTTPS API 根地址，可保留路径前缀。别名限 1 至 40 个小写英文字母、数字、下划线或连字符，以字母或数字开头。请勿使用含密码、查询或片段的地址。在关联工作树中，将 `NOIRA_QA_CONFIG` 设为主检出目录下该文件的绝对路径。只传路径，不复制内容。
 
 ```powershell
 node tools/harness/run.mjs --module routes --plan
