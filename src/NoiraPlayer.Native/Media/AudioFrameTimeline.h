@@ -6,6 +6,14 @@
 
 namespace winrt::NoiraPlayer::Native::implementation
 {
+    // An extrapolated position is useful for preroll and initial alignment,
+    // but it is not independent evidence of a timestamp discontinuity.
+    struct AudioFramePosition
+    {
+        int64_t Ticks{};
+        bool HasTimestamp{};
+    };
+
     class AudioFrameTimeline
     {
     public:
@@ -16,12 +24,13 @@ namespace winrt::NoiraPlayer::Native::implementation
             m_nextPositionTicks = (std::max<int64_t>)(0, positionTicks);
         }
 
-        int64_t Resolve(
+        AudioFramePosition Resolve(
             std::optional<int64_t> decodedPositionTicks,
             uint32_t sampleCount,
             uint32_t sampleRate) noexcept
         {
-            auto positionTicks = decodedPositionTicks && *decodedPositionTicks >= 0
+            auto const hasTimestamp = decodedPositionTicks && *decodedPositionTicks >= 0;
+            auto const positionTicks = hasTimestamp
                 ? *decodedPositionTicks
                 : m_nextPositionTicks;
             auto durationTicks = sampleRate == 0
@@ -29,7 +38,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                 : static_cast<int64_t>(
                     static_cast<uint64_t>(sampleCount) * TicksPerSecond / sampleRate);
             m_nextPositionTicks = positionTicks + durationTicks;
-            return positionTicks;
+            return { positionTicks, hasTimestamp };
         }
 
     private:

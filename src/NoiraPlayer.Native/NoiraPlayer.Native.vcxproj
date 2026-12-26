@@ -124,6 +124,7 @@
     <ClInclude Include="Media\AudioResampler.h" />
     <ClInclude Include="Media\AudioDecoder.h" />
     <ClInclude Include="Media\AudioFrameTimeline.h" />
+    <ClInclude Include="Media\AudioPlaybackClock.h" />
     <ClInclude Include="Media\DecoderEagainRecovery.h" />
     <ClInclude Include="Media\FfmpegReadRecovery.h" />
     <ClInclude Include="Media\AudioRenderer.h" />

@@ -102,7 +102,7 @@ namespace
         {
             framePositionTicks = mediaSource.NormalizeTimestampTicks(*framePositionTicks);
         }
-        decodedFrame.PositionTicks = timeline.Resolve(
+        decodedFrame.Position = timeline.Resolve(
             framePositionTicks,
             decodedFrame.SampleCount,
             decodedFrame.SampleRate);
@@ -293,7 +293,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             }
 
             auto acceptedPosition = m_preroll.Accept(
-                decodedFrame->PositionTicks,
+                decodedFrame->Position.Ticks,
                 decodedFrame->SampleCount,
                 decodedFrame->SampleRate);
             if (!acceptedPosition)
@@ -301,8 +301,11 @@ namespace winrt::NoiraPlayer::Native::implementation
                 return {true, std::nullopt};
             }
 
-            decodedFrame->PositionTicks = *acceptedPosition;
-            m_positionTicks = decodedFrame->PositionTicks;
+            if (*acceptedPosition != decodedFrame->Position.Ticks)
+            {
+                decodedFrame->Position = { *acceptedPosition, false };
+            }
+            m_positionTicks = *acceptedPosition;
             return {true, std::move(decodedFrame)};
         };
 

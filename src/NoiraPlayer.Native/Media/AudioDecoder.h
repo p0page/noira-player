@@ -30,7 +30,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         uint32_t ChannelCount{0};
         uint32_t SampleCount{0};
         AudioSampleFormat Format{AudioSampleFormat::Unknown};
-        int64_t PositionTicks{0};
+        AudioFramePosition Position{};
         std::vector<uint8_t> PcmData;
     };
 
