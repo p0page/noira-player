@@ -792,11 +792,11 @@ function Invoke-EmbyJson(
 
     $uri = (Normalize-ServerUrl $ServerUrl) + '/' + $Path.TrimStart('/')
     if ($null -eq $Body) {
-        return Invoke-RestMethod -Method $Method -Uri $uri -Headers $headers
+        return Invoke-RestMethod -Method $Method -Uri $uri -Headers $headers -MaximumRedirection 0
     }
 
     $json = $Body | ConvertTo-Json -Depth 8
-    return Invoke-RestMethod -Method $Method -Uri $uri -Headers $headers -Body $json -ContentType 'application/json'
+    return Invoke-RestMethod -Method $Method -Uri $uri -Headers $headers -Body $json -ContentType 'application/json' -MaximumRedirection 0
 }
 
 function Add-QueryParameter([System.Collections.Generic.List[string]]$Parameters, [string]$Name, [object]$Value) {
