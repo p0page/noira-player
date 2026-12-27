@@ -1,10 +1,32 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {parsePresentation, labPresentation, summarizePresentation} from './presentation-timing.mjs';
+import {coversPresentation,parsePresentation, labPresentation, summarizePresentation} from './presentation-timing.mjs';
 
 const row='5 1 36 33 32 32 31 59.940 8.500 9.250 40.000 -36.125';
 const valid=parsePresentation(row.split(' '));
 const sample=(changes={})=>({presentation:{...valid,delayMs:0,...changes}});
+
+test('clock-only tails and repeated presentation counters cannot extend a measurement',()=>{
+  const seq=Array.from({length:17},(_,i)=>({ms:2000+i*250,...sample({
+    submitted:36+6*i,matched:33+6*i,estimated:32+6*i
+  })}));
+  assert.ok(coversPresentation(seq,2000,6000));
+  for(const last of [{ms:6000},{ms:6000,...sample()}]) {
+    const stale=summarizePresentation([seq[0],last]);
+    assert.equal(stale.state,'unavailable');
+    assert.equal(stale.outputLeadMs,null);
+    assert.equal(stale.windowMatched,0);
+  }
+  const hole=seq.map((s,i)=>i>=6&&i<=9?{ms:s.ms}:s);
+  assert.equal(summarizePresentation(hole).estimateSamples,7);
+  assert.equal(coversPresentation(hole,2000,6000),false);
+  assert.equal(coversPresentation(seq.slice(0,8),2000,6000),false);
+  assert.equal(coversPresentation(seq.slice(3),2000,6000),false);
+  assert.equal(coversPresentation(seq.map(({ms})=>({ms,...sample()})),2000,6000),false);
+  const videoOnly=summarizePresentation([seq[0],{ms:2501,...sample({matched:34})}]);
+  assert.equal(videoOnly.state,'partial');
+  assert.equal(videoOnly.outputLeadMs,null);
+});
 
 test('presentation rows only admit finite numeric tuples with possible counters',()=>{
   assert.equal(valid.outputLeadMs,-36.125);

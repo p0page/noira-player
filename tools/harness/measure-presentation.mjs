@@ -6,7 +6,7 @@ import {createReadStream,mkdirSync,statSync,writeFileSync} from 'node:fs';
 import {isAbsolute,join,resolve} from 'node:path';
 import {parseArgs} from 'node:util';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import {labPresentation,summarizePresentation} from './presentation-timing.mjs';
+import {coversPresentation,labPresentation,summarizePresentation} from './presentation-timing.mjs';
 
 const root=fileURLToPath(new URL('../..',import.meta.url));
 const helperName='NativePlaybackGraphHeadlessSmokeTests.exe';
@@ -77,7 +77,7 @@ function measure(helper,file,mode,seconds,sweep){
   if(m.playbackFailed!=='0'||!+m.hardwareDecodedVideoFrames||+m.softwareDecodedVideoFrames) issues.push('playback');
   if(m.presentationSurface!=='desktop-composition'||m.sourceHdrKind!==(expected?'Hdr10':'Sdr')||
       +m.presentationPq!==Number(expected)) issues.push('color-path');
-  if(!p||p.state!=='measured'||!p.refreshHz||p.estimateSamples<4||steady.at(-1)?.ms<seconds*1000-600||
+  if(!p||p.state!=='measured'||!p.refreshHz||p.estimateSamples<4||!coversPresentation(steady,2000,seconds*1000)||
      steady.at(-1)?.frames<=steady[0]?.frames) issues.push('insufficient-display-feedback');
   if(p?.queueLimit!==1) issues.push('queue-limit');
   if(sweep&&(queue.length!==3||queue.some((q,i)=>q.requested!==[1,3,1][i]||q.applied!==q.requested||

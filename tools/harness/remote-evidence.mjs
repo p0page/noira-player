@@ -163,6 +163,7 @@ export function coherentClocks(clocks) {
 // Continuity alone permits a constant offset. Compare paired timestamps from
 // one uninterrupted phase, allowing a video frame and 10 ms of clock granularity.
 // A fixed 50 ms floor avoids interpreting normal high-rate jitter as a fault.
+const clockSamples=8, clockSpanMs=4000, clockGapMs=1000;
 export function sustainedClockOffset(clocks,rate,minimumMs=50) {
   if(!Number.isFinite(rate)||rate<=0) return;
   const limit=Math.max(minimumMs*10000,1e7/rate+100000);
@@ -173,11 +174,11 @@ export function sustainedClockOffset(clocks,rate,minimumMs=50) {
       start=undefined;
       continue;
     }
-    if(start===undefined||c.t<=prev.t||c.t-prev.t>1000||c.frames<=prev.frames||
+    if(start===undefined||c.t<=prev.t||c.t-prev.t>clockGapMs||c.frames<=prev.frames||
        c.audio<=prev.audio||c.video<=prev.video||Math.sign(delta)!==Math.sign(prev.audio-prev.video))
       start=i;
     const spanMs=c.t-clocks[start].t;
-    if(i-start+1>=8 && spanMs>=4000 && (!longest||spanMs>longest.spanMs))
+    if(i-start+1>=clockSamples && spanMs>=clockSpanMs && (!longest||spanMs>longest.spanMs))
       longest={start,end:i,spanMs};
   }
   if(!longest) return;
@@ -185,6 +186,20 @@ export function sustainedClockOffset(clocks,rate,minimumMs=50) {
   const n=offsets.length;
   const median=(offsets[Math.floor((n-1)/2)]+offsets[Math.floor(n/2)])/2;
   return {samples:n,spanMs:longest.spanMs,medianMs:Math.round(median/1000)/10};
+}
+
+// Keep the passive Xbox summary and the active regression gate on the same
+// thresholds. A short or interrupted recording can demonstrate an excursion
+// within a continuous subinterval but cannot clear the entire interval.
+export function clockWindowEvidence(clocks,rate) {
+  const gap=clocks.some(({t},i)=>i>0&&(t<=clocks[i-1].t||t-clocks[i-1].t>clockGapMs));
+  const coverage=!Number.isFinite(rate)||rate<=0?'unknown-rate':
+    gap?'gapped':clocks.length<clockSamples||clocks.at(-1).t-clocks[0].t<clockSpanMs?'short':'continuous';
+  const coherent=clocks.length>=2?coherentClocks(clocks):null;
+  const sustained=sustainedClockOffset(clocks,rate);
+  const severe=sustained&&sustainedClockOffset(clocks,rate,100);
+  const level=severe?'severe':sustained?'warning':coverage==='continuous'&&coherent?'clear':'unknown';
+  return {coverage,coherent,level,...(sustained?{sustained}:{}),...(severe?{severe}:{})};
 }
 
 function resumeClocks(lines) {
@@ -269,7 +284,14 @@ export function summarize({run,category,lines,observation,release}) {
       ['seek',time('seek-complete'),time('return-focus')]]) {
     const q = quality.filter(r=>r[0]>=start && r[0]<=end);
     const m = rows.filter(r=>r[1]==='metrics' && r[0]>=start && r[0]<=end);
+    const paired=m.length===q.length&&m.every((r,i)=>+r[0]===+q[i][0]);
+    const clocks=paired?m.map((r,i)=>({t:+r[0],audio:+r[4],video:+q[i][2],frames:+r[2]})):[];
+    const check=clockWindowEvidence(clocks,Number(stage('stream')?.[4]));
+    // A proven four-second failure stands even when the full performance
+    // recording is too short. Missing coverage alone cannot clear a run.
+    if(check.severe) issues.push(name+'-sustained-offset');
     if (q.length<15 || m.length<15) { incomplete.push(name+'-samples'); continue; }
+    if(check.coverage!=='continuous') incomplete.push(name+'-clock-coverage');
     const elapsed = m.at(-1)[0]-m[0][0];
     const ext=windowEvidence(observation.data,Number(m[0][0]),Number(m.at(-1)[0]));
     const advanceMs=Math.round((q.at(-1)[2]-q[0][2])/10000);
@@ -282,21 +304,9 @@ export function summarize({run,category,lines,observation,release}) {
     if (elapsed<(name==='play'?30000:9000) || ext.videoGapMs>250 || ext.audioGapMs>60 ||
         ext.changes<elapsed/200 || ext.audibleMs<300 || ext.maxStaticMs>2000 ||
         ext.maxQuietMs>3000) incomplete.push(name+'-output');
-    const paired=m.length===q.length&&m.every((r,i)=>+r[0]===+q[i][0]);
-    const clocks=paired?m.map((r,i)=>({t:+r[0],audio:+r[4],video:+q[i][2],frames:+r[2]})):[];
-    const rate=Number(stage('stream')?.[4]);
     const segment={name,advanceMs,frames,drops,maxGapMs,p99Ms:Number(q.at(-1)[8]),...ext};
-    if(!coherentClocks(clocks)) issues.push(name+'-clocks');
-    else {
-      // Keep borderline offsets visible without changing the opening-position
-      // check. A continuous excursion beyond the recovery budget fails on its own.
-      const sustained=sustainedClockOffset(clocks,rate);
-      if(sustained) {
-        const severe=sustainedClockOffset(clocks,rate,100);
-        segment.sustained=severe??sustained;
-        if(severe) issues.push(name+'-sustained-offset');
-      }
-    }
+    if(!check.coherent) issues.push(name+'-clocks');
+    if(check.sustained) segment.sustained=check.severe??check.sustained;
     if ( Number(m.at(-1)[3])<=Number(m[0][3]) || frames<elapsed/100 ||
         q.some(r=>r.at(-1)!=='Playing')) issues.push(name+'-continuity');
     if (name==='seek' && (!Number.isFinite(Number(stage('seek')?.[2])) ||

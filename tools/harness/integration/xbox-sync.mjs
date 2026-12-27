@@ -1,4 +1,4 @@
-import {sustainedClockOffset} from '../remote-evidence.mjs';
+import {clockWindowEvidence} from '../remote-evidence.mjs';
 import {presentationAt, summarizePresentation, validMode} from '../presentation-timing.mjs';
 
 // Only after readAssistedDiagnostics has validated one complete launch.
@@ -6,7 +6,8 @@ import {presentationAt, summarizePresentation, validMode} from '../presentation-
 // their original order, without inferring an exit or a crash from silence.
 export function playbackTransitions(lines) {
   const start=Number(lines[0].split(' ')[0]);
-  const stages=new Set(['open','version-switch','version-restore','playback-ended','playback-failed',
+  const stages=new Set(['open','version-switch','version-restore','route-commit','route-rollback','stop-continued',
+    'playback-ended','playback-failed',
     'retry-begin','retry-open','view-unloading','engine-stop-begin','engine-stop-end','teardown-failed','return-pending',
     'returned','stop-report','webview-failed','app-unhandled','open-failed']);
   const transitions=[];
@@ -14,6 +15,7 @@ export function playbackTransitions(lines) {
     const [time,,,,open,event,value]=line.split(' ');
     if(!stages.has(event)) continue;
     const row={elapsedMs:+time-start,open:+open,event};
+    if(event==='stop-continued'&&/^\d+$/.test(value)&&Number.isSafeInteger(+value)) row.nextOpen=+value;
     if(event==='stop-report'&&['accepted','failed'].includes(value)) row.outcome=value;
     if(event==='playback-failed'&&['timeout','read','other'].includes(value)) row.category=value;
     if(event==='app-unhandled'&&/^[0-9A-F]{8}$/.test(value)) row.hresult=value;
@@ -45,8 +47,10 @@ export function syncWindows(lines) {
         };
         window.appliedDelayMs=middle(clocks.map(c=>c.delay));
         window.residualMs=middle(clocks.map(c=>c.audio-c.video+c.delay));
+        window.adjustedClock=clockWindowEvidence(clocks.map(c=>({...c,audio:c.audio+c.delay})),rate);
       }
-      const sustained=sustainedClockOffset(clocks,rate);
+      const {sustained,...clock}=clockWindowEvidence(clocks,rate);
+      window.clock=clock;
       if(sustained) window.sustained=sustained;
       const presentation=summarizePresentation(clocks);
       if(presentation) window.presentation=presentation;
@@ -70,18 +74,26 @@ export function syncWindows(lines) {
       active=id;
       rate=modeRefreshHz=undefined;
       phase='open';
+    } else if(event==='route-rollback'&&active!==undefined&&+id>+active) {
+      // A route candidate has its own ID before it can become an open.
+      // On rollback the restored source keeps the previous active ID.
+      finish();
+      if(phase) phase=event;
     } else if(id===active) {
       if(event==='output-mode'&&validMode(a[0])) {
         // A diagnostic-only mode change must never split the sustained-clock check.
         modeRefreshHz=modeRefreshHz===undefined||modeRefreshHz===+a[0]?+a[0]:null;
       } else if(event==='stream') {
         rate=Number(a[2]);
-      } else if(['seek-start','paused','returned','open-failed','playback-failed','playback-ended','view-unloading'].includes(event)) {
+      } else if(['seek-start','paused','version-switch','retry-begin','retry-open',
+          'returned','open-failed','playback-failed','playback-ended','view-unloading'].includes(event)) {
         finish();
         phase=undefined;
         if(event==='returned'||event==='open-failed') active=undefined;
-      } else if(['seek-complete','resume','audio-switch','route-commit'].includes(event)) {
+      } else if(['seek-complete','resume','audio-switch','route-commit','route-rollback','version-restore'].includes(event)) {
         finish();
+        // A restore event marks an attempt. Only subsequent playing samples
+        // create a window and no samples from the failed attempt are reused.
         phase=event;
       } else if(phase && event==='av-offset' && /^-?\d+$/.test(a[0]) && Math.abs(+a[0])<=2500000) {
         offset={time,delay:+a[0]};

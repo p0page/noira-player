@@ -59,29 +59,49 @@ const median=values=>{
   return +((values[Math.floor((values.length-1)/2)]+values[Math.floor(values.length/2)])/2).toFixed(3);
 };
 
+const epochChanged=(prev,p)=>p.generation!==prev.generation || p.queueLimit!==prev.queueLimit ||
+  p.delayMs!==prev.delayMs || p.submitted<prev.submitted || p.matched<prev.matched || p.estimated<prev.estimated;
+
 // Use only the last continuous observation epoch. The native counters are
 // cumulative within it. Snapshots cover overlapping windows of up to 32
 // matched frames. Never add window counts, or weight a repeated sample twice.
 export function summarizePresentation(samples) {
   let last, displays=[], estimates=[], epochs=0;
-  for(const {presentation:p} of samples) {
-    if(!p) continue;
-    if(!last||p.generation!==last.generation||p.queueLimit!==last.queueLimit||
-        p.delayMs!==last.delayMs||p.submitted<last.submitted||p.matched<last.matched||
-        p.estimated<last.estimated) {
-      last=undefined;
+  let missing=false, lastTime, displayAt, estimateAt;
+  for(const sample of samples) {
+    const p=sample.presentation, time=sample.t??sample.ms;
+    if(!p) {
+      if(last) missing=true;
+      continue;
+    }
+    const reset=!last||epochChanged(last,p);
+    if(reset||missing||time-lastTime>1000||time<lastTime) {
       displays=[];
       estimates=[];
+      displayAt=estimateAt=undefined;
       epochs++;
     }
-    if(p.windowMatched&&(!last||p.matched>last.matched)) displays.push(p);
-    if(p.windowEstimated&&(!last||p.estimated>last.estimated)) estimates.push(p);
+    if(p.windowMatched&&(reset||p.matched>last.matched)) {
+      displays.push(p);
+      displayAt=time;
+    }
+    if(p.windowEstimated&&(reset||p.estimated>last.estimated)) {
+      estimates.push(p);
+      estimateAt=time;
+    }
+    // Match the 250 ms freshness budget in PresentationTiming::Snapshot.
+    if(!p.windowMatched||time-displayAt>250) displays=[];
+    if(!p.windowEstimated||time-estimateAt>250) estimates=[];
     last=p;
+    lastTime=time;
+    missing=false;
   }
   if(!last) return;
-  if(!last.windowMatched) displays=[];
-  if(!last.windowEstimated) estimates=[];
-  const {generation,submitted,matched,estimated,windowMatched,windowEstimated}=last;
+  if(missing) displays=[];
+  if(!displays.length) estimates=[];
+  const {generation,submitted,matched,estimated}=last;
+  const windowMatched=displays.length?last.windowMatched:0;
+  const windowEstimated=estimates.length?last.windowEstimated:0;
   return {state:!displays.length?'unavailable':windowEstimated>=8?'measured':'partial',
     epochs,generation,queueLimit:last.queueLimit||null,submitted,matched,estimated,
     windowMatched,windowEstimated,displaySamples:displays.length,estimateSamples:estimates.length,
@@ -92,4 +112,22 @@ export function summarizePresentation(samples) {
     outputLeadMs:median(estimates.map(p=>p.outputLeadMs)),
     appliedDelayMs:last.delayMs??0,
     residualMs:median(estimates.map(p=>p.outputLeadMs+(p.delayMs??0)))};
+}
+
+// The local probe polls every 250 ms. Apply its existing 600 ms allowance
+// to actual new A/V estimates throughout the requested window. A clock
+// sample without display feedback cannot extend the measurement.
+export function coversPresentation(samples,fromMs,toMs) {
+  let prev, last=fromMs, count=0;
+  for(const {presentation:p,ms} of samples) {
+    if(ms<fromMs||ms>toMs||!p) continue;
+    if(prev && epochChanged(prev,p)) return false;
+    if(p.windowEstimated>=8&&(!prev||p.estimated>prev.estimated)) {
+      if(!Number.isFinite(ms)||ms<last||ms-last>600) return false;
+      last=ms;
+      ++count;
+    }
+    prev=p;
+  }
+  return count>=4 && toMs-last<=600;
 }

@@ -176,7 +176,10 @@ test('optional clock observations pair only live samples and split across seeks 
   add(200,'metrics 8 80 10000000');
   add(200,quality);
   add(210,'returned');
-  assert.deepEqual(syncWindows(lines),[
+  const windows=syncWindows(lines);
+  assert.deepEqual(windows.map(w=>w.clock),[false,null,null].map(coherent=>
+    ({coverage:'unknown-rate',coherent,level:'unknown'})));
+  assert.deepEqual(windows.map(({clock,...window})=>window),[
     {phase:'open',samples:2,spanMs:90,minMs:110,medianMs:115,maxMs:120},
     {phase:'seek-complete',samples:1,spanMs:0,minMs:-20,medianMs:-20,maxMs:-20},
     {phase:'resume',samples:1,spanMs:0,minMs:0,medianMs:0,maxMs:0}
@@ -191,6 +194,62 @@ test('optional clock observations pair only live samples and split across seeks 
   const rejected=summarize(lines);
   assert.equal(rejected.status,2);
   assert.equal(rejected.stdout,'');
+});
+
+test('short or gapped samples do not clear sync, and intentional delays have a separate result',()=>{
+  const analyze=(offset,delay=0,times=Array.from({length:10},(_,i)=>500*(i+1)))=>{
+    const log=[];
+    const add=(t,value)=>log.push([t,31,nonce,log.length+1,1,value].join(' '));
+    add(1,'open');
+    add(2,'stream hevc 3840x1636 23.976');
+    for(const t of times) {
+      if(delay) add(t,'av-offset '+delay*10000);
+      add(t,'metrics '+t+' 48000 '+(t+offset)*10000);
+      add(t,'quality '+t*10000+' 0 0 10 0 40 42 0 0 Playing');
+    }
+    return syncWindows(log)[0];
+  };
+  assert.equal(analyze(10).clock.level,'clear');
+  assert.equal(analyze(100).clock.level,'warning');
+  assert.equal(analyze(-101).clock.level,'severe');
+  const intended=analyze(-125,125);
+  assert.equal(intended.sustained.medianMs,-125);
+  assert.equal(intended.adjustedClock.level,'clear');
+  assert.equal(analyze(35,125).adjustedClock.level,'severe');
+  const short=analyze(10,0,[500,1000,1500,2000,2500,3000,3500,4000]);
+  assert.equal(short.clock.coverage,'short');
+  assert.equal(short.clock.level,'unknown');
+  const hole=analyze(120,0,[500,1000,1500,2000,4000,4500,5000,5500,6000]);
+  assert.deepEqual(hole.clock,{coverage:'gapped',coherent:true,level:'unknown'});
+});
+
+test('version and route recovery delimit samples and a delayed stop receipt is not an exit',()=>{
+  const log=[];
+  const add=(t,event,id=1)=>log.push([t,31,nonce,log.length+1,id,event].join(' '));
+  const sample=t=>{
+    add(t,'metrics '+t+' 48000 '+(t+130)*10000);
+    add(t,'quality '+t*10000+' 0 0 10 0 40 42 0 0 Playing');
+  };
+  add(0,'open');
+  add(5,'stream hevc 3840x1636 23.976');
+  for(let i=1;i<=4;++i) sample(i*500);
+  add(2050,'version-switch');
+  sample(2200);
+  add(2300,'version-restore');
+  for(let i=5;i<=8;++i) sample(i*500);
+  add(4050,'route-check hidden',2);
+  add(4100,'route-rollback',2);
+  add(4200,'metrics 4200 48000 12000000',2);
+  add(4200,'quality 10000000 0 0 10 0 40 42 0 0 Playing',2);
+  sample(4500);
+  add(4550,'stop-continued 2');
+  sample(5000);
+  add(5200,'version-restore');
+  const windows=syncWindows(log);
+  assert.deepEqual(windows.map(w=>[w.phase,w.samples]),[['open',4],['version-restore',4],['route-rollback',2]]);
+  assert.ok(windows.every(w=>!w.sustained && w.clock.coverage==='short'));
+  assert.equal(playbackTransitions(log).find(e=>e.event==='stop-continued').nextOpen,2);
+  assert.ok(playbackTransitions(log).some(e=>e.event==='route-rollback'));
 });
 
 function mockLayout(t) {

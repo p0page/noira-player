@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {assessAppMovie,subtitleOutput} from './app-movies.mjs';
-import {acceptedStops,coherentClocks,hdrEvidence,playbackReturned,resumeEvidence,
+import {acceptedStops,clockWindowEvidence,coherentClocks,hdrEvidence,playbackReturned,resumeEvidence,
   summarize,sustainedClockOffset} from './remote-evidence.mjs';
 
 test('fixed-rate output can advance normally with a persistent signed clock offset',()=>{
@@ -24,6 +24,38 @@ test('fixed-rate output can advance normally with a persistent signed clock offs
   assert.equal(sustainedClockOffset(recovered,rate),undefined);
   const stable=clocks(Array.from({length:165},(_,i)=>2+i%13));
   assert.equal(sustainedClockOffset(stable,rate),undefined);
+});
+
+test('a shorter severe excursion is retained independently of the longest warning',()=>{
+  const clocks=Array.from({length:19},(_,i)=>({
+    t:500*i,frames:1+12*i,video:1e7+5e6*i,audio:1e7+5e6*i+(i>=5&&i<14?11e5:6e5)
+  }));
+  const result=clockWindowEvidence(clocks,24);
+  assert.deepEqual(result.sustained,{samples:19,spanMs:9000,medianMs:60});
+  assert.deepEqual(result.severe,{samples:9,spanMs:4000,medianMs:110});
+  assert.equal(result.level,'severe');
+  const gapped=clockWindowEvidence(clocks.slice(0,14).concat(clocks.slice(17)),24);
+  assert.equal(gapped.coverage,'gapped');
+  assert.deepEqual(gapped.severe,result.severe);
+});
+
+test('active assessments cannot clear a gap or suppress a proven failure in a short recording',()=>{
+  const play=(times,offset)=>{
+    const lines=['0 stream hevc 3840x2160 23.976'];
+    for(const t of times){
+      lines.push(t+' metrics '+t+' '+t*48+' '+(t+offset)*10000,
+        t+' quality '+t*10000+' 0 0 10 0 40 42 0 0 Playing');
+    }
+    lines.push('40000 pause');
+    return summarize({category:'sdr',lines,observation:{data:[]}});
+  };
+  const times=Array.from({length:21},(_,i)=>500+i*500);
+  const failure=play(times.slice(0,9),110);
+  assert.ok(failure.incomplete.includes('play-samples'));
+  assert.ok(failure.issues.includes('play-sustained-offset'));
+  const hole=play([...times.slice(0,10),...times.slice(14)],20);
+  assert.ok(hole.incomplete.includes('play-clock-coverage'));
+  assert.ok(!hole.issues.includes('play-sustained-offset'));
 });
 
 test('persistent offset must span live consecutive samples on one side of the frame tolerance',()=>{
