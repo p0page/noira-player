@@ -430,7 +430,8 @@ int wmain(int argc, wchar_t** argv)
             while (!playbackFailed && !playbackEnded && std::chrono::steady_clock::now() < failedBy)
                 std::this_thread::sleep_for(20ms);
             auto const anchor = graph.CurrentPositionTicks();
-            if (!playbackFailed || playbackEnded || anchor <= 0 || hdrRequests != 1 || !isPq()) return 2;
+            if (!playbackFailed || playbackEnded || anchor <= 0 || hdrRequests != 1 ||
+                !isPq() || graph.DurationTicks() != 0) return 2;
             // Same graph, fresh request at the last known position, no explicit Stop.
             playbackFailed = false;
             request.StartPositionTicks = anchor;
@@ -438,7 +439,7 @@ int wmain(int argc, wchar_t** argv)
             bool rejected = false;
             try { graph.Open(request); }
             catch (winrt::hresult_error const&) { rejected = true; }
-            if (!rejected || !isPq()) return 2;
+            if (!rejected || !isPq() || graph.DurationTicks() != 0) return 2;
             request.DirectStreamUrl = options.StreamUrl;
             graph.Open(request);
             auto const deadline = std::chrono::steady_clock::now() + 5s;
@@ -450,7 +451,7 @@ int wmain(int argc, wchar_t** argv)
                       << " hdrRequests=" << hdrRequests.load() << " retainedPq=" << retainedPq.load()
                       << " resumedPq=" << isPq() << std::endl;
             if (playbackFailed || playbackEnded || resumed < anchor + 5'000'000 ||
-                hdrRequests != 2 || !retainedPq || !isPq()) return 2;
+                hdrRequests != 2 || !retainedPq || !isPq() || graph.DurationTicks() <= resumed) return 2;
             request.StartPositionTicks = 0;
             request.DirectStreamUrl = options.StreamUrl + L"/sdr/windows-media.mp4";
             graph.Open(request);
@@ -459,7 +460,7 @@ int wmain(int argc, wchar_t** argv)
             graph.Open(request);
             if (!isPq() || playbackFailed || hdrRequests != 3) return 2;
             graph.Stop();
-            return isSdr() && !playbackFailed ? 0 : 2;
+            return isSdr() && !playbackFailed && graph.DurationTicks() == 0 ? 0 : 2;
         }
         if (options.Scenario == L"subtitle-reload")
         {
@@ -532,9 +533,16 @@ int wmain(int argc, wchar_t** argv)
         }
         if (options.Scenario == L"stall-seek" || options.Scenario == L"stall-stop")
         {
-            // The loopback fixture stops sending at ~2s. Do not query metrics
-            // before the command: a snapshot could itself wait for the graph lock.
+            // The UI checks the duration on the same thread that receives
+            // Seek and Stop. It must be able to read it during a blocked read.
+            auto const openedDuration = graph.DurationTicks();
             std::this_thread::sleep_for(2800ms);
+            auto const queryStart = std::chrono::steady_clock::now();
+            auto const stalledDuration = graph.DurationTicks();
+            auto const durationReadMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - queryStart).count();
+            std::cout << "durationReadMs=" << durationReadMs << " ";
+            if (openedDuration <= 0 || stalledDuration != openedDuration || durationReadMs >= 250) return 2;
             auto start = std::chrono::steady_clock::now();
             bool seek = options.Scenario == L"stall-seek";
             if (seek) graph.Seek(40'000'000);
@@ -550,7 +558,7 @@ int wmain(int argc, wchar_t** argv)
                 graph.Stop();
                 if (position <= 40'000'000) return 2;
             }
-            return elapsed < 1500 && !playbackFailed ? 0 : 2;
+            return elapsed < 1500 && !playbackFailed && graph.DurationTicks() == 0 ? 0 : 2;
         }
         auto const sampleStartedAt = std::chrono::steady_clock::now();
         auto excludedSampleDuration = std::chrono::steady_clock::duration::zero();

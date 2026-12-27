@@ -137,6 +137,7 @@ namespace winrt::NoiraPlayer::Native::implementation
 
     private:
         void CloseMedia(bool keepOutput) noexcept;
+        void MarkClosed() noexcept;
         void StartRenderLoop();
         void StopRenderLoop() noexcept;
         void StartVideoDecodeWorker(bool waitUntilReady);
@@ -179,6 +180,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         winrt::hstring m_url;
         int64_t m_positionTicks{0};
         std::atomic<int64_t> m_positionSnapshotTicks{0};
+        std::atomic<int64_t> m_durationSnapshotTicks{0};
         double m_preferredVideoFrameRate{0.0};
         bool m_hasSeenVideoFrameColor{false};
         bool m_requestedHdrOutput{false};

@@ -776,19 +776,22 @@ public sealed class NativePlaybackGraphDecouplingContractTests
         Assert.Contains("m_lastAudioAheadWaitEndedAt.reset();", graphSource, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void Playback_Position_Read_Uses_A_Lock_Free_Snapshot()
+    [Theory]
+    [InlineData("CurrentPositionTicks", "m_positionSnapshotTicks")]
+    [InlineData("DurationTicks", "m_durationSnapshotTicks")]
+    public void Playback_Timeline_Reads_Use_Lock_Free_Snapshots(string getter, string snapshot)
     {
         var root = FindRepositoryRoot();
         var graphHeader = File.ReadAllText(Path.Combine(root, "src", "NoiraPlayer.Native", "Media", "PlaybackGraph.h"));
         var graphSource = File.ReadAllText(Path.Combine(root, "src", "NoiraPlayer.Native", "Media", "PlaybackGraph.cpp"));
-        var body = ReadMethodBody(graphSource, "PlaybackGraph::CurrentPositionTicks");
+        var body = ReadMethodBody(graphSource, "PlaybackGraph::" + getter);
 
         Assert.Contains("#include <atomic>", graphHeader, StringComparison.Ordinal);
-        Assert.Contains("std::atomic<int64_t> m_positionSnapshotTicks", graphHeader, StringComparison.Ordinal);
-        Assert.Contains("m_positionSnapshotTicks.load", body, StringComparison.Ordinal);
+        Assert.Contains("std::atomic<int64_t> " + snapshot, graphHeader, StringComparison.Ordinal);
+        Assert.Contains(snapshot + ".load", body, StringComparison.Ordinal);
         Assert.DoesNotContain("m_graphMutex", body, StringComparison.Ordinal);
         Assert.DoesNotContain("m_audioRenderer", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("m_mediaSource", body, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -311,6 +311,9 @@ namespace winrt::NoiraPlayer::Native::implementation
             AppendNativePlaybackDiagnostic(L"PlaybackGraph.Open StartRenderLoop end");
             AppendNativePlaybackDiagnostic(L"PlaybackGraph.Open AudioRenderer.Start begin");
             m_audioRenderer.Start();
+            // The logical duration is fixed at open. Publish it only after
+            // startup succeeds, before the render thread can acquire the lock.
+            m_durationSnapshotTicks.store((std::max<int64_t>)(0, timeline.LogicalDurationTicks), std::memory_order_relaxed);
             AppendNativePlaybackDiagnostic(L"PlaybackGraph.Open AudioRenderer.Start end");
             m_qualityMetrics.NativeGraphOpenDurationMs =
                 std::chrono::duration<double, std::milli>(
@@ -463,6 +466,12 @@ namespace winrt::NoiraPlayer::Native::implementation
         CloseMedia(/*keepOutput*/ false);
     }
 
+    void PlaybackGraph::MarkClosed() noexcept
+    {
+        m_open = false;
+        m_durationSnapshotTicks.store(0, std::memory_order_relaxed);
+    }
+
     void PlaybackGraph::CloseMedia(bool keepOutput) noexcept
     {
         StopRenderLoop();
@@ -486,7 +495,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         m_url.clear();
         m_positionTicks = 0;
         m_positionSnapshotTicks.store(0, std::memory_order_relaxed);
-        m_open = false;
+        MarkClosed();
         m_switchPacketCacheEnabled = false;
         m_lastSeekReplaySnapshot = {};
         m_paused = false;
@@ -749,22 +758,8 @@ namespace winrt::NoiraPlayer::Native::implementation
 
     int64_t PlaybackGraph::DurationTicks() const noexcept
     {
-        std::lock_guard lock(m_graphMutex);
-        if (!m_open)
-        {
-            return 0;
-        }
-
-        try
-        {
-            auto video = m_mediaSource.BestVideoStreamSnapshot();
-            auto timeline = m_mediaSource.TimelineSnapshot(video ? video->StreamIndex : -1);
-            return (std::max<int64_t>)(0, timeline.LogicalDurationTicks);
-        }
-        catch (...)
-        {
-            return 0;
-        }
+        // The UI reads this synchronously even while network I/O is stalled.
+        return m_durationSnapshotTicks.load(std::memory_order_relaxed);
     }
 
     uint64_t PlaybackGraph::SubtitleCueRenderCount() const noexcept
@@ -1135,7 +1130,7 @@ namespace winrt::NoiraPlayer::Native::implementation
 
                     if (!RenderNextFrame() && !m_mediaSource.SeekWaiting())
                     {
-                        m_open = false;
+                        MarkClosed();
                         m_stopRenderLoop = true;
                         reachedEnd = true;
                     }
@@ -1163,7 +1158,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             {
                 {
                     std::lock_guard lock(m_graphMutex);
-                    m_open = false;
+                    MarkClosed();
                     m_stopRenderLoop = true;
                 }
 
@@ -1174,7 +1169,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             {
                 {
                     std::lock_guard lock(m_graphMutex);
-                    m_open = false;
+                    MarkClosed();
                     m_stopRenderLoop = true;
                 }
 
@@ -1185,7 +1180,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             {
                 {
                     std::lock_guard lock(m_graphMutex);
-                    m_open = false;
+                    MarkClosed();
                     m_stopRenderLoop = true;
                 }
 
