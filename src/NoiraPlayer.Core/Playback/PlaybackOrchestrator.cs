@@ -372,7 +372,10 @@ namespace NoiraPlayer.Core.Playback
             string? externalText = null;
             try
             {
-                externalText = await LoadExternalAsync(itemId, source, subtitleStreamIndex).ConfigureAwait(false);
+                // StartAsync probes the display for the calling view before
+                // native playback moves to a worker. A delayed sidecar (even
+                // on fallback) must not move that probe off the view thread.
+                externalText = await LoadExternalAsync(itemId, source, subtitleStreamIndex);
             }
             catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or OperationCanceledException
                 or System.IO.IOException or System.IO.InvalidDataException or NotSupportedException or InvalidOperationException)

@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
+using System.Threading;
 using System.Threading.Tasks;
 using NoiraPlayer.App.Navigation;
 using NoiraPlayer.App.Playback;
@@ -540,6 +541,54 @@ public sealed class PlaybackOrchestratorTests
         pending.SetResult("stale");
         Assert.False(await reload);
         Assert.Equal(2, backend.SubtitleSwitchCount);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Delayed_sidecar_preserves_the_view_context_for_native_display_probe(bool switchVersion, bool fallback)
+    {
+        var sidecar = Caption(8, "chs");
+        sidecar.IsExternal = true;
+        sidecar.Codec = "srt";
+        var sources = new[] { Source("first"), Source("second", Caption(2, "eng"), sidecar) };
+        var pending = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var backend = new RecordingStreamSwitchingPlaybackBackend();
+        var player = new PlaybackOrchestrator(backend, (_, _, _, _) => pending.Task);
+        if (switchVersion) await player.StartAsync("movie", sources, 0, "first");
+
+        var view = new ViewContext();
+        var previous = SynchronizationContext.Current;
+        Task opening;
+        try
+        {
+            SynchronizationContext.SetSynchronizationContext(view);
+            opening = switchVersion ? player.SwitchMediaSourceAsync("second") : player.StartAsync("movie", sources, 0, "second");
+        }
+        finally { SynchronizationContext.SetSynchronizationContext(previous); }
+        Assert.False(opening.IsCompleted);
+        if (fallback) pending.SetException(new HttpRequestException());
+        else pending.SetResult("00:00:01,000 --> 00:00:02,000\nText");
+        await opening.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Same(view, backend.StartContext);
+        Assert.Equal(fallback ? 2 : 8, player.CurrentDescriptor!.SubtitleStreamIndex);
+        Assert.Equal(switchVersion ? 2 : 1, backend.StartCount);
+    }
+
+    private sealed class ViewContext : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback callback, object? state)
+        {
+            var previous = Current;
+            try
+            {
+                SetSynchronizationContext(this);
+                callback(state);
+            }
+            finally { SetSynchronizationContext(previous); }
+        }
     }
 
     [Fact]
@@ -1316,11 +1365,13 @@ public sealed class PlaybackOrchestratorTests
         public int? LastSwitchedSubtitleStreamIndex { get; private set; }
         public int SubtitleSwitchCount { get; private set; }
         public Task? OpenGate { get; set; }
+        public SynchronizationContext? StartContext { get; private set; }
 
         public event EventHandler<PlaybackStateChangedEventArgs>? StateChanged;
 
         public Task StartAsync(PlaybackDescriptor descriptor)
         {
+            StartContext = SynchronizationContext.Current;
             StartCount++;
             LastDescriptor = descriptor;
             return OpenGate ?? Task.CompletedTask;
