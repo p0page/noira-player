@@ -61,6 +61,35 @@ function fixture(){
     app:{files,version,starts:[start(123,0)],actions,lines:trace(events)}};
 }
 
+test('Release separates displayed-frame timing from raw clock continuity and replay',()=>{
+  const f=fixture();
+  const withFeedback=f.events.flatMap(row=>{
+    const [t,id,s]=row;
+    if(s.startsWith('stream ')) return [[t,id,'output-mode 59.940'],row];
+    if(!s.startsWith('metrics ')) return [row];
+    const wait=id===2?8:125;
+    return [[t,id,'presentation 5 1 36 33 32 32 31 59.940 '+wait+' '+(wait+1)+' 40 -36.125'],row];
+  });
+  f.app.lines=trace(withFeedback);
+  const {release,lines}=assessPlayback(f);
+  assert.equal(release.status,'pass');
+  assert.equal(release.modeRefreshHz,59.94);
+  assert.equal(release.segments.length,3);
+  for(const s of release.segments) {
+    assert.equal(s.presentation.returnToDisplayMs,125);
+    assert.equal(s.sustained,undefined);
+  }
+  assert.equal(release.replayPresentation.returnToDisplayMs,8);
+  assert.deepEqual(release.route.presentation.map(p=>p.direction),['outbound','home']);
+  assert.ok(lines.some(l=>l.includes(' presentation ')));
+  for(const bad of ['output-mode NaN','presentation 5 1 36 33 32 32 31 59.940 8 9 40 private','av-offset 2500001']) {
+    f.app.lines=trace([withFeedback[0],[1,0,bad],...withFeedback.slice(1)]);
+    const result=assessPlayback(f);
+    assert.equal(result.release.status,'unverified');
+    assert.deepEqual(result.lines,[]);
+  }
+});
+
 test('advancing Release clocks with zero drops still expose persistent lip-sync offsets',()=>{
   // Model a 23.976 fps source. The old 250 ms continuity check accepts both
   // offsets even when they persist for the entire phase.

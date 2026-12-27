@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { digest } from './identity.mjs';
 import { coherentClocks, summarize, windowEvidence } from './remote-evidence.mjs';
 import { hostname } from 'node:os';
+import { parsePresentation, presentationAt, summarizePresentation, validMode } from './presentation-timing.mjs';
 
 const schema=JSON.parse(readFileSync(new URL('../../contracts/playback-diagnostics.json',import.meta.url)));
 const endpoint=value=>new URL(value).href.replace(/\/+$/,'');
@@ -42,6 +43,9 @@ function diagnosticGroups(lines,version,expected,acceptLaunch) {
     const [time,pid,nonce,seq,open,name,...args]=line.split(' ');
     if(![time,pid,seq,open].every(num)||+pid<=0||!/^([0-9a-f]{32})$/.test(nonce)||
        !Object.hasOwn(schema.events,name)||schema.events[name].length!==args.length) return;
+    if(name==='presentation'&&!parsePresentation(args)) return;
+    if(name==='output-mode'&&!validMode(args[0])) return;
+    if(name==='av-offset'&&(!/^-?\d+$/.test(args[0])||Math.abs(+args[0])>2500000)) return;
     const event={t:+time,pid:+pid,nonce,seq:+seq,id:+open,name,args};
     if(name==='launch'){
       if(!acceptLaunch(event,groups.length)||event.seq!==1||event.id||
@@ -103,7 +107,8 @@ function samples(group) {
     const event=group[i], q=group[i+1];
     if(event.name!=='metrics') continue;
     if(q?.name!=='quality'||event.t!==q.t||!event.args.every(num)||!num(q.args[0])) return [];
-    clocks.push({t:event.t,audio:+event.args[2],video:+q.args[0],frames:+event.args[0],state:q.args.at(-1)});
+    clocks.push({t:event.t,audio:+event.args[2],video:+q.args[0],frames:+event.args[0],state:q.args.at(-1),
+      presentation:presentationAt(group,i)});
   }
   return clocks;
 }
@@ -181,6 +186,7 @@ export function roundTrip(rows,actions,login,observation){
   if(!coherentClocks(replayClocks)||!atPosition(replayClocks[0],+replay.args[4],1.5e7))
     return failure('route-replay-clock');
   let previous=replayClocks.at(-1);
+  const presentation=[];
   for(const id of [3,4]){
     const url=id===3?login.alternate:login.serverUrl;
     const group=rows.filter(e=>e.id===id);
@@ -202,8 +208,10 @@ export function roundTrip(rows,actions,login,observation){
     previous=last;
     const signal=windowEvidence(observation.data,first.t,last.t);
     if(signal.changes<10 || signal.videoGapMs>=250 || signal.audibleMs<100) return missing('route-output');
+    const timing=summarizePresentation(clocks);
+    if(timing) presentation.push({direction:id===3?'outbound':'home',...timing});
   }
-  return {status:'pass',roundTrip:true};
+  return {status:'pass',roundTrip:true,...(presentation.length?{presentation}:{})};
 }
 
 // Preserve the existing detector's timeline vocabulary. Only translate observations
@@ -246,7 +254,8 @@ export function assessPlayback({app,login,target,category,scenario,observation,r
   const lines=[];
   const add=(t,event)=>lines.push(t+' '+event);
   // No raw account, route, item tags, launch nonce or UI text in persisted artifacts.
-  const allowed=new Set(['quality','metrics','stream','display','memory','rgb-shader-scale','paused','resume',
+  const allowed=new Set(['presentation','av-offset','output-mode','quality','metrics','stream','display',
+    'memory','rgb-shader-scale','paused','resume',
     'seek-start','seek-complete','landing','seek-timing','returned']);
   for(const e of rows){
     if(e.id>2) continue;
@@ -263,7 +272,11 @@ export function assessPlayback({app,login,target,category,scenario,observation,r
   add(returned[0].t,'replay '+stop);
   for(const s of replay) add(s.t,'replay-clock '+s.video+' '+s.audio+' '+s.frames);
   lines.sort((a,b)=>parseInt(a)-parseInt(b));
-  const {run:attempt,...summary}=summarize({run,category,lines,observation,release:{stops,detailPath}});
+  const {run:attempt,...summary}=summarize({run,category,lines,observation,release:{stops,detailPath,first}});
+  const replayPresentation=summarizePresentation(replay);
+  if(replayPresentation) summary.replayPresentation=replayPresentation;
+  const modes=new Set(rows.filter(e=>e.id===1&&e.name==='output-mode').map(e=>+e.args[0]));
+  if(modes.size===1) summary.modeRefreshHz=[...modes][0];
   const route=login.alternate?roundTrip(rows,actions,login,observation):null;
   const changes=rows.filter(r=>r.name==='subtitle-switch').map(e=>+e.args[0]);
   const audio=find('audio-switch');

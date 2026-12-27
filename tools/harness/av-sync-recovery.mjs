@@ -1,6 +1,7 @@
 // Simulate a drained connection followed by missing audio packets. Counting
 // PCM alone makes both reported clocks agree while the sound is still early.
 import assert from 'node:assert/strict';
+import {labPresentation,summarizePresentation} from './presentation-timing.mjs';
 import {execFile, execFileSync} from 'node:child_process';
 import {once} from 'node:events';
 import {readFileSync} from 'node:fs';
@@ -45,10 +46,15 @@ async function checkRecovery(delayMs) {
     ...(delayMs ? ['--audio-delay-ms',String(delayMs)] : [])
   ],{timeout:20000,env:{...process.env,NOIRAPLAYER_NATIVE_INSTRUMENTED_AVIO:'1',NOIRA_LAB_SAMPLES:'1'}});
   const fields = Object.fromEntries(stdout.trim().split(/\s+/).map(t=>t.split('=')));
-  const samples = stderr.split(/\r?\n/).filter(l=>l.startsWith('labSample ')).map(line=>{
+  const samples = [];
+  for(const line of stderr.split(/\r?\n/)) {
+    if(!line.startsWith('labSample ')) {
+      labPresentation(line,samples.at(-1));
+      continue;
+    }
     const [ms,frames,drops,v,a,queued] = line.split(' ').slice(1).map(Number);
-    return {ms,frames,drops,video:v/10000,audio:a/10000,queued};
-  });
+    samples.push({ms,frames,drops,video:v/10000,audio:a/10000,queued});
+  }
 
   assert.ok(stalled && +fields.maxFrameGapMs > 500);
   assert.equal(fields.playbackFailed,'0');
@@ -72,7 +78,11 @@ async function checkRecovery(delayMs) {
     for(const sample of tail) assert.equal(applied.get(sample.ms),delayMs*10000);
   }
   const worstMs = Math.max(...tail.map(s=>Math.abs(s.audio-s.video+delayMs)));
-  console.log({gapMs, delayMs, stallMs:+fields.maxFrameGapMs, worstMs, last});
+  const presentation=summarizePresentation(tail);
+  assert.ok(presentation?.submitted>0, 'no presentation telemetry after recovery');
+  assert.equal(presentation.appliedDelayMs,delayMs);
+  console.log(JSON.stringify({gapMs,delayMs,stallMs:+fields.maxFrameGapMs,worstMs,presentation,
+    last:{audio:last.audio,video:last.video,frames:last.frames}}));
   assert.ok(worstMs < 100);
   assert.ok(Math.abs(last.audio-duration*1000) < 5);
   assert.ok(Math.abs(last.video-duration*1000) < 100);

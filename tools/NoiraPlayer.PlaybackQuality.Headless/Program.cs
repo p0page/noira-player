@@ -788,6 +788,46 @@ internal static class NativeHeadlessHarness
         }
     }
 
+    // Older helpers have no display feedback. New helpers must provide one
+    // complete tuple, including zero counts on an unattached surface.
+    private static bool TryParsePresentation(
+        Dictionary<string, string> values,
+        PlaybackQualityMetricsSnapshot metrics,
+        out string error)
+    {
+        error = "";
+        if (!values.ContainsKey("displayGeneration") && !values.ContainsKey("displayQueueLimit")) return true;
+        var p = new PlaybackPresentationTiming();
+        if (!TrySetRequiredUInt32(values, "displayGeneration", v => p.Generation = v, out error) ||
+            !TrySetRequiredUInt32(values, "displayQueueLimit", v => p.QueueLimit = v, out error) ||
+            !TrySetRequiredUInt64(values, "displaySubmissions", v => p.Submitted = v, out error) ||
+            !TrySetRequiredUInt64(values, "displayMatches", v => p.Matched = v, out error) ||
+            !TrySetRequiredUInt64(values, "displayEstimates", v => p.Estimated = v, out error) ||
+            !TrySetRequiredUInt32(values, "displayWindowMatches", v => p.WindowMatched = v, out error) ||
+            !TrySetRequiredUInt32(values, "displayWindowEstimates", v => p.WindowEstimated = v, out error) ||
+            !TrySetRequiredFiniteDouble(values, "observedRefreshHz", v => p.RefreshHz = v, out error) ||
+            !TrySetRequiredFiniteDouble(values, "returnToDisplayMs", v => p.ReturnToDisplayMs = v, out error) ||
+            !TrySetRequiredFiniteDouble(values, "decisionToDisplayMs", v => p.DecisionToDisplayMs = v, out error) ||
+            !TrySetRequiredFiniteDouble(values, "audioEngineMs", v => p.EngineMs = v, out error) ||
+            !TrySetRequiredFiniteDouble(values, "outputLeadMs", v => p.OutputLeadMs = v, out error) ||
+            !TryGetRequiredInt64(values, "appliedAudioDelayTicks", out var delay, out error)) return false;
+        if (p.Generation == 0 || p.QueueLimit > 16 || p.Matched > p.Submitted || p.Estimated > p.Matched ||
+            p.WindowMatched > 32 || p.WindowMatched > p.Matched || p.WindowEstimated > p.WindowMatched ||
+            p.WindowEstimated > p.Estimated || p.RefreshHz is < 0 or > 1000 || p.EngineMs is < 0 or > 150 ||
+            p.DecisionToDisplayMs is < 0 or > 333.334 || p.ReturnToDisplayMs > p.DecisionToDisplayMs ||
+            (p.WindowMatched == 0 && (p.RefreshHz != 0 || p.ReturnToDisplayMs != 0 || p.DecisionToDisplayMs != 0)) ||
+            (p.WindowEstimated > 0) != (p.EngineMs > 0) || (p.WindowEstimated == 0 && p.OutputLeadMs != 0) ||
+            delay is < -2500000 or > 2500000)
+        {
+            error = "Inconsistent native presentation timing.";
+            return false;
+        }
+
+        metrics.Presentation = p;
+        metrics.AppliedAudioDelayTicks = delay;
+        return true;
+    }
+
     private static bool TryParseMetrics(
         string stdout,
         out PlaybackQualityMetricsSnapshot metrics,
@@ -816,7 +856,8 @@ internal static class NativeHeadlessHarness
             values[token.Substring(0, separator)] = token.Substring(separator + 1);
         }
 
-        if (!TryPopulateRequiredNativeMetrics(values, metrics, out error))
+        if (!TryPopulateRequiredNativeMetrics(values, metrics, out error) ||
+            !TryParsePresentation(values, metrics, out error))
         {
             return false;
         }

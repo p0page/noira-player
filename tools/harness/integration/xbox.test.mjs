@@ -20,6 +20,41 @@ test('assisted evidence reports event counts only, rejecting stale, gapped and m
   assert.equal(readAssistedDiagnostics(rows,32,'1.2.3.0',time),undefined);
 });
 
+test('display feedback cannot be borrowed from another time, phase, open or capture',()=>{
+  const lines=[];
+  const add=(t,s,id=1)=>lines.push([t,31,nonce,lines.length+1,id,s].join(' '));
+  const feedback='presentation 5 1 36 33 32 32 31 59.940 8.500 9.250 40.000 -112.000';
+  const clocks=t=>{
+    add(t,'metrics 12 48000 9050000');
+    add(t,'quality 10000000 0 0 10 0 40 42 0 0 Playing');
+  };
+  add(10,'open');
+  add(10,'output-mode 59.940');
+  add(20,feedback);
+  add(20,'av-offset 1000000');
+  clocks(20);
+  add(30,'seek-complete');
+  add(39,feedback);
+  clocks(40);
+  add(50,feedback,2);
+  clocks(50);
+  add(60,feedback);
+  add(60,'memory 123 456');
+  clocks(60);
+  add(70,feedback);
+  add(70,'paused');
+  add(70,'resume');
+  clocks(70);
+  const [first,second,third]=syncWindows(lines);
+  assert.equal(first.medianMs,-95);
+  assert.equal(first.residualMs,5);
+  assert.equal(first.modeRefreshHz,59.94);
+  assert.equal(first.presentation.outputLeadMs,-112);
+  assert.equal(first.presentation.residualMs,-12);
+  assert.equal(second.presentation,undefined);
+  assert.equal(third.presentation,undefined);
+});
+
 test('manual delay stays separate from raw clocks and applies only to its adjacent sample',()=>{
   const lines=[];
   const add=(t,v)=>lines.push(t+' 31 '+nonce+' '+(lines.length+1)+' 1 '+v);

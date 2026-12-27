@@ -1,11 +1,12 @@
 import {sustainedClockOffset} from '../remote-evidence.mjs';
+import {presentationAt, summarizePresentation, validMode} from '../presentation-timing.mjs';
 
 // Call only after readAssistedDiagnostics has checked this launch. This is a
 // signed snapshot of the audio clock minus the latest submitted video PTS.
 // It is not the render-decision drift or a measurement at the speaker/panel.
 export function syncWindows(lines) {
   const windows=[];
-  let active, phase, sample, offset, rate, clocks=[];
+  let active, phase, sample, offset, rate, modeRefreshHz, clocks=[];
   function finish() {
     if(clocks.length) {
       const leads=clocks.map(c=>c.audio-c.video).sort((a,b)=>a-b);
@@ -26,24 +27,33 @@ export function syncWindows(lines) {
       }
       const sustained=sustainedClockOffset(clocks,rate);
       if(sustained) window.sustained=sustained;
+      const presentation=summarizePresentation(clocks);
+      if(presentation) window.presentation=presentation;
+      if(modeRefreshHz) window.modeRefreshHz=modeRefreshHz;
       windows.push(window);
     }
     clocks=[];
     sample=undefined;
   }
   const ticks=value=>/^\d+$/.test(value)&&Number.isSafeInteger(+value);
-  for(const line of lines) {
-    const [time,,,,id,event,...a]=line.split(' ');
+  const events=lines.map(line=>{
+    const [time,pid,nonce,seq,id,name,...args]=line.split(' ');
+    return {t:+time,pid,nonce,seq:+seq,id,name,args};
+  });
+  for(const [i,{t:time,id,name:event,args:a}] of events.entries()) {
     const previous=sample;
     const applied=offset;
     sample=offset=undefined;
     if(event==='open') {
       finish();
       active=id;
-      rate=undefined;
+      rate=modeRefreshHz=undefined;
       phase='open';
     } else if(id===active) {
-      if(event==='stream') {
+      if(event==='output-mode'&&validMode(a[0])) {
+        // A diagnostic-only mode change must never split the sustained-clock check.
+        modeRefreshHz=modeRefreshHz===undefined||modeRefreshHz===+a[0]?+a[0]:null;
+      } else if(event==='stream') {
         rate=Number(a[2]);
       } else if(['seek-start','paused','returned','open-failed'].includes(event)) {
         finish();
@@ -55,9 +65,11 @@ export function syncWindows(lines) {
       } else if(phase && event==='av-offset' && /^-?\d+$/.test(a[0]) && Math.abs(+a[0])<=2500000) {
         offset={time,delay:+a[0]};
       } else if(phase && event==='metrics' && a.every(ticks) && a.every(x=>+x>0)) {
-        sample={time,audio:+a[2],frames:+a[0],delay:applied?.time===time?applied.delay:0};
+        sample={time,audio:+a[2],frames:+a[0],delay:applied?.time===time?applied.delay:0,
+          presentation:presentationAt(events,i)};
       } else if(event==='quality' && previous?.time===time && a[9]==='Playing' && ticks(a[0])) {
-        clocks.push({t:+time,audio:previous.audio,video:+a[0],frames:previous.frames,delay:previous.delay});
+        clocks.push({t:time,audio:previous.audio,video:+a[0],frames:previous.frames,delay:previous.delay,
+          presentation:previous.presentation});
       }
     }
   }

@@ -1,6 +1,7 @@
 ﻿using System.Collections.Generic;
 
 using System;
+using System.Text.Json.Serialization;
 
 namespace NoiraPlayer.Core.PlaybackQuality
 {
@@ -249,6 +250,8 @@ namespace NoiraPlayer.Core.PlaybackQuality
 
     public sealed class PlaybackQualityAvSyncAssessment
     {
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public PlaybackQualityPresentation? Presentation { get; set; }
         public string Status { get; set; } = "unknown";
         public string Reason { get; set; } = "";
         public long AudioClockTicks { get; set; }
@@ -1404,6 +1407,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
         {
             var sync = new PlaybackQualityAvSyncAssessment
             {
+                Presentation = report.Sync.Presentation,
                 AudioClockTicks = report.Sync.AudioClockTicks,
                 VideoPositionTicks = report.Sync.VideoPositionTicks,
                 AudioVideoDriftMsP50 = report.Sync.AudioVideoDriftMsP50,

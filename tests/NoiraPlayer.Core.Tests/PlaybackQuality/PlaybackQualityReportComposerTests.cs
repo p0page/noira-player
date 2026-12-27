@@ -9,6 +9,67 @@ namespace NoiraPlayer.Core.Tests.PlaybackQuality;
 public sealed class PlaybackQualityReportComposerTests
 {
     [Fact]
+    public void Presentation_Separates_Measured_Refresh_And_Signed_Output_From_Existing_Clocks()
+    {
+        var metrics = CreateStableMetrics(maxFrameGapMs: 60);
+        metrics.AudioClockTicks = 10200000;
+        metrics.VideoPositionTicks = 10000000;
+        metrics.AppliedAudioDelayTicks = 1000000;
+        metrics.Presentation = new PlaybackPresentationTiming
+        {
+            Generation = 4, QueueLimit = 1, Submitted = 42, Matched = 40, Estimated = 39,
+            WindowMatched = 32, WindowEstimated = 32, RefreshHz = 59.941,
+            ReturnToDisplayMs = 8.5, DecisionToDisplayMs = 10, EngineMs = 40, OutputLeadMs = -105
+        };
+        var result = PlaybackQualityReportComposer.Compose(new PlaybackQualityReportRequest
+        {
+            RunId = "measured-hdr",
+            Descriptor = CreatePlaybackDescriptor(frameRate: 23.976),
+            Metrics = metrics,
+            DisplayStatus = CreateHdrDisplayStatus(refreshRateHz: 59.94006),
+            Expected = CreateHdrExpected(maxFrameGapMs: 105)
+        });
+        var p = Assert.IsType<PlaybackQualityPresentation>(result.Report.Sync.Presentation);
+        Assert.Equal("measured", p.State);
+        Assert.Equal(59.94006, result.Report.Display.RefreshRateHz);
+        Assert.Equal(59.941, p.RefreshHz);
+        Assert.Equal(-105d, p.OutputLeadMs);
+        Assert.Equal(-5d, p.ResidualMs);
+        Assert.Equal(-20d, result.ModelAnalysis.AvSync.ClockDeltaMs);
+        Assert.Equal(8.5, result.ModelAnalysis.AvSync.Presentation?.ReturnToDisplayMs);
+        Assert.Contains("\"outputLeadMs\": -105", PlaybackQualityReportSerializer.Serialize(result));
+    }
+
+    [Fact]
+    public void Presentation_Absent_And_Unattached_Have_Distinct_Representations()
+    {
+        var report = new PlaybackQualityReport();
+        var metrics = new PlaybackQualityMetricsSnapshot();
+        PlaybackQualityReportMapper.ApplyMetrics(report, metrics);
+        Assert.Null(report.Sync.Presentation);
+        Assert.DoesNotContain("\"presentation\":", PlaybackQualityReportSerializer.Serialize(report));
+        metrics.Presentation = new PlaybackPresentationTiming { Generation = 3, Submitted = 28 };
+        PlaybackQualityReportMapper.ApplyMetrics(report, metrics);
+        var p = Assert.IsType<PlaybackQualityPresentation>(report.Sync.Presentation);
+        Assert.Equal("unavailable", p.State);
+        Assert.Null(p.QueueLimit);
+        Assert.Null(p.RefreshHz);
+        Assert.Null(p.ReturnToDisplayMs);
+        Assert.Null(p.OutputLeadMs);
+        metrics.Presentation = new PlaybackPresentationTiming
+        {
+            Generation = 4, QueueLimit = 1, Submitted = 8, Matched = 7,
+            WindowMatched = 7, ReturnToDisplayMs = -1
+        };
+        PlaybackQualityReportMapper.ApplyMetrics(report, metrics);
+        p = Assert.IsType<PlaybackQualityPresentation>(report.Sync.Presentation);
+        Assert.Equal("partial", p.State);
+        Assert.Equal(-1d, p.ReturnToDisplayMs);
+        Assert.Null(p.EngineMs);
+        Assert.Null(p.ResidualMs);
+    }
+
+    [Fact]
     public void Compose_Evaluates_Report_And_Model_Analysis_From_Playback_Evidence()
     {
         var descriptor = CreatePlaybackDescriptor(frameRate: 23.976);

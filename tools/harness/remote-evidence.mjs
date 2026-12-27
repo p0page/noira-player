@@ -1,4 +1,6 @@
 
+import {summarizePresentation} from './presentation-timing.mjs';
+
 export function hdrEvidence(lines) {
   const streams=lines.filter(l=>l.includes(' stream '));
   return streams.length>=2 && hdrPipeline(streams,lines.filter(l=>l.includes(' display ')));
@@ -299,6 +301,8 @@ export function summarize({run,category,lines,observation,release}) {
         q.some(r=>r.at(-1)!=='Playing')) issues.push(name+'-continuity');
     if (name==='seek' && (!Number.isFinite(Number(stage('seek')?.[2])) ||
         Math.abs(q[0][2]-stage('seek')[2]-100000000)>20000000)) issues.push('seek-target');
+    const presentation=summarizePresentation((release?.first??[]).filter(c=>c.t>=start&&c.t<=end));
+    if(presentation) segment.presentation=presentation;
     segments.push(segment);
   }
   return {run,category,resume,resumePosition,resumeOutput,resumeToSampleMs,dv5Path,status:issues.length?'fail':incomplete.length?'unverified':'pass',issues,incomplete,

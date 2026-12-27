@@ -20,6 +20,7 @@
 #include "DxDeviceResources.h"
 #include "HdrDisplayRefreshRatePolicy.h"
 #include "Media/PlaybackGraph.h"
+#include "PresentationWindow.h"
 #include <psapi.h>
 
 using namespace std::chrono_literals;
@@ -97,6 +98,8 @@ namespace
         int64_t StartPositionTicks{0};
         std::optional<int64_t> SeekTargetPositionTicks;
         std::wstring Scenario{L"playback"};
+        std::wstring PresentationWindowMode;
+        bool MeasureQueue{};
         bool EnableSwitchPacketCache{true};
         bool EnableSeekPacketCache{false};
     };
@@ -246,6 +249,14 @@ namespace
                     options.Scenario = std::move(scenario);
                 }
             }
+            else if (std::wcscmp(argv[index], L"--presentation-sweep") == 0)
+            {
+                options.MeasureQueue = true;
+            }
+            else if (std::wcscmp(argv[index], L"--presentation-window") == 0)
+            {
+                options.PresentationWindowMode = index + 1 < argc ? argv[++index] : L"invalid";
+            }
             else if (std::wcscmp(argv[index], L"--disable-switch-packet-cache") == 0)
             {
                 options.EnableSwitchPacketCache = false;
@@ -330,7 +341,36 @@ int wmain(int argc, wchar_t** argv)
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
 
     DxDeviceResources resources;
-    resources.CreateSwapChain(1280, 720, false);
+    PresentationWindow window;
+    winrt::NoiraPlayer::Native::implementation::PlaybackGraphHdrOutputChangedHandler hdrOutput;
+    auto const windowed = !options.PresentationWindowMode.empty();
+    auto const pq = options.PresentationWindowMode == L"pq";
+    if (options.MeasureQueue && !windowed) return 2;
+    if (windowed)
+    {
+        if (!pq && options.PresentationWindowMode != L"sdr") return 2;
+        try
+        {
+            resources.CreateSwapChain(640, 360, true);
+            if (!resources.IsTenBitSwapChain()) return 3;
+            window.Attach(resources.Device(), resources.TestSwapChain());
+            hdrOutput = [&](bool desired, double)
+            {
+                if (desired && pq) return resources.SetHdr10ColorSpace();
+                resources.SetSdrColorSpace();
+                return false;
+            };
+        }
+        catch (winrt::hresult_error const& error)
+        {
+            std::cerr << "No presentation window: " << error.code().value << std::endl;
+            return 3;
+        }
+    }
+    else
+    {
+        resources.CreateSwapChain(1280, 720, false);
+    }
     assert(resources.HasRenderTarget());
 
     std::atomic<bool> playbackFailed{false};
@@ -349,7 +389,8 @@ int wmain(int argc, wchar_t** argv)
             {
                 playbackEnded.store(true, std::memory_order_relaxed);
             }
-        });
+        },
+        std::move(hdrOutput));
     if (options.AudioDelayMs)
         graph.SetAudioDelay(*options.AudioDelayMs, *options.AudioDelayMs);
     PlaybackGraphOpenRequest request{};
@@ -507,6 +548,11 @@ int wmain(int argc, wchar_t** argv)
                 // Keep the existing labSample columns and raw clocks unchanged.
                 if (options.AudioDelayMs)
                     std::fprintf(stderr, "labDelay %lld %lld\n", ms(now - sampleStartedAt), metrics.AppliedAudioDelayTicks);
+                auto const& p = metrics.Presentation;
+                std::fprintf(stderr, "labPresentation %lld %u %u %llu %llu %llu %u %u %.3f %.3f %.3f %.3f %.3f\n",
+                    ms(now - sampleStartedAt), p.Generation, p.QueueLimit, p.Submitted, p.Matched, p.Estimated,
+                    p.WindowMatched, p.WindowEstimated, p.RefreshHz, p.ReturnToDisplayMs,
+                    p.DecisionToDisplayMs, p.EngineMs, p.OutputLeadMs);
                 PROCESS_MEMORY_COUNTERS_EX memory{};
                 if (::K32GetProcessMemoryInfo(::GetCurrentProcess(),
                     reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof(memory)))
@@ -930,9 +976,11 @@ int wmain(int argc, wchar_t** argv)
         auto selectedSubtitleStreamIndex = graph.SelectedSubtitleStreamIndex();
         auto timeline = graph.TimelineSnapshot();
         playbackSnapshot = graph.QualityMetricsSnapshot();
+        auto const pqActive = resources.SwapChainColorSpace() == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
         ReportStage("graph-stop-started");
         graph.Stop();
         ReportStage("graph-stop-completed");
+        if (options.MeasureQueue) PresentationWindow::MeasureQueue(resources);
 
         std::cout << "decodedVideoFrames=" << playbackSnapshot.DecodedVideoFrames
             << " hardwareDecodedVideoFrames=" << playbackSnapshot.HardwareDecodedVideoFrames
@@ -1288,6 +1336,21 @@ int wmain(int argc, wchar_t** argv)
             << " isVideoProcessorColorSpaceValidated=" << (resources.LastVideoProcessorConversionWasValidated() ? 1 : 0)
             << " displayRefreshRateHz=" << displayRefreshRateHz
             << " displayRefreshPolicy=software-only-cadence-policy"
+            << " displayGeneration=" << playbackSnapshot.Presentation.Generation
+            << " displayQueueLimit=" << playbackSnapshot.Presentation.QueueLimit
+            << " appliedAudioDelayTicks=" << playbackSnapshot.AppliedAudioDelayTicks
+            << " presentationSurface=" << (windowed ? "desktop-composition" : "offscreen")
+            << " presentationPq=" << (pqActive ? 1 : 0)
+            << " displaySubmissions=" << playbackSnapshot.Presentation.Submitted
+            << " displayMatches=" << playbackSnapshot.Presentation.Matched
+            << " displayEstimates=" << playbackSnapshot.Presentation.Estimated
+            << " displayWindowMatches=" << playbackSnapshot.Presentation.WindowMatched
+            << " displayWindowEstimates=" << playbackSnapshot.Presentation.WindowEstimated
+            << " observedRefreshHz=" << playbackSnapshot.Presentation.RefreshHz
+            << " returnToDisplayMs=" << playbackSnapshot.Presentation.ReturnToDisplayMs
+            << " decisionToDisplayMs=" << playbackSnapshot.Presentation.DecisionToDisplayMs
+            << " audioEngineMs=" << playbackSnapshot.Presentation.EngineMs
+            << " outputLeadMs=" << playbackSnapshot.Presentation.OutputLeadMs
             << " sourceTrackCount=" << tracks.size()
             << " playbackFailed=" << (playbackFailed.load(std::memory_order_relaxed) ? 1 : 0)
             << " endOfStreamAttempted=" << (endOfStreamAttempted ? 1 : 0)

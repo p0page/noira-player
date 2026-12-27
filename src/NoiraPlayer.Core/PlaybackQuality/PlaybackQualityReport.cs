@@ -440,6 +440,8 @@ namespace NoiraPlayer.Core.PlaybackQuality
 
     public sealed class PlaybackQualitySync
     {
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public PlaybackQualityPresentation? Presentation { get; set; }
         public long AudioClockTicks { get; set; }
         public long VideoPositionTicks { get; set; }
         public double AudioVideoDriftMsP50 { get; set; }

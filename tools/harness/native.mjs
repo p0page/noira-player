@@ -37,7 +37,8 @@ export function assessNative(manifest, validation, reports, revision) {
       : r.result==='pass' && e.status==='completed' && e.sourceOpened===true &&
         e.nativeGraphOpened===true && e.playbackSampleObserved===true);
     cases.push({caseId,scenario:e?.scenario,attempt:e?.attemptId,result:r?.result,negative,ok,
-      ...(windows?{provider,recovery}:{})});
+      ...(windows?{provider,recovery}:{}),
+      ...(ok && r.sync?.presentation?{presentation:r.sync.presentation}:{})});
     if(!ok) issues.push(caseId+(!valid?':identity':':outcome'));
   }
   return {status:issues.length?'fail':'pass',issues,cases};

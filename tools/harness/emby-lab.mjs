@@ -12,6 +12,7 @@ import { enduranceProfiles } from './emby-endurance.mjs';
 import { network, scenarios } from './emby-network.mjs';
 import { columns, fields, summarize, validateSet } from './emby-evidence.mjs';
 import { digest } from './identity.mjs';
+import { labPresentation } from './presentation-timing.mjs';
 
 export function labOptions(args) {
   const options={repeat:1,reader:'windows',policy:'adaptive',budget:'host'};
@@ -71,6 +72,7 @@ async function play(helper,url,manifest) {
     if(/^helperStage=[a-z-]+$/.test(line)) stage=line.slice(12);
     if(line==='helperStage=graph-open-completed') openedAt=performance.now();
     const [type,...rest]=line.trim().split(/\s+/);
+    if(type==='labPresentation'||type==='labDelay') return labPresentation(line,samples.at(-1));
     const keys=type==='labMemory'?['ms','privateBytes','workingSetBytes']:
       type==='labSample'?columns:type==='buffer'?['target','available','peak','bitrate','delayMs']:
       type==='budget'?['limit','used','deviceMiB']:null;
