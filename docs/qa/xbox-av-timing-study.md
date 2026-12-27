@@ -1,6 +1,6 @@
 # 同一台 Xbox 上的音画同步，Kodi 和 Noira 有哪些差别
 
-[音画同步与手动调整](xbox-av-sync.md) · [Xbox 播放验收](xbox-playback.md) · [4K HDR 开播停顿](xbox-hdr-startup.md)
+[音画同步与手动调整](xbox-av-sync.md) · [Xbox 播放验收](xbox-playback.md) · [4K HDR 开播停顿](xbox-hdr-startup.md) · [Xbox 显示队列实测](xbox-av-queue-study.md)
 
 ## 结论
 
