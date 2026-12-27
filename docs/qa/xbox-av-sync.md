@@ -1,6 +1,6 @@
 # Xbox 经电视回传音响时的音画同步
 
-[Xbox 播放验收](xbox-playback.md) · [Xbox 诊断采集](../../tools/harness/integration/XboxIntegration.md) · [播放回归](../../tools/harness/README.md)
+[Xbox 播放验收](xbox-playback.md) · [Xbox 诊断采集](../../tools/harness/integration/XboxIntegration.md) · [播放回归](../../tools/harness/README.md) · [Kodi 与 Noira 的时序对照](xbox-av-timing-study.md)
 
 ## 结论
 
@@ -31,7 +31,7 @@ Xbox 用 HDMI 连接电视，电视将声音经 ARC 或 eARC 回传条形音响�
 | 音频还要多久才能播放 | [Kodi 的 XAudio2 后端](https://github.com/xbmc/xbmc/blob/f0232910490189b97717bc5d309aec2e5751d6d3/xbmc/cores/AudioEngine/Sinks/AESinkXAudio.cpp#L189-L219)分别计算已提交但未处理的音频和引擎报告的延迟。[AndroidX Media3 1.8.0](https://github.com/androidx/media/blob/1.8.0/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/audio/AudioTrackPositionTracker.java#L515-L557)过滤异常延迟，在回退路径中校正播放位置。 | 明确时钟起点。已经按处理过的样本计时，就不能再次扣掉所有排队音频。读不到设备延迟时保留未知。 |
 | 画面何时真的出现 | [Media3 的帧释放逻辑](https://github.com/androidx/media/blob/1.8.0/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/video/VideoFrameReleaseHelper.java#L236-L258)将释放时间对齐到刷新周期。[DXGI](https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/dxgi-flip-model)可对照提交编号、系统呈现编号和刷新计数。 | 区分渲染决定、提交、系统呈现和电视发光。首次读取、切换模式、离屏渲染或统计异常时不推断队列为空。 |
 | 手动调整与记忆 | [mpv 的音频延迟](https://mpv.io/manual/stable/#options-audio-delay)允许正负值。[Kodi 播放菜单](https://kodi.wiki/view/Video_playback#Audio_Settings)允许调整当前片并显式设为默认。[VLC Android](https://docs.videolan.me/vlc-user/android/3.X/en/video/video_player.html)有 50 ms 步进、复位和听到／看到时分别点按的操作，还可[选择按影片保存](https://docs.videolan.me/vlc-user/android/3.X/en/more/settings/extra_video.html)。 | 用“声音提前”“声音延后”描述动作。避免把某一部影片的偏差默认为整台设备的偏差。 |
-| 不同输出模式 | [Kodi 高级设置](https://kodi.wiki/view/Advancedsettings.xml)可给显示延迟设置默认值、实际显示刷新率覆盖值和 HDR 附加值。部分逻辑受平台和窗口模式限制。 | 如果多次对照证实模式差异，按实际 HDMI 模式保存配置。仅凭文件帧率、DV 标签或分辨率不足以选择补偿。 |
+| 不同输出模式 | [Kodi 21.3 与 22 RC2 的 Xbox 路径](xbox-av-timing-study.md)都按显示时序选帧。21.3 的额外微调按刷新率覆盖，22 RC2 还支持默认值为 0 的 HDR 附加延迟。 | 先核对实际刷新率、输出色彩模式、音频格式和队列。仅凭文件帧率、DV 标签或分辨率不足以选择补偿。 |
 | 外部校准 | [Apple TV 的无线音频同步](https://support.apple.com/en-ca/guide/tv/atvb228b7711/tvos)使用 iPhone 校准多个扬声器间的声音。[Netflix Electric Eye](https://netflixtechblog.com/announcing-electric-eye-2bb8ffcf9b1b)用摄像头和音频识别已知标记，重复测量并说明采集精度。 | 扬声器间对齐和声画对齐是不同测量。判断电视与音响的最终差值，需要同时采到屏幕和声音。 |
 
 ## Xbox、电视和 Sonos Beam
