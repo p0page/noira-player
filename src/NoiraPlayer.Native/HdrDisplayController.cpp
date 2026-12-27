@@ -240,6 +240,10 @@ namespace winrt::NoiraPlayer::Native::implementation
     HdrDisplaySnapshot HdrDisplayController::LeaveHdr10()
     {
         AppendNativePlaybackDiagnostic(L"HdrDisplayController.LeaveHdr10 begin");
+        // A new SDR stream can return to the stored SDR mode immediately.
+        // Release it on success so a later Stop won't request it a second time.
+        if (m_initialMode != nullptr && !m_initialHdrActive)
+            return RestoreInitialState();
         if (!m_lastSnapshot.IsHdrOutputActive && m_initialMode == nullptr)
             return m_lastSnapshot;
         CaptureInitialStateIfNeeded(m_lastSnapshot);
@@ -320,7 +324,7 @@ namespace winrt::NoiraPlayer::Native::implementation
 
         CaptureRefreshRate(snapshot, mode);
         HdmiDisplayMode fallback = nullptr;
-        auto targetMode = restoring || (!enableHdr && !m_initialHdrActive && m_initialMode != nullptr)
+        auto targetMode = restoring
             ? m_initialMode
             : FindDisplayMode(hdmi, mode, enableHdr, preferredRefreshRate, &fallback);
         if (targetMode == nullptr)

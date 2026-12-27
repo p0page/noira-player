@@ -898,6 +898,20 @@ public sealed class NativePlaybackGraphDecouplingContractTests
         Assert.True(restoreDisplayIndex > resumeBackgroundIndex, "Display restoration must use the cached agile HDMI object off the UI apartment.");
     }
 
+    [Fact]
+    public void Failed_graph_keeps_the_display_until_reopen_or_explicit_stop()
+    {
+        var root = FindRepositoryRoot();
+        var source = File.ReadAllText(Path.Combine(root, "src", "NoiraPlayer.Native", "NativePlaybackEngine.cpp"));
+        var terminal = ReadMethodBody(source, "NativePlaybackEngine::OnGraphStateChanged");
+        var preamble = terminal[..terminal.IndexOf("switch (state)", StringComparison.Ordinal)];
+        Assert.Contains("if (state == PlaybackGraphState::Stopped)", preamble);
+        Assert.DoesNotContain("PlaybackGraphState::Failed", preamble);
+        Assert.DoesNotContain("RestoreInitialState", terminal[terminal.IndexOf("case PlaybackGraphState::Failed:", StringComparison.Ordinal)..]);
+        Assert.Contains("m_probeOnOpen.exchange(false)", ReadMethodBody(source, "NativePlaybackEngine::OpenAsync"));
+        Assert.Contains("m_probeOnOpen = true", ReadMethodBody(source, "NativePlaybackEngine::StopAsync"));
+    }
+
     private static string ReadMethodBody(string source, string methodName)
     {
         var signatureIndex = source.IndexOf(methodName, StringComparison.Ordinal);

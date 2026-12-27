@@ -36,7 +36,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         explicit VideoRenderer(DxDeviceResources& deviceResources);
 
         VideoRenderPhaseSample Render(DecodedVideoFrame const& frame, bool hdrDisplayActive);
-        void ClearToBlack();
+        void ClearToBlack(bool keepOutput);
 #ifdef NOIRA_ENABLE_DV5
         void PrimeDolbyVision(DecodedVideoFrame const& frame, bool hdr);
         void ResetDolbyVisionAfterSeek() noexcept;

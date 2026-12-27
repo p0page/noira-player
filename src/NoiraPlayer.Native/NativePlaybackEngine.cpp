@@ -488,7 +488,9 @@ namespace winrt::NoiraPlayer::Native::implementation
             graphRequest.OpenCancelled = cancelled;
             auto videoFrameRate = graphRequest.VideoFrameRate;
             AppendNativePlaybackDiagnostic(L"NativePlaybackEngine.OpenAsync request videoFrameRate=" + std::to_wstring(videoFrameRate));
-            UpdateDisplayStatus(m_hdr.Probe());
+            // Reopening the graph can race its old render thread. Keep the
+            // view's HDMI handle and original mode until the session stops.
+            if (m_probeOnOpen.exchange(false)) UpdateDisplayStatus(m_hdr.Probe());
             co_await winrt::resume_background();
 
             AppendNativePlaybackDiagnostic(L"NativePlaybackEngine.OpenAsync graph Open begin");
@@ -603,6 +605,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             auto display = m_hdr.RestoreInitialState();
             UpdateDisplayStatus(display);
             ApplySwapChainColorSpace(display);
+            m_probeOnOpen = true;
             Raise(NoiraPlayer::Native::NativePlaybackState::NativePlaybackState_Stopped);
         }
         catch (winrt::hresult_error const& error)
@@ -727,9 +730,9 @@ namespace winrt::NoiraPlayer::Native::implementation
         PlaybackGraphState state,
         winrt::hstring const& message)
     {
-        // EOF and render failures can precede the managed StopAsync call.
-        // Restore before notifying the shell so its UI uses the original mode.
-        if (state == PlaybackGraphState::Stopped || state == PlaybackGraphState::Failed)
+        // EOF is terminal. A failed read leaves the playback page open for
+        // retry. Its next decoded frame or an explicit Stop owns the mode.
+        if (state == PlaybackGraphState::Stopped)
         {
             auto display = m_hdr.RestoreInitialState();
             UpdateDisplayStatus(display);

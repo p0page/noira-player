@@ -104,9 +104,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             throw winrt::hresult_invalid_argument(L"Playback direct stream URL is required.");
         }
 
-        AppendNativePlaybackDiagnostic(L"PlaybackGraph.Open Stop begin");
-        Stop();
-        AppendNativePlaybackDiagnostic(L"PlaybackGraph.Open Stop end");
+        CloseMedia(/*keepOutput*/ true);
 
         try
         {
@@ -193,7 +191,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                     : -1);
             m_lastSeekReplaySnapshot = {};
             AppendNativePlaybackDiagnostic(L"PlaybackGraph.Open ClearToBlack begin");
-            m_videoRenderer.ClearToBlack();
+            m_videoRenderer.ClearToBlack(/*keepOutput*/ true);
             AppendNativePlaybackDiagnostic(L"PlaybackGraph.Open ClearToBlack end");
             auto startPositionTicks = (std::max<int64_t>)(0, request.StartPositionTicks);
             auto startupSeekDurationMs = 0.0;
@@ -328,9 +326,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                     m_lastVideoSourceSnapshot = EnrichVideoSourceSnapshot(*source);
                 }
             }
-            AppendNativePlaybackDiagnostic(L"PlaybackGraph.Open exception begin Stop");
-            Stop();
-            AppendNativePlaybackDiagnostic(L"PlaybackGraph.Open exception end Stop");
+            CloseMedia(/*keepOutput*/ true);
             throw;
         }
 
@@ -464,6 +460,11 @@ namespace winrt::NoiraPlayer::Native::implementation
 
     void PlaybackGraph::Stop() noexcept
     {
+        CloseMedia(/*keepOutput*/ false);
+    }
+
+    void PlaybackGraph::CloseMedia(bool keepOutput) noexcept
+    {
         StopRenderLoop();
 
         std::lock_guard lock(m_graphMutex);
@@ -479,7 +480,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         m_audioDecoder.Close();
         m_lastPresentedFrame.reset();
         m_videoDecoder.Close();
-        m_videoRenderer.ClearToBlack();
+        m_videoRenderer.ClearToBlack(keepOutput);
         m_mediaSource.Close();
         m_pendingVideoFrame.reset();
         m_url.clear();

@@ -5,6 +5,7 @@
 #include "Media/PlaybackGraph.h"
 #include "NativePlaybackEngine.g.h"
 
+#include <atomic>
 #include <exception>
 #include <memory>
 #include <mutex>
@@ -51,8 +52,8 @@ namespace winrt::NoiraPlayer::Native::implementation
 
         winrt::event<NoiraPlayer::Native::NativePlaybackStateChangedHandler> m_stateChanged;
         DxDeviceResources m_dx;
-        std::unique_ptr<PlaybackGraph> m_graph;
         HdrDisplayController m_hdr;
+        std::atomic_bool m_probeOnOpen{true};
         int64_t m_positionTicks{0};
         NoiraPlayer::Native::NativePlaybackStatus m_displayStatus{nullptr};
         mutable std::mutex m_displayMutex;
@@ -60,6 +61,9 @@ namespace winrt::NoiraPlayer::Native::implementation
         PlaybackGraphSwitchTiming m_lastInteractionTiming;
         winrt::hstring m_lastInteractionScenario;
         uint64_t m_lastInteractionSequence{0};
+        // The graph joins its render thread on destruction. Its callbacks use
+        // the controller, status and mutexes above until that join completes.
+        std::unique_ptr<PlaybackGraph> m_graph;
     };
 }
 

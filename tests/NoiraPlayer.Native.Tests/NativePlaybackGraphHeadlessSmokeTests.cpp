@@ -240,7 +240,7 @@ namespace
             {
                 auto scenario = std::wstring{argv[++index]};
                 if (scenario == L"stall-seek" || scenario == L"stall-stop" || scenario == L"playback" ||
-                    scenario == L"timeline" || scenario == L"cancel-open" ||
+                    scenario == L"timeline" || scenario == L"cancel-open" || scenario == L"retry-hdr" ||
                     scenario == L"audio-switch" || scenario == L"paused-audio-switch" ||
                     scenario == L"subtitle-switch" || scenario == L"subtitle-reload" ||
                     scenario == L"pause-resume" ||
@@ -344,6 +344,9 @@ int wmain(int argc, wchar_t** argv)
     PresentationWindow window;
     winrt::NoiraPlayer::Native::implementation::PlaybackGraphHdrOutputChangedHandler hdrOutput;
     auto const windowed = !options.PresentationWindowMode.empty();
+    auto const retryHdr = options.Scenario == L"retry-hdr";
+    std::atomic<unsigned> hdrRequests{};
+    std::atomic<bool> retainedPq{};
     auto const pq = options.PresentationWindowMode == L"pq";
     if (options.MeasureQueue && !windowed) return 2;
     if (windowed)
@@ -366,6 +369,23 @@ int wmain(int argc, wchar_t** argv)
             std::cerr << "No presentation window: " << error.code().value << std::endl;
             return 3;
         }
+    }
+    else if (retryHdr)
+    {
+        // Off-screen swap chain only. Check the color space *before* the new
+        // source's first frame can hide an intermediate switch back to SDR.
+        resources.CreateSwapChain(640, 360, true);
+        hdrOutput = [&](bool desired, double)
+        {
+            if (!desired)
+            {
+                resources.SetSdrColorSpace();
+                return false;
+            }
+            if (++hdrRequests == 2)
+                retainedPq = resources.SwapChainColorSpace() == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+            return resources.SetHdr10ColorSpace();
+        };
     }
     else
     {
@@ -401,6 +421,46 @@ int wmain(int argc, wchar_t** argv)
 
     try
     {
+        if (retryHdr)
+        {
+            auto const isPq = [&]{ return resources.SwapChainColorSpace() == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020; };
+            auto const isSdr = [&]{ return resources.SwapChainColorSpace() == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709; };
+            graph.Open(request);
+            auto const failedBy = std::chrono::steady_clock::now() + 25s;
+            while (!playbackFailed && !playbackEnded && std::chrono::steady_clock::now() < failedBy)
+                std::this_thread::sleep_for(20ms);
+            auto const anchor = graph.CurrentPositionTicks();
+            if (!playbackFailed || playbackEnded || anchor <= 0 || hdrRequests != 1 || !isPq()) return 2;
+            // Same graph, fresh request at the last known position, no explicit Stop.
+            playbackFailed = false;
+            request.StartPositionTicks = anchor;
+            request.DirectStreamUrl = options.StreamUrl + L"/missing/windows-media.mp4";
+            bool rejected = false;
+            try { graph.Open(request); }
+            catch (winrt::hresult_error const&) { rejected = true; }
+            if (!rejected || !isPq()) return 2;
+            request.DirectStreamUrl = options.StreamUrl;
+            graph.Open(request);
+            auto const deadline = std::chrono::steady_clock::now() + 5s;
+            while (graph.CurrentPositionTicks() < anchor + 5'000'000 && !playbackFailed &&
+                   std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(20ms);
+            auto const resumed = graph.CurrentPositionTicks();
+            std::cout << "retryAnchor=" << anchor << " retryResumed=" << resumed
+                      << " hdrRequests=" << hdrRequests.load() << " retainedPq=" << retainedPq.load()
+                      << " resumedPq=" << isPq() << std::endl;
+            if (playbackFailed || playbackEnded || resumed < anchor + 5'000'000 ||
+                hdrRequests != 2 || !retainedPq || !isPq()) return 2;
+            request.StartPositionTicks = 0;
+            request.DirectStreamUrl = options.StreamUrl + L"/sdr/windows-media.mp4";
+            graph.Open(request);
+            if (!isSdr() || playbackFailed) return 2;
+            request.DirectStreamUrl = options.StreamUrl;
+            graph.Open(request);
+            if (!isPq() || playbackFailed || hdrRequests != 3) return 2;
+            graph.Stop();
+            return isSdr() && !playbackFailed ? 0 : 2;
+        }
         if (options.Scenario == L"subtitle-reload")
         {
             request.HasSubtitleStreamIndex = true;

@@ -136,6 +136,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         PlaybackGraphSeekTiming LastSeekTimingSnapshot() const;
 
     private:
+        void CloseMedia(bool keepOutput) noexcept;
         void StartRenderLoop();
         void StopRenderLoop() noexcept;
         void StartVideoDecodeWorker(bool waitUntilReady);

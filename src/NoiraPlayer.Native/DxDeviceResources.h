@@ -34,6 +34,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         void CreateSwapChain(uint32_t width, uint32_t height, bool useTenBit);
         bool SetHdr10ColorSpace();
         bool SetSdrColorSpace();
+        void ClearHdr10Metadata() noexcept;
         bool SetHdr10Metadata(DXGI_HDR_METADATA_HDR10 const& metadata);
         bool TryCopyToBackBuffer(ID3D11Texture2D* texture);
         bool TryProcessVideoFrameToBackBuffer(

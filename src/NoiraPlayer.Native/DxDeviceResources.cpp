@@ -335,13 +335,7 @@ float4 PSMain(VertexOutput input) : SV_TARGET
         }
 
         auto colorSpace = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
-        if (m_appliedMetadata)
-        {
-            Microsoft::WRL::ComPtr<IDXGISwapChain4> chain;
-            if (SUCCEEDED(m_swapChain.As(&chain)))
-                chain->SetHDRMetaData(DXGI_HDR_METADATA_TYPE_NONE, 0, nullptr);
-            m_appliedMetadata.reset();
-        }
+        ClearHdr10Metadata();
         auto hr = m_swapChain->SetColorSpace1(colorSpace);
         if (SUCCEEDED(hr))
         {
@@ -349,6 +343,15 @@ float4 PSMain(VertexOutput input) : SV_TARGET
         }
 
         return SUCCEEDED(hr);
+    }
+
+    void DxDeviceResources::ClearHdr10Metadata() noexcept
+    {
+        if (!m_appliedMetadata) return;
+        Microsoft::WRL::ComPtr<IDXGISwapChain4> chain;
+        if (m_swapChain && SUCCEEDED(m_swapChain.As(&chain)))
+            chain->SetHDRMetaData(DXGI_HDR_METADATA_TYPE_NONE, 0, nullptr);
+        m_appliedMetadata.reset();
     }
 
     bool DxDeviceResources::SetHdr10Metadata(DXGI_HDR_METADATA_HDR10 const& metadata)
