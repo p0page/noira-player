@@ -28,6 +28,23 @@
 
 按[21.3 点播同步模式和 5% 调速上限](https://github.com/xbmc/xbmc/blob/a3a448d26b8d560a65655dab2cd122994dc4e146/xbmc/cores/VideoPlayer/VideoPlayerAudio.cpp#L133-L145)与[时钟公式](https://github.com/xbmc/xbmc/blob/a3a448d26b8d560a65655dab2cd122994dc4e146/xbmc/cores/VideoPlayer/DVDClock.cpp#L230-L261)推算，开启显示同步、参考时钟有效且输出为 60000/1001 Hz 时，24 和 25 fps 都可调到约 23.976 fps，原生 23.976 fps 仍呈 3:2。50 fps 所需调整超过该上限。这个选项会改变播放速度，不能用来推导固定音频补偿。
 
+## 一次刷新怎么决定画哪一帧
+
+Kodi 21.3 在 [应用主循环](https://github.com/xbmc/xbmc/blob/a3a448d26b8d560a65655dab2cd122994dc4e146/xbmc/application/Application.cpp#L1938-L1953)中推进状态并按需要绘制。[渲染管理器](https://github.com/xbmc/xbmc/blob/a3a448d26b8d560a65655dab2cd122994dc4e146/xbmc/cores/VideoPlayer/VideoRenderers/RenderManager.cpp#L271-L333)有待显示帧时调用 [PrepareNextRender](https://github.com/xbmc/xbmc/blob/a3a448d26b8d560a65655dab2cd122994dc4e146/xbmc/cores/VideoPlayer/VideoRenderers/RenderManager.cpp#L1115-L1236)。它按显示刷新率算出一刷的时长，把播放时钟加上显示延迟得到本次要覆盖的时间点。
+
+- 候选帧已经到期时，取队列中合适的一帧。积压足够大时允许越过旧帧。
+- 候选帧还差不到一刷就到期、上一轮也未使用双槽路径时，可以提前切到它。此时保存上一帧的编号，更新记录的显示时间时扣去半刷。[22 RC2 也保留了这段逻辑](https://github.com/xbmc/xbmc/blob/d686683a55d50e576dd282f53fb2bf9914931b38/xbmc/cores/VideoPlayer/VideoRenderers/RenderManager.cpp#L1112-L1176)。不能把这半刷当作给所有电影新增的固定音频延迟。
+- [逐行视频的渲染调用](https://github.com/xbmc/xbmc/blob/a3a448d26b8d560a65655dab2cd122994dc4e146/xbmc/cores/VideoPlayer/VideoRenderers/RenderManager.cpp#L820-L829)把当前和上一帧的编号传给 [Windows 渲染器](https://github.com/xbmc/xbmc/blob/a3a448d26b8d560a65655dab2cd122994dc4e146/xbmc/cores/VideoPlayer/VideoRenderers/WinRenderer.cpp#L206-L218)。[后端基类](https://github.com/xbmc/xbmc/blob/a3a448d26b8d560a65655dab2cd122994dc4e146/xbmc/cores/VideoPlayer/VideoRenderers/windows/RendererBase.cpp#L225-L250)选用当前编号。即使看见两个编号，也不能据此推断混合两帧或插帧。重复的输入可[复用视频处理结果](https://github.com/xbmc/xbmc/blob/a3a448d26b8d560a65655dab2cd122994dc4e146/xbmc/cores/VideoPlayer/VideoRenderers/HwDecRender/DXVAHD.cpp#L418-L440)。
+- [Win10 的提交入口](https://github.com/xbmc/xbmc/blob/a3a448d26b8d560a65655dab2cd122994dc4e146/xbmc/windowing/win10/WinSystemWin10DX.cpp#L40-L53)仅在有绘制结果时执行提交。最终调用的是 [Present1(1, …)](https://github.com/xbmc/xbmc/blob/a3a448d26b8d560a65655dab2cd122994dc4e146/xbmc/rendering/dx/DeviceResources.cpp#L1006-L1015)。电影帧的停留由选帧和刷新共同决定，没有把 2、3 写死在提交参数中。
+
+Noira 目前在[音频时钟接近目标后再渲染](../../src/NoiraPlayer.Native/Media/FramePacing.h)。视频提前容差是 10 ms，另有 3 ms 渲染提前量。即使长期平均速度正确，离散的音频采样、唤醒和提交耗时也能把本来接近刷新边界的帧推到另一侧。在同一刷新率下，Noira 可以用最近的显示反馈确定下一次提交时机，保留现有音频时钟、丢帧策略和手动补偿。[实机回放分析和 PC 原型对照](cadence-projection.md)列出了收益与局限。
+
+## 断流期间谁管理 HDR
+
+Kodi 在[配置渲染器时](https://github.com/xbmc/xbmc/blob/a3a448d26b8d560a65655dab2cd122994dc4e146/xbmc/cores/VideoPlayer/VideoRenderers/windows/RendererBase.cpp#L193-L210)保存初始 HDR 状态，并在允许自动切换时按画面类型决定是否更改输出。[后续图像](https://github.com/xbmc/xbmc/blob/a3a448d26b8d560a65655dab2cd122994dc4e146/xbmc/cores/VideoPlayer/VideoRenderers/windows/RendererBase.cpp#L581-L669)可以触发 HDR 或 SDR 切换。[渲染器销毁时](https://github.com/xbmc/xbmc/blob/a3a448d26b8d560a65655dab2cd122994dc4e146/xbmc/cores/VideoPlayer/VideoRenderers/windows/RendererBase.cpp#L140-L160)根据初始状态决定是否还原。这里能确认的是模式跟随渲染器和图像类型，无法保证每种网络故障都保留同一个 Kodi 渲染器。
+
+Noira 的播放页在读流失败后还会提供重试。保留已取得的显示模式和色彩空间，下一次开流时让首个有效画面选择输出，可以避免临时黑帧误触发一次 SDR 切换。参见 [HDR 失败与重试验证](hdr-retry.md)。
+
 ## 切换、卡顿和恢复
 
 - [初次配置后的 50 ms](https://github.com/xbmc/xbmc/blob/a3a448d26b8d560a65655dab2cd122994dc4e146/xbmc/cores/VideoPlayer/VideoRenderers/RenderManager.cpp#L251-L291)是等待渲染队列离开空闲状态的上限，不能拿它代表电视已显示首帧。当收到[显示丢失通知](https://github.com/xbmc/xbmc/blob/a3a448d26b8d560a65655dab2cd122994dc4e146/xbmc/cores/VideoPlayer/VideoPlayer.cpp#L5140-L5161)时，播放器通知音视频线程暂停，暂停时钟并清理渲染器。收到恢复通知再继续。[刷新率切换后的可选等待](https://github.com/xbmc/xbmc/blob/a3a448d26b8d560a65655dab2cd122994dc4e146/xbmc/windowing/win10/WinSystemWin10.cpp#L594-L622)推迟的是重置通知，[默认值为零](https://github.com/xbmc/xbmc/blob/a3a448d26b8d560a65655dab2cd122994dc4e146/system/settings/settings.xml#L2760-L2767)。不能推断每次只改 HDR 都会收到这对通知。
