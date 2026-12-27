@@ -1,6 +1,5 @@
 ﻿#include "pch.h"
 #include "PlaybackGraph.h"
-#include "FramePacing.h"
 #include "SubtitleSwitchTransaction.h"
 #include "../NativePlaybackDiagnostics.h"
 
@@ -332,6 +331,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         {
             m_paused = true;
             m_mediaSource.SetReadPaused(true);
+            m_videoLateness.Reset();
             m_renderIntervalTracker.BreakContinuity();
             ResetAudioAheadWait();
             m_audioRenderer.Pause();
@@ -500,6 +500,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         });
 
         auto shouldResumeAudio = !m_paused;
+        m_videoLateness.Reset();
         m_audioRenderer.Stop();
         m_audioDecoder.Close();
         m_pendingVideoFrame.reset();
@@ -648,6 +649,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             }
             auto const startedAt = std::chrono::steady_clock::now();
             m_pendingVideoFrame.reset();
+            m_videoLateness.Reset();
             ResetAudioAheadWait();
             ResetVideoClock();
             m_audioRenderer.Flush();
@@ -1088,9 +1090,12 @@ namespace winrt::NoiraPlayer::Native::implementation
 
                     // Keep the real frame interval in telemetry. This is a
                     // network stall, not an explicit user pause or a new seek.
+                    // Cadence corrections are real drops in telemetry, but
+                    // they are not evidence that a network refill is needed.
                     if (m_mediaSource.NeedsRefill() &&
-                        m_droppedVideoFrameCount >= m_seekPrerollDroppedVideoFrameCount + 3)
+                        m_droppedVideoFrameCount >= m_seekPrerollDroppedVideoFrameCount + m_catchUpFrameCount + 3)
                     {
+                        m_videoLateness.Reset();
                         auto const generation = m_seekPresentationTracker.CurrentGeneration();
                         auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(350);
                         m_audioRenderer.Pause();
@@ -1252,6 +1257,7 @@ namespace winrt::NoiraPlayer::Native::implementation
 
                 if (!frame)
                 {
+                    m_videoLateness.Reset();
                     if (pendingAudio) primeAudio();
                     auto hasQueuedAudio = m_audioRenderer.QueuedBufferCount() > 0;
                     if (hasQueuedAudio)
@@ -1341,6 +1347,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                     *audioPosition,
                     hasQueuedAudio))
                 {
+                    m_videoLateness.Reset();
                     auto audioAheadWaitDuration = PlaybackFramePacing::AudioAheadWaitDuration(
                         frame.PositionTicks,
                         *audioPosition,
@@ -1369,12 +1376,18 @@ namespace winrt::NoiraPlayer::Native::implementation
                 }
 
                 RecordAudioAheadWaitIfNeeded(frame.PositionTicks - *audioPosition);
-                if (PlaybackFramePacing::ShouldDropLateFrame(
+                auto const tooLate = PlaybackFramePacing::ShouldDropLateFrame(
                     frame.PositionTicks,
                     *audioPosition,
                     hasQueuedAudio,
-                    m_preferredVideoFrameRate))
+                    m_preferredVideoFrameRate);
+                auto const catchUp = !tooLate && m_videoLateness.ShouldCatchUp(
+                    frame.PositionTicks, *audioPosition, hasQueuedAudio && !synchronousPreroll,
+                    m_preferredVideoFrameRate) && (!m_videoDecodeWorker || m_videoDecodeWorker->Snapshot().Depth > 0);
+                if (tooLate || catchUp)
                 {
+                    m_videoLateness.Reset();
+                    if (catchUp) ++m_catchUpFrameCount;
                     m_pendingVideoFrame.reset();
                     ++droppedFrames;
                     ++m_droppedVideoFrameCount;
@@ -1388,6 +1401,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             }
             else
             {
+                m_videoLateness.Reset();
                 ResetAudioAheadWait();
                 if (ShouldWaitForVideoClock(frame))
                 {
@@ -1472,6 +1486,10 @@ namespace winrt::NoiraPlayer::Native::implementation
                     seekPresentation.RecoveryDurationMs.value_or(-1.0);
                 // Keep the clean decoder frame, not the swap-chain image with subtitles baked in.
                 m_lastPresentedFrame = std::move(m_pendingVideoFrame);
+            }
+            else
+            {
+                m_videoLateness.Reset();
             }
 
             m_pendingVideoFrame.reset();
@@ -1601,6 +1619,8 @@ namespace winrt::NoiraPlayer::Native::implementation
         m_subtitleCueRenderCount = 0;
         m_lastLoggedSubtitleDecodedCueCount = 0;
         m_droppedVideoFrameCount = 0;
+        m_catchUpFrameCount = 0;
+        m_videoLateness.Reset();
         m_videoAheadWaitCount = 0;
         m_audioAheadWaitCount = 0;
         m_videoClockWaitCount = 0;
@@ -1736,6 +1756,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             L" renderedVideo=" + std::to_wstring(m_renderedVideoFrameCount) +
             L" submittedAudio=" + std::to_wstring(m_submittedAudioFrameCount) +
             L" droppedVideo=" + std::to_wstring(m_droppedVideoFrameCount) +
+            L" catchUp=" + std::to_wstring(m_catchUpFrameCount) +
             L" seekPrerollDropped=" + std::to_wstring(m_seekPrerollDroppedVideoFrameCount) +
             L" seekPrerollTarget=" + (m_videoPrerollTargetTicks ? std::to_wstring(*m_videoPrerollTargetTicks) : std::wstring(L"none")) +
             L" videoAheadWait=" + std::to_wstring(m_videoAheadWaitCount) +

@@ -130,4 +130,50 @@ namespace winrt::NoiraPlayer::Native::implementation
             return delay < maxDelay ? delay : maxDelay;
         }
     };
+
+    // A blocking Present at the source cadence can keep every frame equally
+    // late, below the single-frame drop threshold. Count distinct, advancing
+    // frames, never render-loop iterations or time spent stalled.
+    class SustainedVideoLateness
+    {
+    public:
+        void Reset() noexcept { m_count = 0; }
+
+        bool ShouldCatchUp(int64_t frameTicks, int64_t audioTicks, bool queued, double frameRate) noexcept
+        {
+            if (!queued || !(frameRate > 0.0) || frameTicks < 0 || audioTicks <= frameTicks ||
+                audioTicks - frameTicks <= PlaybackFramePacing::VideoAheadToleranceTicks)
+            {
+                Reset();
+                return false;
+            }
+
+            auto const period = 10'000'000.0 / frameRate;
+            if (m_count && (audioTicks <= m_lastAudio || frameTicks - m_lastFrame < period * 0.5 ||
+                frameTicks - m_lastFrame > period * 1.5))
+            {
+                Reset();
+            }
+
+            if (!m_count) m_firstFrame = frameTicks;
+            m_lastFrame = frameTicks;
+            m_lastAudio = audioTicks;
+            // Require eight late presentations spanning at least 250 ms. Skip
+            // one frame only when the following PTS should be closer to audio.
+            if (++m_count <= 8 || frameTicks - m_firstFrame < 2'500'000 ||
+                audioTicks - frameTicks <= period * 0.5)
+            {
+                return false;
+            }
+
+            Reset();
+            return true;
+        }
+
+    private:
+        int64_t m_firstFrame{};
+        int64_t m_lastFrame{};
+        int64_t m_lastAudio{};
+        uint32_t m_count{};
+    };
 }

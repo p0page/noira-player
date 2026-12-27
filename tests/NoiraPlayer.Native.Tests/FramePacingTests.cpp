@@ -3,9 +3,88 @@
 #include "Media/FramePacing.h"
 
 using winrt::NoiraPlayer::Native::implementation::PlaybackFramePacing;
+using winrt::NoiraPlayer::Native::implementation::SustainedVideoLateness;
+
+namespace
+{
+    // Present returns once per 23.976 Hz refresh. Advancing both clocks
+    // equally will never cross the usual 2.5-frame late threshold.
+    void CheckLockedCadence(int64_t initialLead, int expectedDrops)
+    {
+        constexpr int64_t period = 417'083;
+        constexpr double rate = 24000.0 / 1001.0;
+        SustainedVideoLateness lateness;
+        auto video = int64_t{0};
+        int drops = 0;
+        for (int refresh = 0; refresh < 240; ++refresh)
+        {
+            auto const audio = refresh * period + initialLead;
+            auto const next = video + period;
+            auto const decision = audio + 50'000; // normal render-loop delay
+            assert(!PlaybackFramePacing::ShouldDropLateFrame(next, decision, true, rate));
+            if (lateness.ShouldCatchUp(next, decision, true, rate))
+            {
+                assert(refresh >= 8 && refresh < 24);
+                video += period;
+                ++drops;
+            }
+            video += period;
+            if (refresh >= 24) assert(audio + period - video <= period);
+        }
+        assert(drops == expectedDrops);
+    }
+
+    void CheckSustainedLateness()
+    {
+        CheckLockedCadence(1'190'000, 2);
+        CheckLockedCadence(600'000, 1);
+        CheckLockedCadence(200'000, 0);
+
+        SustainedVideoLateness lateness;
+        constexpr int64_t period = 400'000;
+        auto ticks = int64_t{0};
+        auto late = [&] {
+            ticks += period;
+            return lateness.ShouldCatchUp(ticks, ticks + 350'000, true, 25);
+        };
+        auto brief = [&] {
+            for (int n = 0; n < 8; ++n) assert(!late());
+        };
+        brief();
+        lateness.Reset(); // seek, pause or track change
+        brief();
+        assert(!lateness.ShouldCatchUp(ticks + period, ticks + 800'000, false, 25));
+        brief();
+        assert(!lateness.ShouldCatchUp(ticks + period, ticks + 800'000, true, 0));
+        brief();
+        ticks += period;
+        assert(!lateness.ShouldCatchUp(ticks, ticks + 100'000, true, 25));
+        brief();
+        ticks += 5 * period; // discontinuity cannot finish an old window
+        brief();
+        assert(late());
+        brief(); // each further correction must earn another full window
+
+        lateness.Reset();
+        for (int i = 1; i <= 120; ++i)
+        {
+            // A frozen clock, repeated PTS or less than half a frame of
+            // lateness cannot trigger a skip even over many render passes.
+            assert(!lateness.ShouldCatchUp(0, 350'000, true, 25));
+        }
+        lateness.Reset();
+        for (int i = 1; i <= 120; ++i)
+            assert(!lateness.ShouldCatchUp(i * period, i * period + 200'000, true, 25));
+        lateness.Reset();
+        for (int i = 0; i < 15; ++i)
+            assert(!lateness.ShouldCatchUp(i * 166'667, i * 166'667 + 150'000, true, 60));
+        assert(lateness.ShouldCatchUp(15 * 166'667, 15 * 166'667 + 150'000, true, 60));
+    }
+}
 
 int main()
 {
+    CheckSustainedLateness();
     assert(PlaybackFramePacing::RenderLoopWait().count() <= 5);
     assert(PlaybackFramePacing::ShouldUseRenderLoopTimer(PlaybackFramePacing::RenderLoopWait()));
 

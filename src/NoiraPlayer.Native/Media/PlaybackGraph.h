@@ -4,6 +4,7 @@
 #include "AudioRenderer.h"
 #include "DxDeviceResources.h"
 #include "FfmpegMediaSource.h"
+#include "FramePacing.h"
 #include "PlaybackQualityMetrics.h"
 #include "RenderLoopWaiter.h"
 #include "SeekPresentationTracker.h"
@@ -192,6 +193,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         uint64_t m_subtitleCueRenderCount{0};
         uint64_t m_lastLoggedSubtitleDecodedCueCount{0};
         uint64_t m_droppedVideoFrameCount{0};
+        uint64_t m_catchUpFrameCount{0};
         uint64_t m_seekPrerollDroppedVideoFrameCount{0};
         uint64_t m_videoAheadWaitCount{0};
         uint64_t m_audioAheadWaitCount{0};
@@ -206,6 +208,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         std::optional<int64_t> m_videoPrerollTargetTicks;
         std::chrono::steady_clock::time_point m_lastRuntimeStatsLog{};
         PlaybackPresentationIntervalTracker m_renderIntervalTracker;
+        SustainedVideoLateness m_videoLateness;
         std::optional<std::chrono::steady_clock::time_point> m_audioAheadWaitStartedAt;
         std::optional<double> m_audioAheadWaitTargetMs;
         double m_audioAheadWaitOversleepMs{0.0};
