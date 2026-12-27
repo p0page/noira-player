@@ -2,11 +2,13 @@
 
 [音画同步与手动调整](xbox-av-sync.md) · [Xbox 播放验收](xbox-playback.md) · [4K HDR 开播停顿](xbox-hdr-startup.md) · [Xbox 显示队列实测](xbox-av-queue-study.md)
 
+**后续进展。** 下文对照的是修改前的 Noira。现在 HDR 优先保持输出时序，设备请求的队列上限为 1。[实机与 PC 验证](presentation-timing.md)补上了按帧配对的显示反馈和音频引擎估计，未引入自动延迟补偿。
+
 ## 结论
 
 **最值得查的是播放器选了什么输出模式，以及一帧排到什么时候才显示。** 这次的反馈来自同一台 Xbox、同一台电视和同一套回传音响。观看者平时用 Kodi 播放 HDR 无需手调，Noira 的一段 4K HDR 在电视补偿归零、应用内声音延后 100 ms 时主观更好。即使接线相同，两个播放器也可能给电视不同的刷新率、色彩模式和音频格式。
 
-- Noira 会在申请 HDR 时一起选刷新率。Kodi 21.3 的 Xbox HDR 切换保留当前刷新率，帧率匹配另有开关。Kodi 还会根据预计的显示时刻提前选帧，限制 DXGI 排队深度，分开记录音频队列和输出延迟。
+- 研究基线中的 Noira 会在申请 HDR 时一起选刷新率。Kodi 21.3 的 Xbox HDR 切换保留当前刷新率，帧率匹配另有开关。Kodi 还会根据预计的显示时刻提前选帧，限制 DXGI 排队深度，分开记录音频队列和输出延迟。
 - 没有同一台 Xbox 上 Kodi 和 Noira 的配对录制，未确认所用 Kodi 版本、设置、两次实际 HDMI 刷新率和音频格式。也没有电视发光和音响出声的绝对时间。不能把 100 ms 分配给某个部件，或推为其他片源的默认值。
 - 本地 112 轮隔离实验中，仅改变 HDR 标记和渲染路径或增加填充数据，均未复现固定 100 ms。模拟提交节奏改变后，音频时钟与视频时间戳的读数会明显变化。保留手动设置处理软件测不到的差异。这次研究没有启用自动估算，没有改变正式播放器。
 
@@ -72,7 +74,7 @@
 
 ### 进 HDR 和选刷新率
 
-Noira 在[判断帧的 HDR 类型](../../src/NoiraPlayer.Native/Media/PlaybackGraph.cpp#L1513-L1536)后，经[原生引擎](../../src/NoiraPlayer.Native/NativePlaybackEngine.cpp#L689-L711)进入 HDR 时传入影片帧率，退出时回到 SDR 路径。[候选模式排序](../../src/NoiraPlayer.Native/HdrDisplayModePolicy.h#L20-L38)优先保留当前分辨率，[刷新率权重](../../src/NoiraPlayer.Native/HdrDisplayRefreshRatePolicy.h#L72-L114)对 2.5 倍节奏加罚。举例说，4K 59.94 Hz 桌面播放 23.976 fps 电影，当候选只有同分辨率的 23.976 与 59.94 Hz 两个可用 HDR 模式时，优先 23.976 Hz。若只有 1080p 才支持 23.976 Hz，则优先 4K 59.94 Hz。现有[模式选择测试](../../tests/NoiraPlayer.Native.Tests/DisplayRefreshRatePolicyTests.cpp#L10-L23)覆盖这些选择。[请求失败会在条件允许时改试当前时序](../../src/NoiraPlayer.Native/HdrDisplayController.cpp#L316-L356)，成功路径记下选中的目标模式。
+基线版本的 Noira 在[判断帧的 HDR 类型](../../src/NoiraPlayer.Native/Media/PlaybackGraph.cpp#L1513-L1536)后，经[原生引擎](../../src/NoiraPlayer.Native/NativePlaybackEngine.cpp#L689-L711)进入 HDR 时传入影片帧率，退出时回到 SDR 路径。[候选模式排序](../../src/NoiraPlayer.Native/HdrDisplayModePolicy.h#L20-L38)优先保留当前分辨率，[刷新率权重](../../src/NoiraPlayer.Native/HdrDisplayRefreshRatePolicy.h#L72-L114)对 2.5 倍节奏加罚。举例说，4K 59.94 Hz 桌面播放 23.976 fps 电影，当候选只有同分辨率的 23.976 与 59.94 Hz 两个可用 HDR 模式时，优先 23.976 Hz。若只有 1080p 才支持 23.976 Hz，则优先 4K 59.94 Hz。现有[模式选择测试](../../tests/NoiraPlayer.Native.Tests/DisplayRefreshRatePolicyTests.cpp#L10-L23)覆盖这些选择。[请求失败会在条件允许时改试当前时序](../../src/NoiraPlayer.Native/HdrDisplayController.cpp#L316-L356)，成功路径记下选中的目标模式。
 
 Kodi 21.3 将两项选择分开。[通用设置](https://github.com/xbmc/xbmc/blob/a3a448d26b8d560a65655dab2cd122994dc4e146/system/settings/settings.xml#L50-L77)默认允许使用 HDR 屏幕能力，关闭刷新率匹配与跟随显示时钟。[Windows 渲染器](https://github.com/xbmc/xbmc/blob/a3a448d26b8d560a65655dab2cd122994dc4e146/xbmc/cores/VideoPlayer/VideoRenderers/windows/RendererBase.cpp#L196-L210)按色彩标记发起切换，[Xbox 路径](https://github.com/xbmc/xbmc/blob/a3a448d26b8d560a65655dab2cd122994dc4e146/xbmc/rendering/dx/DeviceResources.cpp#L1361-L1381)调用 [ToggleWindowsHDR](https://github.com/xbmc/xbmc/blob/a3a448d26b8d560a65655dab2cd122994dc4e146/xbmc/platform/win32/WIN32Util.cpp#L1218-L1251)，后者寻找同尺寸、同刷新率且 PQ 支持状态相反的 HDMI 模式。[匹配影片帧率](https://github.com/xbmc/xbmc/blob/a3a448d26b8d560a65655dab2cd122994dc4e146/xbmc/cores/VideoPlayer/VideoRenderers/RenderManager.cpp#L879-L895)有另一套全屏与设置条件。因此同一部片在两款应用上，可能分别运行在 23.976 和 59.94 Hz。必须实测才能确认。
 

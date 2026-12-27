@@ -78,6 +78,14 @@
 
 ## 如何判读专项结果
 
+### 显示反馈
+
+`node tools/harness/measure-presentation.mjs --repeat 3 --sweep` 是可选的本机可见窗口测试。Windows 桌面保持解锁，需原生编译环境、Node、FFmpeg 的 libx265 和 dca 编码器。默认自动生成同画面的 4K PQ 与 SDR 静音短片，或同时传入 `--pq <文件> --sdr <文件>` 使用本地配对素材。默认每轮 10 秒，`--seconds` 可选 5–60，重复 1–5 轮。测试窗口会置顶但不抢焦点。不会切换桌面模式、注册应用或登录服务器。使用自己的素材时会正常播放声音。
+
+- 报告在 `artifacts/quality-run/presentation-<id>/presentation.json`。观察实际刷新率、驱动队列上限、帧号配对和估算覆盖。缺乏有效反馈时报告 `unverified` 并返回 2。测量完成只代表有证据，不能据此宣称口型或性能合格。选项 `--sweep` 在首轮 SDR 播放停止后压满同一条交换链，单列上限 1、3、1 的黑帧队列对照。
+- `--module core` 用 Xbox 记录回放时钟与帧号，`--module native` 保留离屏矩阵和断流校准。离屏的 `displayRefreshRateHz` 为软件候选，可能与桌面完全不同。驱动反馈写入 `sync.presentation`，若无匹配，保留未知。`offscreen` 即使返回成对反馈，也没有可见桌面的证据。原始时钟阈值、丢帧和恢复预算不变。只有显式要求匹配刷新率的旧用例检查媒体节奏，23.976 fps 和 59.94 Hz 已支持 2.5 倍匹配。
+- Release 分播放、恢复、跳转及再次打开分别记录。Xbox 采集加 `-IncludeSync`。报告不会把某次快照的补偿套到下一次。字段含义、时间基准和实机结果见[显示测量](../../docs/qa/presentation-timing.md)。
+
 ### 原生读取与恢复
 
 `native-matrix` 分别验证 FFmpeg 和 Windows 读取器。只有测试构建会把本机 HTTP 回环接到 Windows 读取路径（`windows-loopback-avio`）。强制断开三次后要核对续传偏移、`If-Range`、实际读取、恢复次数和重新呈现。另用传输测试核对限长 206、版本变化、逐字节结果和不受信任证书拒绝。两者都不能证明真实 HTTPS 开播或已安装应用的表现。

@@ -60,6 +60,8 @@ Xbox 用 HDMI 连接电视，电视将声音经 ARC 或 eARC 回传条形音响�
 
 ## Noira 已实现的部分
 
+- [显示输出与测量](presentation-timing.md)在进入 HDR 时优先保留原刷新率。SDR 与 HDR 都请求 DXGI 队列上限 1。不改用户保存的声音延迟。曾为旧版 HDR 设置较大补偿时，可以先在当前片源试听 0 ms，确认后再决定是否改默认值。
+
 - [音频时间线](../../src/NoiraPlayer.Native/Media/AudioPlaybackClock.h)根据音频处理进度推进，在正常播放中遇到连续、稳定的正向时间戳缺口才重新定位。三个连续已完成缓冲要有至少 80 ms 的正向缺口，且候选差距在 5 ms 内。它不估算外接音响的延迟。
 - [视频调度](../../src/NoiraPlayer.Native/Media/FramePacing.h)保留单帧过晚丢弃门槛，为 2.5 个帧时长和 40 ms 中较大者。另一路观察持续落后。音视频时间戳都要推进，候选画面必须持续落后超过 10 ms。前 8 帧只观察，跨度至少 250 ms，当前差距还要大于半帧，才尝试追一帧。每次校正后从头观察。
 - [播放图](../../src/NoiraPlayer.Native/Media/PlaybackGraph.cpp)在异步解码时还会检查后续帧是否就绪。暂停、定位、切轨和断续样本会中断观察。实际跳过的帧照常计入丢帧，避免把追帧当作网络储备不足。
@@ -75,6 +77,8 @@ Xbox 用 HDMI 连接电视，电视将声音经 ARC 或 eARC 回传条形音响�
 
 [Get-XboxEvidence.ps1](../../tools/harness/integration/Get-XboxEvidence.ps1) 的 `-IncludeSync` 按播放阶段保留「音频时钟 − 画面 PTS」的原始差值。有非零补偿时再给出已生效补偿及残差。先对每个样本计算「原始差值 + 已生效补偿」，再统计残差的中位数。正残差表示音频比目标早。回归测试应在两项默认值归零、测试片源跟随默认值时进行。原有原始时钟验收标准不变。
 
+新版本还会在同一段中提供 `modeRefreshHz` 和 `presentation`。先看实测刷新率与 `returnToDisplayMs`，再看引擎估计和 `outputLeadMs`。后者为正表示软件估计声音偏早。配对样本不足时检查 `state`，缺失反馈不能当作零偏移。参见[字段与旧时钟的对应关系](presentation-timing.md#怎样读报告)。
+
 ## 外部测量的限制
 
 在设备支持时，分开记录渲染决策偏差、提交后时钟差、音频引擎延迟和 DXGI 呈现反馈。微软把 [SamplesPlayed](https://learn.microsoft.com/en-us/windows/win32/api/xaudio2/ns-xaudio2-xaudio2_voice_state)定义为音频源已处理的采样数，[CurrentLatencyInSamples](https://learn.microsoft.com/en-us/windows/win32/api/xaudio2/ns-xaudio2-xaudio2_performance_data)提供最小延迟估计。不能把文档中的 Xbox 360 数值套用到新主机。用有效呈现编号关联实际帧时间戳，避免把待呈现帧数简单乘以片源帧长。接口不支持、交换链离屏、编号不可信、刚切换刷新率，都应标记未知。先验证开销和可靠性，观测不直接驱动校准。
@@ -85,6 +89,7 @@ Xbox 用 HDMI 连接电视，电视将声音经 ARC 或 eARC 回传条形音响�
 | --- | --- |
 | 断流后持续错位 | 用 [av-sync-recovery](../../tools/harness/av-sync-recovery.mjs) 分别验证只停供和 0.5、1.5、10 秒音频时间戳缺口，同时检查片内绝对时间和画面推进。 |
 | 没有卡死，声音却一直偏早 | [原生测试](../../tests/NoiraPlayer.Native.Tests/FramePacingTests.cpp)模拟 23.976 Hz 下漏 0、1、2 次刷新。正常时不应多跳帧，恢复后不能反复追赶。 |
+| 两路时钟接近，HDR 口型仍不对 | [重放 Xbox 反馈](../../tests/NoiraPlayer.Native.Tests/PresentationTimingTests.cpp)，再运行 [PC 显示测试](../../tools/harness/measure-presentation.mjs)检查交换链。在同一台 Xbox 确认 HDMI 回读、队列上限、显示等待和退出恢复。 |
 | 保留旧的连续性测试，识别长期偏移 | [回归规则](../../tools/harness/README.md#入口与证据)还会看连续同方向的采样。至少 8 个同方向的连续有效样本覆盖 4 秒，采样间隔不超过 1 秒，每次偏移都超过 50 ms 和一帧加 10 ms，才记为持续偏移。符合这些连续性条件且每次还超过 100 ms 时，Release 回归单独报错。瞬时 250 ms 检查保留。Xbox 日志只作诊断。 |
 | 电视与音响的真实结果 | 在同一输出模式下播放已验证的同步标记片，同时记录屏幕和声音，比较多次标记的中位数与分布。开播、回退、再播放分别测。用保留同步原声的采集方式并校验录制链路自身偏差。普通手机录像适合发现较大的相对差异，不能凭它断言几毫秒的绝对精度。 |
 | 补偿是否影响其他功能 | 加入正负设置、归零、暂停、换轨、切 HDR、切设备、断流恢复和重新开播。核对实际丢帧、渲染间隔、音频中断、定位耗时、续播进度和字幕位置。分开报告应用内时钟、外部实测和未覆盖项。 |
