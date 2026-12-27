@@ -138,6 +138,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         void Open(winrt::hstring const& url, std::shared_ptr<std::atomic_bool> cancelled = {});
         void Close() noexcept;
         void Interrupt() noexcept;
+        bool Interrupted() const noexcept { return m_interruptRequested.load(std::memory_order_acquire); }
         void MarkPresented() noexcept { if (m_bufferSignals) m_bufferSignals->Presented = true; }
         void SetReadPaused(bool value) noexcept { if (m_bufferSignals) m_bufferSignals->Paused = value; }
         bool NeedsRefill() const noexcept

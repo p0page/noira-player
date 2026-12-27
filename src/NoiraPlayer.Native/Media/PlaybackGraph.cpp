@@ -1818,7 +1818,10 @@ namespace winrt::NoiraPlayer::Native::implementation
         PlaybackGraphState state,
         winrt::hstring const& message) const noexcept
     {
-        if (!m_graphStateChanged)
+        // StopRenderLoop interrupts a blocked read before joining its worker.
+        // A replacement open owns HDMI and state from that point on. The
+        // abandoned worker must not report an EOF or a failure for the new item.
+        if (!m_graphStateChanged || m_mediaSource.Interrupted())
         {
             return;
         }

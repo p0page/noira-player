@@ -251,12 +251,6 @@ namespace winrt::NoiraPlayer::Native::implementation
             catch (winrt::hresult_canceled const&) { result = AVERROR(ETIMEDOUT); break; }
             catch (...) { break; }
         }
-        // A terminal body error must survive Matroska's internal resync.
-        // Timeout discards the stream, so CanRetryBody() is already false.
-        // Only an explicit BeginSeek or a fresh open may start a new Range.
-        if (result < 0 && self->HandlesReadRetry() &&
-            (result == AVERROR(ETIMEDOUT) || (result == AVERROR(EIO) && self->m_secure->CanRetryBody())))
-            self->m_seekError = result;
         if (result > 0 && !self->m_seeking && self->m_secure && self->m_canPrepare)
         {
             auto const missing = self->m_secure->MissingOffset();
@@ -286,7 +280,14 @@ namespace winrt::NoiraPlayer::Native::implementation
             self->m_pendingReadError = result;
         }
 
-        if (self->m_seeking && result < 0 && result != AVERROR_EOF) self->m_seekError = result;
+        // Exact recovery has finished. A timeout or rejected Range can
+        // already have discarded the response, so CanRetryBody() is no
+        // longer meaningful. Block demuxer resync until an explicit seek
+        // or a new open, including a premature EOF converted to EIO above.
+        if (result < 0 && result != AVERROR_EOF &&
+            (self->m_seeking || (self->HandlesReadRetry() &&
+                (result == AVERROR(ETIMEDOUT) || result == AVERROR(EIO)))))
+            self->m_seekError = result;
         return result;
     }
 

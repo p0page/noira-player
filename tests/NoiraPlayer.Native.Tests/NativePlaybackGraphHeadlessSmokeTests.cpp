@@ -558,7 +558,8 @@ int wmain(int argc, wchar_t** argv)
                 graph.Stop();
                 if (position <= 40'000'000) return 2;
             }
-            return elapsed < 1500 && !playbackFailed && graph.DurationTicks() == 0 ? 0 : 2;
+            std::cout << " unexpectedEof=" << (playbackEnded ? 1 : 0);
+            return elapsed < 1500 && !playbackFailed && !playbackEnded && graph.DurationTicks() == 0 ? 0 : 2;
         }
         auto const sampleStartedAt = std::chrono::steady_clock::now();
         auto excludedSampleDuration = std::chrono::steady_clock::duration::zero();
