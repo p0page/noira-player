@@ -81,6 +81,7 @@ namespace NoiraPlayer.App
 
         private void App_OnUnhandledException(object sender, Windows.UI.Xaml.UnhandledExceptionEventArgs e)
         {
+            PlaybackEvents.Current?.Unhandled(e.Exception?.HResult);
             WriteStartupDiagnostic(
                 "UnhandledException " +
                 (e.Exception == null ? e.Message : FormatException(e.Exception)));

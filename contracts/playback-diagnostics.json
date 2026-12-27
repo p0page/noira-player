@@ -36,6 +36,23 @@
       "serverHash"
     ],
     "route-rollback": [],
+    "version-switch": [],
+    "version-restore": [],
+    "playback-ended": [],
+    "playback-failed": [
+      "timeoutReadOrOther"
+    ],
+    "retry-begin": [],
+    "retry-open": [],
+    "view-unloading": [],
+    "engine-stop-begin": [],
+    "engine-stop-end": [],
+    "teardown-failed": [],
+    "return-pending": [],
+    "webview-failed": [],
+    "app-unhandled": [
+      "hresultHexOrUnknown"
+    ],
     "open-failed": [],
     "dv5-disabled": [],
     "dv5-extension-unavailable": [],

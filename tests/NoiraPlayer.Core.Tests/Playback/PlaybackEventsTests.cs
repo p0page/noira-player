@@ -46,6 +46,30 @@ public sealed class PlaybackEventsTests : IDisposable
     }
 
     [Fact]
+    public async Task Unhandled_error_is_process_scoped_and_only_records_the_code()
+    {
+        var events = new PlaybackEvents(_directory.FullName, "1.0.0.0");
+        events.Unhandled(unchecked((int)0x8001010E));
+        events.Unhandled(null);
+        var rows = await ReadAsync(events);
+        Assert.Equal(new[] { "0", "app-unhandled", "8001010E" }, rows[1][4..]);
+        Assert.Equal(new[] { "0", "app-unhandled", "unknown" }, rows[2][4..]);
+    }
+
+    [Theory]
+    [InlineData("av_read_frame failed: https://secret.invalid", "read")]
+    [InlineData("Network media read timed out. Details", "timeout")]
+    [InlineData("secret", "other")]
+    [InlineData(null, "other")]
+    public async Task Runtime_failures_log_only_known_categories(string? reason, string category)
+    {
+        var events = new PlaybackEvents(_directory.FullName, "1.0.0.0");
+        events.Failed(1, reason);
+        var rows = await ReadAsync(events);
+        Assert.Equal(new[] { "1", "playback-failed", category }, rows[1][4..]);
+    }
+
+    [Fact]
     public async Task ActualIdentityIsBoundToLaunchAndNeverLoggedInClear()
     {
         var session = new EmbySession { ServerUrl = "https://server.invalid:443/path/",

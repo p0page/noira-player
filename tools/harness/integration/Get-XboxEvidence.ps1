@@ -84,7 +84,10 @@ try {
     $report.reason = 'no-unique-fresh-launch'
     if ($fresh.Count -ne 1 -or !$fresh[0].counts.launch) { throw 'Fresh launch required' }
     $report.counts = $fresh[0].counts
-    if ($IncludeSync) { $report.sync = $fresh[0].sync }
+    if ($IncludeSync) {
+        $report.sync = $fresh[0].sync
+        $report.transitions = $fresh[0].transitions
+    }
     $report.reason = 'assisted-no-input-or-external-verification'
 } catch {
     # Transport exceptions may include response bodies. Only return the current stage.

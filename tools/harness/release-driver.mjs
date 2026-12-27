@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {readFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {packageFiles,digest} from './identity.mjs';
-import {diagnostics} from './release-evidence.mjs';
+import {diagnostics,lifecycleFailure} from './release-evidence.mjs';
 import {controlId} from '../../src/NoiraPlayer.Web/src/focus/controlId.ts';
 
 const script=fileURLToPath(new URL('./ReleaseUI.ps1',import.meta.url));
@@ -142,7 +142,7 @@ export async function runDesktop(options,io) {
   const event=(name,id,after=0,ms)=>until(()=>{
     if(!collect()) return;
     requireState(!rows.some(e=>e.name==='dv5-extension-unavailable'),'dv5-extension-unavailable');
-    const error=rows.find(e=>['open-failed','route-rollback','dv5-disabled','dv5-conversion-failed'].includes(e.name)||
+    const error=rows.find(e=>lifecycleFailure(e)||['open-failed','route-rollback','dv5-disabled','dv5-conversion-failed'].includes(e.name)||
       (e.name==='stop-report'&&e.args[0]==='failed'));
     if(error) throw new Mismatch(error.name);
     return rows.find(e=>e.name===name&&(!id||e.id===id)&&e.seq>after);

@@ -1,6 +1,27 @@
 import {sustainedClockOffset} from '../remote-evidence.mjs';
 import {presentationAt, summarizePresentation, validMode} from '../presentation-timing.mjs';
 
+// Only after readAssistedDiagnostics has validated one complete launch.
+// A stop receipt can arrive before or after a shell return. Keep both in
+// their original order, without inferring an exit or a crash from silence.
+export function playbackTransitions(lines) {
+  const start=Number(lines[0].split(' ')[0]);
+  const stages=new Set(['open','version-switch','version-restore','playback-ended','playback-failed',
+    'retry-begin','retry-open','view-unloading','engine-stop-begin','engine-stop-end','teardown-failed','return-pending',
+    'returned','stop-report','webview-failed','app-unhandled','open-failed']);
+  const transitions=[];
+  for(const line of lines) {
+    const [time,,,,open,event,value]=line.split(' ');
+    if(!stages.has(event)) continue;
+    const row={elapsedMs:+time-start,open:+open,event};
+    if(event==='stop-report'&&['accepted','failed'].includes(value)) row.outcome=value;
+    if(event==='playback-failed'&&['timeout','read','other'].includes(value)) row.category=value;
+    if(event==='app-unhandled'&&/^[0-9A-F]{8}$/.test(value)) row.hresult=value;
+    transitions.push(row);
+  }
+  return transitions.slice(-32);
+}
+
 // Call only after readAssistedDiagnostics has checked this launch. This is a
 // signed snapshot of the audio clock minus the latest submitted video PTS.
 // It is not the render-decision drift or a measurement at the speaker/panel.
@@ -55,7 +76,7 @@ export function syncWindows(lines) {
         modeRefreshHz=modeRefreshHz===undefined||modeRefreshHz===+a[0]?+a[0]:null;
       } else if(event==='stream') {
         rate=Number(a[2]);
-      } else if(['seek-start','paused','returned','open-failed'].includes(event)) {
+      } else if(['seek-start','paused','returned','open-failed','playback-failed','playback-ended','view-unloading'].includes(event)) {
         finish();
         phase=undefined;
         if(event==='returned'||event==='open-failed') active=undefined;

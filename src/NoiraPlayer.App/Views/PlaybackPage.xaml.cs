@@ -508,6 +508,7 @@ namespace NoiraPlayer.App.Views
         {
             var request = _playback.PrepareRetry(sourceId);
             if (request == null) return;
+            PlaybackEvents.Current?.Emit(ObservedOpen, "retry-begin");
             _retrying = true;
             try
             {
@@ -1468,6 +1469,7 @@ namespace NoiraPlayer.App.Views
 
                 if (args.State == CorePlaybackState.Failed)
                 {
+                    if (ObservedOpen > 0) PlaybackEvents.Current?.Failed(ObservedOpen, args.Message);
                     _lastPlaybackFailureMessage = args.Message ?? "";
                 }
 
@@ -1488,6 +1490,7 @@ namespace NoiraPlayer.App.Views
 
                 if (shouldReportStopped)
                 {
+                    if (args.Message == "Playback ended.") PlaybackEvents.Current?.Emit(ObservedOpen, "playback-ended");
                     _playback.Terminal(args.Message == "Playback ended.");
                 }
             });
@@ -1497,6 +1500,7 @@ namespace NoiraPlayer.App.Views
         {
             SessionRecovery.Shared.Expired -= OnSessionExpired;
             if (!_playback.BeginTeardown()) return;
+            PlaybackEvents.Current?.Emit(ObservedOpen, "view-unloading");
             if (_sampling != null)
             {
                 _sampling.Stop();
@@ -1525,11 +1529,14 @@ namespace NoiraPlayer.App.Views
                 try { stoppedRequest = _playback.CreateStoppedSessionRequest(); }
                 catch (Exception ex) { PlaybackDiagnosticsLog.WriteLine("Stop snapshot failed " + ex.GetType().Name); }
                 await PlaybackDiagnosticsLog.WriteLineAsync("Playback page unloaded stop begin");
+                PlaybackEvents.Current?.Emit(ObservedOpen, "engine-stop-begin");
                 await _orchestrator.StopAsync();
+                PlaybackEvents.Current?.Emit(ObservedOpen, "engine-stop-end");
                 await PlaybackDiagnosticsLog.WriteLineAsync("Playback page unloaded stop end");
             }
             catch (Exception ex)
             {
+                PlaybackEvents.Current?.Emit(ObservedOpen, "teardown-failed");
                 await PlaybackDiagnosticsLog.WriteLineAsync(
                     "Playback page unloaded exception " + ex.GetType().FullName + " " + ex.Message);
             }
@@ -1934,6 +1941,7 @@ namespace NoiraPlayer.App.Views
 #endif
             if (_leaving) return;
             cancellation.ThrowIfCancellationRequested();
+            if (_retrying) PlaybackEvents.Current?.Emit(ObservedOpen, "retry-open");
             _playback.BeginOpen(request.StartPositionTicks);
             if (_opening is { } opening)
             {

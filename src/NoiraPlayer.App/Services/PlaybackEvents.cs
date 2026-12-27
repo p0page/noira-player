@@ -55,6 +55,21 @@ internal sealed class PlaybackEvents
 
     internal long NextOpen() => Interlocked.Increment(ref _open);
 
+    // Best effort only. Do not wait for disk I/O in an exception handler or
+    // include exception text, which may contain a URL or account information.
+    internal void Unhandled(int? hresult) =>
+        Emit(0, "app-unhandled " + (hresult?.ToString("X8", CultureInfo.InvariantCulture) ?? "unknown"));
+
+    internal void Failed(long open, string? message)
+    {
+        // Match only known native prefixes. Even a suffix on an FFmpeg error
+        // can contain a private server URL, so never forward the text.
+        var category = message?.StartsWith("Network media read timed out.", StringComparison.Ordinal) == true
+            ? "timeout"
+            : message?.StartsWith("av_read_frame failed:", StringComparison.Ordinal) == true ? "read" : "other";
+        Emit(open, "playback-failed " + category);
+    }
+
     internal const int SamplePeriodMs = 500;
     private long Now => _epoch + _clock.ElapsedMilliseconds;
 

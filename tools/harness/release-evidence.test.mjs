@@ -61,6 +61,17 @@ function fixture(){
     app:{files,version,starts:[start(123,0)],actions,lines:trace(events)}};
 }
 
+test('a late runtime failure invalidates an otherwise complete release run',()=>{
+  const f=fixture();
+  for(const fault of ['app-unhandled 8001010E','webview-failed','teardown-failed','playback-failed timeout']){
+    f.app.lines=trace([...f.events,[74999,fault.startsWith('playback-failed')?1:0,fault]]);
+    const {release,lines}=assessPlayback(f);
+    assert.equal(release.status,'fail');
+    assert.equal(release.reason,'app-lifecycle');
+    assert.deepEqual(lines,[]);
+  }
+});
+
 test('Release separates displayed-frame timing from raw clock continuity and replay',()=>{
   const f=fixture();
   const withFeedback=f.events.flatMap(row=>{

@@ -13,6 +13,8 @@ const num=s=>/^\d+$/.test(s)&&Number.isSafeInteger(+s);
 const reason=(status,why)=>({status,reason:why,issues:status==='fail'?[why]:[],incomplete:status==='fail'?[]:[why]});
 const missing=why=>reason('unverified',why);
 const failure=why=>reason('fail',why);
+const lifecycleFailures=new Set(['playback-failed','teardown-failed','webview-failed','app-unhandled']);
+export const lifecycleFailure=e=>lifecycleFailures.has(e.name);
 
 export function diagnostics(lines,starts,version) {
   if(!Array.isArray(lines)||!lines.length||!Array.isArray(starts)||!starts.length) return;
@@ -44,6 +46,8 @@ function diagnosticGroups(lines,version,expected,acceptLaunch) {
     if(![time,pid,seq,open].every(num)||+pid<=0||!/^([0-9a-f]{32})$/.test(nonce)||
        !Object.hasOwn(schema.events,name)||schema.events[name].length!==args.length) return;
     if(name==='presentation'&&!parsePresentation(args)) return;
+    if(name==='app-unhandled'&&(+open!==0||!/^(?:unknown|[0-9A-F]{8})$/.test(args[0]))) return;
+    if(name==='playback-failed'&&(!+open||!['timeout','read','other'].includes(args[0]))) return;
     if(name==='output-mode'&&!validMode(args[0])) return;
     if(name==='av-offset'&&(!/^-?\d+$/.test(args[0])||Math.abs(+args[0])>2500000)) return;
     const event={t:+time,pid:+pid,nonce,seq:+seq,id:+open,name,args};
@@ -79,6 +83,7 @@ function pathInfo(app,login,groups) {
 export function assessRoutes(app,login) {
   const groups=diagnostics(app.lines,app.starts,app.version);
   if(!groups || groups.length!==2) return missing('two-launches-required');
+  if(groups.some(group=>group.some(lifecycleFailure))) return failure('app-lifecycle');
   const [a,b]=groups, actions=app.actions;
   const sessions=group=>group.filter(e=>e.name==='session');
   const initial=actions.find(e=>['home','restored'].includes(e.action)&&Number.isInteger(e.index))?.index;
@@ -224,6 +229,7 @@ export function assessPlayback({app,login,target,category,scenario,observation,r
   const [rows]=parsed;
   if(rows.some(e=>['dv5-disabled','dv5-conversion-failed'].includes(e.name))) return reject(failure('unexpected-dv5-path'));
   if(rows.some(e=>e.name==='dv5-extension-unavailable')) return reject(missing('dv5-extension-unavailable'));
+  if(rows.some(lifecycleFailure)) return reject(failure('app-lifecycle'));
   if(rows.some(e=>e.name==='open-failed'||e.name==='stop-report'&&e.args[0]==='failed')) return reject(failure('playback-or-report'));
   const opens=rows.filter(e=>e.name==='open');
   if(opens.some((e,i)=>e.id!==i+1||

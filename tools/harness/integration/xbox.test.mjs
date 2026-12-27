@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { readAssistedDiagnostics } from '../release-evidence.mjs';
-import { syncWindows } from './xbox-sync.mjs';
+import { playbackTransitions, syncWindows } from './xbox-sync.mjs';
 
 const cwd=fileURLToPath(new URL('.',import.meta.url));
 const time=Date.now()-1000, nonce='a'.repeat(32);
@@ -18,6 +18,49 @@ test('assisted evidence reports event counts only, rejecting stale, gapped and m
     [rows[0],rows[1].replace(nonce,'b'.repeat(32))],[...rows,...rows]]) assert.equal(parse(invalid),undefined);
   assert.equal(readAssistedDiagnostics(rows,31,'1.2.3.0',time+1),undefined);
   assert.equal(readAssistedDiagnostics(rows,32,'1.2.3.0',time),undefined);
+});
+
+test('exit history keeps receipts separate from return and omits private data',()=>{
+  const log=[...rows];
+  function add(id,body){log.push([time+log.length,31,nonce,log.length+1,id,body].join(' '))}
+  add(1,'open server user item source 0 1 2');
+  for(const event of ['version-switch','version-restore','view-unloading','engine-stop-begin',
+      'engine-stop-end','return-pending','stop-report accepted'])add(1,event);
+  add(0,'app-unhandled 8001010E');
+  const parse=()=>readAssistedDiagnostics(log,31,'1.2.3.0',time);
+  assert.ok(parse());
+  const result=playbackTransitions(log);
+  assert.deepEqual(result.at(-2),{elapsedMs:9,open:1,event:'stop-report',outcome:'accepted'});
+  assert.deepEqual(result.at(-1),{elapsedMs:10,open:0,event:'app-unhandled',hresult:'8001010E'});
+  assert.ok(!result.some(e=>e.event==='returned'));
+  assert.doesNotMatch(JSON.stringify(result),/server|hidden|source|item|aaaa/);
+  log[log.length-1]=log.at(-1).replace('8001010E','sensitive');
+  assert.equal(parse(),undefined);
+  log.pop();
+  add(1,'returned');
+  assert.equal(playbackTransitions(log).at(-1).event,'returned');
+  for(let i=0;i<40;i++)add(i+2,'version-switch');
+  assert.equal(playbackTransitions(log).length,32);
+});
+
+test('a failed read and retry can produce a stop receipt without leaving playback',()=>{
+  const log=[...rows];
+  function add(id,body){log.push([time+log.length,31,nonce,log.length+1,id,body].join(' '))}
+  add(1,'open server user item source 0 1 2');
+  add(1,'playback-failed read');
+  add(1,'retry-begin');
+  add(1,'stop-report accepted');
+  add(1,'retry-open');
+  add(2,'open server user item source 123 1 2');
+  const parse=()=>readAssistedDiagnostics(log,31,'1.2.3.0',time);
+  assert.ok(parse());
+  const result=playbackTransitions(log);
+  assert.deepEqual(result.map(e=>e.event),['open','playback-failed','retry-begin','stop-report','retry-open','open']);
+  assert.equal(result[1].category,'read');
+  assert.equal(result.at(-1).open,2);
+  log[3]=log[3].replace('failed read','failed private-url');
+  assert.equal(parse(),undefined);
+  assert.doesNotMatch(JSON.stringify(playbackTransitions(log)),/private-url/);
 });
 
 test('display feedback cannot be borrowed from another time, phase, open or capture',()=>{

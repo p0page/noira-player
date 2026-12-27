@@ -275,6 +275,7 @@ public sealed partial class PlaybackPage
     private async Task SwitchSourceAsync(string sourceId)
     {
         if (_orchestrator.CurrentDescriptor == null || _orchestrator.CurrentMediaSource?.Id == sourceId) return;
+        PlaybackEvents.Current?.Emit(ObservedOpen, "version-switch");
         var token = _playback.OpenToken;
         _playback.BeginRouteOpen();
         _progressTimer.Stop();
@@ -290,6 +291,7 @@ public sealed partial class PlaybackPage
         }
         catch (Exception error) when (!token.IsCancellationRequested && _replacingRoute)
         {
+            PlaybackEvents.Current?.Emit(ObservedOpen, "version-restore");
             if (!await RestoreCommittedRouteAsync(token)) return;
             PlaybackDiagnosticsLog.WriteLine("Playback source switch failed " + error.GetType().Name);
             UpdateStatus(_orchestrator.State, AppLanguage.Text("切换片源失败，已恢复原片源。",
