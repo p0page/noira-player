@@ -51,6 +51,22 @@
         String VideoProcessorConversionStatus;
     }
 
+    struct NativePresentationTiming
+    {
+        UInt32 Generation;
+        UInt32 QueueLimit;
+        UInt64 Submitted;
+        UInt64 Matched;
+        UInt64 Estimated;
+        UInt32 WindowMatched;
+        UInt32 WindowEstimated;
+        Double RefreshHz;
+        Double ReturnToDisplayMs;
+        Double DecisionToDisplayMs;
+        Double EngineMs;
+        Double OutputLeadMs;
+    };
+
     runtimeclass NativePlaybackQualityMetrics
     {
         NativePlaybackQualityMetrics();
@@ -90,6 +106,7 @@
         Int64 AudioClockTicks;
         Int64 VideoPositionTicks;
         Int64 AppliedAudioDelayTicks;
+        NativePresentationTiming Presentation;
         Double NativeGraphOpenDurationMs;
         Double FfmpegOpenInputDurationMs;
         Double FfmpegStreamInfoDurationMs;

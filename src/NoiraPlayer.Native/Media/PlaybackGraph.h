@@ -148,6 +148,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         void UpdateSubtitleCue();
         void RedrawPausedFrame();
         void ResetRuntimeStats(bool preserveOpenTiming = false) noexcept;
+        void ResetPresentationTiming() noexcept;
         void ResetVideoClock() noexcept;
         void ResetAudioAheadWait() noexcept;
         void RecordAudioAheadWaitIfNeeded(int64_t finalDeltaTicks) noexcept;
@@ -212,6 +213,9 @@ namespace winrt::NoiraPlayer::Native::implementation
         PlaybackPresentationIntervalTracker m_renderIntervalTracker;
         SustainedVideoLateness m_videoLateness;
         VideoPresentationOffset m_presentationOffset;
+        PresentationTiming m_presentationTiming;
+        double m_engineLatencyMs{};
+        uint32_t m_latencyAge{};
         std::optional<std::chrono::steady_clock::time_point> m_audioAheadWaitStartedAt;
         std::optional<double> m_audioAheadWaitTargetMs;
         double m_audioAheadWaitOversleepMs{0.0};

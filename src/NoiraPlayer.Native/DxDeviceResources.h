@@ -12,6 +12,7 @@
 
 #include "Media/DxgiColorSpaceMapper.h"
 #include "Media/HdrToneMappingPass.h"
+#include "Media/PresentationTiming.h"
 #include "Media/SubtitleBitmap.h"
 #include "Media/VideoRenderPhaseSample.h"
 
@@ -61,9 +62,14 @@ namespace winrt::NoiraPlayer::Native::implementation
         bool DrawSubtitleBitmapOverlay(SubtitleBitmapRegion const& region);
         bool ClearToBlack();
         bool Present();
+        PresentationFeedback ReadPresentationFeedback() const noexcept;
+        uint32_t FrameLatencyLimit() const noexcept { return m_frameLatencyLimit; }
         void ObserveVideoColorMapping(VideoColorMetadata const& colorMetadata, bool outputHdr10);
         bool HasRenderTarget() const noexcept;
         ID3D11Device* Device() const noexcept;
+#ifdef NOIRA_HEADLESS_MEDIA_TEST
+        IDXGISwapChain3* TestSwapChain() const noexcept { return m_swapChain.Get(); }
+#endif
         ID3D11DeviceContext* Context() const noexcept;
         DXGI_FORMAT SwapChainFormat() const noexcept;
         DXGI_COLOR_SPACE_TYPE SwapChainColorSpace() const noexcept;
@@ -124,6 +130,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         Microsoft::WRL::ComPtr<ID3D11Device> m_device;
         Microsoft::WRL::ComPtr<ID3D11DeviceContext> m_context;
         Microsoft::WRL::ComPtr<IDXGISwapChain3> m_swapChain;
+        uint32_t m_frameLatencyLimit{};
         winrt::Windows::UI::Xaml::Controls::SwapChainPanel m_panel{nullptr};
         DXGI_FORMAT m_swapChainFormat{DXGI_FORMAT_UNKNOWN};
         std::atomic<DXGI_COLOR_SPACE_TYPE> m_swapChainColorSpace{DXGI_COLOR_SPACE_CUSTOM};

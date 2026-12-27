@@ -296,6 +296,12 @@ float4 PSMain(VertexOutput input) : SV_TARGET
         winrt::check_hresult(hr);
         ResetVideoProcessorCache();
         m_swapChain = swapChain;
+        // A composition swap chain is not waitable. Limit driver read-ahead
+        // on the device, keeping all three flip buffers and VSync intact.
+        // On unsupported drivers continue presenting with the actual limit.
+        (void)dxgiDevice->SetMaximumFrameLatency(1);
+        UINT limit{};
+        m_frameLatencyLimit = SUCCEEDED(dxgiDevice->GetMaximumFrameLatency(&limit)) ? limit : 0;
         m_swapChainColorSpace = DXGI_COLOR_SPACE_CUSTOM;
         m_appliedMetadata.reset();
         m_swapChainFormat = actualFormat;
@@ -1449,6 +1455,17 @@ float4 PSMain(VertexOutput input) : SV_TARGET
         }
 
         return SUCCEEDED(m_swapChain->Present(1, 0));
+    }
+
+    PresentationFeedback DxDeviceResources::ReadPresentationFeedback() const noexcept
+    {
+        UINT id{};
+        if (!m_swapChain || FAILED(m_swapChain->GetLastPresentCount(&id))) return {};
+        DXGI_FRAME_STATISTICS stats{};
+        auto const result = m_swapChain->GetFrameStatistics(&stats);
+        if (FAILED(result)) return {id, 0, 0, 0, 0, result == DXGI_ERROR_FRAME_STATISTICS_DISJOINT};
+        return {id, stats.PresentCount, stats.PresentRefreshCount, stats.SyncRefreshCount,
+            stats.SyncQPCTime.QuadPart};
     }
 
     void DxDeviceResources::ObserveVideoColorMapping(

@@ -246,6 +246,11 @@ namespace winrt::NoiraPlayer::Native::implementation
         metrics.AudioClockTicks(snapshot.AudioClockTicks);
         metrics.VideoPositionTicks(snapshot.VideoPositionTicks);
         metrics.AppliedAudioDelayTicks(snapshot.AppliedAudioDelayTicks);
+        auto const& p = snapshot.Presentation;
+        metrics.Presentation(NativePresentationTiming{
+            p.Generation, p.QueueLimit, p.Submitted, p.Matched, p.Estimated,
+            p.WindowMatched, p.WindowEstimated, p.RefreshHz, p.ReturnToDisplayMs,
+            p.DecisionToDisplayMs, p.EngineMs, p.OutputLeadMs});
         metrics.NativeGraphOpenDurationMs(snapshot.NativeGraphOpenDurationMs);
         metrics.FfmpegOpenInputDurationMs(snapshot.FfmpegOpenInputDurationMs);
         metrics.FfmpegStreamInfoDurationMs(snapshot.FfmpegStreamInfoDurationMs);

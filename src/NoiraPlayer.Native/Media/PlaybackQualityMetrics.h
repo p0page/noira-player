@@ -10,6 +10,7 @@
 #include <string>
 
 #include "VideoRenderPhaseSample.h"
+#include "PresentationTiming.h"
 
 namespace winrt::NoiraPlayer::Native::implementation
 {
@@ -82,6 +83,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         int64_t AudioClockTicks{0};
         int64_t VideoPositionTicks{0};
         int64_t AppliedAudioDelayTicks{0};
+        PresentationTimingSnapshot Presentation{};
         double NativeGraphOpenDurationMs{0.0};
         double FfmpegOpenInputDurationMs{0.0};
         double FfmpegStreamInfoDurationMs{0.0};

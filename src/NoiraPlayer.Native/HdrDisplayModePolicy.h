@@ -17,15 +17,16 @@ namespace winrt::NoiraPlayer::Native::implementation
         bool SupportsPq;
     };
 
-    // Lower ranks win. A compatible 4K60 mode beats switching to 1080p24
-    // solely to match film cadence. Display Hz is never treated as film fps.
-    using HdmiModeRank = std::tuple<bool, int64_t, double, double>;
+    // HDR changes colour space. Keep the user's resolution and timing if
+    // possible. Film cadence only breaks ties between fallback timings.
+    using HdmiModeRank = std::tuple<bool, int64_t, bool, double, double>;
 
     inline std::optional<HdmiModeRank> RankHdmiMode(
         HdmiModeInfo const& mode, HdmiModeInfo const& current, bool hdr, double fps) noexcept
     {
         if (mode.Stereo != current.Stereo || mode.Bt2020 != hdr || (hdr && !mode.SupportsPq) ||
-            !mode.Width || !mode.Height || !std::isfinite(mode.Refresh) || mode.Refresh <= 0)
+            !mode.Width || !mode.Height || !std::isfinite(mode.Refresh) || mode.Refresh <= 0 ||
+            !std::isfinite(current.Refresh) || current.Refresh <= 0)
             return std::nullopt;
 
         const auto weight = HdrDisplayRefreshRatePolicy::RefreshWeight(mode.Refresh, fps);
@@ -35,6 +36,7 @@ namespace winrt::NoiraPlayer::Native::implementation
 
         return HdmiModeRank{
             mode.Width != current.Width || mode.Height != current.Height,
-            -static_cast<int64_t>(mode.Width) * mode.Height, weight, delta};
+            -static_cast<int64_t>(mode.Width) * mode.Height,
+            delta > 0.1, delta <= 0.1 ? delta : weight, delta};
     }
 }

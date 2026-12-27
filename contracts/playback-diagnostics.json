@@ -62,6 +62,23 @@
     "av-offset": [
       "appliedAudioDelayTicks"
     ],
+    "presentation": [
+      "generation",
+      "queueLimit",
+      "submitted",
+      "matched",
+      "estimated",
+      "windowMatched",
+      "windowEstimated",
+      "refreshHz",
+      "returnToDisplayMs",
+      "decisionToDisplayMs",
+      "engineMs",
+      "outputLeadMs"
+    ],
+    "output-mode": [
+      "refreshHz"
+    ],
     "metrics": [
       "renderedVideoFrames",
       "submittedAudioFrames",

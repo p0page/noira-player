@@ -50,6 +50,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         DWORD speakers{};
         XAUDIO2_VOICE_DETAILS details{};
         m_masteringVoice->GetVoiceDetails(&details);
+        m_masteringRate = details.InputSampleRate;
         m_output = SUCCEEDED(m_masteringVoice->GetChannelMask(&speakers))
             ? AudioOutput::Select(inputMask, speakers, details.InputChannels) : AudioOutput{};
         auto result = CreateSourceVoice(&m_sourceVoice);
@@ -277,6 +278,14 @@ namespace winrt::NoiraPlayer::Native::implementation
     {
         std::lock_guard lock(m_bufferMutex);
         return m_submittedBuffers.size();
+    }
+
+    double AudioRenderer::EngineLatencyMs() const noexcept
+    {
+        if (!m_audioEngine || !m_masteringVoice || !m_masteringRate || !m_started || m_paused) return 0;
+        XAUDIO2_PERFORMANCE_DATA data{};
+        m_audioEngine->GetPerformanceData(&data);
+        return 1000.0 * data.CurrentLatencyInSamples / m_masteringRate;
     }
 
     std::optional<int64_t> AudioRenderer::CurrentPositionTicks() const noexcept

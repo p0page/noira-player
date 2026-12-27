@@ -18,6 +18,20 @@ namespace winrt::NoiraPlayer::Native::implementation
     constexpr uint32_t MaxVideoFramesBeforeAudioPrime = 90;
     static_assert(MaxVideoFramesBeforeAudioPrime < MaxSeekPrerollDroppedVideoFramesPerPass);
 
+    static int64_t PresentationQpc() noexcept
+    {
+        LARGE_INTEGER value{};
+        QueryPerformanceCounter(&value);
+        return value.QuadPart;
+    }
+
+    static int64_t PresentationFrequency() noexcept
+    {
+        LARGE_INTEGER frequency{};
+        QueryPerformanceFrequency(&frequency);
+        return frequency.QuadPart;
+    }
+
     class ScopeExit final
     {
     public:
@@ -71,7 +85,8 @@ namespace winrt::NoiraPlayer::Native::implementation
           m_graphStateChanged(std::move(stateChanged)),
           m_hdrOutputChanged(std::move(hdrOutputChanged)),
           m_videoRenderer(deviceResources),
-          m_subtitleRenderer(deviceResources)
+          m_subtitleRenderer(deviceResources),
+          m_presentationTiming(PresentationFrequency())
     {
     }
 
@@ -331,6 +346,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         {
             m_paused = true;
             m_mediaSource.SetReadPaused(true);
+            ResetPresentationTiming();
             m_videoLateness.Reset();
             m_renderIntervalTracker.BreakContinuity();
             ResetAudioAheadWait();
@@ -501,6 +517,7 @@ namespace winrt::NoiraPlayer::Native::implementation
 
         auto shouldResumeAudio = !m_paused;
         m_videoLateness.Reset();
+        ResetPresentationTiming();
         m_audioRenderer.Stop();
         m_audioDecoder.Close();
         m_pendingVideoFrame.reset();
@@ -650,6 +667,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             auto const startedAt = std::chrono::steady_clock::now();
             m_pendingVideoFrame.reset();
             m_videoLateness.Reset();
+            ResetPresentationTiming();
             ResetAudioAheadWait();
             ResetVideoClock();
             m_audioRenderer.Flush();
@@ -789,6 +807,7 @@ namespace winrt::NoiraPlayer::Native::implementation
 
         snapshot.VideoPositionTicks = m_positionTicks;
         snapshot.AppliedAudioDelayTicks = m_presentationOffset.AppliedTicks();
+        snapshot.Presentation = m_presentationTiming.Snapshot(PresentationQpc(), m_deviceResources.FrameLatencyLimit());
         snapshot.QueuedAudioBuffers = m_audioRenderer.QueuedBufferCount();
         snapshot.VideoDecodeDeviceMode = m_videoDecoder.UsesIndependentDecodeDevice()
             ? "independent-d3d11"
@@ -1097,6 +1116,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                         m_droppedVideoFrameCount >= m_seekPrerollDroppedVideoFrameCount + m_catchUpFrameCount + 3)
                     {
                         m_videoLateness.Reset();
+                        ResetPresentationTiming();
                         auto const generation = m_seekPresentationTracker.CurrentGeneration();
                         auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(350);
                         m_audioRenderer.Pause();
@@ -1338,6 +1358,8 @@ namespace winrt::NoiraPlayer::Native::implementation
             }
 #endif
             auto audioPosition = m_audioRenderer.CurrentPositionTicks();
+            auto const decisionQpc = PresentationQpc();
+            bool observeAudio = false;
             int64_t delayTicks{};
             if (audioPosition)
             {
@@ -1347,7 +1369,10 @@ namespace winrt::NoiraPlayer::Native::implementation
                 // The landing frame and video-only clock retain their original
                 // PTS. Only final presentation decisions use the shifted target.
                 if (hasQueuedAudio && !synchronousPreroll && m_renderedVideoFrameCount != 0)
+                {
+                    observeAudio = !m_paused;
                     delayTicks = m_presentationOffset.ForFrame(m_hdrOutputActive, m_preferredVideoFrameRate);
+                }
                 auto const presentationTarget = *audioPosition + delayTicks;
                 if (PlaybackFramePacing::ShouldWaitForAudio(
                     frame.PositionTicks,
@@ -1444,7 +1469,9 @@ namespace winrt::NoiraPlayer::Native::implementation
             m_positionTicks = frame.PositionTicks;
             UpdateSubtitleCue();
             auto presentStartedAt = std::chrono::steady_clock::now();
+            auto const submitQpc = PresentationQpc();
             auto presented = m_deviceResources.Present();
+            auto const returnQpc = PresentationQpc();
             auto renderedAt = std::chrono::steady_clock::now();
             if (presented)
             {
@@ -1456,6 +1483,13 @@ namespace winrt::NoiraPlayer::Native::implementation
             if (rendered && presented)
             {
                 m_presentationOffset.Presented(delayTicks);
+                auto const feedback = m_deviceResources.ReadPresentationFeedback();
+                auto const observedAt = PresentationQpc();
+                if (observeAudio && (m_latencyAge++ % 8 == 0))
+                    m_engineLatencyMs = m_audioRenderer.EngineLatencyMs();
+                m_presentationTiming.Observe({decisionQpc, submitQpc, returnQpc,
+                    observeAudio ? *audioPosition : -1, frame.PositionTicks, delayTicks,
+                    observeAudio ? m_engineLatencyMs : 0.0}, feedback, observedAt);
                 if (!audioPosition)
                     m_positionSnapshotTicks.store(frame.PositionTicks, std::memory_order_relaxed);
                 if (auto elapsed = m_renderIntervalTracker.Observe(renderedAt))
@@ -1524,6 +1558,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             return;
         }
 
+        ResetPresentationTiming();
         m_requestedHdrOutput = decision.DesiredHdrOutput;
         if (m_hdrOutputChanged)
         {
@@ -1618,8 +1653,16 @@ namespace winrt::NoiraPlayer::Native::implementation
         }
     }
 
+    void PlaybackGraph::ResetPresentationTiming() noexcept
+    {
+        m_presentationTiming.Reset();
+        m_engineLatencyMs = 0;
+        m_latencyAge = 0;
+    }
+
     void PlaybackGraph::ResetRuntimeStats(bool preserveOpenTiming) noexcept
     {
+        ResetPresentationTiming();
         m_presentationOffset.Presented(0);
         m_renderPassCount = 0;
         m_renderedVideoFrameCount = 0;

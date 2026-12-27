@@ -115,7 +115,7 @@ public sealed class PlaybackEventsTests : IDisposable
         Assert.Equal("accepted", await queue.FinishAsync(null));
     }
 
-    private sealed class NativeReader(Action read, long delay = 0) : IPlaybackQualityMetricsProvider, IPlaybackBackendDiagnostics
+    private sealed class NativeReader(Action read, long delay = 0, PlaybackPresentationTiming timing = default) : IPlaybackQualityMetricsProvider, IPlaybackBackendDiagnostics
     {
         public PlaybackBackendCapabilities Capabilities => throw new NotSupportedException();
         public PlaybackDisplayStatus DisplayStatus => new(HdrOutputStatus.Off, false, false);
@@ -124,7 +124,7 @@ public sealed class PlaybackEventsTests : IDisposable
         {
             read();
             metrics = new() { RenderedVideoFrames = 12, SubmittedAudioFrames = 34, AudioClockTicks = 5600,
-                VideoPositionTicks = 5700, AppliedAudioDelayTicks = delay };
+                VideoPositionTicks = 5700, AppliedAudioDelayTicks = delay, Presentation = timing };
             return true;
         }
     }
@@ -142,6 +142,33 @@ public sealed class PlaybackEventsTests : IDisposable
         Assert.Equal("5600", rows[2][8]);
         Assert.Equal("5700", rows[3][6]);
         Assert.Equal(rows[1][0], rows[3][0]);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1000000)]
+    public async Task PresentationFeedbackUsesTheSameCaptureWithoutReplacingClocks(long delay)
+    {
+        var events = new PlaybackEvents(_directory.FullName, "1.0.0.0");
+        var timing = new PlaybackPresentationTiming
+        {
+            Generation = 5, QueueLimit = 1, Submitted = 36, Matched = 33, Estimated = 32,
+            WindowMatched = 32, WindowEstimated = 31, RefreshHz = 59.94, ReturnToDisplayMs = 8.5,
+            DecisionToDisplayMs = 9.25, EngineMs = 40, OutputLeadMs = -36.125
+        };
+        var provider = new NativeReader(() => { }, delay, timing);
+        var open = events.NextOpen();
+        Assert.NotNull(await events.SampleAsync(open, provider, false, PlaybackState.Playing, () => true));
+        var rows = await ReadAsync(events);
+        Assert.Equal("presentation 5 1 36 33 32 32 31 59.940 8.500 9.250 40.000 -36.125",
+            string.Join(" ", rows[1].Skip(5)));
+        Assert.Equal(delay == 0 ? 4 : 5, rows.Length);
+        if (delay != 0) Assert.Equal("av-offset", rows[2][5]);
+        Assert.All(rows.Skip(1), row => Assert.Equal(rows[1][0], row[0]));
+        Assert.Equal("metrics", rows[^2][5]);
+        Assert.Equal("5600", rows[^2][8]);
+        Assert.Equal("quality", rows[^1][5]);
+        Assert.Equal("5700", rows[^1][6]);
     }
 
     [Fact]

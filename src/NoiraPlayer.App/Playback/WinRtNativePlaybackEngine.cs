@@ -76,6 +76,7 @@ namespace NoiraPlayer.App.Playback
                     return false;
                 }
 
+                var timing = nativeMetrics.Presentation;
                 metrics = new PlaybackQualityMetricsSnapshot
                 {
                     ObservedVideoSourceAvailable = nativeMetrics.ObservedVideoSourceAvailable,
@@ -114,6 +115,21 @@ namespace NoiraPlayer.App.Playback
                     AudioClockTicks = nativeMetrics.AudioClockTicks,
                     VideoPositionTicks = nativeMetrics.VideoPositionTicks,
                     AppliedAudioDelayTicks = nativeMetrics.AppliedAudioDelayTicks,
+                    Presentation = new PlaybackPresentationTiming
+                    {
+                        Generation = timing.Generation,
+                        QueueLimit = timing.QueueLimit,
+                        Submitted = timing.Submitted,
+                        Matched = timing.Matched,
+                        Estimated = timing.Estimated,
+                        WindowMatched = timing.WindowMatched,
+                        WindowEstimated = timing.WindowEstimated,
+                        RefreshHz = timing.RefreshHz,
+                        ReturnToDisplayMs = timing.ReturnToDisplayMs,
+                        DecisionToDisplayMs = timing.DecisionToDisplayMs,
+                        EngineMs = timing.EngineMs,
+                        OutputLeadMs = timing.OutputLeadMs,
+                    },
                     NativeGraphOpenDurationMs = nativeMetrics.NativeGraphOpenDurationMs,
                     FfmpegOpenInputDurationMs = nativeMetrics.FfmpegOpenInputDurationMs,
                     FfmpegStreamInfoDurationMs = nativeMetrics.FfmpegStreamInfoDurationMs,

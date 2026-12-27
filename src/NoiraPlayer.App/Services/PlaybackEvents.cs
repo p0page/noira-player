@@ -86,7 +86,10 @@ internal sealed class PlaybackEvents
             var quality = FormattableString.Invariant($"quality {m.VideoPositionTicks} {m.DroppedVideoFrames} {m.SeekPrerollDroppedFrames} {m.HardwareDecodedVideoFrames} {m.SoftwareDecodedVideoFrames} {m.MaxFrameGapMs:F1} {m.RenderIntervalMsP99:F1} {m.AudioStarvedPasses} {m.VideoStarvedPasses} {state}");
             // Preserve the original clock pair and its adjacency. Emit the
             // applied value for this presentation, never the pending UI value.
-            if (!TryEmit(open, clocks, quality, sample.captured, revision, m.AppliedAudioDelayTicks)) return null;
+            var p = m.Presentation;
+            var presentation = p.Generation == 0 || state != PlaybackState.Playing ? null :
+                FormattableString.Invariant($"presentation {p.Generation} {p.QueueLimit} {p.Submitted} {p.Matched} {p.Estimated} {p.WindowMatched} {p.WindowEstimated} {p.RefreshHz:F3} {p.ReturnToDisplayMs:F3} {p.DecisionToDisplayMs:F3} {p.EngineMs:F3} {p.OutputLeadMs:F3}");
+            if (!TryEmit(open, clocks, quality, sample.captured, revision, m.AppliedAudioDelayTicks, presentation)) return null;
             return (m, sample.display);
         }
         catch (Exception) { return null; }
@@ -96,7 +99,7 @@ internal sealed class PlaybackEvents
     internal void Emit(long open, string value, string? paired = null) => TryEmit(open, value, paired);
 
     private bool TryEmit(long open, string value, string? paired, long? capturedAt = null, long? revision = null,
-        long delayTicks = 0)
+        long delayTicks = 0, string? presentation = null)
     {
         try
         {
@@ -109,8 +112,11 @@ internal sealed class PlaybackEvents
                 var time = capturedAt ?? Now;
                 string Row(string payload) => FormattableString.Invariant(
                     $"{time} {_identity} {_nonce} {++_sequence} {open} {payload}\n");
-                var row = delayTicks == 0 ? Row(value) :
-                    Row(FormattableString.Invariant($"av-offset {delayTicks}")) + Row(value);
+                // Prefix the same atomic write. Keep [av-offset,] metrics,
+                // quality contiguous even when the display has no feedback.
+                var row = presentation == null ? "" : Row(presentation);
+                if (delayTicks != 0) row += Row(FormattableString.Invariant($"av-offset {delayTicks}"));
+                row += Row(value);
                 return _lines.Writer.TryWrite(paired == null ? row : row + Row(paired));
             }
         }

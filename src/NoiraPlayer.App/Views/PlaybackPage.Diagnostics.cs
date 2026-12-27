@@ -77,6 +77,8 @@ namespace NoiraPlayer.App.Views
 
         private static void ObservePipeline(PlaybackQualityMetricsSnapshot metrics, PlaybackDisplayStatus d, Action<string> emit)
         {
+            if (d.RefreshRateHz > 0 && double.IsFinite(d.RefreshRateHz))
+                emit(FormattableString.Invariant($"output-mode {d.RefreshRateHz:F3}"));
             emit(FormattableString.Invariant($"stream {metrics.ObservedVideoCodec} {metrics.ObservedVideoWidth}x{metrics.ObservedVideoHeight} {metrics.ObservedVideoFrameRate:F3} range={metrics.ObservedHdrKind} primaries={metrics.ObservedColorPrimaries} transfer={metrics.ObservedColorTransfer} dv={metrics.ObservedIsDolbyVision} profile={metrics.ObservedDolbyVisionProfile} compatibility={metrics.ObservedDolbyVisionCompatibilityId} hdr10base={metrics.ObservedHasHdr10BaseLayer}"));
             emit($"display status={d.HdrStatus} available={d.IsHdrDisplayAvailable} active={d.IsHdrOutputActive} tenBit={d.IsTenBitSwapChain} format={d.SwapChainFormat} swap={d.SwapChainColorSpace} input={d.VideoProcessorInputColorSpace} output={d.VideoProcessorOutputColorSpace} validated={d.IsVideoProcessorColorSpaceValidated}");
             if (d.VideoProcessorConversionStatus == "rgb-shader-scale")
