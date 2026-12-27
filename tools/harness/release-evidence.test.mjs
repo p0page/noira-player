@@ -61,6 +61,42 @@ function fixture(){
     app:{files,version,starts:[start(123,0)],actions,lines:trace(events)}};
 }
 
+test('advancing Release clocks with zero drops still expose persistent lip-sync offsets',()=>{
+  // Model a 23.976 fps source. The old 250 ms continuity check accepts both
+  // offsets even when they persist for the entire phase.
+  function check(lead) {
+    const f=fixture();
+    for(const row of f.events) {
+      const [t,id,value]=row;
+      if(value.startsWith('stream ')) row[2]=value.replace('30.000','23.976');
+      if(id!==1||!value.startsWith('metrics ')) continue;
+      const fields=value.split(' ');
+      fields[3]=String(+fields[3]+lead(t)*10000);
+      row[2]=fields.join(' ');
+    }
+    f.app.lines=trace(f.events);
+    return assessPlayback(f).release;
+  }
+  const steady=check(t=>t<=31000?119:t>=44060?60:0);
+  assert.equal(steady.status,'fail');
+  assert.deepEqual(steady.issues,['play-sustained-offset']);
+  assert.equal(steady.segments[0].sustained.medianMs,119);
+  assert.equal(steady.segments[2].sustained.medianMs,60);
+  const late=check(t=>t>=33010&&t<=43010?-110:0);
+  assert.deepEqual(late.issues,['resume-sustained-offset']);
+  assert.deepEqual(check(t=>t>=44060?115:0).issues,['seek-sustained-offset']);
+  const mixed=check(t=>t<=25500?60:t<=31000?119:0);
+  assert.deepEqual(mixed.issues,['play-sustained-offset']);
+  assert.equal(mixed.segments[0].sustained.medianMs,119);
+  const advisory=check(t=>t<=31000?80:0);
+  assert.equal(advisory.status,'pass');
+  assert.equal(advisory.segments[0].sustained.medianMs,80);
+  // A two-frame catch-up at startup and small signed variations after
+  // resume/seek must keep their original result.
+  assert.equal(check(t=>t===1000?93:t<6000?49:t<33000?10:t<44000?26:3).status,'pass');
+  assert.equal(check(t=>t<4500?119:0).status,'pass');
+});
+
 test('only a recent interrupted UI seek on the same source can supply the previous clock',()=>{
   const {app,events}=fixture();
   const rows=events.filter(([t])=>t<=44000);

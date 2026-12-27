@@ -158,6 +158,33 @@ export function coherentClocks(clocks) {
   });
 }
 
+// Continuity alone permits a constant offset. Compare paired timestamps from
+// one uninterrupted phase, allowing a video frame and 10 ms of clock granularity.
+// A fixed 50 ms floor avoids interpreting normal high-rate jitter as a fault.
+export function sustainedClockOffset(clocks,rate,minimumMs=50) {
+  if(!Number.isFinite(rate)||rate<=0) return;
+  const limit=Math.max(minimumMs*10000,1e7/rate+100000);
+  let start, longest;
+  for(let i=0;i<clocks.length;i++) {
+    const c=clocks[i], prev=clocks[i-1], delta=c.audio-c.video;
+    if(Math.abs(delta)<=limit) {
+      start=undefined;
+      continue;
+    }
+    if(start===undefined||c.t<=prev.t||c.t-prev.t>1000||c.frames<=prev.frames||
+       c.audio<=prev.audio||c.video<=prev.video||Math.sign(delta)!==Math.sign(prev.audio-prev.video))
+      start=i;
+    const spanMs=c.t-clocks[start].t;
+    if(i-start+1>=8 && spanMs>=4000 && (!longest||spanMs>longest.spanMs))
+      longest={start,end:i,spanMs};
+  }
+  if(!longest) return;
+  const offsets=clocks.slice(longest.start,longest.end+1).map(c=>c.audio-c.video).sort((a,b)=>a-b);
+  const n=offsets.length;
+  const median=(offsets[Math.floor((n-1)/2)]+offsets[Math.floor(n/2)])/2;
+  return {samples:n,spanMs:longest.spanMs,medianMs:Math.round(median/1000)/10};
+}
+
 function resumeClocks(lines) {
   const rows=lines.map(line=>line.split(' '));
   const one=name=>{
@@ -253,14 +280,26 @@ export function summarize({run,category,lines,observation,release}) {
     if (elapsed<(name==='play'?30000:9000) || ext.videoGapMs>250 || ext.audioGapMs>60 ||
         ext.changes<elapsed/200 || ext.audibleMs<300 || ext.maxStaticMs>2000 ||
         ext.maxQuietMs>3000) incomplete.push(name+'-output');
-    if(m.length!==q.length||m.some((r,i)=>+r[0]!==+q[i][0])||
-       !coherentClocks(m.map((r,i)=>({t:+r[0],audio:+r[4],video:+q[i][2],frames:+r[2]}))))
-      issues.push(name+'-clocks');
+    const paired=m.length===q.length&&m.every((r,i)=>+r[0]===+q[i][0]);
+    const clocks=paired?m.map((r,i)=>({t:+r[0],audio:+r[4],video:+q[i][2],frames:+r[2]})):[];
+    const rate=Number(stage('stream')?.[4]);
+    const segment={name,advanceMs,frames,drops,maxGapMs,p99Ms:Number(q.at(-1)[8]),...ext};
+    if(!coherentClocks(clocks)) issues.push(name+'-clocks');
+    else {
+      // Keep borderline offsets visible without changing the opening-position
+      // check. A continuous excursion beyond the recovery budget fails on its own.
+      const sustained=sustainedClockOffset(clocks,rate);
+      if(sustained) {
+        const severe=sustainedClockOffset(clocks,rate,100);
+        segment.sustained=severe??sustained;
+        if(severe) issues.push(name+'-sustained-offset');
+      }
+    }
     if ( Number(m.at(-1)[3])<=Number(m[0][3]) || frames<elapsed/100 ||
         q.some(r=>r.at(-1)!=='Playing')) issues.push(name+'-continuity');
     if (name==='seek' && (!Number.isFinite(Number(stage('seek')?.[2])) ||
         Math.abs(q[0][2]-stage('seek')[2]-100000000)>20000000)) issues.push('seek-target');
-    segments.push({name,advanceMs,frames,drops,maxGapMs,p99Ms:Number(q.at(-1)[8]),...ext});
+    segments.push(segment);
   }
   return {run,category,resume,resumePosition,resumeOutput,resumeToSampleMs,dv5Path,status:issues.length?'fail':incomplete.length?'unverified':'pass',issues,incomplete,
     stream:stage('stream')?.slice(2).join(' '),display:stage('display')?.slice(2).join(' '),

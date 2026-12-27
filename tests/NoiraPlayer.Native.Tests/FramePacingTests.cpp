@@ -34,11 +34,54 @@ namespace
         assert(drops == expectedDrops);
     }
 
+    // Simulate ninety seconds at the source refresh rate, including a missed
+    // display deadline mid-playback. Jitter in the sampled audio clock must
+    // not produce repeated corrections once the missing frames are recovered.
+    void CheckMissedRefresh(int missed)
+    {
+        constexpr int64_t period = 417'083;
+        constexpr double rate = 24000.0 / 1001.0;
+        constexpr int stall = 240;
+        SustainedVideoLateness lateness;
+        int64_t video = 0;
+        int skips = 0;
+        for (int i = 0; i < 2160; ++i)
+        {
+            // The audio clock advances through the missed refreshes.
+            auto const audio = (i + (i >= stall ? missed : 0)) * period + 200'000 +
+                (i % 7 - 3) * 10'000;
+            auto const decision = audio + 50'000;
+            auto next = video + period;
+            assert(!PlaybackFramePacing::ShouldDropLateFrame(next, decision, true, rate));
+            if (PlaybackFramePacing::ShouldWaitForAudio(next, decision, true))
+            {
+                lateness.Reset();
+            }
+            else if (lateness.ShouldCatchUp(next, decision, true, rate))
+            {
+                assert(i >= stall + 8 && i < stall + 24);
+                next += period;
+                ++skips;
+            }
+            video = next;
+            if (i < stall || i >= stall + 24)
+            {
+                auto const leadAfterPresent = audio + period - video;
+                assert(leadAfterPresent >= 170'000 && leadAfterPresent <= 230'000);
+            }
+        }
+        assert(skips == missed);
+    }
+
     void CheckSustainedLateness()
     {
         CheckLockedCadence(1'190'000, 2);
+        CheckLockedCadence(1'120'000, 2);
         CheckLockedCadence(600'000, 1);
         CheckLockedCadence(200'000, 0);
+        CheckMissedRefresh(0);
+        CheckMissedRefresh(1);
+        CheckMissedRefresh(2);
 
         SustainedVideoLateness lateness;
         constexpr int64_t period = 400'000;
@@ -75,6 +118,15 @@ namespace
         lateness.Reset();
         for (int i = 1; i <= 120; ++i)
             assert(!lateness.ShouldCatchUp(i * period, i * period + 200'000, true, 25));
+
+        // Audio advances with a repeated video PTS, or video advances with
+        // a stationary audio clock. Neither represents sustained playback.
+        lateness.Reset();
+        for (int i = 1; i <= 120; ++i)
+            assert(!lateness.ShouldCatchUp(period, i * period + 300'000, true, 25));
+        lateness.Reset();
+        for (int i = 1; i <= 120; ++i)
+            assert(!lateness.ShouldCatchUp(i * period, 121 * period, true, 25));
         lateness.Reset();
         for (int i = 0; i < 15; ++i)
             assert(!lateness.ShouldCatchUp(i * 166'667, i * 166'667 + 150'000, true, 60));

@@ -20,6 +20,33 @@ test('assisted evidence reports event counts only, rejecting stale, gapped and m
   assert.equal(readAssistedDiagnostics(rows,32,'1.2.3.0',time),undefined);
 });
 
+test('Xbox distinguishes sustained lead from short offsets on either side of a seek',()=>{
+  const start=time-12000;
+  const lines=rows.map(line=>line.replace(String(time),String(start)));
+  const add=(delta,event)=>lines.push([start+delta,31,nonce,lines.length+1,1,event].join(' '));
+  const play=(from,count,lead)=>{
+    for(let i=0;i<count;i++){
+      const t=from+500*i;
+      add(t,'metrics '+(i+1)*12+' '+(i+1)*24000+' '+(t+lead)*10000);
+      add(t,'quality '+t*10000+' 0 0 10 0 40 42 0 0 Playing');
+    }
+  };
+  add(0,'open hidden hidden hidden hidden 0 -1 -1');
+  add(1,'stream hevc 3840x1636 23.976 range=Hdr10 primaries=bt2020 transfer=smpte2084 dv=True profile=8 compatibility=1 hdr10base=True');
+  play(500,6,119);
+  add(3050,'seek-start 31000000');
+  add(3060,'seek-complete');
+  play(3100,6,119);
+  add(5630,'paused 56000000');
+  add(5800,'resume 56000000');
+  play(6000,12,63);
+  add(11700,'returned');
+  assert.ok(readAssistedDiagnostics(lines,31,'1.2.3.0',start));
+  assert.deepEqual(syncWindows(lines).map(w=>w.sustained),[
+    undefined,undefined,{samples:12,spanMs:5500,medianMs:63}
+  ]);
+});
+
 test('optional clock observations pair only live samples and split across seeks and pauses',()=>{
   const lines=[...rows];
   const add=(delta,event,id=1)=>lines.push([time+delta,31,nonce,lines.length+1,id,event].join(' '));
