@@ -203,6 +203,9 @@ int main()
     assert(PlaybackFramePacing::AudioAheadWaitDuration(1'050'000, 1'000'000, true).count() == 0);
     assert(PlaybackFramePacing::AudioAheadWaitDuration(1'130'000, 1'000'000, true).count() == 0);
     assert(PlaybackFramePacing::AudioAheadWaitDuration(1'333'333, 1'000'000, false).count() == 0);
+    assert(PlaybackFramePacing::AudioAheadWaitDuration(2'129'990, 1'000'000, true).count() == 99'999);
+    assert(PlaybackFramePacing::AudioAheadWaitDuration(51'000'000, 1'000'000, true).count() == 100'000);
+    assert(PlaybackFramePacing::AudioAheadWaitDuration(51'000'000, 1'000'000, false).count() == 0);
     assert(PlaybackFramePacing::AccumulateAudioAheadWaitTargetMs(0.0, std::chrono::microseconds(20'000)) == 20.0);
     assert(PlaybackFramePacing::AccumulateAudioAheadWaitTargetMs(20.0, std::chrono::microseconds(5'500)) == 25.5);
     assert(PlaybackFramePacing::AccumulateAudioAheadWaitTargetMs(-1.0, std::chrono::microseconds(5'000)) == 5.0);

@@ -1084,9 +1084,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                 }
             }
 
-            auto renderLoopWait = std::chrono::steady_clock::duration{PlaybackFramePacing::RenderLoopWait()};
-            auto renderLoopWaitUseTimer = PlaybackFramePacing::ShouldUseRenderLoopTimer(renderLoopWait);
-            auto renderLoopWaitReason = RenderLoopWaitReason::Default;
+            PendingRenderWait pending;
             auto audioAheadWaitGeneration = uint64_t{0};
 
             try
@@ -1135,17 +1133,12 @@ namespace winrt::NoiraPlayer::Native::implementation
                         reachedEnd = true;
                     }
 
-                    renderLoopWait = m_nextRenderLoopWait;
-                    renderLoopWaitUseTimer = m_nextRenderLoopWaitUseTimer;
-                    renderLoopWaitReason = m_nextRenderLoopWaitReason;
-                    if (renderLoopWaitReason == RenderLoopWaitReason::AudioAhead)
+                    pending = m_nextRenderLoopWait;
+                    m_nextRenderLoopWait = {};
+                    if (pending.Reason == RenderLoopWaitReason::AudioAhead)
                     {
                         audioAheadWaitGeneration = m_audioAheadWaitGeneration;
                     }
-                    m_nextRenderLoopWait = PlaybackFramePacing::RenderLoopWait();
-                    m_nextRenderLoopWaitUseTimer =
-                        PlaybackFramePacing::ShouldUseRenderLoopTimer(m_nextRenderLoopWait);
-                    m_nextRenderLoopWaitReason = RenderLoopWaitReason::Default;
                 }
 
                 if (reachedEnd)
@@ -1189,11 +1182,12 @@ namespace winrt::NoiraPlayer::Native::implementation
             }
 
             auto waitStartedAt = std::chrono::steady_clock::now();
-            // A discontinuous video PTS can be seconds ahead. Keep the
-            // original deadline but let Stop, Pause or Seek invalidate it.
-            // Regular frame waits still use the high-resolution timer.
+            auto const renderLoopWait = pending.Duration;
+            auto const renderLoopWaitReason = pending.Reason;
+            // During a video PTS gap each pass rechecks the clock and refills
+            // audio. Stop, Pause or Seek can interrupt even the current pass.
             if (renderLoopWaitReason == RenderLoopWaitReason::AudioAhead &&
-                renderLoopWait > std::chrono::milliseconds(100))
+                renderLoopWait >= PlaybackFramePacing::MaxAudioAheadWait())
             {
                 std::unique_lock lock(m_graphMutex);
                 if (m_stateChanged.wait_until(lock, waitStartedAt + renderLoopWait, [&]
@@ -1203,7 +1197,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                     }))
                     continue;
             }
-            else if (renderLoopWaitUseTimer)
+            else if (PlaybackFramePacing::ShouldUseRenderLoopTimer(renderLoopWait))
             {
                 m_renderLoopWaiter.WaitFor(renderLoopWait);
             }
@@ -1404,9 +1398,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                     m_audioAheadWaitTargetMs = PlaybackFramePacing::AccumulateAudioAheadWaitTargetMs(
                         m_audioAheadWaitTargetMs.value_or(0.0),
                         audioAheadWaitDuration);
-                    m_nextRenderLoopWait = audioAheadWaitDuration;
-                    m_nextRenderLoopWaitUseTimer = m_nextRenderLoopWait > std::chrono::steady_clock::duration::zero();
-                    m_nextRenderLoopWaitReason = RenderLoopWaitReason::AudioAhead;
+                    m_nextRenderLoopWait = {audioAheadWaitDuration, RenderLoopWaitReason::AudioAhead};
                     ++m_audioAheadWaitPassCount;
 
                     ++m_videoAheadWaitCount;
@@ -1702,7 +1694,6 @@ namespace winrt::NoiraPlayer::Native::implementation
         }
         m_lastRuntimeStatsLog = {};
         m_renderIntervalTracker.BreakContinuity();
-        m_nextRenderLoopWaitReason = RenderLoopWaitReason::Default;
         m_lastCompletedRenderLoopWaitReason = RenderLoopWaitReason::Default;
         m_lastAudioAheadWaitEndedAt.reset();
         ResetAudioAheadWait();
@@ -1717,6 +1708,9 @@ namespace winrt::NoiraPlayer::Native::implementation
 
     void PlaybackGraph::ResetAudioAheadWait() noexcept
     {
+        // A synchronous seek can leave a wait queued while playback is
+        // paused. Discard its duration and reason together on discontinuity.
+        m_nextRenderLoopWait = {};
         ++m_audioAheadWaitGeneration;
         m_audioAheadWaitStartedAt.reset();
         m_audioAheadWaitTargetMs.reset();
@@ -1763,12 +1757,10 @@ namespace winrt::NoiraPlayer::Native::implementation
             elapsedTicks);
         if (shouldWait)
         {
-            m_nextRenderLoopWait = PlaybackFramePacing::VideoClockWaitDuration(
+            m_nextRenderLoopWait = {PlaybackFramePacing::VideoClockWaitDuration(
                 frame.PositionTicks,
                 m_videoClockStartPositionTicks,
-                elapsedTicks);
-            m_nextRenderLoopWaitUseTimer = m_nextRenderLoopWait > std::chrono::steady_clock::duration::zero();
-            m_nextRenderLoopWaitReason = RenderLoopWaitReason::VideoClock;
+                elapsedTicks), RenderLoopWaitReason::VideoClock};
         }
 
         return shouldWait;

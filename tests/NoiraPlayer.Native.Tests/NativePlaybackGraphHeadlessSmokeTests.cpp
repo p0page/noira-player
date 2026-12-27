@@ -243,7 +243,7 @@ namespace
                     scenario == L"timeline" || scenario == L"cancel-open" || scenario == L"retry-hdr" ||
                     scenario == L"audio-switch" || scenario == L"paused-audio-switch" ||
                     scenario == L"subtitle-switch" || scenario == L"subtitle-reload" ||
-                    scenario == L"pause-resume" ||
+                    scenario == L"pause-resume" || scenario == L"paused-gap-seek" ||
                     scenario == L"end-of-stream")
                 {
                     options.Scenario = std::move(scenario);
@@ -530,6 +530,27 @@ int wmain(int argc, wchar_t** argv)
             graph.Stop();
             std::cout << "subtitleReload=" << (ok && !playbackFailed ? "passed" : "failed") << std::endl;
             return ok && !playbackFailed ? 0 : 2;
+        }
+        if (options.Scenario == L"paused-gap-seek")
+        {
+            std::this_thread::sleep_for(150ms);
+            graph.Pause();
+            graph.Seek(20'000'000);
+            auto const gap = graph.QualityMetricsSnapshot();
+            graph.Seek(0);
+            graph.Resume();
+            std::this_thread::sleep_for(220ms);
+            auto const resumed = graph.QualityMetricsSnapshot();
+            auto const start = std::chrono::steady_clock::now();
+            graph.Stop();
+            auto const elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - start).count();
+            std::cout << "gapWaits=" << gap.AudioAheadWaitCount
+                << " gapFrames=" << gap.RenderedVideoFrames << " resumed=" << resumed.RenderedVideoFrames
+                << " commandMs=" << elapsed << " unexpectedEof=" << (playbackEnded ? 1 : 0) << std::endl;
+            return gap.AudioAheadWaitCount > 0 && gap.RenderedVideoFrames == 0 &&
+                elapsed < 1500 && resumed.RenderedVideoFrames >= 3 &&
+                !playbackFailed && !playbackEnded && graph.DurationTicks() == 0 ? 0 : 2;
         }
         if (options.Scenario == L"stall-seek" || options.Scenario == L"stall-stop")
         {

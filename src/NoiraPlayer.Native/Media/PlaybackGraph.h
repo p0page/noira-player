@@ -224,9 +224,12 @@ namespace winrt::NoiraPlayer::Native::implementation
         double m_audioAheadWaitOversleepMs{0.0};
         uint64_t m_audioAheadWaitPassCount{0};
         uint64_t m_audioAheadWaitGeneration{0};
-        std::chrono::steady_clock::duration m_nextRenderLoopWait{std::chrono::milliseconds(5)};
-        bool m_nextRenderLoopWaitUseTimer{false};
-        RenderLoopWaitReason m_nextRenderLoopWaitReason{RenderLoopWaitReason::Default};
+        struct PendingRenderWait
+        {
+            std::chrono::steady_clock::duration Duration{PlaybackFramePacing::RenderLoopWait()};
+            RenderLoopWaitReason Reason{RenderLoopWaitReason::Default};
+        };
+        PendingRenderWait m_nextRenderLoopWait;
         RenderLoopWaitReason m_lastCompletedRenderLoopWaitReason{RenderLoopWaitReason::Default};
         std::optional<std::chrono::steady_clock::time_point> m_lastAudioAheadWaitEndedAt;
         RenderLoopWaiter m_renderLoopWaiter;

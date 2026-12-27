@@ -37,6 +37,13 @@ namespace winrt::NoiraPlayer::Native::implementation
                 framePositionTicks > audioPositionTicks + VideoAheadToleranceTicks + AudioAheadRenderStartLeadTicks;
         }
 
+        // The render thread also feeds the audio renderer. Bound one pass,
+        // even if the next video timestamp is several seconds in the future.
+        static constexpr std::chrono::microseconds MaxAudioAheadWait() noexcept
+        {
+            return std::chrono::milliseconds(100);
+        }
+
         static constexpr std::chrono::microseconds AudioAheadWaitDuration(
             int64_t framePositionTicks,
             int64_t audioPositionTicks,
@@ -47,8 +54,9 @@ namespace winrt::NoiraPlayer::Native::implementation
                 return std::chrono::microseconds(0);
             }
 
-            return std::chrono::microseconds(
+            auto const delay = std::chrono::microseconds(
                 (framePositionTicks - audioPositionTicks - VideoAheadToleranceTicks - AudioAheadRenderStartLeadTicks) / 10);
+            return delay < MaxAudioAheadWait() ? delay : MaxAudioAheadWait();
         }
 
         static constexpr double AccumulateAudioAheadWaitTargetMs(
