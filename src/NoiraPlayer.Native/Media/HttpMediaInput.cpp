@@ -251,10 +251,11 @@ namespace winrt::NoiraPlayer::Native::implementation
             catch (winrt::hresult_canceled const&) { result = AVERROR(ETIMEDOUT); break; }
             catch (...) { break; }
         }
-        // A denied/exhausted byte retry or rejected validator is final for
-        // this demux operation. Matroska resync must not issue an overlapping
-        // Range after EIO. The next explicit BeginSeek can start afresh.
-        if (result == AVERROR(EIO) && self->HandlesReadRetry() && self->m_secure->CanRetryBody())
+        // A terminal body error must survive Matroska's internal resync.
+        // Timeout discards the stream, so CanRetryBody() is already false.
+        // Only an explicit BeginSeek or a fresh open may start a new Range.
+        if (result < 0 && self->HandlesReadRetry() &&
+            (result == AVERROR(ETIMEDOUT) || (result == AVERROR(EIO) && self->m_secure->CanRetryBody())))
             self->m_seekError = result;
         if (result > 0 && !self->m_seeking && self->m_secure && self->m_canPrepare)
         {

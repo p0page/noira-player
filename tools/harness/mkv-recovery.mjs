@@ -1,9 +1,10 @@
+import assert from 'node:assert/strict';
 import { createReadStream, statSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { fileDigest, matrix, labOptions } from './emby-lab.mjs';
 import { digest } from './identity.mjs';
 
@@ -21,6 +22,46 @@ export function generate(file) {
   return [{name:'paced',mbps:60},
     {name:'packet-middle',mbps:60,events:[{atByte:+packet.pos+Math.floor(packet.size/2),disconnect:true}]},
     {name:'packet-start',mbps:60,events:[{atByte:+packet.pos,disconnect:true}]}];
+}
+
+// Exhaust the one permitted in-place recovery halfway through a large
+// video packet. Matroska must not convert the timeout into an implicit seek
+// to the packet header, continue past missing data and report failure at EOF.
+async function terminalTimeout(helper,file,size,cut) {
+  const offsets=[];
+  const server=createServer((req,res)=>{
+    const start=Number(/^bytes=(\d+)-$/.exec(req.headers.range)?.[1]);
+    offsets.push(start);
+    if(req.url!=='/windows-media.mp4'||(start!==0&&start!==cut)||
+        (start===cut&&req.headers['if-range']!=='"same"')) return res.writeHead(416).end();
+    res.writeHead(206,{'Content-Length':size-start,'Content-Range':'bytes '+start+'-'+(size-1)+'/'+size,
+      ETag:'"same"','Content-Type':'video/x-matroska'});
+    if(start===cut) return res.flushHeaders();
+    const body=createReadStream(file,{end:cut-1});
+    body.on('error',()=>res.destroy());
+    res.on('close',()=>body.destroy());
+    body.pipe(res,{end:false});
+  });
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  try {
+    const url='http://127.0.0.1:'+server.address().port+'/windows-media.mp4';
+    const result=await new Promise(resolve=>execFile(helper,[
+      '--stream-url',url,'--scenario','end-of-stream','--duration-seconds','36'],
+      {windowsHide:true,timeout:42000,env:{...process.env,NOIRAPLAYER_NATIVE_INSTRUMENTED_AVIO:'1'}},
+      (error,stdout,stderr)=>resolve({code:error?.code??0,stdout,stderr})));
+    const fields=Object.fromEntries(result.stdout.trim().split(/\s+/).map(x=>x.split('=')));
+    console.log('mkv-timeout',JSON.stringify({cut,offsets,frames:+fields.renderedVideoFrames,code:result.code}));
+    assert.deepEqual(offsets,[0,cut]);
+    assert.equal(result.code,2);
+    assert.match(result.stderr,/Network media read timed out/);
+    assert.equal(fields.playbackFailed,'1');
+    assert.equal(fields.endOfStreamObserved,'0');
+    assert.ok(+fields.renderedVideoFrames>0);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
 }
 
 async function challenge(root,revision) {
@@ -62,6 +103,8 @@ async function challenge(root,revision) {
       name:a.name,reason:a.reason,frames:a.frames,videoMs:a.videoMs,tailFreezeMs:a.tailFreezeMs,
       retries:a.retries,recoveries:a.recoveries}))}));
     process.exitCode=status==='pass'?0:status==='fail'?1:2;
+    // Keep the intentional outage outside the ordinary performance samples.
+    await terminalTimeout(helper,file,size,profiles.find(p=>p.name==='packet-middle').events[0].atByte);
   } finally {
     server.close();
     server.closeAllConnections();
