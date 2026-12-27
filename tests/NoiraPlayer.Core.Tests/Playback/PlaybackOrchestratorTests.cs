@@ -8,12 +8,144 @@ using NoiraPlayer.App.Navigation;
 using NoiraPlayer.App.Playback;
 using NoiraPlayer.Core.Emby;
 using NoiraPlayer.Core.Playback;
+using NoiraPlayer.Core.PlaybackQuality;
 using Xunit;
 
 namespace NoiraPlayer.Core.Tests.Playback;
 
 public sealed class PlaybackOrchestratorTests
 {
+    [Fact]
+    public async Task Previous_item_ending_in_opening_observer_cannot_cancel_a_new_start()
+    {
+        var backend = new RecordingPlaybackBackend();
+        var player = new PlaybackOrchestrator(backend);
+        await player.StartAsync("previous", [Source("a")], 0);
+        player.StateChanged += (_, e) =>
+        {
+            if (e.State == PlaybackState.Opening) backend.RaiseStateChanged(PlaybackState.Stopped);
+        };
+        await player.StartAsync("next", [Source("b")], 0);
+        Assert.Equal(2, backend.StartCount);
+        Assert.Equal("next", player.CurrentDescriptor?.ItemId);
+        Assert.Equal(PlaybackState.Playing, player.State);
+    }
+
+    [Fact]
+    public async Task Explicit_stop_during_backend_start_invalidates_its_late_completion()
+    {
+        var wait = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var backend = new RecordingStreamSwitchingPlaybackBackend { OpenGate = wait.Task };
+        var player = new PlaybackOrchestrator(backend);
+        var start = player.StartAsync("item", [Source("v")], 0);
+        Assert.Equal(1, backend.StartCount);
+        await player.StopAsync();
+        wait.SetResult();
+        await start;
+        Assert.Equal(PlaybackState.Stopped, player.State);
+        Assert.Null(player.CurrentDescriptor);
+    }
+
+    [Theory]
+    [InlineData(PlaybackState.Stopped)]
+    [InlineData(PlaybackState.Failed)]
+    public async Task Previous_item_ending_during_next_subtitle_download_does_not_cancel_new_item(PlaybackState end)
+    {
+        var track = Caption(3, "chi");
+        track.IsExternal = true;
+        track.IsTextSubtitleStream = true;
+        var text = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var backend = new RecordingStreamSwitchingPlaybackBackend();
+        var player = new PlaybackOrchestrator(backend, (_, _, _, _) => text.Task);
+        await player.StartAsync("previous", [Source("a")], 0);
+        var open = player.StartAsync("next", [Source("b", track)], 0, "b", subtitleStreamIndex: 3);
+        Assert.False(open.IsCompleted);
+        backend.RaiseStateChanged(end);
+        text.SetResult("ok");
+        await open;
+        Assert.Equal(2, backend.StartCount);
+        Assert.Equal("next", player.CurrentDescriptor?.ItemId);
+        Assert.Equal(PlaybackState.Playing, player.State);
+    }
+
+    [Fact]
+    public async Task Obsolete_subtitle_download_does_not_change_the_next_items_preferences()
+    {
+        var track = Caption(3, "chi");
+        track.IsExternal = true;
+        track.IsTextSubtitleStream = true;
+        var text = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var backend = new RecordingStreamSwitchingPlaybackBackend();
+        var player = new PlaybackOrchestrator(backend, (_, _, _, _) => text.Task);
+        var obsolete = player.StartAsync("obsolete", [Source("a", track)], 0, "a", subtitleStreamIndex: 3);
+        Assert.False(obsolete.IsCompleted);
+        await player.StartAsync("next", [Source("b"), Source("c", Caption(5, "chi"))], 0, "b", subtitleStreamIndex: -1);
+        text.SetResult("ok");
+        await obsolete;
+        await player.SwitchMediaSourceAsync("c");
+        Assert.Equal(2, backend.StartCount);
+        Assert.Null(player.CurrentDescriptor!.SubtitleStreamIndex);
+    }
+
+    [Fact]
+    public async Task Late_backend_notifications_cannot_resurrect_a_failed_pause()
+    {
+        var backend = new RecordingPlaybackBackend();
+        var player = new PlaybackOrchestrator(backend);
+        await player.StartAsync("item", [Source("v")], 0);
+        backend.DuringPause = () =>
+        {
+            backend.RaiseStateChanged(PlaybackState.Failed);
+            backend.RaiseStateChanged(PlaybackState.Paused);
+        };
+        await player.PauseAsync();
+        Assert.Equal(PlaybackState.Failed, player.State);
+        Assert.Null(player.CurrentDescriptor);
+    }
+
+    [Fact]
+    public async Task Reentrant_terminal_event_is_delivered_after_the_triggering_event_to_all_observers()
+    {
+        var backend = new RecordingPlaybackBackend();
+        var player = new PlaybackOrchestrator(backend);
+        await player.StartAsync("item", [Source("v")], 0);
+        var observed = new List<PlaybackState>();
+        player.StateChanged += (_, e) =>
+        {
+            if (e.State == PlaybackState.Paused) backend.RaiseStateChanged(PlaybackState.Failed);
+        };
+        player.StateChanged += (_, e) => observed.Add(e.State);
+        await player.PauseAsync();
+        Assert.Equal(new[] { PlaybackState.Paused, PlaybackState.Failed }, observed);
+        Assert.Null(player.CurrentDescriptor);
+    }
+
+    [Theory]
+    [InlineData(PlaybackState.Failed)]
+    [InlineData(PlaybackState.Stopped)]
+    public async Task Terminal_event_during_subtitle_confirmation_wins_over_start(PlaybackState terminal)
+    {
+        var backend = new RecordingPlaybackBackend();
+        var player = new PlaybackOrchestrator(backend);
+        var states = new List<PlaybackState>();
+        player.StateChanged += (_, e) => states.Add(e.State);
+        var source = Source("cut", Stream(12, EmbyStreamKind.Subtitle));
+        backend.DuringMetrics = () => backend.RaiseStateChanged(terminal);
+        await player.StartAsync("item", [source], 0, "cut", subtitleStreamIndex: 12);
+
+        Assert.Equal(terminal, player.State);
+        Assert.Null(player.CurrentMediaSource);
+        Assert.Null(player.CurrentDescriptor);
+        Assert.Equal(terminal, states[^1]);
+        Assert.DoesNotContain(PlaybackState.Playing, states);
+
+        backend.DuringMetrics = null;
+        await player.StartAsync("item", [source], 321, "cut", subtitleStreamIndex: 12);
+        Assert.Equal(PlaybackState.Playing, player.State);
+        Assert.Equal(321, player.CurrentDescriptor!.StartPositionTicks);
+        Assert.Equal(12, player.CurrentDescriptor.SubtitleStreamIndex);
+    }
+
     [Theory]
     [InlineData(12)]
     [InlineData(-1)]
@@ -1301,7 +1433,7 @@ public sealed class PlaybackOrchestratorTests
         return Assert.IsType<long>(property.GetValue(orchestrator));
     }
 
-    private sealed class RecordingPlaybackBackend : IPlaybackBackend
+    private sealed class RecordingPlaybackBackend : IPlaybackBackend, IPlaybackQualityMetricsProvider
     {
         public PlaybackDescriptor? LastDescriptor { get; private set; }
         public long CurrentPositionTicks { get; set; }
@@ -1309,6 +1441,14 @@ public sealed class PlaybackOrchestratorTests
         public int StartCount { get; private set; }
         public bool FailNextStart { get; set; }
         public PlaybackState? StateToRaiseDuringStart { get; set; }
+
+        public Action? DuringMetrics { get; set; }
+        public bool TryGetQualityMetrics(out PlaybackQualityMetricsSnapshot metrics)
+        {
+            DuringMetrics?.Invoke();
+            metrics = new PlaybackQualityMetricsSnapshot();
+            return DuringMetrics != null;
+        }
 
         public event EventHandler<PlaybackStateChangedEventArgs>? StateChanged;
 

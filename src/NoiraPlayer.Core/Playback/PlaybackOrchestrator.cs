@@ -9,18 +9,16 @@ namespace NoiraPlayer.Core.Playback
     public sealed class PlaybackOrchestrator
     {
         private readonly IPlaybackBackend _backend;
-        private IReadOnlyList<EmbyMediaSource> _availableSources = Array.Empty<EmbyMediaSource>();
-        private string _currentItemId = "";
-        private int? _audioStreamIndex;
-        private int? _subtitleStreamIndex;
-        private int _subtitleLoadGeneration;
+        // Async commands can finish after a terminal callback or a newer open.
+        // Keep backend calls and event handlers outside this short commit lock.
+        private readonly object _stateGate = new object();
+        private readonly Queue<PlaybackStateChangedEventArgs> _notifications = new Queue<PlaybackStateChangedEventArgs>();
+        private bool _notifying;
+        private int _generation;
+        private bool _backendOpening;
         private bool _subtitlesDisabled;
         private string _subtitleLanguage = SubtitleSelection.UiLanguage;
         private readonly Func<string, string, EmbyMediaStream, int?, Task<string>>? _loadSubtitle;
-        private bool _backendStartInProgress;
-        private bool _terminalStateDuringBackendStart;
-        private bool _backendCommandInProgress;
-        private bool _terminalStateDuringBackendCommand;
 
         public PlaybackOrchestrator(IPlaybackBackend backend,
             Func<string, string, EmbyMediaStream, int?, Task<string>>? loadSubtitle = null)
@@ -32,7 +30,7 @@ namespace NoiraPlayer.Core.Playback
 
         public PlaybackState State { get; private set; } = PlaybackState.Stopped;
 
-        public EmbyMediaSource? CurrentMediaSource { get; private set; }
+        public EmbyMediaSource? CurrentMediaSource => CurrentDescriptor?.MediaSource;
 
         public PlaybackDescriptor? CurrentDescriptor { get; private set; }
 
@@ -72,12 +70,12 @@ namespace NoiraPlayer.Core.Playback
                 throw new InvalidOperationException("Playback requires at least one media source.");
             }
 
-            _subtitleLanguage = string.IsNullOrWhiteSpace(subtitleLanguage) ? SubtitleSelection.UiLanguage : subtitleLanguage;
+            var language = string.IsNullOrWhiteSpace(subtitleLanguage) ? SubtitleSelection.UiLanguage : subtitleLanguage;
             var selection = ResolveSelection(itemId, sources, resumeTicks, preferredMediaSourceId,
-                audioStreamIndex, subtitleStreamIndex, _subtitleLanguage);
+                audioStreamIndex, subtitleStreamIndex, language);
             await StartBackendAsync(selection.MediaSource, resumeTicks, itemId, sources,
-                selection.AudioStreamIndex, selection.SubtitleStreamIndex, restoreOnFailure: false).ConfigureAwait(false);
-            _subtitlesDisabled = subtitleStreamIndex == -1;
+                selection.AudioStreamIndex, selection.SubtitleStreamIndex, restoreOnFailure: false,
+                subtitlesDisabled: subtitleStreamIndex == -1, language: language).ConfigureAwait(false);
         }
 
         // The selection is revalidated against fresh PlaybackInfo. A blank
@@ -151,9 +149,8 @@ namespace NoiraPlayer.Core.Playback
                 throw new ArgumentNullException(nameof(mediaSourceId));
             }
 
-            EnsureStarted();
-
-            var source = SelectableSources(_availableSources).FirstOrDefault(candidate =>
+            var current = EnsureStarted();
+            var source = SelectableSources(current.AvailableSources).FirstOrDefault(candidate =>
                 string.Equals(candidate.Id, mediaSourceId, StringComparison.Ordinal));
 
             if (source == null)
@@ -164,8 +161,8 @@ namespace NoiraPlayer.Core.Playback
             await StartBackendAsync(
                 source,
                 _backend.CurrentPositionTicks,
-                _currentItemId,
-                _availableSources,
+                current.ItemId,
+                current.AvailableSources,
                 null,
                 _subtitlesDisabled ? null : SubtitleSelection.Choose(source, _subtitleLanguage),
                 restoreOnFailure: true).ConfigureAwait(false);
@@ -173,71 +170,67 @@ namespace NoiraPlayer.Core.Playback
 
         public async Task SwitchAudioStreamAsync(int? audioStreamIndex)
         {
-            EnsureStarted();
-            ValidateStreamIndex(audioStreamIndex, EmbyStreamKind.Audio, nameof(audioStreamIndex));
+            var current = EnsureStarted();
+            ValidateStreamIndex(current.MediaSource, audioStreamIndex, EmbyStreamKind.Audio, nameof(audioStreamIndex));
             if (audioStreamIndex.HasValue && _backend is IPlaybackStreamSwitchingBackend streamSwitchingBackend)
             {
-                await SwitchAudioStreamInPlaceAsync(streamSwitchingBackend, audioStreamIndex.Value).ConfigureAwait(false);
+                await SwitchAudioStreamInPlaceAsync(current, streamSwitchingBackend, audioStreamIndex.Value).ConfigureAwait(false);
                 return;
             }
 
             await StartBackendAsync(
-                CurrentMediaSource!,
+                current.MediaSource,
                 _backend.CurrentPositionTicks,
-                _currentItemId,
-                _availableSources,
+                current.ItemId,
+                current.AvailableSources,
                 audioStreamIndex,
-                _subtitleStreamIndex,
+                current.SubtitleStreamIndex,
                 restoreOnFailure: true).ConfigureAwait(false);
         }
 
         public async Task<bool> ReloadSubtitleEncodingAsync(int codePage)
         {
-            EnsureStarted();
+            var current = EnsureStarted();
             if (_backend is not IPlaybackStreamSwitchingBackend backend ||
-                _subtitleStreamIndex is not int index ||
-                !CurrentMediaSource!.SubtitleStreams.Any(t => t.Index == index && t.IsExternal))
+                current.SubtitleStreamIndex is not int index ||
+                !current.MediaSource.SubtitleStreams.Any(t => t.Index == index && t.IsExternal))
                 throw new InvalidOperationException("No external subtitle is selected.");
-            return await SwitchSubtitleStreamInPlaceAsync(backend, index, codePage).ConfigureAwait(false);
+            return await SwitchSubtitleStreamInPlaceAsync(current, backend, index, codePage).ConfigureAwait(false);
         }
 
         public async Task SwitchSubtitleStreamAsync(int? subtitleStreamIndex)
         {
-            EnsureStarted();
-            ValidateStreamIndex(subtitleStreamIndex, EmbyStreamKind.Subtitle, nameof(subtitleStreamIndex));
+            var current = EnsureStarted();
+            ValidateStreamIndex(current.MediaSource, subtitleStreamIndex, EmbyStreamKind.Subtitle, nameof(subtitleStreamIndex));
             if (_backend is IPlaybackStreamSwitchingBackend streamSwitchingBackend)
             {
-                await SwitchSubtitleStreamInPlaceAsync(streamSwitchingBackend, subtitleStreamIndex).ConfigureAwait(false);
-                _subtitlesDisabled = !subtitleStreamIndex.HasValue;
+                await SwitchSubtitleStreamInPlaceAsync(current, streamSwitchingBackend, subtitleStreamIndex).ConfigureAwait(false);
                 return;
             }
 
             await StartBackendAsync(
-                CurrentMediaSource!,
+                current.MediaSource,
                 _backend.CurrentPositionTicks,
-                _currentItemId,
-                _availableSources,
-                _audioStreamIndex,
+                current.ItemId,
+                current.AvailableSources,
+                current.AudioStreamIndex,
                 subtitleStreamIndex,
-                restoreOnFailure: true).ConfigureAwait(false);
-            _subtitlesDisabled = !subtitleStreamIndex.HasValue;
+                restoreOnFailure: true, subtitlesDisabled: !subtitleStreamIndex.HasValue).ConfigureAwait(false);
         }
 
         public async Task PauseAsync()
         {
-            EnsureStarted();
-            var descriptor = CurrentDescriptor;
+            var descriptor = EnsureStarted();
             await _backend.PauseAsync().ConfigureAwait(false);
             // A decoder can fail while the pause request is in flight.
-            if (descriptor != null && ReferenceEquals(descriptor, CurrentDescriptor)) SetState(PlaybackState.Paused);
+            SetState(PlaybackState.Paused, expected: descriptor);
         }
 
         public async Task ResumeAsync()
         {
-            EnsureStarted();
-            var descriptor = CurrentDescriptor;
+            var descriptor = EnsureStarted();
             await _backend.ResumeAsync().ConfigureAwait(false);
-            if (descriptor != null && ReferenceEquals(descriptor, CurrentDescriptor)) SetState(PlaybackState.Playing);
+            SetState(PlaybackState.Playing, expected: descriptor);
         }
 
         public Task SeekAsync(long positionTicks)
@@ -266,8 +259,7 @@ namespace NoiraPlayer.Core.Playback
 
         public PlaybackSessionRequest CreateSessionRequest()
         {
-            EnsureStarted();
-            var descriptor = CurrentDescriptor!;
+            var descriptor = EnsureStarted();
             var source = descriptor.MediaSource;
 
             return new PlaybackSessionRequest
@@ -285,68 +277,44 @@ namespace NoiraPlayer.Core.Playback
 
         public async Task StopAsync()
         {
-            System.Threading.Interlocked.Increment(ref _subtitleLoadGeneration);
+            var generation = BeginOperation();
             await _backend.StopAsync().ConfigureAwait(false);
-            SetState(PlaybackState.Stopped);
-            ClearPlaybackContext();
+            SetState(PlaybackState.Stopped, generation: generation);
         }
 
         private async Task SwitchAudioStreamInPlaceAsync(
+            PlaybackDescriptor current,
             IPlaybackStreamSwitchingBackend streamSwitchingBackend,
             int audioStreamIndex)
         {
-            _backendCommandInProgress = true;
-            _terminalStateDuringBackendCommand = false;
-            try
+            await streamSwitchingBackend.SwitchAudioStreamAsync(audioStreamIndex).ConfigureAwait(false);
+            lock (_stateGate)
             {
-                await streamSwitchingBackend.SwitchAudioStreamAsync(audioStreamIndex).ConfigureAwait(false);
+                if (ReferenceEquals(current, CurrentDescriptor))
+                    UpdateCurrentDescriptor(current, audioStreamIndex, current.SubtitleStreamIndex, current.ExternalSubtitleText);
             }
-            finally
-            {
-                _backendCommandInProgress = false;
-            }
-
-            if (_terminalStateDuringBackendCommand)
-            {
-                _terminalStateDuringBackendCommand = false;
-                return;
-            }
-
-            UpdateCurrentDescriptor(audioStreamIndex, _subtitleStreamIndex, CurrentDescriptor?.ExternalSubtitleText);
         }
 
         private async Task<bool> SwitchSubtitleStreamInPlaceAsync(
+            PlaybackDescriptor current,
             IPlaybackStreamSwitchingBackend streamSwitchingBackend,
             int? subtitleStreamIndex, int? codePage = null)
         {
-            string? text;
-            var generation = System.Threading.Interlocked.Increment(ref _subtitleLoadGeneration);
-            _backendCommandInProgress = true;
-            _terminalStateDuringBackendCommand = false;
-            try
-            {
-                text = await LoadExternalAsync(_currentItemId, CurrentMediaSource!, subtitleStreamIndex, codePage).ConfigureAwait(false);
-                if (generation != System.Threading.Volatile.Read(ref _subtitleLoadGeneration) || _terminalStateDuringBackendCommand)
-                    return false;
-                if (text != null)
-                    await ((IExternalSubtitlePlayback)_backend).SwitchExternalSubtitleAsync(subtitleStreamIndex!.Value, text).ConfigureAwait(false);
-                else
-                    await streamSwitchingBackend.SwitchSubtitleStreamAsync(subtitleStreamIndex).ConfigureAwait(false);
-            }
-            finally
-            {
-                _backendCommandInProgress = false;
-            }
+            var generation = BeginOperation();
+            var text = await LoadExternalAsync(current.ItemId, current.MediaSource, subtitleStreamIndex, codePage).ConfigureAwait(false);
+            if (!IsCurrent(generation) || !ReferenceEquals(current, CurrentDescriptor)) return false;
+            if (text != null)
+                await ((IExternalSubtitlePlayback)_backend).SwitchExternalSubtitleAsync(subtitleStreamIndex!.Value, text).ConfigureAwait(false);
+            else
+                await streamSwitchingBackend.SwitchSubtitleStreamAsync(subtitleStreamIndex).ConfigureAwait(false);
 
-            if (_terminalStateDuringBackendCommand)
+            lock (_stateGate)
             {
-                _terminalStateDuringBackendCommand = false;
-                return false;
+                if (generation != _generation || !ReferenceEquals(current, CurrentDescriptor)) return false;
+                UpdateCurrentDescriptor(current, current.AudioStreamIndex, subtitleStreamIndex, text);
+                if (!codePage.HasValue) _subtitlesDisabled = !subtitleStreamIndex.HasValue;
+                return true;
             }
-
-            if (generation != System.Threading.Volatile.Read(ref _subtitleLoadGeneration)) return false;
-            UpdateCurrentDescriptor(_audioStreamIndex, subtitleStreamIndex, text);
-            return true;
         }
 
         private async Task<string?> LoadExternalAsync(string item, EmbyMediaSource source, int? index, int? codePage = null)
@@ -366,9 +334,11 @@ namespace NoiraPlayer.Core.Playback
             IReadOnlyList<EmbyMediaSource> availableSources,
             int? audioStreamIndex,
             int? subtitleStreamIndex,
-            bool restoreOnFailure)
+            bool restoreOnFailure,
+            bool? subtitlesDisabled = null,
+            string? language = null)
         {
-            var generation = System.Threading.Interlocked.Increment(ref _subtitleLoadGeneration);
+            var generation = BeginOperation();
             string? externalText = null;
             try
             {
@@ -381,10 +351,10 @@ namespace NoiraPlayer.Core.Playback
                 or System.IO.IOException or System.IO.InvalidDataException or NotSupportedException or InvalidOperationException)
             {
                 // A sidecar download must never prevent video startup.
-                subtitleStreamIndex = SubtitleSelection.Choose(source, _subtitleLanguage, embeddedOnly: true);
+                subtitleStreamIndex = SubtitleSelection.Choose(source, language ?? _subtitleLanguage, embeddedOnly: true);
             }
             // The user may have backed out or launched another item during the download.
-            if (generation != System.Threading.Volatile.Read(ref _subtitleLoadGeneration)) return;
+            if (!IsCurrent(generation)) return;
             // PlaybackInfo can select a shorter cut than the one advertised to the UI.
             // Limit the open request only, without rewriting the item's resume position.
             if (source.RunTimeTicks > 0 && startPositionTicks >= source.RunTimeTicks)
@@ -399,79 +369,47 @@ namespace NoiraPlayer.Core.Playback
                 subtitleStreamIndex) { ExternalSubtitleText = externalText };
             var previousState = State;
 
-            SetState(PlaybackState.Opening);
-
+            SetState(PlaybackState.Opening, generation: generation);
+            lock (_stateGate)
+            {
+                if (generation != _generation) return;
+                _backendOpening = true;
+            }
             try
             {
-                _backendStartInProgress = true;
-                _terminalStateDuringBackendStart = false;
                 await _backend.StartAsync(descriptor).ConfigureAwait(false);
+                if (!IsCurrent(generation)) return;
+
+                // The backend can fail even during this last synchronous read.
+                if (subtitleStreamIndex.HasValue && _backend is PlaybackQuality.IPlaybackQualityMetricsProvider provider &&
+                    provider.TryGetQualityMetrics(out var metrics) && metrics.SelectedSubtitleStreamIndex < 0)
+                    descriptor = new PlaybackDescriptor(itemId, source, availableSources, startPositionTicks, audioStreamIndex);
             }
             catch
             {
-                if (_terminalStateDuringBackendStart)
-                {
-                    _terminalStateDuringBackendStart = false;
-                    throw;
-                }
-
-                if (!restoreOnFailure)
-                {
-                    ClearPlaybackContext();
-                }
-
-                SetState(restoreOnFailure ? previousState : PlaybackState.Failed);
+                SetState(restoreOnFailure ? previousState : PlaybackState.Failed, generation: generation);
                 throw;
             }
-            finally
-            {
-                _backendStartInProgress = false;
-            }
 
-            if (_terminalStateDuringBackendStart)
+            SetState(PlaybackState.Playing, generation: generation, commit: () =>
             {
-                _terminalStateDuringBackendStart = false;
-                return;
-            }
-
-            // A stale Emby index or an unsupported decoder can leave video playing without captions.
-            if (subtitleStreamIndex.HasValue && _backend is PlaybackQuality.IPlaybackQualityMetricsProvider provider &&
-                provider.TryGetQualityMetrics(out var metrics) && metrics.SelectedSubtitleStreamIndex < 0)
-            {
-                subtitleStreamIndex = null;
-                descriptor = new PlaybackDescriptor(itemId, source, availableSources, startPositionTicks, audioStreamIndex);
-            }
-            _currentItemId = itemId;
-            _availableSources = availableSources;
-            _audioStreamIndex = audioStreamIndex;
-            _subtitleStreamIndex = subtitleStreamIndex;
-            CurrentMediaSource = source;
-            CurrentDescriptor = descriptor;
-            SetState(PlaybackState.Playing);
+                CurrentDescriptor = descriptor;
+                if (subtitlesDisabled.HasValue) _subtitlesDisabled = subtitlesDisabled.Value;
+                if (language != null) _subtitleLanguage = language;
+            });
         }
 
-        private void UpdateCurrentDescriptor(int? audioStreamIndex, int? subtitleStreamIndex, string? text)
+        private void UpdateCurrentDescriptor(PlaybackDescriptor current, int? audioStreamIndex, int? subtitleStreamIndex, string? text)
         {
-            _audioStreamIndex = audioStreamIndex;
-            _subtitleStreamIndex = subtitleStreamIndex;
             CurrentDescriptor = new PlaybackDescriptor(
-                _currentItemId,
-                CurrentMediaSource!,
-                _availableSources,
-                CurrentDescriptor?.StartPositionTicks ?? 0,
-                audioStreamIndex,
-                subtitleStreamIndex) { ExternalSubtitleText = text };
+                current.ItemId, current.MediaSource, current.AvailableSources, current.StartPositionTicks,
+                audioStreamIndex, subtitleStreamIndex) { ExternalSubtitleText = text };
         }
 
-        private void EnsureStarted()
-        {
-            if (_availableSources.Count == 0 || string.IsNullOrEmpty(_currentItemId) || CurrentMediaSource == null)
-            {
-                throw new InvalidOperationException("Playback has not been started.");
-            }
-        }
+        private PlaybackDescriptor EnsureStarted() =>
+            CurrentDescriptor ?? throw new InvalidOperationException("Playback has not been started.");
 
-        private void ValidateStreamIndex(int? streamIndex, EmbyStreamKind expectedKind, string parameterName)
+        private static void ValidateStreamIndex(EmbyMediaSource source, int? streamIndex, EmbyStreamKind expectedKind, string parameterName)
         {
             if (!streamIndex.HasValue)
             {
@@ -483,7 +421,7 @@ namespace NoiraPlayer.Core.Playback
                 throw new ArgumentOutOfRangeException(parameterName, "Stream index cannot be negative.");
             }
 
-            var found = CurrentMediaSource!.Streams.Any(stream =>
+            var found = source.Streams.Any(stream =>
                 stream.Index == streamIndex.Value && stream.Kind == expectedKind);
             if (!found)
             {
@@ -491,40 +429,78 @@ namespace NoiraPlayer.Core.Playback
             }
         }
 
-        private void Backend_OnStateChanged(object? sender, PlaybackStateChangedEventArgs args)
+        private int BeginOperation()
         {
-            if (args.State == PlaybackState.Failed || args.State == PlaybackState.Stopped)
+            lock (_stateGate)
             {
-                if (_backendStartInProgress)
+                _backendOpening = false;
+                return ++_generation;
+            }
+        }
+
+        private bool IsCurrent(int generation)
+        {
+            lock (_stateGate) return generation == _generation;
+        }
+
+        private void Backend_OnStateChanged(object? sender, PlaybackStateChangedEventArgs args) =>
+            SetState(args.State, args.Message, args.PositionTicks);
+
+        private void SetState(PlaybackState state, string message = "", long? positionTicks = null,
+            int? generation = null, Action? commit = null, PlaybackDescriptor? expected = null)
+        {
+            lock (_stateGate)
+            {
+                if (generation.HasValue && generation != _generation) return;
+                if (expected != null && !ReferenceEquals(expected, CurrentDescriptor)) return;
+                if (state == PlaybackState.Failed || state == PlaybackState.Stopped)
                 {
-                    _terminalStateDuringBackendStart = true;
+                    // The old item can end while the next item's sidecar is
+                    // loading. Only cancel an open already owned by the backend.
+                    if (_backendOpening) ++_generation;
+                    _backendOpening = false;
+                    CurrentDescriptor = null;
+                }
+                else
+                {
+                    if (generation.HasValue) _backendOpening = false;
+                    else if (!_backendOpening && CurrentDescriptor == null) return;
+                    commit?.Invoke();
                 }
 
-                if (_backendCommandInProgress)
-                {
-                    _terminalStateDuringBackendCommand = true;
-                }
-
-                ClearPlaybackContext();
+                State = state;
+                _notifications.Enqueue(new PlaybackStateChangedEventArgs(state, message, positionTicks));
+                if (_notifying) return;
+                _notifying = true;
             }
 
-            SetState(args.State, args.Message, args.PositionTicks);
+            DrainNotifications();
         }
 
-        private void SetState(PlaybackState state, string message = "", long? positionTicks = null)
+        // Drain reentrant events in order. A subscriber exception must not
+        // leave a queued terminal event behind for the next open.
+        private void DrainNotifications()
         {
-            State = state;
-            StateChanged?.Invoke(this, new PlaybackStateChangedEventArgs(state, message, positionTicks));
-        }
-
-        private void ClearPlaybackContext()
-        {
-            CurrentMediaSource = null;
-            CurrentDescriptor = null;
-            _currentItemId = "";
-            _availableSources = Array.Empty<EmbyMediaSource>();
-            _audioStreamIndex = null;
-            _subtitleStreamIndex = null;
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo? failure = null;
+            while (true)
+            {
+                PlaybackStateChangedEventArgs next;
+                lock (_stateGate)
+                {
+                    if (_notifications.Count == 0)
+                    {
+                        _notifying = false;
+                        break;
+                    }
+                    next = _notifications.Dequeue();
+                }
+                try { StateChanged?.Invoke(this, next); }
+                catch (Exception error)
+                {
+                    failure ??= System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error);
+                }
+            }
+            failure?.Throw();
         }
     }
 }
