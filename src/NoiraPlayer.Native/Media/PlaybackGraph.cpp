@@ -1189,7 +1189,21 @@ namespace winrt::NoiraPlayer::Native::implementation
             }
 
             auto waitStartedAt = std::chrono::steady_clock::now();
-            if (renderLoopWaitUseTimer)
+            // A discontinuous video PTS can be seconds ahead. Keep the
+            // original deadline but let Stop, Pause or Seek invalidate it.
+            // Regular frame waits still use the high-resolution timer.
+            if (renderLoopWaitReason == RenderLoopWaitReason::AudioAhead &&
+                renderLoopWait > std::chrono::milliseconds(100))
+            {
+                std::unique_lock lock(m_graphMutex);
+                if (m_stateChanged.wait_until(lock, waitStartedAt + renderLoopWait, [&]
+                    {
+                        return m_stopRenderLoop || !m_open || m_paused ||
+                            m_audioAheadWaitGeneration != audioAheadWaitGeneration;
+                    }))
+                    continue;
+            }
+            else if (renderLoopWaitUseTimer)
             {
                 m_renderLoopWaiter.WaitFor(renderLoopWait);
             }

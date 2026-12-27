@@ -1,14 +1,28 @@
 // Run against the isolated directory from run-native-headless-harness-smoke-test.ps1.
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 
 const root = process.argv[2];
 const helper = join(root, 'native-helper/NativePlaybackGraphHeadlessSmokeTests.exe');
 const media = readFileSync(join(root, 'samples/native-headless-av-smoke.mp4'));
 const cut = Math.round(media.length / 3);
+// Move video packet 30 and all later packets five seconds forward. This
+// exercises cancellation of the pending presentation timer, not network I/O.
+const discontinuity=join(root,'samples','pts-gap-'+randomUUID()+'.mp4');
+execFileSync('ffmpeg',['-v','error','-nostdin','-n','-i',join(root,'samples','native-headless-av-smoke.mp4'),
+  '-map','0:v:0','-map','0:a:0','-c','copy','-bsf:v',
+  'setts=pts=PTS+gte(N\\,30)*5/TB:dts=DTS+gte(N\\,30)*5/TB',discontinuity],{windowsHide:true});
+const stop=execFileSync(helper,['--stream-url',pathToFileURL(discontinuity).href,
+  '--scenario','stall-stop','--duration-seconds','2'],{windowsHide:true,timeout:15000,encoding:'utf8'});
+assert.match(stop,/unexpectedEof=0/);
+assert.ok(Number(/commandMs=(\d+)/.exec(stop)?.[1])<1500);
+console.log('pts-gap-stop',stop.trim());
+
 for (const scenario of ['jitter', 'stall-seek', 'stall-stop', 'recover', 'permanent']) {
   const permanent = scenario === 'permanent';
   const command = scenario.startsWith('stall-');
