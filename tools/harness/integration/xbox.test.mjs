@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { readAssistedDiagnostics } from '../release-evidence.mjs';
+import { syncWindows } from './xbox-sync.mjs';
 
 const cwd=fileURLToPath(new URL('.',import.meta.url));
 const time=Date.now()-1000, nonce='a'.repeat(32);
@@ -19,10 +20,60 @@ test('assisted evidence reports event counts only, rejecting stale, gapped and m
   assert.equal(readAssistedDiagnostics(rows,32,'1.2.3.0',time),undefined);
 });
 
-test('mock Device Portal uses GET only and cannot return a pass', {skip:process.platform!=='win32'}, t=>{
+test('optional clock observations pair only live samples and split across seeks and pauses',()=>{
+  const lines=[...rows];
+  const add=(delta,event,id=1)=>lines.push([time+delta,31,nonce,lines.length+1,id,event].join(' '));
+  const quality='quality 10000000 0 0 10 0 40 42 0 0 Playing';
+  add(0,'open hidden hidden hidden hidden 0 -1 -1');
+  add(5,'metrics 2 20 11200000');
+  add(5,quality);
+  add(95,'metrics 4 40 11100000');
+  add(95,quality);
+  add(110,'metrics 4 40 19900000');
+  add(111,quality); // different capture times
+  add(115,'metrics 5 50 19900000');
+  add(115,quality,2);
+  add(120,'seek-start 5000000');
+  add(121,'metrics 5 50 19900000');
+  add(121,quality);
+  add(130,'seek-complete');
+  add(140,'metrics 0 0 0');
+  add(140,quality);
+  add(150,'metrics 6 60 9800000');
+  add(150,quality);
+  add(155,'paused 10000000');
+  add(160,'resume 10000000');
+  add(170,'metrics 6 70 11200000');
+  add(170,quality.replace('Playing','Paused'));
+  add(200,'metrics 8 80 10000000');
+  add(200,quality);
+  add(210,'returned');
+  assert.deepEqual(syncWindows(lines),[
+    {phase:'open',samples:2,spanMs:90,minMs:110,medianMs:115,maxMs:120},
+    {phase:'seek-complete',samples:1,spanMs:0,minMs:-20,medianMs:-20,maxMs:-20},
+    {phase:'resume',samples:1,spanMs:0,minMs:0,medianMs:0,maxMs:0}
+  ]);
+  const summarize=input=>spawnSync(process.execPath,['summarize-xbox.mjs','diagnostics-31.log','1.2.3.0',
+    String(time),'sync'],{cwd,encoding:'utf8',windowsHide:true,input:input.join('\n')+'\n'});
+  const result=summarize(lines);
+  assert.equal(result.status,0,result.stderr);
+  assert.doesNotMatch(result.stdout,/hidden|a{32}|11200000/);
+  assert.deepEqual(JSON.parse(result.stdout).sync,syncWindows(lines));
+  add(260,'system-suspending',0);
+  const rejected=summarize(lines);
+  assert.equal(rejected.status,2);
+  assert.equal(rejected.stdout,'');
+});
+
+function mockLayout(t) {
   const layout=mkdtempSync(join(tmpdir(),'Noira-Xbox-'));
   t.after(()=>rmSync(layout,{recursive:true,force:true}));
   writeFileSync(join(layout,'AppxManifest.xml'),'<Package><Identity Name="NoiraPlayer.App" Publisher="CN=NoiraPlayer" Version="1.2.3.0" ProcessorArchitecture="x64"/><Dependencies><TargetDeviceFamily Name="Windows.Universal" MinVersion="10.0" MaxVersionTested="10.0"/></Dependencies><Applications><Application EntryPoint="NoiraPlayer.App.App" Executable="NoiraPlayer.App.exe"/></Applications></Package>');
+  return layout;
+}
+
+test('mock Device Portal uses GET only and cannot return a pass', {skip:process.platform!=='win32'}, t=>{
+  const layout=mockLayout(t);
   const mock=String.raw`
   function Invoke-WebRequest {
     param($Uri,$Headers,$Method,$TimeoutSec,$MaximumRedirection,[switch]$SkipCertificateCheck)
@@ -48,7 +99,71 @@ test('mock Device Portal uses GET only and cannot return a pass', {skip:process.
     const report=JSON.parse(result.stdout);
     assert.equal(report.status,'unverified');
     assert.equal(report.input,'assisted');
+    assert.equal(Object.hasOwn(report,'sync'),false);
     assert.equal(report.packageIdentityMatched,version==='1.2.3.0',report.reason);
     assert.deepEqual(report.counts,version==='1.2.3.0'?{launch:1,session:1}:null,report.reason);
   }
+});
+
+test('paired connection persists privately and cannot be redirected by partial overrides',
+  {skip:process.platform!=='win32'}, t=>{
+  const layout=mockLayout(t);
+  const mock=String.raw`
+$ErrorActionPreference='Stop'
+# All file paths and networking in this test are synthetic.
+$fixture=$env:MOCK_DIR
+if(!$fixture -or !(Test-Path $fixture)){throw 'Temporary directory required'}
+function git {
+    if($args -contains 'rev-parse'){ Join-Path $fixture '.git' }
+    elseif(!($args -contains 'check-ignore')){ throw 'Unexpected Git command' }
+    $global:LASTEXITCODE=0
+}
+. ./XboxPortal.ps1
+if ((Get-NoiraXboxSettingsPath) -ne (Join-Path $fixture '.private/xbox-qa.json')){throw 'Fixture isolation failed'}
+Add-Type -TypeDefinition @"
+using System;
+using System.Net;
+namespace NoiraQa {
+ public static class Portal {
+    public static bool Accept=true;
+    public static string Fingerprint(string host,int port) {return new string('F',64);}
+    public static string Get(string host,int port,string pin, NetworkCredential login,string path) {
+      if(!Accept || host!="192.168.1.7" || port!=12443 || login.UserName!="private-user" ||
+        login.Password!="private-password" || pin!=new string('F',64)) throw new Exception("private-response");
+      if(path.EndsWith("/packages")) return "{\"InstalledPackages\":[{\"PackageFullName\":\"NoiraPlayer.App_1.2.3.0_x64__hkwzw7pzpr4z0\",\"RegisteredUsers\":[\"fixture\"]}]}";
+      if(path.Contains("/files?")) return "{\"Items\":[{\"Name\":\"diagnostics-31.log\"}]}";
+      if(path.EndsWith("filename=diagnostics-31.log"))return Environment.GetEnvironmentVariable("MOCK_ROWS");
+      throw new Exception("Unexpected GET");
+    }
+ }
+}
+"@
+$cred=[pscredential]::new('private-user',(ConvertTo-SecureString 'private-password' -AsPlainText -Force))
+$set=@{Console='192.168.1.7';Port=12443;Credential=$cred;TrustDevelopmentConsole=$true}
+& ./Set-XboxPortal.ps1 @set *> $null
+$path=Join-Path $fixture '.private/xbox-qa.json'
+$protected = Get-Content -LiteralPath $path -Raw
+if($protected -match '192\.168|private-|12443|F{64}'){ throw 'Unprotected profile' }
+[NoiraQa.Portal]::Accept=$false
+try { & ./Set-XboxPortal.ps1 @set *> $null; throw 'Re-pair should fail' }
+catch { if($_.Exception.Message -notlike 'Xbox connection failed*'){ throw 'Re-pair failed unsafely' } }
+[NoiraQa.Portal]::Accept=$true
+if((Get-Content -LiteralPath $path -Raw) -cne $protected){ throw 'Failed setup replaced settings' }
+$evidence=@{LayoutDirectory=$fixture;Since=[DateTimeOffset]::UtcNow.AddMinutes(-10)}
+foreach($only in @(@{Console=$set.Console},@{Port=$set.Port},@{Credential=$cred},@{TrustDevelopmentConsole=$true})){
+    $incomplete=(& ./Get-XboxEvidence.ps1 @evidence @only)|ConvertFrom-Json
+    if($incomplete.reason -ne 'invalid-console-or-window'){ throw 'Mixed credentials' }
+}
+& ./Get-XboxEvidence.ps1 @evidence -IncludeSync
+exit $LASTEXITCODE`;
+  const result=spawnSync('pwsh.exe',['-NoProfile','-NonInteractive','-Command',mock],{
+    cwd,encoding:'utf8',windowsHide:true,env:{...process.env,MOCK_DIR:layout,MOCK_ROWS:rows.join('\n')+'\n'}
+  });
+  assert.equal(result.status,2,result.stderr);
+  assert.doesNotMatch(result.stdout+result.stderr,/private-|192\.168|hidden|a{32}/);
+  const report=JSON.parse(result.stdout);
+  assert.equal(report.status,'unverified');
+  assert.equal(report.packageIdentityMatched,true,report.reason);
+  assert.deepEqual(report.counts,{launch:1,session:1});
+  assert.deepEqual(report.sync,[]);
 });

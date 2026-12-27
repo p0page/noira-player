@@ -33,6 +33,14 @@ node tools/harness/run.mjs --full --target qa
 
 应用播放使用已验证的正常 Release 包，会更新测试账号观看进度。已有会话验证身份后复用。首次登录由外部脚本填写正常表单。禁止在候选地址用密码重试或自动批准转交令牌。`--case routes-ui --target qa` 逐线验证、重启并恢复原选择。播放切线单独验证第一条备用线路，与全量中的 SDR 播放共享一次执行。首次选片见 [Harness 说明](../../../tools/harness/README.md)。
 
+## Xbox 调试连接
+
+在 Windows 上用 PowerShell 7 运行 `./tools/harness/integration/Set-XboxPortal.ps1 -Console $env:NOIRA_XBOX`，按提示核对开发主机的证书并输入 Device Portal 凭据。需要其他端口时加 `-Port`，默认使用 11443。配对成功后，主检出的 `.private/xbox-qa.json` 保存用当前 Windows 账户加密的地址、端口、凭据和证书指纹。所有关联 worktree 共用这一份，和 Emby 账号分开。请勿提交、转发文件或在文档里填写真实连接信息。
+
+日常使用 [Xbox 只读取证](../../../tools/harness/integration/XboxIntegration.md) 时无需再传连接参数。地址、端口、证书或账号变更时，核对主机后重新配对。
+
+只读取证不需要 Emby 登录。实机播放期间请勿在 PC 上用同一账号重复登录或登出，部分服务器会使已有会话失效。需要并行播放时请使用独立的测试账号。
+
 ## 界面样本
 
 用 `--case routes-ui --target qa` 检查普通界面。使用 `discover.mjs` 固定可搜索的影片后，按 `--case remote-base --target qa` 验证搜索、详情、播放和返回。对受版本控制的文件、非忽略的 QA 文档和 Web 产物进行本地敏感信息检查用 `--case private-scan --target qa`。只报告数量。
