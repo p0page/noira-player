@@ -43,6 +43,8 @@ const snapshots=crossing.stderr.split(/\r?\n/).filter(s=>s.startsWith('labSample
 const gap=snapshots.filter(x=>x.t>=1500&&x.t<=5500);
 assert.ok(gap.length>=10&&gap.at(-1).t-gap[0].t>=3000);
 assert.ok(gap.every((x,i)=>x.frames===gap[0].frames&&x.video>=9_000_000&&x.video<10_000_000&&x.queued>0&&(!i||x.audio>gap[i-1].audio)));
+const progressMs=(gap.at(-1).audio-gap[0].audio)/10000;
+assert.ok(Math.abs(progressMs-(gap.at(-1).t-gap[0].t))<250,'audio should follow elapsed time during the gap');
 const landed=snapshots.at(-1);
 assert.ok(landed.video>65_000_000&&landed.audio>65_000_000&&Math.abs(landed.video-landed.audio)<2_500_000);
 console.log('pts-gap-cross',gap.length,landed.video,landed.audio);
