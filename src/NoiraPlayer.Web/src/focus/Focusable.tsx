@@ -22,11 +22,12 @@ export interface FocusableProps extends NativeButtonProps {
   className?: string;
   focusKey: string;
   onSelect: () => void;
+  onAdjust?: Member['adjust'];
   onDetails?: () => void;
 }
 
 function useMember<T extends HTMLElement>(focusKey: string, disabled: boolean,
-  actions: Pick<Member, 'accept' | 'details' | 'reserveVertical'>) {
+  actions: Pick<Member, 'accept' | 'details' | 'adjust' | 'reserveVertical'>) {
   const registry = useNoiraFocusRegistry();
   const scope = useNoiraFocusScope();
   const ref = useRef<T>(null);
@@ -64,23 +65,24 @@ function useMember<T extends HTMLElement>(focusKey: string, disabled: boolean,
 }
 
 export function Focusable({
-  children, className, disabled, focusKey, onDetails, onSelect, type = 'button', ...buttonProps
+  children, className, disabled, focusKey, onDetails, onSelect, onAdjust, type = 'button', ...buttonProps
 }: FocusableProps) {
   const policy = useFocusNavigationPolicy();
-  const ref = useMember<HTMLButtonElement>(focusKey, !!disabled, { accept: onSelect, details: onDetails });
+  const ref = useMember<HTMLButtonElement>(focusKey, !!disabled, { accept: onSelect, details: onDetails, adjust: onAdjust });
   const suffix = useId();
   const key = controlId(focusKey, buttonProps['data-source-id']);
   return (
     <button
       id={key ? `noira-${key}--${suffix}` : undefined}
       {...buttonProps}
+      role={onAdjust ? 'slider' : buttonProps.role}
       ref={ref}
       className={className}
       data-focus-key={focusKey}
       disabled={disabled}
       type={type}
       onClick={event => {
-        if (policy.isPaused()) return;
+        if (policy.isPaused() || (onAdjust && event.detail > 0)) return;
         if (onDetails && event.target instanceof Element && event.target.closest('[data-pointer-details]')) onDetails();
         else onSelect();
       }}

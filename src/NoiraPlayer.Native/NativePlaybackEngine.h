@@ -19,6 +19,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         void StateChanged(winrt::event_token const& token) noexcept;
 
         void SetSubtitleBottomInset(float fraction) noexcept;
+        void SetAudioDelay(int32_t sdrMs, int32_t hdrMs) noexcept;
         void AttachSurface(winrt::Windows::UI::Xaml::Controls::SwapChainPanel const& panel);
         int64_t CurrentPositionTicks() const;
         int64_t DurationTicks() const;

@@ -89,6 +89,7 @@
         UInt64 QueuedAudioBuffers;
         Int64 AudioClockTicks;
         Int64 VideoPositionTicks;
+        Int64 AppliedAudioDelayTicks;
         Double NativeGraphOpenDurationMs;
         Double FfmpegOpenInputDurationMs;
         Double FfmpegStreamInfoDurationMs;
@@ -327,5 +328,6 @@
         Windows.Foundation.IAsyncAction SwitchExternalSubtitleAsync(Int32 index, String text);
         Windows.Foundation.IAsyncAction DisableSubtitlesAsync();
         void SetSubtitleBottomInset(Single fraction);
+        void SetAudioDelay(Int32 sdrMs, Int32 hdrMs);
     }
 }

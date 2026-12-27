@@ -115,7 +115,7 @@ public sealed class PlaybackEventsTests : IDisposable
         Assert.Equal("accepted", await queue.FinishAsync(null));
     }
 
-    private sealed class NativeReader(Action read) : IPlaybackQualityMetricsProvider, IPlaybackBackendDiagnostics
+    private sealed class NativeReader(Action read, long delay = 0) : IPlaybackQualityMetricsProvider, IPlaybackBackendDiagnostics
     {
         public PlaybackBackendCapabilities Capabilities => throw new NotSupportedException();
         public PlaybackDisplayStatus DisplayStatus => new(HdrOutputStatus.Off, false, false);
@@ -123,9 +123,25 @@ public sealed class PlaybackEventsTests : IDisposable
         public bool TryGetQualityMetrics(out PlaybackQualityMetricsSnapshot metrics)
         {
             read();
-            metrics = new() { RenderedVideoFrames = 12, SubmittedAudioFrames = 34, AudioClockTicks = 5600, VideoPositionTicks = 5700 };
+            metrics = new() { RenderedVideoFrames = 12, SubmittedAudioFrames = 34, AudioClockTicks = 5600,
+                VideoPositionTicks = 5700, AppliedAudioDelayTicks = delay };
             return true;
         }
+    }
+
+    [Fact]
+    public async Task SignedDelayIsPairedWithUnmodifiedClocks()
+    {
+        var events = new PlaybackEvents(_directory.FullName, "1.0.0.0");
+        var sample = await events.SampleAsync(events.NextOpen(), new NativeReader(() => { }, -300000),
+            false, PlaybackState.Playing, () => true);
+        Assert.NotNull(sample);
+        var rows = await ReadAsync(events);
+        Assert.Equal(new[] { "launch", "av-offset", "metrics", "quality" }, rows.Select(row => row[5]));
+        Assert.Equal("-300000", rows[1][6]);
+        Assert.Equal("5600", rows[2][8]);
+        Assert.Equal("5700", rows[3][6]);
+        Assert.Equal(rows[1][0], rows[3][0]);
     }
 
     [Fact]

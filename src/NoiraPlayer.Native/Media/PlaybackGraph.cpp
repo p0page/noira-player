@@ -788,6 +788,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         }
 
         snapshot.VideoPositionTicks = m_positionTicks;
+        snapshot.AppliedAudioDelayTicks = m_presentationOffset.AppliedTicks();
         snapshot.QueuedAudioBuffers = m_audioRenderer.QueuedBufferCount();
         snapshot.VideoDecodeDeviceMode = m_videoDecoder.UsesIndependentDecodeDevice()
             ? "independent-d3d11"
@@ -1337,20 +1338,26 @@ namespace winrt::NoiraPlayer::Native::implementation
             }
 #endif
             auto audioPosition = m_audioRenderer.CurrentPositionTicks();
+            int64_t delayTicks{};
             if (audioPosition)
             {
                 m_positionSnapshotTicks.store(*audioPosition, std::memory_order_relaxed);
                 ResetVideoClock();
                 auto hasQueuedAudio = m_audioRenderer.QueuedBufferCount() > 0;
+                // The landing frame and video-only clock retain their original
+                // PTS. Only final presentation decisions use the shifted target.
+                if (hasQueuedAudio && !synchronousPreroll && m_renderedVideoFrameCount != 0)
+                    delayTicks = m_presentationOffset.ForFrame(m_hdrOutputActive, m_preferredVideoFrameRate);
+                auto const presentationTarget = *audioPosition + delayTicks;
                 if (PlaybackFramePacing::ShouldWaitForAudio(
                     frame.PositionTicks,
-                    *audioPosition,
+                    presentationTarget,
                     hasQueuedAudio))
                 {
                     m_videoLateness.Reset();
                     auto audioAheadWaitDuration = PlaybackFramePacing::AudioAheadWaitDuration(
                         frame.PositionTicks,
-                        *audioPosition,
+                        presentationTarget,
                         hasQueuedAudio);
                     if (!m_audioAheadWaitStartedAt)
                     {
@@ -1375,14 +1382,14 @@ namespace winrt::NoiraPlayer::Native::implementation
                     return true;
                 }
 
-                RecordAudioAheadWaitIfNeeded(frame.PositionTicks - *audioPosition);
+                RecordAudioAheadWaitIfNeeded(frame.PositionTicks - presentationTarget);
                 auto const tooLate = PlaybackFramePacing::ShouldDropLateFrame(
                     frame.PositionTicks,
-                    *audioPosition,
+                    presentationTarget,
                     hasQueuedAudio,
                     m_preferredVideoFrameRate);
                 auto const catchUp = !tooLate && m_videoLateness.ShouldCatchUp(
-                    frame.PositionTicks, *audioPosition, hasQueuedAudio && !synchronousPreroll,
+                    frame.PositionTicks, presentationTarget, hasQueuedAudio && !synchronousPreroll,
                     m_preferredVideoFrameRate) && (!m_videoDecodeWorker || m_videoDecodeWorker->Snapshot().Depth > 0);
                 if (tooLate || catchUp)
                 {
@@ -1448,6 +1455,7 @@ namespace winrt::NoiraPlayer::Native::implementation
 
             if (rendered && presented)
             {
+                m_presentationOffset.Presented(delayTicks);
                 if (!audioPosition)
                     m_positionSnapshotTicks.store(frame.PositionTicks, std::memory_order_relaxed);
                 if (auto elapsed = m_renderIntervalTracker.Observe(renderedAt))
@@ -1612,6 +1620,7 @@ namespace winrt::NoiraPlayer::Native::implementation
 
     void PlaybackGraph::ResetRuntimeStats(bool preserveOpenTiming) noexcept
     {
+        m_presentationOffset.Presented(0);
         m_renderPassCount = 0;
         m_renderedVideoFrameCount = 0;
         m_decodedVideoFrameCount = 0;

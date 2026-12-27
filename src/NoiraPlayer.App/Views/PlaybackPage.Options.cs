@@ -14,7 +14,7 @@ namespace NoiraPlayer.App.Views;
 
 public sealed partial class PlaybackPage
 {
-    private enum ChoicePage { Routes, Tracks, RouteSources, Confirmation }
+    private enum ChoicePage { Routes, Tracks, RouteSources, Confirmation, AudioSync, AudioDelayScope }
 
     private static DrawerChoice CancelChoice => new(AppLanguage.Text("取消", "Cancel"), () => Task.CompletedTask);
     private readonly PlaybackDrawer _drawer;
@@ -37,6 +37,7 @@ public sealed partial class PlaybackPage
             new(Field.Audio, AudioStreamBox, AudioStreamBoxFocus),
             new(Field.Subtitles, SubtitleStreamBox, SubtitleStreamBoxFocus),
             new(Field.SubtitleEncoding, SubtitleEncodingBox, SubtitleEncodingBoxFocus),
+            new(Field.AudioSync, AudioSyncButton, AudioSyncButtonFocus),
             new(Field.Info, InfoButton, InfoButtonFocus, Context:InfoPanel)
         ]
     };
@@ -108,6 +109,7 @@ public sealed partial class PlaybackPage
 
     private Target DismissDrawer()
     {
+        CancelAudioPreview();
         var origin = _transportNavigation.CloseDrawer(TransportFocus.GetDefaultTarget());
         MoreDrawer.Visibility = Visibility.Collapsed;
         InfoPanel.Visibility = Visibility.Collapsed;
@@ -124,6 +126,9 @@ public sealed partial class PlaybackPage
         var row = _drawer.Rows[i];
         if (!row.Enabled) return;
         if (row.Control is ComboBox picker) picker.IsDropDownOpen = true;
+        else if (row.Kind == Field.AudioSync) OpenAudioSync();
+        else if (_choicePage == ChoicePage.AudioSync) ActivateAudioSync(row.Kind);
+        else if (_choicePage == ChoicePage.AudioDelayScope && row.Choice != null) await row.Choice.Choose();
         else if (row.Kind == Field.Info) ToggleInfoPanel();
         else if (row.Choice != null)
         {

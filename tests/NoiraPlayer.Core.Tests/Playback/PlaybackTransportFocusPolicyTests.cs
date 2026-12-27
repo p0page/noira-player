@@ -95,7 +95,7 @@ public sealed class PlaybackTransportFocusPolicyTests
         var rows = PlaybackMoreDrawerFocusPolicyTests.Settings(multipleVersions, audioEnabled, false);
         var field = rows[PlaybackMoreDrawerFocusPolicy.Entry(rows)].Kind;
         Assert.Equal(multipleVersions ? PlaybackMoreDrawerFocusTarget.Source :
-            audioEnabled ? PlaybackMoreDrawerFocusTarget.Audio : PlaybackMoreDrawerFocusTarget.Info, field);
+            audioEnabled ? PlaybackMoreDrawerFocusTarget.Audio : PlaybackMoreDrawerFocusTarget.AudioSync, field);
     }
 
     [Fact]

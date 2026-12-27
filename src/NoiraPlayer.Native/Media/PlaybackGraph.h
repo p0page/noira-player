@@ -5,6 +5,7 @@
 #include "DxDeviceResources.h"
 #include "FfmpegMediaSource.h"
 #include "FramePacing.h"
+#include "VideoPresentationOffset.h"
 #include "PlaybackQualityMetrics.h"
 #include "RenderLoopWaiter.h"
 #include "SeekPresentationTracker.h"
@@ -116,6 +117,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         void Resume();
         void Seek(int64_t positionTicks);
         void Stop() noexcept;
+        void SetAudioDelay(int32_t sdrMs, int32_t hdrMs) noexcept { m_presentationOffset.Set(sdrMs, hdrMs); }
         PlaybackGraphSwitchTiming SwitchAudioStream(int32_t audioStreamIndex);
         PlaybackGraphSwitchTiming SwitchSubtitleStream(std::optional<int32_t> subtitleStreamIndex,
             winrt::hstring const& externalText = {});
@@ -209,6 +211,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         std::chrono::steady_clock::time_point m_lastRuntimeStatsLog{};
         PlaybackPresentationIntervalTracker m_renderIntervalTracker;
         SustainedVideoLateness m_videoLateness;
+        VideoPresentationOffset m_presentationOffset;
         std::optional<std::chrono::steady_clock::time_point> m_audioAheadWaitStartedAt;
         std::optional<double> m_audioAheadWaitTargetMs;
         double m_audioAheadWaitOversleepMs{0.0};

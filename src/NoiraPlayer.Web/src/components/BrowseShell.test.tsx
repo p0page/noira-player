@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { useEffect, useMemo, useState } from 'react';
 import type { ComponentProps } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as bridge from '../bridge';
 import { Focusable, useFocusableInput } from '../focus/Focusable';
 import { FocusProvider } from '../focus/FocusProvider';
 import { FocusScope } from '../focus/FocusScope';
@@ -22,6 +23,84 @@ afterEach(async () => {
 });
 
 describe('BrowseShell', () => {
+  it('adjusts each local output independently, restores the gear and never saves on Back', async () => {
+    const request = vi.spyOn(bridge, 'requestBridge');
+    request.mockResolvedValue({sdrMs: 0, hdrMs: 125});
+    renderShell({onLibraries: () => undefined});
+    const byKey = (key: string) => document.querySelector<HTMLElement>('[data-focus-key="' + key + '"]')!;
+    const focused = async (key: string) => waitFor(() => expect(document.activeElement).toBe(byKey(key)));
+    const press = (key: string) => fireEvent.keyDown(document.activeElement!, { key });
+    expect(request).not.toHaveBeenCalled();
+    fireEvent.click(byKey('guide:settings'));
+    await focused('settings:sdr');
+    press('ArrowLeft');
+    expect(byKey('settings:sdr').getAttribute('aria-valuenow')).toBe('-5');
+    press('ArrowDown');
+    await focused('settings:hdr');
+    for (let i = 0; i < 28; ++i) press('ArrowRight');
+    expect(byKey('settings:hdr').getAttribute('aria-valuenow')).toBe('250');
+    press('Enter');
+    await focused('settings:save');
+    press('Escape');
+    await focused('guide:settings');
+    expect(request.mock.calls.map(call => call[0])).toEqual(['settings.getAudioDelay']);
+    press('Enter');
+    await focused('settings:sdr');
+    press('ArrowRight');
+    press('ArrowDown');
+    press('ArrowDown');
+    await focused('settings:save');
+    press('Enter');
+    await focused('guide:settings');
+    expect(request).toHaveBeenLastCalledWith('settings.setAudioDelay', {sdrMs: 5, hdrMs: 125});
+    press('ArrowRight');
+    await focused('guide:logout');
+    press('ArrowLeft');
+    await focused('guide:settings');
+    press('ArrowLeft');
+    await focused('guide:search');
+  });
+
+  it('keeps one write in flight through rapid save, back and pointer input', async () => {
+    const request = vi.spyOn(bridge, 'requestBridge');
+    let finish!: () => void;
+    request.mockResolvedValueOnce({sdrMs: 5, hdrMs: 0}).mockImplementationOnce(
+      () => new Promise(resolve => { finish = () => resolve({}); }));
+    renderShell();
+    const gear = screen.getByRole('button', {name:'设置'});
+    fireEvent.click(gear);
+    const save = await screen.findByRole('button', {name:'保存'});
+    fireEvent.click(save);
+    fireEvent.click(save);
+    fireEvent.keyDown(document.activeElement!, {key: 'Escape'});
+    fireEvent.click(screen.getByRole('button', {name:'取消'}));
+    fireEvent.click(screen.getByRole('button', {name:'关闭'}));
+    fireEvent.click(screen.getByRole('button', {name:'全部归零'}));
+    expect(screen.getByRole('slider', {name:'SDR'}).getAttribute('aria-valuenow')).toBe('5');
+    expect(request).toHaveBeenCalledTimes(2);
+    finish();
+    await waitFor(() => expect(document.activeElement).toBe(gear));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('keeps a failed write editable and never replaces unread settings with zeros', async () => {
+    const request = vi.spyOn(bridge, 'requestBridge');
+    request.mockRejectedValueOnce(new Error('read'))
+      .mockResolvedValueOnce({sdrMs: -25, hdrMs: 70}).mockRejectedValueOnce(new Error('write'));
+    renderShell();
+    const enter = screen.getByRole('button', {name:'设置'});
+    fireEvent.click(enter);
+    await screen.findByRole('alert');
+    expect(screen.queryByRole('slider')).toBeNull();
+    fireEvent.click(screen.getByRole('button', {name:'关闭'}));
+    fireEvent.click(enter);
+    fireEvent.click(await screen.findByRole('button', {name:'全部归零'}));
+    fireEvent.click(screen.getByRole('button', {name:'保存'}));
+    await screen.findByRole('alert');
+    expect(request).toHaveBeenLastCalledWith('settings.setAudioDelay', {sdrMs: 0, hdrMs: 0});
+    expect(screen.getByRole('slider', {name:'HDR'}).getAttribute('aria-valuenow')).toBe('0');
+  });
+
   it('routes Page keys from body once and leaves modified or composing keys to the browser', () => {
     const onSwitchTab = vi.fn();
     renderShell({ onSwitchTab });

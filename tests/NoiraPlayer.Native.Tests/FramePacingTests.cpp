@@ -1,12 +1,65 @@
 ﻿#include <cassert>
 
 #include "Media/FramePacing.h"
+#include "Media/VideoPresentationOffset.h"
 
 using winrt::NoiraPlayer::Native::implementation::PlaybackFramePacing;
 using winrt::NoiraPlayer::Native::implementation::SustainedVideoLateness;
+using winrt::NoiraPlayer::Native::implementation::VideoPresentationOffset;
 
 namespace
 {
+    void CheckPresentationOffset(double rate)
+    {
+        VideoPresentationOffset offset;
+        assert(offset.ForFrame(false, rate) == 0 && offset.ForFrame(true, rate) == 0);
+        offset.Set(251, -254);
+        assert(offset.ForFrame(false, rate) == 0 && offset.ForFrame(true, rate) == 0);
+        offset.Set(-250, 250);
+        auto const period = static_cast<int64_t>(10'000'000.0 / rate);
+        for (auto hdr : {true, false})
+        {
+            auto const goal = hdr ? 2'500'000 : -2'500'000;
+            auto const previous = offset.AppliedTicks();
+            auto next = offset.ForFrame(hdr, rate);
+            assert(hdr ? next > previous : next < previous);
+            // Waiting, rechecking or dropping the same candidate cannot compound a step.
+            for (int i = 0; i < 50; ++i) assert(offset.ForFrame(hdr, rate) == next);
+            assert(offset.AppliedTicks() == previous);
+            for (int i = 0; i < 700; ++i)
+            {
+                next = offset.ForFrame(hdr, rate);
+                auto const change = next - offset.AppliedTicks();
+                assert(change <= 50'000 && change >= -50'000);
+                assert(change <= period / 10 && change >= -period / 10);
+                offset.Presented(next);
+            }
+            assert(offset.AppliedTicks() == goal);
+
+            // A deliberate offset must neither be "repaired" as sustained lag,
+            // nor hide a new discontinuity relative to that offset.
+            SustainedVideoLateness late;
+            for (int i = 0; i < 120; ++i)
+            {
+                auto const rawAudio = 100'000'000 + i * period;
+                auto const frame = rawAudio + goal;
+                auto const target = rawAudio + offset.ForFrame(hdr, rate);
+                assert(!PlaybackFramePacing::ShouldWaitForAudio(frame, target, true));
+                assert(!PlaybackFramePacing::ShouldDropLateFrame(frame, target, true, rate));
+                assert(!late.ShouldCatchUp(frame, target, true, rate));
+                for (auto gap : {5'000'000, 15'000'000, 100'000'000})
+                {
+                    assert(PlaybackFramePacing::ShouldDropLateFrame(frame, target + gap, true, rate));
+                    assert(PlaybackFramePacing::ShouldWaitForAudio(frame + gap, target, true));
+                }
+            }
+        }
+        offset.Presented(0); // seek resets only the ramp
+        assert(offset.ForFrame(true, rate) > 0);
+        offset.Set(0, 0);
+        assert(offset.ForFrame(true, rate) == 0);
+    }
+
     // Present returns once per 23.976 Hz refresh. Advancing both clocks
     // equally will never cross the usual 2.5-frame late threshold.
     void CheckLockedCadence(int64_t initialLead, int expectedDrops)
@@ -136,6 +189,7 @@ namespace
 
 int main()
 {
+    for (auto rate : {24000.0 / 1001.0, 25.0, 60.0, 120.0}) CheckPresentationOffset(rate);
     CheckSustainedLateness();
     assert(PlaybackFramePacing::RenderLoopWait().count() <= 5);
     assert(PlaybackFramePacing::ShouldUseRenderLoopTimer(PlaybackFramePacing::RenderLoopWait()));

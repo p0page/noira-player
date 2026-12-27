@@ -20,6 +20,29 @@ test('assisted evidence reports event counts only, rejecting stale, gapped and m
   assert.equal(readAssistedDiagnostics(rows,32,'1.2.3.0',time),undefined);
 });
 
+test('manual delay stays separate from raw clocks and applies only to its adjacent sample',()=>{
+  const lines=[];
+  const add=(t,v)=>lines.push(t+' 31 '+nonce+' '+(lines.length+1)+' 1 '+v);
+  add(10,'open');
+  const sample=(t,audio,delay)=>{
+    if(delay) add(t,'av-offset '+delay);
+    add(t,'metrics 12 48000 '+audio);
+    add(t,'quality 10000000 0 0 10 0 40 42 0 0 Playing');
+  };
+  sample(20,8800000,1250000);
+  sample(30,10350000,-300000);
+  sample(40,9500000,800000);
+  add(45,'av-offset 1100000');
+  add(50,'seek-complete');
+  sample(60,10200000,0);
+  const [first,next]=syncWindows(lines);
+  assert.equal(first.medianMs,-50);
+  assert.equal(first.appliedDelayMs,80);
+  assert.equal(first.residualMs,5);
+  assert.equal(next.medianMs,20);
+  assert.equal(next.residualMs,undefined);
+});
+
 test('Xbox distinguishes sustained lead from short offsets on either side of a seek',()=>{
   const start=time-12000;
   const lines=rows.map(line=>line.replace(String(time),String(start)));

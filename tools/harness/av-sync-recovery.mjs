@@ -37,10 +37,12 @@ const server = createServer((req,res)=>{
 });
 server.listen(0,'127.0.0.1');
 await once(server,'listening');
-try {
+async function checkRecovery(delayMs) {
+  stalled = false;
   const url = 'http://127.0.0.1:'+server.address().port+'/windows-media.mp4';
   const {stdout,stderr} = await promisify(execFile)(helper,[
-    '--stream-url',url,'--scenario','playback','--duration-seconds','10'
+    '--stream-url',url,'--scenario','playback','--duration-seconds','10',
+    ...(delayMs ? ['--audio-delay-ms',String(delayMs)] : [])
   ],{timeout:20000,env:{...process.env,NOIRAPLAYER_NATIVE_INSTRUMENTED_AVIO:'1',NOIRA_LAB_SAMPLES:'1'}});
   const fields = Object.fromEntries(stdout.trim().split(/\s+/).map(t=>t.split('=')));
   const samples = stderr.split(/\r?\n/).filter(l=>l.startsWith('labSample ')).map(line=>{
@@ -62,11 +64,25 @@ try {
   const middle = tail[Math.floor(tail.length / 2)];
   assert.ok(tail[0].frames < middle.frames && middle.frames < tail.at(-1).frames);
   assert.ok(last.frames > tail.at(-1).frames);
-  const worstMs = Math.max(...tail.map(s=>Math.abs(s.audio-s.video)));
-  console.log({gapMs, stallMs:+fields.maxFrameGapMs, worstMs, last});
+  // The zero-delay run is still mandatory. For the extra runs, check the
+  // applied value separately and compare raw clocks to the requested target.
+  if (delayMs) {
+    const applied=new Map(stderr.split(/\r?\n/).filter(l=>l.startsWith('labDelay ')).map(line=>
+      line.split(' ').slice(1).map(Number)));
+    for(const sample of tail) assert.equal(applied.get(sample.ms),delayMs*10000);
+  }
+  const worstMs = Math.max(...tail.map(s=>Math.abs(s.audio-s.video+delayMs)));
+  console.log({gapMs, delayMs, stallMs:+fields.maxFrameGapMs, worstMs, last});
   assert.ok(worstMs < 100);
   assert.ok(Math.abs(last.audio-duration*1000) < 5);
   assert.ok(Math.abs(last.video-duration*1000) < 100);
+}
+try {
+  await checkRecovery(0);
+  if (gapMs === 1500) {
+    await checkRecovery(125);
+    await checkRecovery(-125);
+  }
 } finally {
   server.closeAllConnections();
   server.close();

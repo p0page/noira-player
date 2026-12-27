@@ -81,6 +81,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         uint64_t QueuedAudioBuffers{0};
         int64_t AudioClockTicks{0};
         int64_t VideoPositionTicks{0};
+        int64_t AppliedAudioDelayTicks{0};
         double NativeGraphOpenDurationMs{0.0};
         double FfmpegOpenInputDurationMs{0.0};
         double FfmpegStreamInfoDurationMs{0.0};

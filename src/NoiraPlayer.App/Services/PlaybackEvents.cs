@@ -84,7 +84,9 @@ internal sealed class PlaybackEvents
             if (m == null || Now - started >= SamplePeriodMs || !current()) return null;
             var clocks = FormattableString.Invariant($"metrics {m.RenderedVideoFrames} {m.SubmittedAudioFrames} {m.AudioClockTicks}");
             var quality = FormattableString.Invariant($"quality {m.VideoPositionTicks} {m.DroppedVideoFrames} {m.SeekPrerollDroppedFrames} {m.HardwareDecodedVideoFrames} {m.SoftwareDecodedVideoFrames} {m.MaxFrameGapMs:F1} {m.RenderIntervalMsP99:F1} {m.AudioStarvedPasses} {m.VideoStarvedPasses} {state}");
-            if (!TryEmit(open, clocks, quality, sample.captured, revision)) return null;
+            // Preserve the original clock pair and its adjacency. Emit the
+            // applied value for this presentation, never the pending UI value.
+            if (!TryEmit(open, clocks, quality, sample.captured, revision, m.AppliedAudioDelayTicks)) return null;
             return (m, sample.display);
         }
         catch (Exception) { return null; }
@@ -93,7 +95,8 @@ internal sealed class PlaybackEvents
 
     internal void Emit(long open, string value, string? paired = null) => TryEmit(open, value, paired);
 
-    private bool TryEmit(long open, string value, string? paired, long? capturedAt = null, long? revision = null)
+    private bool TryEmit(long open, string value, string? paired, long? capturedAt = null, long? revision = null,
+        long delayTicks = 0)
     {
         try
         {
@@ -106,7 +109,8 @@ internal sealed class PlaybackEvents
                 var time = capturedAt ?? Now;
                 string Row(string payload) => FormattableString.Invariant(
                     $"{time} {_identity} {_nonce} {++_sequence} {open} {payload}\n");
-                var row = Row(value);
+                var row = delayTicks == 0 ? Row(value) :
+                    Row(FormattableString.Invariant($"av-offset {delayTicks}")) + Row(value);
                 return _lines.Writer.TryWrite(paired == null ? row : row + Row(paired));
             }
         }

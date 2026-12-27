@@ -150,6 +150,11 @@ namespace winrt::NoiraPlayer::Native::implementation
         m_dx.SetSubtitleBottomInset(fraction);
     }
 
+    void NativePlaybackEngine::SetAudioDelay(int32_t sdrMs, int32_t hdrMs) noexcept
+    {
+        m_graph->SetAudioDelay(sdrMs, hdrMs);
+    }
+
     void NativePlaybackEngine::AttachSurface(winrt::Windows::UI::Xaml::Controls::SwapChainPanel const& panel)
     {
         m_dx.AttachSurface(panel);
@@ -240,6 +245,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         metrics.QueuedAudioBuffers(snapshot.QueuedAudioBuffers);
         metrics.AudioClockTicks(snapshot.AudioClockTicks);
         metrics.VideoPositionTicks(snapshot.VideoPositionTicks);
+        metrics.AppliedAudioDelayTicks(snapshot.AppliedAudioDelayTicks);
         metrics.NativeGraphOpenDurationMs(snapshot.NativeGraphOpenDurationMs);
         metrics.FfmpegOpenInputDurationMs(snapshot.FfmpegOpenInputDurationMs);
         metrics.FfmpegStreamInfoDurationMs(snapshot.FfmpegStreamInfoDurationMs);

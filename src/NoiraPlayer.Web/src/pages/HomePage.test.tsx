@@ -388,7 +388,7 @@ describe('HomePage', () => {
     });
     const guide = screen.getByRole('navigation', { name: '主导航' });
     expect(within(guide).getAllByRole('button').map((button) => button.getAttribute('aria-label')))
-      .toEqual(['首页', '收藏', '搜索', '退出登录']);
+      .toEqual(['首页', '收藏', '搜索', '设置', '退出登录']);
     expect(within(guide).queryByRole('button', {
       name: 'Original library anonymous',
     })).toBeNull();
@@ -910,7 +910,8 @@ describe('HomePage', () => {
 
     expect(home.getAttribute('aria-current')).toBe('page');
     expect(document.activeElement).not.toBe(home);
-    expect(within(guide).getAllByRole('button')).toHaveLength(4);
+    expect(within(guide).getAllByRole('button')).toHaveLength(5);
+    expect(within(guide).getByRole('button', { name: '设置' })).toBeTruthy();
 
     fireEvent.click(home);
     fireEvent.click(screen.getByRole('button', { name: '搜索' }));

@@ -14,6 +14,7 @@
     <Compile Include="$(AppSource)/Web/NoiraWebBridge.cs" />
     <Compile Include="$(AppSource)/Web/NoiraWebBridgeResult.cs" />
     <Compile Include="$(AppSource)/Storage/ApplicationDataSessionStore.cs" />
+    <Compile Include="$(AppSource)/Storage/PlaybackPreferenceStore.cs" />
     <Compile Include="$(AppSource)/Storage/SessionRecovery.cs" />
     <Compile Include="$(AppSource)/Services/SessionValidation.cs" />
     <Compile Include="$(AppSource)/Services/PlaybackEvents.cs" />

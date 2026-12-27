@@ -23,6 +23,31 @@ public sealed class PlaybackOverlayLayoutTests
     }
 
     [Fact]
+    public void Drawer_Preserves_Its_Original_Limits_Without_Subtitles()
+    {
+        var layout = PlaybackOverlayLayout.Measure(1280, 720, false);
+        Assert.Equal((576d, 620d), layout.FitDrawer(720, 648, 36, false, 480, 620));
+        Assert.Equal((312d, 620d), layout.FitDrawer(720, 312, 36, true, 480, 620));
+    }
+
+    [Theory]
+    [InlineData(960, 540, true)]
+    [InlineData(1920, 1080, true)]
+    [InlineData(3840, 2160, true)]
+    [InlineData(1258, 660, false)]
+    [InlineData(838, 440, false)]
+    [InlineData(1265, 680, false)]
+    public void Drawer_Reserves_Subtitle_Space_And_Scrolls_Long_Forms(int width, int height, bool xbox)
+    {
+        var layout = PlaybackOverlayLayout.Measure(width, height, xbox);
+        var bottom = layout.Compact ? 8 : layout.BottomInset;
+        var drawer = layout.FitDrawer(height, layout.FittedHeight(height, 0), bottom, true, 480, 620);
+        Assert.Equal(height * .65, drawer.Height + bottom + PlaybackOverlayLayout.SubtitleGap, 4);
+        Assert.InRange(drawer.Viewport, 520, 620);
+        Assert.True(drawer.Viewport < 620);
+    }
+
+    [Fact]
     public void Drawer_Reveals_Entire_Row_And_Optional_Context_Without_Overscrolling()
     {
         Assert.Equal(90, PlaybackOverlayLayout.DrawerOffset(140, 300, 400, -50, 68, 68));

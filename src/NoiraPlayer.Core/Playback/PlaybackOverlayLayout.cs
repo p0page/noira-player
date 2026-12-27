@@ -13,6 +13,25 @@ public readonly record struct PlaybackOverlayLayout(
     public double FittedHeight(double height, double launchHeight) =>
         Math.Max(0, height - BottomInset - Math.Max(height * .05, launchHeight));
 
+    public const double SubtitleGap = 12;
+
+    public (double Height, double Viewport) FitDrawer(double height, double fittedHeight,
+        double bottom, bool subtitles, double viewportWidth, double maxViewport)
+    {
+        var limit = Math.Min(height * .8, fittedHeight);
+        // DxDeviceResources::SetSubtitleBottomInset reserves the top 35% for
+        // text. Respect its cap, including the visible margin and gap.
+        var available = Math.Max(0, height * .65 - bottom - SubtitleGap);
+        if (!subtitles || available >= limit) return (limit, maxViewport);
+
+        // Keep the standard form through the last (information) row
+        // together, including the glow gutter.
+        // Longer menus use the existing scroll host within the Viewbox.
+        const double formHeight = 520;
+        var viewport = available * viewportWidth / Math.Max(1, DrawerWidth);
+        return (available, Math.Min(maxViewport, Math.Max(formHeight, viewport)));
+    }
+
     public static double DrawerOffset(double offset, double limit, double viewport,
         double top, double bottom, double contextBottom)
     {

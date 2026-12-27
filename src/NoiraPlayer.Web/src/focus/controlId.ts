@@ -4,7 +4,7 @@
 export function controlId(key: string, source?: string) {
   if (key.startsWith('search-card:')) return 'result-' + ordinal(key);
   if (key.startsWith('choice:') && source) return 'version-' + ordinal(source);
-  return /^(?:auth|route|guide|details-action|choice|server):[a-z-]+$/.test(key) || key === 'search-input'
+  return /^(?:auth|route|guide|details-action|choice|server|settings):[a-z-]+$/.test(key) || key === 'search-input'
     ? key : undefined;
 }
 

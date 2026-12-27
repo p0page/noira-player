@@ -92,6 +92,7 @@ namespace
     {
         std::wstring StreamUrl{DefaultStreamUrl};
         int DurationSeconds{3};
+        std::optional<int32_t> AudioDelayMs;
         int PauseSeconds{0};
         int64_t StartPositionTicks{0};
         std::optional<int64_t> SeekTargetPositionTicks;
@@ -199,6 +200,14 @@ namespace
                 {
                     options.DurationSeconds = static_cast<int>(parsed);
                 }
+            }
+            else if (std::wcscmp(argv[index], L"--audio-delay-ms") == 0 && index + 1 < argc)
+            {
+                auto const value = argv[++index];
+                wchar_t* end{};
+                auto const parsed = std::wcstol(value, &end, 10);
+                if (end != value && *end == 0 && parsed >= -250 && parsed <= 250 && parsed % 5 == 0)
+                    options.AudioDelayMs = static_cast<int32_t>(parsed);
             }
             else if (std::wcscmp(argv[index], L"--pause-seconds") == 0 && index + 1 < argc)
             {
@@ -341,6 +350,8 @@ int wmain(int argc, wchar_t** argv)
                 playbackEnded.store(true, std::memory_order_relaxed);
             }
         });
+    if (options.AudioDelayMs)
+        graph.SetAudioDelay(*options.AudioDelayMs, *options.AudioDelayMs);
     PlaybackGraphOpenRequest request{};
         request.DirectStreamUrl = options.StreamUrl;
         request.StartPositionTicks = options.StartPositionTicks;
@@ -493,6 +504,9 @@ int wmain(int argc, wchar_t** argv)
                     metrics.VideoStarvedPasses, metrics.AudioStarvedPasses, metrics.ReadRetryCount,
                     metrics.ReadRecoveryCount, metrics.MaxFrameGapMs, ms(now - before),
                     metrics.PlaybackDemuxBytes, metrics.PlaybackTransportCalls.ReadWaitMs);
+                // Keep the existing labSample columns and raw clocks unchanged.
+                if (options.AudioDelayMs)
+                    std::fprintf(stderr, "labDelay %lld %lld\n", ms(now - sampleStartedAt), metrics.AppliedAudioDelayTicks);
                 PROCESS_MEMORY_COUNTERS_EX memory{};
                 if (::K32GetProcessMemoryInfo(::GetCurrentProcess(),
                     reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof(memory)))

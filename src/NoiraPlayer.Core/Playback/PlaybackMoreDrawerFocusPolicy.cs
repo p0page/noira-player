@@ -4,7 +4,8 @@ namespace NoiraPlayer.Core.Playback;
 
 public enum PlaybackMoreDrawerFocusTarget
 {
-    Source, Audio, Subtitles, SubtitleEncoding, Info, Choice
+    Source, Audio, Subtitles, SubtitleEncoding, AudioSync, Info, Choice,
+    AudioDelay, SaveDelay, SetDelayDefault, FollowDefault
 }
 
 public enum PlaybackMoreDrawerFocusDirection { Up, Down }

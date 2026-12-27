@@ -19,6 +19,8 @@ namespace NoiraPlayer.App.Web
     internal sealed class NoiraWebBridge
     {
         private readonly ISessionStore _sessionStore;
+        private PlaybackPreferenceStore? _preferences;
+        private PlaybackPreferenceStore Preferences => _preferences ??= new PlaybackPreferenceStore();
         private readonly EmbyMetadataTransport _metadataTransport;
         private PlaybackInfoHandoff? _playbackInfo;
         private (string Account, string User, Wire.LocalPlaybackStop Stop)? _lastStop;
@@ -57,8 +59,10 @@ namespace NoiraPlayer.App.Web
 
         internal NoiraWebBridge(
             ISessionStore sessionStore,
-            EmbyMetadataTransport metadataTransport)
+            EmbyMetadataTransport metadataTransport,
+            PlaybackPreferenceStore? preferences = null)
         {
+            _preferences = preferences;
             _sessionStore = sessionStore ?? throw new ArgumentNullException(nameof(sessionStore));
             _metadataTransport = metadataTransport ?? throw new ArgumentNullException(nameof(metadataTransport));
         }
@@ -113,6 +117,18 @@ namespace NoiraPlayer.App.Web
                     case Wire.SettingsLanguage:
                         AppLanguage.Set(Wire.ReadSettingsPayload(root).Language);
                         return Result(Wire.ReplySettingsLanguage(id, new Wire.Empty()));
+
+                    case Wire.SettingsGetAudioDelay:
+                        var defaults = Preferences.ReadAudioDefaults();
+                        return Result(Wire.ReplySettingsGetAudioDelay(id, new Wire.AudioDelayDefaults
+                        {
+                            SdrMs = defaults.SdrMs, HdrMs = defaults.HdrMs
+                        }));
+
+                    case Wire.SettingsSetAudioDelay:
+                        var delay = Wire.ReadAudioDelayDefaults(root);
+                        Preferences.SaveAudioDefaults(new(delay.SdrMs, delay.HdrMs));
+                        return Result(Wire.ReplySettingsSetAudioDelay(id, new Wire.Empty()));
 
                     case Wire.ServersChange:
                         var change = Wire.ReadServerChange(root);

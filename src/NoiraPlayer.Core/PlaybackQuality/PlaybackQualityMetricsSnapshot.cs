@@ -48,6 +48,7 @@
         public ulong QueuedAudioBuffers { get; set; }
         public long AudioClockTicks { get; set; }
         public long VideoPositionTicks { get; set; }
+        public long AppliedAudioDelayTicks { get; set; }
         public double NativeGraphOpenDurationMs { get; set; }
         public double FfmpegOpenInputDurationMs { get; set; }
         public double FfmpegStreamInfoDurationMs { get; set; }

@@ -5,7 +5,7 @@ import {sustainedClockOffset} from '../remote-evidence.mjs';
 // It is not the render-decision drift or a measurement at the speaker/panel.
 export function syncWindows(lines) {
   const windows=[];
-  let active, phase, sample, rate, clocks=[];
+  let active, phase, sample, offset, rate, clocks=[];
   function finish() {
     if(clocks.length) {
       const leads=clocks.map(c=>c.audio-c.video).sort((a,b)=>a-b);
@@ -14,6 +14,16 @@ export function syncWindows(lines) {
       const ms=ticks=>Math.round(ticks/1000)/10;
       const window={phase,samples:n,spanMs:clocks.at(-1).t-clocks[0].t,
         minMs:ms(leads[0]),medianMs:ms(median),maxMs:ms(leads.at(-1))};
+      // Keep the original signed snapshots (and regression criteria) intact.
+      // Compute each residual before taking medians, including a live ramp.
+      if(clocks.some(c=>c.delay)) {
+        const middle=values=>{
+          values.sort((a,b)=>a-b);
+          return ms((values[Math.floor((n-1)/2)]+values[Math.floor(n/2)])/2);
+        };
+        window.appliedDelayMs=middle(clocks.map(c=>c.delay));
+        window.residualMs=middle(clocks.map(c=>c.audio-c.video+c.delay));
+      }
       const sustained=sustainedClockOffset(clocks,rate);
       if(sustained) window.sustained=sustained;
       windows.push(window);
@@ -25,7 +35,8 @@ export function syncWindows(lines) {
   for(const line of lines) {
     const [time,,,,id,event,...a]=line.split(' ');
     const previous=sample;
-    sample=undefined;
+    const applied=offset;
+    sample=offset=undefined;
     if(event==='open') {
       finish();
       active=id;
@@ -41,10 +52,12 @@ export function syncWindows(lines) {
       } else if(['seek-complete','resume','audio-switch','route-commit'].includes(event)) {
         finish();
         phase=event;
+      } else if(phase && event==='av-offset' && /^-?\d+$/.test(a[0]) && Math.abs(+a[0])<=2500000) {
+        offset={time,delay:+a[0]};
       } else if(phase && event==='metrics' && a.every(ticks) && a.every(x=>+x>0)) {
-        sample={time,audio:+a[2],frames:+a[0]};
+        sample={time,audio:+a[2],frames:+a[0],delay:applied?.time===time?applied.delay:0};
       } else if(event==='quality' && previous?.time===time && a[9]==='Playing' && ticks(a[0])) {
-        clocks.push({t:+time,audio:previous.audio,video:+a[0],frames:previous.frames});
+        clocks.push({t:+time,audio:previous.audio,video:+a[0],frames:previous.frames,delay:previous.delay});
       }
     }
   }

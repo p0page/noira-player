@@ -59,6 +59,9 @@
     "subtitle-switch": [
       "subtitleIndexOrMinusOne"
     ],
+    "av-offset": [
+      "appliedAudioDelayTicks"
+    ],
     "metrics": [
       "renderedVideoFrames",
       "submittedAudioFrames",
