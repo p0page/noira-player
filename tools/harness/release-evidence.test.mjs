@@ -74,12 +74,16 @@ test('a late runtime failure invalidates an otherwise complete release run',()=>
 
 test('Release separates displayed-frame timing from raw clock continuity and replay',()=>{
   const f=fixture();
+  let submitted=36;
   const withFeedback=f.events.flatMap(row=>{
     const [t,id,s]=row;
     if(s.startsWith('stream ')) return [[t,id,'output-mode 59.940'],row];
     if(!s.startsWith('metrics ')) return [row];
     const wait=id===2?8:125;
-    return [[t,id,'presentation 5 1 36 33 32 32 31 59.940 '+wait+' '+(wait+1)+' 40 -36.125'],row];
+    // The same estimated latency can recur while fresh frames are displayed.
+    submitted+=15;
+    return [[t,id,'presentation 5 1 '+[submitted,submitted-3,submitted-4].join(' ')+
+      ' 32 31 59.940 '+wait+' '+(wait+1)+' 40 -36.125'],row];
   });
   f.app.lines=trace(withFeedback);
   const {release,lines}=assessPlayback(f);
@@ -93,6 +97,15 @@ test('Release separates displayed-frame timing from raw clock continuity and rep
   assert.equal(release.replayPresentation.returnToDisplayMs,8);
   assert.deepEqual(release.route.presentation.map(p=>p.direction),['outbound','home']);
   assert.ok(lines.some(l=>l.includes(' presentation ')));
+  // Frozen counters must never make an old snapshot look current.
+  f.app.lines=trace(withFeedback.map(([t,id,s])=>[t,id,
+    s.replace(/^presentation 5 1 \d+ \d+ \d+ /,'presentation 5 1 36 33 32 ')]));
+  const stale=assessPlayback(f).release;
+  for(const s of [...stale.segments,{presentation:stale.replayPresentation}]) {
+    assert.equal(s.presentation.state,'unavailable');
+    assert.equal(s.presentation.returnToDisplayMs,null);
+    assert.equal(s.presentation.outputLeadMs,null);
+  }
   for(const bad of ['output-mode NaN','presentation 5 1 36 33 32 32 31 59.940 8 9 40 private','av-offset 2500001']) {
     f.app.lines=trace([withFeedback[0],[1,0,bad],...withFeedback.slice(1)]);
     const result=assessPlayback(f);
