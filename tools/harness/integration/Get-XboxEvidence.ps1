@@ -70,10 +70,11 @@ try {
     $report.reason = 'log-missing-or-ambiguous'
     if (!$entries.Count -or $entries.Count -gt 3) { throw 'Unexpected log inventory' }
     $fresh = @()
+    $schema = Get-Content -LiteralPath "$PSScriptRoot/../../../contracts/playback-diagnostics.json" -Raw | ConvertFrom-Json
     foreach ($entry in $entries) {
         $report.reason = 'diagnostics-incomplete'
         $data = Get-PortalData "/api/filesystem/apps/file?$path&filename=$($entry.Name)"
-        if ($data.Length -gt 2200000 -or !$data.EndsWith([char]10)) { throw 'Invalid log size' }
+        if ([Text.Encoding]::UTF8.GetByteCount($data) -gt $schema.maxFileBytes -or !$data.EndsWith([char]10)) { throw 'Invalid log size' }
         # Only the filename, time bound and candidate version are command arguments.
         $mode = if ($IncludeSync) { 'sync' } else { 'counts' }
         $parsed = $data | & node "$PSScriptRoot/summarize-xbox.mjs" $entry.Name $id.Version $Since.ToUnixTimeMilliseconds() $mode 2>$null
@@ -92,5 +93,7 @@ try {
 } catch {
     # Transport exceptions may include response bodies. Only return the current stage.
 }
-$report | ConvertTo-Json -Depth 4 -Compress
+# A display epoch can contain independent audio-estimate windows, each
+# with its own signed sustained offsets. Preserve those objects on export.
+$report | ConvertTo-Json -Depth 12 -Compress
 exit 2

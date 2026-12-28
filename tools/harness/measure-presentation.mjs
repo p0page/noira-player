@@ -7,6 +7,7 @@ import {isAbsolute,join,resolve} from 'node:path';
 import {parseArgs} from 'node:util';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {coversPresentation,labPresentation,summarizePresentation} from './presentation-timing.mjs';
+import {displayEvidence} from './display-evidence.mjs';
 
 const root=fileURLToPath(new URL('../..',import.meta.url));
 const helperName='NativePlaybackGraphHeadlessSmokeTests.exe';
@@ -73,6 +74,8 @@ function measure(helper,file,mode,seconds,sweep){
   }
   const steady=samples.filter(s=>s.ms>=2000&&s.buffers&&s.frames);
   const p=summarizePresentation(steady);
+  const evidence=displayEvidence(steady,{surface:m.presentationSurface==='desktop-composition'?'desktop':'offscreen',
+    rate:+m.sourceFrameRate,modeHz:+m.presentationModeHz});
   const issues=[];
   if(m.playbackFailed!=='0'||!+m.hardwareDecodedVideoFrames||+m.softwareDecodedVideoFrames) issues.push('playback');
   if(m.presentationSurface!=='desktop-composition'||m.sourceHdrKind!==(expected?'Hdr10':'Sdr')||
@@ -85,7 +88,7 @@ function measure(helper,file,mode,seconds,sweep){
   return {mode,issues,sourceFps:+m.sourceFrameRate,width:+m.sourceWidth,height:+m.sourceHeight,
     softwareCadenceHz:+m.displayRefreshRateHz,frames:+m.renderedVideoFrames,drops:+m.droppedVideoFrames,
     audioStarved:+m.audioStarvedPasses,videoStarved:+m.videoStarvedPasses,renderP99Ms:+m.renderIntervalMsP99,
-    presentation:p??null,samples,...(sweep?{queue}:{})};
+    presentation:p??null,displayEvidence:evidence,samples,...(sweep?{queue}:{})};
 }
 
 const {values}=parseArgs({options:{

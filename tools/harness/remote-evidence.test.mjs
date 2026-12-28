@@ -4,6 +4,13 @@ import {assessAppMovie,subtitleOutput} from './app-movies.mjs';
 import {acceptedStops,clockWindowEvidence,coherentClocks,hdrEvidence,playbackReturned,resumeEvidence,
   summarize,sustainedClockOffset} from './remote-evidence.mjs';
 
+test('a ramp never moves a frozen audio clock or makes a raw negative position valid',()=>{
+  const clocks=[{t:0,audio:500000,video:500000,frames:1,delay:0},
+    {t:1,audio:500000,video:510000,frames:2,delay:10000}];
+  assert.equal(clockWindowEvidence(clocks,24,{applied:true}).coherent,false);
+  assert.equal(coherentClocks([{...clocks[0],audio:-1,delay:500001}],{applied:true}),false);
+});
+
 test('fixed-rate output can advance normally with a persistent signed clock offset',()=>{
   const rate=24000/1001;
   function clocks(ms) {

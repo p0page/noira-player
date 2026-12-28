@@ -28,6 +28,7 @@ public sealed class PlaybackEventsTests : IDisposable
         await events.CompleteAsync();
         using var contract = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,
             "Contracts", "playback-diagnostics.json")));
+        Assert.Equal(PlaybackEvents.MaxFileBytes, contract.RootElement.GetProperty("maxFileBytes").GetInt32());
         var definitions = contract.RootElement.GetProperty("events");
         var rows = File.ReadAllLines(FileName).Select(line => line.Split(' ')).ToArray();
         Assert.NotEmpty(rows);
@@ -139,7 +140,7 @@ public sealed class PlaybackEventsTests : IDisposable
         Assert.Equal("accepted", await queue.FinishAsync(null));
     }
 
-    private sealed class NativeReader(Action read, long delay = 0, PlaybackPresentationTiming timing = default) : IPlaybackQualityMetricsProvider, IPlaybackBackendDiagnostics
+    private sealed class NativeReader(Action read, long delay = 0, PlaybackPresentationTiming timing = default, double fps = 0) : IPlaybackQualityMetricsProvider, IPlaybackBackendDiagnostics
     {
         public PlaybackBackendCapabilities Capabilities => throw new NotSupportedException();
         public PlaybackDisplayStatus DisplayStatus => new(HdrOutputStatus.Off, false, false);
@@ -148,7 +149,7 @@ public sealed class PlaybackEventsTests : IDisposable
         {
             read();
             metrics = new() { RenderedVideoFrames = 12, SubmittedAudioFrames = 34, AudioClockTicks = 5600,
-                VideoPositionTicks = 5700, AppliedAudioDelayTicks = delay, Presentation = timing };
+                VideoPositionTicks = 5700, AppliedAudioDelayTicks = delay, Presentation = timing, ObservedVideoFrameRate = fps };
             return true;
         }
     }
@@ -193,6 +194,33 @@ public sealed class PlaybackEventsTests : IDisposable
         Assert.Equal("5600", rows[^2][8]);
         Assert.Equal("quality", rows[^1][5]);
         Assert.Equal("5700", rows[^1][6]);
+    }
+
+    [Theory]
+    [InlineData(23.976, true)]
+    [InlineData(24, false)]
+    [InlineData(60, false)]
+    public async Task FilmCadenceKeepsTheExistingSampleAndItsAppliedDelayTogether(double fps, bool film)
+    {
+        var events = new PlaybackEvents(_directory.FullName, "1.0.0.0");
+        var timing = new PlaybackPresentationTiming
+        {
+            Generation = 8, QueueLimit = 1, Submitted = 90, Matched = 88, Estimated = 86,
+            CadencePossible = 85, CadenceSettled = 84, CadenceChecked = 81,
+            CadenceIrregular = 7, CadenceConflicts = 2, CadenceBreaks = 2,
+            CadencePairsSettled = 88, CadencePairConflicts = 1, CadenceSingleRefresh = 2,
+            CadenceTwoRefresh = 40, CadenceThreeRefresh = 42, CadenceOverThree = 1
+        };
+        var provider = new NativeReader(() => { }, -500000, timing, fps);
+        Assert.NotNull(await events.SampleAsync(events.NextOpen(), provider, false, PlaybackState.Playing, () => true));
+        var rows = await ReadAsync(events);
+        Assert.Equal(film ? 6 : 5, rows.Length);
+        if (film) Assert.Equal("cadence 8 90 85 84 81 7 2 2 88 1 2 40 42 1", string.Join(" ", rows[1].Skip(5)));
+        Assert.Equal("presentation", rows[^4][5]);
+        Assert.Equal("av-offset -500000", string.Join(" ", rows[^3].Skip(5)));
+        Assert.Equal("metrics", rows[^2][5]);
+        Assert.Equal("quality", rows[^1][5]);
+        Assert.All(rows.Skip(1), row => Assert.Equal(rows[1][0], row[0]));
     }
 
     [Fact]

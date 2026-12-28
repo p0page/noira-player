@@ -799,7 +799,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         return UsesHardwareDecode() && m_codecContext && m_codecContext->codec_id == AV_CODEC_ID_HEVC;
     }
 
-    std::optional<DecodedVideoFrame> VideoDecoder::TryReadFrame(int64_t discardBeforeTicks)
+    std::optional<DecodedVideoFrame> VideoDecoder::TryReadFrame(VideoPreroll preroll)
     {
         if (!m_open || m_mediaSource == nullptr || m_codecContext == nullptr || m_videoStreamIndex < 0)
         {
@@ -876,10 +876,12 @@ namespace winrt::NoiraPlayer::Native::implementation
 
             // PTS can move backwards in decode order. Re-evaluate every packet,
             // and let the HEVC decoder decide which pictures are non-reference.
-            auto const allowDiscard = discardBeforeTicks > 0 && packet->pts != AV_NOPTS_VALUE &&
+            auto const allowDiscard = preroll.CanSkipNonReference(
+                    m_codecContext->pix_fmt == AV_PIX_FMT_D3D11, m_dolbyVisionConfiguration.has_value()) &&
+                packet->pts != AV_NOPTS_VALUE &&
                 !(packet->flags & (AV_PKT_FLAG_KEY | AV_PKT_FLAG_CORRUPT)) &&
                 m_mediaSource->NormalizeTimestampTicks(av_rescale_q(
-                    packet->pts, videoStream->time_base, HundredNanosecondTimeBase)) < discardBeforeTicks;
+                    packet->pts, videoStream->time_base, HundredNanosecondTimeBase)) < preroll.DiscardBeforeTicks;
             std::optional<DecodedVideoFrame> pendingFrame;
             while (true)
             {

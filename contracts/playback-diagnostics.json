@@ -1,5 +1,6 @@
 {
   "version": 1,
+  "maxFileBytes": 3145728,
   "description": "Read-only per-process diagnostic log. UTF-8, LF, single space separators, invariant decimal numbers. No inbound commands. First row launch, sequence begins at 1, gaps are data loss. Open ID is 0 outside playback, positive per new open. Late stop receipts use the originating ID.",
   "header": [
     "utcMs",
@@ -78,6 +79,22 @@
     ],
     "av-offset": [
       "appliedAudioDelayTicks"
+    ],
+    "cadence": [
+      "generation",
+      "submitted",
+      "possible",
+      "settled",
+      "checked",
+      "irregular",
+      "conflicts",
+      "breaks",
+      "pairsSettled",
+      "pairConflicts",
+      "singleRefresh",
+      "twoRefresh",
+      "threeRefresh",
+      "overThree"
     ],
     "presentation": [
       "generation",

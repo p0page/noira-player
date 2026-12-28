@@ -82,6 +82,100 @@ test('long playback requires a complete memory trace and keeps the budget in per
   assert.equal(r.status,'pass');
 });
 
+test('application performance retains paired feedback without promoting missing or mixed evidence',t=>{
+  const directory=scratch(t);
+  function trial(change=()=>{}) {
+    let attempt=0;
+    return runPerformance({run:randomUUID(),directory,cases:['remote-hdr'],argv:['--target','qa']},()=>{
+      const r=report('remote-hdr'), row=r.checks.at(-1);
+      row.segments.forEach((segment,i)=>{
+        segment.displayEvidence={version:1,surface:'desktop',rate:23.976,modeHz:59.94,queueLimit:1,appliedDelayMs:100,
+          sync:{state:'measured',appliedDelayMs:100,outputLeadMs:-100+i+attempt,residualMs:i+attempt,
+            shiftMs:0,spreadMs:2,absResidualP95Ms:6},
+          cadence:{state:'partial',possible:101,checked:100,irregular:2,missing:1,
+            holds:{state:'partial',possible:102,checked:101,conflicts:0,singleRefresh:0,
+              twoRefresh:50,threeRefresh:50,overThree:1}}};
+      });
+      change(r,attempt++);
+      return r;
+    }).comparisons[0];
+  }
+  const result=trial();
+  assert.equal(result.status,'unverified'); // No historical performance baseline.
+  assert.deepEqual(result.displayEvidence.phases.map(p=>p.sync.residualMs),[1,2,3]);
+  assert.equal(result.displayEvidence.phases[0].cadence.holds.overThree,3);
+  assert.equal(result.displayEvidence.phases[0].cadence.holds.p99Refreshes,'3');
+  for(const key of ['build','profile','attempt']) {
+    const mixed=trial((r,i)=>{
+      const row=r.checks.at(-1);
+      if(key==='attempt') row.attempt='duplicate-attempt';
+      else if(i===1) (key==='build'?r:row)[key]='different';
+    });
+    assert.equal(mixed.displayEvidence.state,'unverified');
+  }
+  assert.deepEqual(readdirSync(directory),[]);
+});
+
+test('default PC performance history survives new instrumentation even without HDMI readback',t=>{
+  for(const modeHz of [null,59.94]){
+    const directory=scratch(t);
+    function trial(update,display){
+      return runPerformance({run:randomUUID(),directory,cases:['remote-hdr'],argv:[],update},()=>{
+        const r=report('remote-hdr');
+        if(display!==undefined) for(const s of r.checks.at(-1).segments)
+          s.displayEvidence={version:1,surface:'desktop',rate:23.976,modeHz:display,queueLimit:1,
+            appliedDelayMs:0,sync:{state:'unverified'},cadence:{state:'unverified'}};
+        return r;
+      }).comparisons[0];
+    }
+    assert.equal(trial(true).promote,true);
+    const next=trial(false,modeHz);
+    assert.equal(next.comparable,true);
+    assert.equal(next.status,'pass');
+    const phase=next.displayEvidence.phases[0];
+    assert.equal((phase.sync??phase).state,'unverified');
+  }
+  const directory=scratch(t);
+  function batch(modeHz){
+    return runPerformance({run:randomUUID(),directory,cases:['remote-hdr'],argv:[],update:true},()=>{
+      const r=report('remote-hdr');
+      for(const s of r.checks.at(-1).segments)
+        s.displayEvidence={version:1,surface:'desktop',rate:23.976,modeHz,queueLimit:1,appliedDelayMs:0};
+      return r;
+    }).comparisons[0];
+  }
+  assert.equal(batch(null).promote,true);
+  assert.equal(batch(null).status,'pass');
+  assert.equal(batch(59.94).reason,'changed-display-profile');
+});
+
+test('different effective delays, queues and modes cannot create a shared performance baseline',t=>{
+  const directory=scratch(t);
+  function trial(change){
+    let attempt=0;
+    return runPerformance({run:randomUUID(),directory,cases:['remote-hdr'],argv:['--target','qa'],update:true},()=>{
+      const r=report('remote-hdr'), row=r.checks.at(-1);
+      for(const segment of row.segments){
+        const e=segment.displayEvidence={version:1,surface:'desktop',rate:23.976,modeHz:59.94,queueLimit:1,
+          appliedDelayMs:0,sync:{state:'unverified'},cadence:{state:'unverified'}};
+        change(e,attempt,segment.name);
+      }
+      attempt++;
+      return r;
+    }).comparisons[0];
+  }
+  for(const change of [
+    (e,i)=>e.appliedDelayMs=[0,20,-20][i],(e,i)=>e.queueLimit=i?3:1,(e,i)=>e.modeHz=i?60:59.94,
+    (e,i,name)=>e.appliedDelayMs=name==='play'?0:20,e=>e.appliedDelayMs=null,
+    e=>e.cadence.reason='conflicting-refresh-rate']) {
+    const blocked=trial(change);
+    assert.equal(blocked.promote,false);
+    assert.equal(blocked.status,'unverified');
+    assert.deepEqual(readdirSync(directory),[]);
+  }
+  assert.equal(trial(()=>{}).promote,true);
+});
+
 test('mixed performance plans run QA before the lab and carry session ownership across both',t=>{
   const calls=[];
   const cases=performanceCases(['long-play','remote-hdr']);

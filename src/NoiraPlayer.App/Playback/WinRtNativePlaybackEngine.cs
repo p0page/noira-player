@@ -77,6 +77,7 @@ namespace NoiraPlayer.App.Playback
                 }
 
                 var timing = nativeMetrics.Presentation;
+                var cadence = nativeMetrics.Cadence;
                 metrics = new PlaybackQualityMetricsSnapshot
                 {
                     ObservedVideoSourceAvailable = nativeMetrics.ObservedVideoSourceAvailable,
@@ -129,6 +130,18 @@ namespace NoiraPlayer.App.Playback
                         DecisionToDisplayMs = timing.DecisionToDisplayMs,
                         EngineMs = timing.EngineMs,
                         OutputLeadMs = timing.OutputLeadMs,
+                        CadencePossible = cadence.Possible,
+                        CadenceSettled = cadence.Settled,
+                        CadenceChecked = cadence.Checked,
+                        CadenceIrregular = cadence.Irregular,
+                        CadenceConflicts = cadence.Conflicts,
+                        CadenceBreaks = cadence.Breaks,
+                        CadencePairsSettled = cadence.PairsSettled,
+                        CadencePairConflicts = cadence.PairConflicts,
+                        CadenceSingleRefresh = cadence.SingleRefresh,
+                        CadenceTwoRefresh = cadence.TwoRefresh,
+                        CadenceThreeRefresh = cadence.ThreeRefresh,
+                        CadenceOverThree = cadence.OverThree,
                     },
                     NativeGraphOpenDurationMs = nativeMetrics.NativeGraphOpenDurationMs,
                     FfmpegOpenInputDurationMs = nativeMetrics.FfmpegOpenInputDurationMs,

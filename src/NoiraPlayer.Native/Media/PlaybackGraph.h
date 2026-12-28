@@ -5,6 +5,7 @@
 #include "DxDeviceResources.h"
 #include "FfmpegMediaSource.h"
 #include "FramePacing.h"
+#include "FilmRefreshPacing.h"
 #include "VideoPresentationOffset.h"
 #include "PlaybackQualityMetrics.h"
 #include "RenderLoopWaiter.h"
@@ -13,6 +14,7 @@
 #include "SubtitleRenderer.h"
 #include "VideoDecoder.h"
 #include "VideoDecodeWorker.h"
+#include "VideoPreroll.h"
 #include "VideoRenderer.h"
 
 #include <chrono>
@@ -117,6 +119,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         void Resume();
         void Seek(int64_t positionTicks);
         void Stop() noexcept;
+        bool Interrupted() const noexcept { return m_mediaSource.Interrupted(); }
         void SetAudioDelay(int32_t sdrMs, int32_t hdrMs) noexcept { m_presentationOffset.Set(sdrMs, hdrMs); }
         PlaybackGraphSwitchTiming SwitchAudioStream(int32_t audioStreamIndex);
         PlaybackGraphSwitchTiming SwitchSubtitleStream(std::optional<int32_t> subtitleStreamIndex,
@@ -129,6 +132,13 @@ namespace winrt::NoiraPlayer::Native::implementation
         std::optional<int32_t> SelectedSubtitleStreamIndex() const noexcept;
         SeekPresentationSnapshot SeekPresentationSnapshot() const noexcept;
         PlaybackQualityMetricsSnapshot QualityMetricsSnapshot() const noexcept;
+#ifdef NOIRA_HEADLESS_MEDIA_TEST
+        int64_t FirstFrameTicksForTest() const noexcept
+        {
+            std::lock_guard lock(m_graphMutex);
+            return m_firstFrameTicksForTest;
+        }
+#endif
         std::optional<FfmpegVideoStreamSnapshot> VideoSourceSnapshot() const;
         std::vector<FfmpegStreamSnapshot> SourceTrackSnapshots() const;
         FfmpegTimelineSnapshot TimelineSnapshot() const;
@@ -136,6 +146,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         PlaybackGraphSeekTiming LastSeekTimingSnapshot() const;
 
     private:
+        int64_t AudioSwitchAnchor() noexcept;
         void CloseMedia(bool keepOutput) noexcept;
         void MarkClosed() noexcept;
         void StartRenderLoop();
@@ -145,7 +156,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         bool StopVideoDecodeWorkerForMutation() noexcept;
         void RestartVideoDecodeWorkerAfterMutation(bool restart) noexcept;
         void RenderLoop() noexcept;
-        bool RenderNextFrame(bool synchronousPreroll = false);
+        bool RenderNextFrame(VideoPass pass = VideoPass::Playback);
         uint32_t DecodeNextAudioFrame();
         void UpdateSubtitleCue();
         void RedrawPausedFrame();
@@ -179,6 +190,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         std::optional<DecodedVideoFrame> m_lastPresentedFrame;
         winrt::hstring m_url;
         int64_t m_positionTicks{0};
+        std::optional<int64_t> m_audioRestartTicks;
         std::atomic<int64_t> m_positionSnapshotTicks{0};
         std::atomic<int64_t> m_durationSnapshotTicks{0};
         double m_preferredVideoFrameRate{0.0};
@@ -194,6 +206,9 @@ namespace winrt::NoiraPlayer::Native::implementation
         bool m_stopRenderLoop{false};
         uint64_t m_renderPassCount{0};
         uint64_t m_renderedVideoFrameCount{0};
+#ifdef NOIRA_HEADLESS_MEDIA_TEST
+        int64_t m_firstFrameTicksForTest{-1};
+#endif
         uint64_t m_decodedVideoFrameCount{0};
         uint64_t m_submittedAudioFrameCount{0};
         uint64_t m_subtitleCueRenderCount{0};
@@ -217,6 +232,8 @@ namespace winrt::NoiraPlayer::Native::implementation
         SustainedVideoLateness m_videoLateness;
         VideoPresentationOffset m_presentationOffset;
         PresentationTiming m_presentationTiming;
+        FilmRefreshPacing m_filmPacing;
+        bool m_filmRate{};
         double m_engineLatencyMs{};
         uint32_t m_latencyAge{};
         std::optional<std::chrono::steady_clock::time_point> m_audioAheadWaitStartedAt;

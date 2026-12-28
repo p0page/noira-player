@@ -179,7 +179,8 @@ test('optional clock observations pair only live samples and split across seeks 
   const windows=syncWindows(lines);
   assert.deepEqual(windows.map(w=>w.clock),[false,null,null].map(coherent=>
     ({coverage:'unknown-rate',coherent,level:'unknown'})));
-  assert.deepEqual(windows.map(({clock,...window})=>window),[
+  for(const w of windows) assert.equal(w.displayEvidence.sync.state,'unverified');
+  assert.deepEqual(windows.map(({clock,displayEvidence,...window})=>window),[
     {phase:'open',samples:2,spanMs:90,minMs:110,medianMs:115,maxMs:120},
     {phase:'seek-complete',samples:1,spanMs:0,minMs:-20,medianMs:-20,maxMs:-20},
     {phase:'resume',samples:1,spanMs:0,minMs:0,medianMs:0,maxMs:0}
@@ -290,6 +291,42 @@ test('mock Device Portal uses GET only and cannot return a pass', {skip:process.
     assert.equal(report.packageIdentityMatched,version==='1.2.3.0',report.reason);
     assert.deepEqual(report.counts,version==='1.2.3.0'?{launch:1,session:1}:null,report.reason);
   }
+  // Go through PowerShell serialization too. A shallow JSON depth turns
+  // nested display observations into strings and corrupts the summary.
+  const start=time-12000;
+  const log=rows.map(r=>r.replace(/^\d+ /,start+' '));
+  const push=(body,ms=0)=>log.push([start+ms,31,nonce,log.length+1,1,body].join(' '));
+  push('open server user item source 0 1 -1');
+  push('output-mode 59.940');
+  push('stream hevc 3840x2160 23.976 range=Sdr primaries=bt709 transfer=bt709 dv=False profile=0 compatibility=0 hdr10base=False');
+  for(let i=0;i<=8;i++) {
+    const n=100+i*12, ticks=1e7+i*5e6;
+    push('cadence '+[1,n,n-2,n-3,n-5,i,1,0,n-2,1,0,48+i*6,49+i*6,0].join(' '),i*500);
+    push('presentation '+[1,1,n,n-1,n-2,32,32,59.94,9,11,40,-102].join(' '),i*500);
+    push('metrics '+[n,n*1600,ticks].join(' '),i*500);
+    push('quality '+ticks+' 0 0 1 0 41.6 41.6 0 0 Playing',i*500);
+  }
+  // A new presentation generation can start well before its first
+  // audio estimate. Exercise the deepest valid collector output.
+  for(let i=9;i<=22;i++) {
+    const n=100+i*12, ticks=1e7+i*5e6, estimated=Math.max(0,(i-13)*12);
+    push('presentation '+[2,1,n,n-1,estimated,32,Math.min(estimated,32),59.94,9,11,
+      estimated?40:0,estimated?125:0].join(' '),i*500);
+    push('metrics '+[n,n*1600,ticks].join(' '),i*500);
+    push('quality '+ticks+' 0 0 1 0 41.6 41.6 0 0 Playing',i*500);
+  }
+  const result=spawnSync('pwsh.exe',['-NoProfile','-Command',mock.replace('-LayoutDirectory','-IncludeSync -LayoutDirectory')],
+    {cwd,encoding:'utf8',windowsHide:true,env:{...process.env,MOCK_DIR:layout,MOCK_VERSION:'1.2.3.0',
+      MOCK_ROWS:log.join('\n')+'\n'}});
+  assert.equal(result.status,2,result.stderr);
+  assert.doesNotMatch(result.stdout+result.stderr,/hidden|sentinel|192\.168|a{32}/);
+  const report=JSON.parse(result.stdout);
+  assert.equal(report.status,'unverified');
+  assert.ok(report.sync?.length,report.reason);
+  const [first,second]=report.sync[0].displayEvidence.windows;
+  assert.equal(first.cadence.holds.checked,96);
+  assert.equal(first.sync.sustained.lagMs,-102);
+  assert.equal(second.sync.windows[0].sustained.leadMs,125);
 });
 
 test('paired connection persists privately and cannot be redirected by partial overrides',

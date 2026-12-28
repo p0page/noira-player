@@ -38,7 +38,9 @@ export function matchDisplays({frequency,frames}) {
   for(const frame of frames) {
     const {segment,submittedId:id,displayedId:shown,disjoint,syncQpc:at,presentRefresh:refresh}=frame;
     if(disjoint || !previous || segment!==previous.segment || frame.manual!==previous.manual ||
-       frame.queue!==previous.queue || frame.hdr!==previous.hdr || id!==previous.submittedId+1 ||
+       frame.queue!==previous.queue || frame.hdr!==previous.hdr ||
+       (previous.submittedId&&id!==previous.submittedId+1) ||
+       (last&&frame.observedAt-last.observedAt>frequency/4) ||
        frame.ret<=previous.ret || frame.ret-previous.ret>frequency/4) {
       ++epoch;
       pending.clear();
@@ -53,7 +55,7 @@ export function matchDisplays({frequency,frames}) {
     const owner=pending.get(shown);
     if(!frame.matched||disjoint||!owner||refresh<=0||refresh!==frame.syncRefresh||
        at<owner.sub||at>frame.observedAt||at-owner.dec>frequency/3||
-       (last && (shown<=last.displayedId||at<=last.syncQpc||refresh<=last.presentRefresh))) continue;
+       (last && (shown<=last.displayedId||at<=last.syncQpc))) continue;
     last=frame;
     owner.display={at,refresh,frequency};
     owner.decisionMs=(at-owner.dec)*1000/frequency;
@@ -69,19 +71,55 @@ export function matchDisplays({frequency,frames}) {
 const fps=24000/1001;
 const rate=60000/1001;
 
+export const isCadence32Mode=(frameRate,refreshHz)=>
+  Number.isFinite(frameRate)&&Math.abs(frameRate-fps)<=.002&&
+  Number.isFinite(refreshHz)&&Math.abs(refreshHz-rate)<=.01;
+
+// The mode string may be rounded to 59.940. After admitting the mode
+// use the exact rational used by PresentationCadence at the half-scan boundary.
+const agrees=(a,b,count)=>a.frequency===b.frequency&&count>0&&
+  Math.abs((b.at-a.at)*rate/a.frequency-count)<0.5;
+const sameProfile=(a,b)=>a.segment===b.segment&&a.manual===b.manual&&a.hdr===b.hdr&&a.queue===b.queue;
+const adjacentPts=(a,b)=>Math.abs(b.pts-a.pts-1e7/fps)<=11000;
+const supports32=(rows,hz)=>isCadence32Mode(fps,hz)&&rows.every(f=>isCadence32Mode(f.fpsE6/1e6,hz));
+
+// Hold times are intervals between actual displays, not render cost or
+// Present-return intervals. Keep a PTS break (e.g. a discarded frame on
+// seek) visible in the full distribution and count it separately as well.
+export function displayIntervals32(rows,hz) {
+  if(!supports32(rows,hz)) return {state:'unsupported'};
+  let possible=0,conflicts=0,overThree=0,overThreeAtBreak=0,underTwo=0;
+  const intervals=[];
+  for(let i=1;i<rows.length;i++) {
+    const a=rows[i-1],b=rows[i];
+    if(!sameProfile(a,b)) continue;
+    ++possible;
+    if(!a.display||!b.display||a.epoch!==b.epoch||b.submittedId!==a.submittedId+1||
+        b.display.at<=a.display.at) continue;
+    const count=b.display.refresh-a.display.refresh;
+    if(!agrees(a.display,b.display,count)) { ++conflicts; continue; }
+    intervals.push(1000*(b.display.at-a.display.at)/a.display.frequency);
+    if(count<2) ++underTwo;
+    if(count>3) {
+      ++overThree;
+      if(!adjacentPts(a,b)) ++overThreeAtBreak;
+    }
+  }
+  const checked=intervals.length,missing=possible-checked;
+  intervals.sort((a,b)=>a-b);
+  return {state:!checked?'unavailable':missing?'partial':'complete',possible,checked,missing,conflicts,
+    underTwo,overThree,overThreeAtBreak,p99:checked?intervals[Math.ceil(.99*checked)-1]:null,
+    max:checked?intervals.at(-1):null};
+}
+
 // Only for measured 59.94 Hz with a 23.976 fps CFR source. In particular,
 // 60.000 Hz needs occasional phase corrections even with perfect scheduling.
 export function cadence32(rows,refreshHz) {
-  if(!Number.isFinite(refreshHz) || Math.abs(refreshHz-rate)>.01 ||
-     rows.some(f=>!Number.isFinite(f.fpsE6)||Math.abs(f.fpsE6/1e6-fps)>.002))
-    return {state:'unsupported'};
+  if(!supports32(rows,refreshHz)) return {state:'unsupported'};
   let possible=0,checked=0,irregular=0,breaks=0,conflicts=0;
   // Some Xbox observations advance the refresh counter one tick less
   // than their timestamps. Do not invent an interval from either signal.
-  const agrees=(a,b,count)=>a.frequency===b.frequency&&count>0&&
-    Math.abs((b.at-a.at)*refreshHz/a.frequency-count)<0.5;
-  const consecutive=(a,b)=>a.segment===b.segment && a.manual===b.manual &&
-    a.hdr===b.hdr && a.queue===b.queue && Math.abs(b.pts-a.pts-1e7/fps)<=11000;
+  const consecutive=(a,b)=>sameProfile(a,b)&&adjacentPts(a,b);
   let length=0, previous;
   for(const [i,c] of rows.entries()) {
     if(previous && !consecutive(previous,c)) { ++breaks; length=0; }
@@ -118,7 +156,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) {
     const summary=cadence32(rows,hz);
     console.log(JSON.stringify({run:i+1,submissions:rows.length,
       displayed:rows.filter(f=>f.display).length,estimated:rows.filter(f=>f.outputLeadMs!==undefined).length,
-      ...summary}));
+      ...summary,intervals:displayIntervals32(rows,hz)}));
     if(!summary.checked) process.exitCode=2;
   }
 }

@@ -244,7 +244,7 @@ namespace
                     scenario == L"audio-switch" || scenario == L"paused-audio-switch" ||
                     scenario == L"subtitle-switch" || scenario == L"subtitle-reload" ||
                     scenario == L"pause-resume" || scenario == L"paused-gap-seek" ||
-                    scenario == L"end-of-stream")
+                    scenario == L"open-preroll" || scenario == L"end-of-stream")
                 {
                     options.Scenario = std::move(scenario);
                 }
@@ -508,6 +508,29 @@ int wmain(int argc, wchar_t** argv)
         ReportStage("graph-open-started");
         graph.Open(request);
         ReportStage("graph-open-completed");
+        if (options.Scenario == L"open-preroll")
+        {
+            // Match the presentation order with the independently probed PTS,
+            // including cases where Open returns before the first presentation.
+            auto const until = std::chrono::steady_clock::now() + 650ms;
+            uint64_t previous{};
+            do
+            {
+                auto const sample = graph.QualityMetricsSnapshot();
+                if (sample.RenderedVideoFrames > previous)
+                {
+                    previous = sample.RenderedVideoFrames;
+                    std::cerr << "openingFrame " << previous << " " << sample.VideoPositionTicks
+                        << " " << sample.AudioClockTicks << " " << sample.DroppedVideoFrames
+                        << " " << sample.SeekPrerollDroppedFrames << " " << sample.HardwareDecodedVideoFrames
+                        << " " << sample.SoftwareDecodedVideoFrames << "\n";
+                }
+                std::this_thread::sleep_for(5ms);
+            } while (!playbackFailed && std::chrono::steady_clock::now() < until);
+            std::cout << "openingFirst=" << graph.FirstFrameTicksForTest() << "\n";
+            graph.Stop();
+            return !playbackFailed && previous > 0 ? 0 : 2;
+        }
         if (options.Scenario == L"subtitle-reload")
         {
             std::this_thread::sleep_for(300ms);
@@ -595,6 +618,12 @@ int wmain(int argc, wchar_t** argv)
         {
             halfWindow = 1500ms;
         }
+        // At 30 fps a live 250 ms correction takes 75 presents. The
+        // switch must happen after the ramp, not halfway through it.
+        const bool checkSwitchOffset = options.AudioDelayMs.has_value() && sampleWindow >= 4000ms &&
+            (options.Scenario == L"audio-switch" || options.Scenario == L"subtitle-switch" ||
+                options.Scenario == L"paused-audio-switch");
+        if (checkSwitchOffset) halfWindow = 3000ms;
 
         auto const endOfStreamAttempted = options.Scenario == L"end-of-stream";
         auto endOfStreamObserved = false;
@@ -643,6 +672,15 @@ int wmain(int argc, wchar_t** argv)
                     ms(now - sampleStartedAt), p.Generation, p.QueueLimit, p.Submitted, p.Matched, p.Estimated,
                     p.WindowMatched, p.WindowEstimated, p.RefreshHz, p.ReturnToDisplayMs,
                     p.DecisionToDisplayMs, p.EngineMs, p.OutputLeadMs);
+                if (windowed)
+                {
+                    auto const& c = p.Cadence;
+                    std::fprintf(stderr, "labCadence %lld %u %llu %llu %llu %llu %llu %llu %llu "
+                        "%llu %llu %llu %llu %llu %llu\n",
+                        ms(now - sampleStartedAt), p.Generation, p.Submitted, c.Possible, c.Settled,
+                        c.Checked, c.Irregular, c.Conflicts, c.Breaks, c.PairsSettled, c.PairConflicts,
+                        c.SingleRefresh, c.TwoRefresh, c.ThreeRefresh, c.OverThree);
+                }
                 PROCESS_MEMORY_COUNTERS_EX memory{};
                 if (::K32GetProcessMemoryInfo(::GetCurrentProcess(),
                     reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof(memory)))
@@ -658,6 +696,9 @@ int wmain(int argc, wchar_t** argv)
             std::this_thread::sleep_for(halfWindow);
         }
         auto playbackSnapshot = graph.QualityMetricsSnapshot();
+        if (checkSwitchOffset)
+            std::fprintf(stderr, "switchOffset %lld %lld %lld\n", playbackSnapshot.AppliedAudioDelayTicks,
+                playbackSnapshot.AudioClockTicks, playbackSnapshot.VideoPositionTicks);
         auto source = graph.VideoSourceSnapshot();
         auto tracks = graph.SourceTrackSnapshots();
         ReportStage("initial-sample-captured");
@@ -782,6 +823,13 @@ int wmain(int argc, wchar_t** argv)
             graph.Pause();
             auto const before = graph.QualityMetricsSnapshot();
             auto const timing = graph.SwitchAudioStream(audioStreamIndexes[1]);
+            if (checkSwitchOffset)
+            {
+                // The first replacement voice is still empty. A second
+                // selection must resume at the very same audio position.
+                graph.SwitchAudioStream(audioStreamIndexes[0]);
+                graph.SwitchAudioStream(audioStreamIndexes[1]);
+            }
             auto const switched = graph.QualityMetricsSnapshot();
             std::this_thread::sleep_for(150ms);
             auto const held = graph.QualityMetricsSnapshot();
@@ -804,6 +852,14 @@ int wmain(int argc, wchar_t** argv)
                     next.RenderedVideoFrames > first.RenderedVideoFrames;
             });
             bool const changed = graph.SelectedAudioStreamIndex() == audioStreamIndexes[1];
+            if (checkSwitchOffset)
+            {
+                auto const tail = graph.QualityMetricsSnapshot();
+                std::fprintf(stderr, "switchTail %lld %lld %lld\n", tail.AppliedAudioDelayTicks,
+                    tail.AudioClockTicks, tail.VideoPositionTicks);
+                std::cout << "firstAudioDeltaTicks=" << first.AudioClockTicks - before.AudioClockTicks
+                    << " dropped=" << tail.DroppedVideoFrames - tail.SeekPrerollDroppedFrames << " ";
+            }
             graph.Stop();
             std::cout << "stayedPaused=" << stayedPaused << " changed=" << changed
                 << " resumed=" << resumed << " cacheHit=" << timing.PacketCacheHit << std::endl;
@@ -865,7 +921,7 @@ int wmain(int argc, wchar_t** argv)
             }
         }
 
-        auto runSubtitleSwitch = [&graph, &waitForEvidence, &excludedSampleDuration](int32_t streamIndex, bool pauseBeforeSwitch)
+        auto runSubtitleSwitch = [&graph, &waitForEvidence, &excludedSampleDuration, checkSwitchOffset](int32_t streamIndex, bool pauseBeforeSwitch)
         {
             SubtitleSwitchOutcome outcome;
             outcome.Attempted = true;
@@ -881,6 +937,8 @@ int wmain(int argc, wchar_t** argv)
                 {
                     graph.Pause();
                     resumeAfterFailure = true;
+                    if (checkSwitchOffset)
+                        std::fprintf(stderr, "switchPaused %lld\n", graph.QualityMetricsSnapshot().AudioClockTicks);
                 }
 
                 auto const switchTiming = graph.SwitchSubtitleStream(streamIndex);
@@ -902,6 +960,8 @@ int wmain(int argc, wchar_t** argv)
                 if (pauseBeforeSwitch)
                 {
                     outcome.PausedPositionBeforeTicks = graph.CurrentPositionTicks();
+                    if (checkSwitchOffset)
+                        std::fprintf(stderr, "switchDrawn %lld\n", graph.QualityMetricsSnapshot().AudioClockTicks);
                     std::this_thread::sleep_for(100ms);
                     outcome.PausedPositionAfterTicks = graph.CurrentPositionTicks();
                     outcome.PositionBeforeResumeTicks = outcome.PausedPositionAfterTicks;
@@ -1066,6 +1126,9 @@ int wmain(int argc, wchar_t** argv)
         auto selectedSubtitleStreamIndex = graph.SelectedSubtitleStreamIndex();
         auto timeline = graph.TimelineSnapshot();
         playbackSnapshot = graph.QualityMetricsSnapshot();
+        if (checkSwitchOffset)
+            std::fprintf(stderr, "switchTail %lld %lld %lld\n", playbackSnapshot.AppliedAudioDelayTicks,
+                playbackSnapshot.AudioClockTicks, playbackSnapshot.VideoPositionTicks);
         auto const pqActive = resources.SwapChainColorSpace() == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
         ReportStage("graph-stop-started");
         graph.Stop();
@@ -1430,6 +1493,7 @@ int wmain(int argc, wchar_t** argv)
             << " displayQueueLimit=" << playbackSnapshot.Presentation.QueueLimit
             << " appliedAudioDelayTicks=" << playbackSnapshot.AppliedAudioDelayTicks
             << " presentationSurface=" << (windowed ? "desktop-composition" : "offscreen")
+            << " presentationModeHz=" << window.StableModeHz()
             << " presentationPq=" << (pqActive ? 1 : 0)
             << " displaySubmissions=" << playbackSnapshot.Presentation.Submitted
             << " displayMatches=" << playbackSnapshot.Presentation.Matched

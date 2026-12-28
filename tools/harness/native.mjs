@@ -2,6 +2,7 @@ import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {nativeScenarios} from './policy.mjs';
+import {nativeObservation} from './display-evidence.mjs';
 
 // A valid report can describe failed playback. Treat the original validator as
 // an identity/shape check, then check each observation against the manifest.
@@ -38,10 +39,34 @@ export function assessNative(manifest, validation, reports, revision) {
         e.nativeGraphOpened===true && e.playbackSampleObserved===true);
     cases.push({caseId,scenario:e?.scenario,attempt:e?.attemptId,result:r?.result,negative,ok,
       ...(windows?{provider,recovery}:{}),
+      ...(ok&&!negative?{displayEvidence:nativeObservation(r)}:{}),
       ...(ok && r.sync?.presentation?{presentation:r.sync.presentation}:{})});
     if(!ok) issues.push(caseId+(!valid?':identity':':outcome'));
   }
   return {status:issues.length?'fail':'pass',issues,cases};
+}
+
+// Use all four source gaps on every native run. The three 1.5 s trials
+// include both directions of manual correction and the original zero test.
+export function recoveryMatrix(execute) {
+  const trials=[];
+  for(const gap of [1500,0,500,10000]) {
+    const run=execute(gap);
+    if(run.status!==0) return {exit:run.status,error:run.error?.code??run.stderr?.slice(-800),
+      failedGapMs:gap,measure:{trials}};
+    try {
+      const rows=run.stdout.trim().split(/\r?\n/).map(line=>JSON.parse(line));
+      const delays=gap===1500?[0,125,-125]:[0];
+      if(rows.length!==delays.length||rows.some((r,i)=>r.gapMs!==gap||r.delayMs!==delays[i]||
+          r.presentation?.appliedDelayMs!==delays[i]||!Number.isFinite(r.stallMs)||r.stallMs<=500||
+          !Number.isSafeInteger(r.clock?.samples)||r.clock.samples<6||!Number.isFinite(r.clock.medianMs)||
+          !Number.isFinite(r.worstMs)||Math.abs(r.clock.medianMs)>r.worstMs||r.worstMs>=100||
+          r.displayEvidence?.surface!=='offscreen'||r.displayEvidence.sync?.state!=='unverified'))
+        throw Error('incomplete-recovery');
+      trials.push(...rows);
+    } catch {return {exit:1,error:'invalid-recovery-evidence',failedGapMs:gap,measure:{trials}};}
+  }
+  return {exit:0,measure:{trials}};
 }
 
 export function runNative(root,revision) {
@@ -64,6 +89,15 @@ export function runNative(root,revision) {
   }
   const extra = {};
   for (const test of nativeScenarios) {
+    if(test==='av-sync-recovery') {
+      extra[test]=recoveryMatrix(gap=>spawnSync(process.execPath,['tools/harness/'+test+'.mjs',
+        join(root,'artifacts','quality-run',folder),String(gap)],{cwd:root,encoding:'utf8',timeout:120000}));
+      if(extra[test].exit!==0) {
+        result.issues.push(test);
+        result.status='fail';
+      }
+      continue;
+    }
     const run = spawnSync(process.execPath,['tools/harness/'+test+'.mjs',join(root,'artifacts','quality-run',folder),
       ...(test==='mkv-recovery'?[revision]:[])],
       {cwd:root,encoding:'utf8',timeout:test==='mkv-recovery'?390000:120000});

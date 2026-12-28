@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include "PresentationCadence.h"
 
 namespace winrt::NoiraPlayer::Native::implementation
 {
@@ -44,6 +45,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         double DecisionToDisplayMs{};
         double EngineMs{};
         double OutputLeadMs{};
+        PresentationCadenceSnapshot Cadence{};
     };
 
     // Passive telemetry. Never feeds the A/V clock, presentation target,
@@ -55,6 +57,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         {
             uint32_t Id{};
             FrameSubmission Frame{};
+            PresentationCadence::Stamp Cadence{};
         };
         struct Measurement
         {
@@ -71,6 +74,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         void Reset() noexcept
         {
             ++m_generation;
+            m_cadence = {};
             m_submitted = m_matched = m_estimated = 0;
             m_lastId = m_displayedId = m_refresh = 0;
             m_lastReturn = m_displayedAt = m_lastMatch = m_lastEstimate = 0;
@@ -88,13 +92,14 @@ namespace winrt::NoiraPlayer::Native::implementation
                 Reset();
 
             ++m_submitted;
+            const auto stamp = m_cadence.Submitted(frame.VideoTicks, m_submitted - 1);
             m_lastReturn = frame.ReturnQpc;
             m_manual = frame.ManualTicks;
             m_lastId = id;
             if (!id || frame.DecisionQpc <= 0 || frame.SubmitQpc < frame.DecisionQpc ||
                 frame.ReturnQpc < frame.SubmitQpc || now < frame.ReturnQpc)
                 return;
-            m_pending[id % Capacity] = {id, frame};
+            m_pending[id % Capacity] = {id, frame, stamp};
 
             // Only accept a direct timestamp. A vblank from another refresh,
             // even with a plausible rate, is not proof of this frame's time.
@@ -109,6 +114,8 @@ namespace winrt::NoiraPlayer::Native::implementation
             if (entry.Id != shown || at < f.SubmitQpc || at - f.DecisionQpc > m_frequency / 3)
                 return;
 
+            m_cadence.Displayed(entry.Cadence, m_displayedId && shown == m_displayedId + 1,
+                at - m_displayedAt, m_frequency, refresh, m_refresh);
             Measurement value{};
             if (m_displayedAt && refresh > m_refresh)
             {
@@ -137,6 +144,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         PresentationTimingSnapshot Snapshot(int64_t now, uint32_t queueLimit) const noexcept
         {
             PresentationTimingSnapshot s{m_generation, queueLimit, m_submitted, m_matched, m_estimated};
+            s.Cadence = m_cadence.Snapshot();
             if (!m_matched || now < m_displayedAt || now - m_displayedAt > m_frequency / 4) return s;
             s.WindowMatched = static_cast<uint32_t>((std::min)(m_matched, uint64_t{Capacity}));
             std::array<double, Capacity> values;
@@ -168,6 +176,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         }
 
     private:
+        PresentationCadence m_cadence{};
         int64_t m_frequency;
         uint32_t m_generation{1}, m_lastId{}, m_displayedId{}, m_refresh{};
         int64_t m_lastReturn{}, m_displayedAt{}, m_manual{}, m_lastMatch{}, m_lastEstimate{};

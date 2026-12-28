@@ -27,6 +27,18 @@
         public double DecisionToDisplayMs { get; set; }
         public double EngineMs { get; set; }
         public double OutputLeadMs { get; set; }
+        public ulong CadencePossible { get; set; }
+        public ulong CadenceSettled { get; set; }
+        public ulong CadenceChecked { get; set; }
+        public ulong CadenceIrregular { get; set; }
+        public ulong CadenceConflicts { get; set; }
+        public ulong CadenceBreaks { get; set; }
+        public ulong CadencePairsSettled { get; set; }
+        public ulong CadencePairConflicts { get; set; }
+        public ulong CadenceSingleRefresh { get; set; }
+        public ulong CadenceTwoRefresh { get; set; }
+        public ulong CadenceThreeRefresh { get; set; }
+        public ulong CadenceOverThree { get; set; }
     }
 
     public sealed class PlaybackQualityMetricsSnapshot

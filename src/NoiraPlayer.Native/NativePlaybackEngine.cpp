@@ -251,6 +251,10 @@ namespace winrt::NoiraPlayer::Native::implementation
             p.Generation, p.QueueLimit, p.Submitted, p.Matched, p.Estimated,
             p.WindowMatched, p.WindowEstimated, p.RefreshHz, p.ReturnToDisplayMs,
             p.DecisionToDisplayMs, p.EngineMs, p.OutputLeadMs});
+        auto const& c = p.Cadence;
+        metrics.Cadence(NativePresentationCadence{c.Possible, c.Settled, c.Checked,
+            c.Irregular, c.Conflicts, c.Breaks, c.PairsSettled, c.PairConflicts,
+            c.SingleRefresh, c.TwoRefresh, c.ThreeRefresh, c.OverThree});
         metrics.NativeGraphOpenDurationMs(snapshot.NativeGraphOpenDurationMs);
         metrics.FfmpegOpenInputDurationMs(snapshot.FfmpegOpenInputDurationMs);
         metrics.FfmpegStreamInfoDurationMs(snapshot.FfmpegStreamInfoDurationMs);
@@ -737,6 +741,9 @@ namespace winrt::NoiraPlayer::Native::implementation
             auto display = m_hdr.RestoreInitialState();
             UpdateDisplayStatus(display);
             ApplySwapChainColorSpace(display);
+            // A new open can interrupt this worker and start joining it
+            // during the HDMI transition. Its session must not receive EOF.
+            if (m_graph->Interrupted()) return;
         }
         switch (state)
         {

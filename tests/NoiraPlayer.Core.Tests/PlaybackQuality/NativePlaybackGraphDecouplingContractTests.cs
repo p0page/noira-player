@@ -836,11 +836,25 @@ public sealed class NativePlaybackGraphDecouplingContractTests
         var seek = ReadMethodBody(graph, "PlaybackGraph::Seek");
         var pause = seek.IndexOf("m_audioRenderer.Pause()", StringComparison.Ordinal);
         var flush = seek.IndexOf("m_audioRenderer.Flush()", StringComparison.Ordinal);
-        var preroll = seek.IndexOf("RenderNextFrame(true)", StringComparison.Ordinal);
+        var preroll = seek.IndexOf("RenderNextFrame(VideoPass::Seek)", StringComparison.Ordinal);
         Assert.True(pause >= 0 && flush > pause && preroll > flush);
         Assert.Contains("resumeAfterPreroll = !m_paused", seek, StringComparison.Ordinal);
         Assert.Contains("if (resumeAfterPreroll) m_audioRenderer.Resume()", seek, StringComparison.Ordinal);
-        Assert.Contains("m_videoDecodeWorker && !synchronousPreroll", ReadMethodBody(graph, "bool PlaybackGraph::RenderNextFrame"), StringComparison.Ordinal);
+        var render = ReadMethodBody(graph, "bool PlaybackGraph::RenderNextFrame");
+        Assert.Contains("synchronousPreroll = pass == VideoPass::Seek", render, StringComparison.Ordinal);
+        Assert.Contains("pendingAudio = preroll.Pass == VideoPass::Seek", render, StringComparison.Ordinal);
+        Assert.Contains("m_videoDecodeWorker && !synchronousPreroll", render, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Open_Passes_The_First_Preroll_To_The_Synchronous_Decoder()
+    {
+        var graph = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src", "NoiraPlayer.Native", "Media", "PlaybackGraph.cpp"));
+        var open = ReadMethodBody(graph, "void PlaybackGraph::Open");
+        var render = ReadMethodBody(graph, "bool PlaybackGraph::RenderNextFrame");
+        Assert.Contains("RenderNextFrame(VideoPass::Open)", open, StringComparison.Ordinal);
+        Assert.Contains("m_renderPassCount == 1 && m_videoPrerollTargetTicks", render, StringComparison.Ordinal);
+        Assert.Contains("m_videoDecoder.TryReadFrame(preroll)", render, StringComparison.Ordinal);
     }
 
     [Fact]

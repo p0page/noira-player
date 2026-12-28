@@ -67,6 +67,22 @@
         Double OutputLeadMs;
     };
 
+    struct NativePresentationCadence
+    {
+        UInt64 Possible;
+        UInt64 Settled;
+        UInt64 Checked;
+        UInt64 Irregular;
+        UInt64 Conflicts;
+        UInt64 Breaks;
+        UInt64 PairsSettled;
+        UInt64 PairConflicts;
+        UInt64 SingleRefresh;
+        UInt64 TwoRefresh;
+        UInt64 ThreeRefresh;
+        UInt64 OverThree;
+    };
+
     runtimeclass NativePlaybackQualityMetrics
     {
         NativePlaybackQualityMetrics();
@@ -322,6 +338,7 @@
         UInt64 LastInteractionPacketCachePacketCount;
         UInt64 LastInteractionPacketCacheBytes;
         Int64 LastInteractionPacketCacheWindowDurationTicks;
+        NativePresentationCadence Cadence;
     }
 
     delegate void NativePlaybackStateChangedHandler(NativePlaybackState state, String message);

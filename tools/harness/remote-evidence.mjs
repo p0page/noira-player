@@ -1,5 +1,6 @@
 
 import {summarizePresentation} from './presentation-timing.mjs';
+import {displayEvidence} from './display-evidence.mjs';
 
 export function hdrEvidence(lines) {
   const streams=lines.filter(l=>l.includes(' stream '));
@@ -148,14 +149,17 @@ export function resumeStartup(lines) {
 
 // Correlate every paired sample in a continuous playback interval. Endpoints
 // alone cannot detect clocks that jump together and remain on the wrong cut.
-export function coherentClocks(clocks) {
+// The presentation preference only changes the expected separation. A
+// changing offset cannot make a stalled or reversing media clock advance.
+const separation=(c,applied)=>c.audio-c.video+(applied?c.delay??0:0);
+export function coherentClocks(clocks,{applied=false}={}) {
   const first=clocks[0];
   return clocks.length>0&&clocks.every(({t,audio,video,frames},i)=>{
     const prev=clocks[i-1];
     const elapsed=(t-first.t)*10000;
     return [t,audio,video,frames].every(n=>Number.isSafeInteger(n)&&n>=0)&&
       (!prev||t>prev.t&&audio>prev.audio&&video>prev.video&&frames>prev.frames)&&
-      Math.abs(audio-video)<=2500000&&Math.abs(audio-first.audio-elapsed)<=4000000&&
+      Math.abs(separation(clocks[i],applied))<=2500000&&Math.abs(audio-first.audio-elapsed)<=4000000&&
       Math.abs(video-first.video-elapsed)<=4000000;
   });
 }
@@ -164,25 +168,25 @@ export function coherentClocks(clocks) {
 // one uninterrupted phase, allowing a video frame and 10 ms of clock granularity.
 // A fixed 50 ms floor avoids interpreting normal high-rate jitter as a fault.
 const clockSamples=8, clockSpanMs=4000, clockGapMs=1000;
-export function sustainedClockOffset(clocks,rate,minimumMs=50) {
+export function sustainedClockOffset(clocks,rate,minimumMs=50,{applied=false}={}) {
   if(!Number.isFinite(rate)||rate<=0) return;
   const limit=Math.max(minimumMs*10000,1e7/rate+100000);
   let start, longest;
   for(let i=0;i<clocks.length;i++) {
-    const c=clocks[i], prev=clocks[i-1], delta=c.audio-c.video;
+    const c=clocks[i], prev=clocks[i-1], delta=separation(c,applied);
     if(Math.abs(delta)<=limit) {
       start=undefined;
       continue;
     }
     if(start===undefined||c.t<=prev.t||c.t-prev.t>clockGapMs||c.frames<=prev.frames||
-       c.audio<=prev.audio||c.video<=prev.video||Math.sign(delta)!==Math.sign(prev.audio-prev.video))
+       c.audio<=prev.audio||c.video<=prev.video||Math.sign(delta)!==Math.sign(separation(prev,applied)))
       start=i;
     const spanMs=c.t-clocks[start].t;
     if(i-start+1>=clockSamples && spanMs>=clockSpanMs && (!longest||spanMs>longest.spanMs))
       longest={start,end:i,spanMs};
   }
   if(!longest) return;
-  const offsets=clocks.slice(longest.start,longest.end+1).map(c=>c.audio-c.video).sort((a,b)=>a-b);
+  const offsets=clocks.slice(longest.start,longest.end+1).map(c=>separation(c,applied)).sort((a,b)=>a-b);
   const n=offsets.length;
   const median=(offsets[Math.floor((n-1)/2)]+offsets[Math.floor(n/2)])/2;
   return {samples:n,spanMs:longest.spanMs,medianMs:Math.round(median/1000)/10};
@@ -191,13 +195,13 @@ export function sustainedClockOffset(clocks,rate,minimumMs=50) {
 // Keep the passive Xbox summary and the active regression gate on the same
 // thresholds. A short or interrupted recording can demonstrate an excursion
 // within a continuous subinterval but cannot clear the entire interval.
-export function clockWindowEvidence(clocks,rate) {
+export function clockWindowEvidence(clocks,rate,options) {
   const gap=clocks.some(({t},i)=>i>0&&(t<=clocks[i-1].t||t-clocks[i-1].t>clockGapMs));
   const coverage=!Number.isFinite(rate)||rate<=0?'unknown-rate':
     gap?'gapped':clocks.length<clockSamples||clocks.at(-1).t-clocks[0].t<clockSpanMs?'short':'continuous';
-  const coherent=clocks.length>=2?coherentClocks(clocks):null;
-  const sustained=sustainedClockOffset(clocks,rate);
-  const severe=sustained&&sustainedClockOffset(clocks,rate,100);
+  const coherent=clocks.length>=2?coherentClocks(clocks,options):null;
+  const sustained=sustainedClockOffset(clocks,rate,50,options);
+  const severe=sustained&&sustainedClockOffset(clocks,rate,100,options);
   const level=severe?'severe':sustained?'warning':coverage==='continuous'&&coherent?'clear':'unknown';
   return {coverage,coherent,level,...(sustained?{sustained}:{}),...(severe?{severe}:{})};
 }
@@ -214,10 +218,12 @@ function resumeClocks(lines) {
   const position=!!first&&Number.isSafeInteger(+stop?.[2])&&+stop[2]>0&&Number.isSafeInteger(ticks)&&ticks>0&&
     Math.abs(stop[2]-ticks)<=2e7&&+stop[0]<=+request[0]&&+request[0]<+first[0]&&
     Math.abs(first[2]-ticks)<=1.5e7&&Math.abs(first[3]-ticks)<=1.5e7;
-  const valid=clocks.every(r=>r.length===5&&[r[0],...r.slice(2)].every(v=>/^\d+$/.test(v)))&&
-    coherentClocks(clocks.map(([t,,video,audio,frames])=>({t:+t,video:+video,audio:+audio,frames:+frames})));
+  const paired=clocks.map(([t,,video,audio,frames,delay='0'])=>
+    ({t:+t,video:+video,audio:+audio,frames:+frames,delay:+delay}));
+  const valid=clocks.every(r=>(r.length===5||r.length===6&&/^-?\d+$/.test(r[5])&&Math.abs(+r[5])<=2500000)&&
+    [r[0],...r.slice(2,5)].every(v=>/^\d+$/.test(v)))&&coherentClocks(paired,{applied:true});
   const advancing=valid&&clocks.length>=5&&last[2]-first[2]>=1.5e7&&last[3]-first[3]>=1.5e7;
-  return {first,last,position,advancing,invalid:!!first&&!valid};
+  return {first,last,position,advancing,invalid:!!first&&!valid,paired};
 }
 
 function replayOutput({first,last,advancing},observation,numbered) {
@@ -243,6 +249,9 @@ export function summarize({run,category,lines,observation,release}) {
   const resumePosition=replay.position, resumeOutput=replayOutput(replay,observation,false);
   const resume=resumePosition&&resumeOutput;
   if(replay.invalid) issues.push('replay-clocks');
+  const replayRate=release?.replayRate??Number(stage('stream')?.[4]);
+  const replayClock=clockWindowEvidence(replay.paired,replayRate,{applied:true});
+  if(replayClock.severe) issues.push('replay-sustained-offset');
   if(!resume) incomplete.push('actual-resume');
   if(!(release?release.stops:acceptedStops(lines))) incomplete.push('stop-report');
   if(!release && !verifiedInputs(lines)) incomplete.push('page-input');
@@ -286,7 +295,16 @@ export function summarize({run,category,lines,observation,release}) {
     const m = rows.filter(r=>r[1]==='metrics' && r[0]>=start && r[0]<=end);
     const paired=m.length===q.length&&m.every((r,i)=>+r[0]===+q[i][0]);
     const clocks=paired?m.map((r,i)=>({t:+r[0],audio:+r[4],video:+q[i][2],frames:+r[2]})):[];
-    const check=clockWindowEvidence(clocks,Number(stage('stream')?.[4]));
+    const observed=(release?.first??[]).filter(c=>c.t>=start&&c.t<=end);
+    const rate=Number(stage('stream')?.[4]);
+    const raw=clockWindowEvidence(clocks,rate);
+    // Offsets are emitted with the corresponding metrics even without
+    // display feedback. Never use a setting or the last sample of a ramp.
+    const adjusted=observed.some(c=>c.delay);
+    const sameSamples=observed.length===clocks.length&&observed.every((s,i)=>
+      s.t===clocks[i].t&&s.audio===clocks[i].audio&&s.video===clocks[i].video&&s.frames===clocks[i].frames);
+    if(adjusted&&!sameSamples) incomplete.push(name+'-offset-pairing');
+    const check=adjusted&&sameSamples?clockWindowEvidence(observed,rate,{applied:true}):raw;
     // A proven four-second failure stands even when the full performance
     // recording is too short. Missing coverage alone cannot clear a run.
     if(check.severe) issues.push(name+'-sustained-offset');
@@ -305,17 +323,23 @@ export function summarize({run,category,lines,observation,release}) {
         ext.changes<elapsed/200 || ext.audibleMs<300 || ext.maxStaticMs>2000 ||
         ext.maxQuietMs>3000) incomplete.push(name+'-output');
     const segment={name,advanceMs,frames,drops,maxGapMs,p99Ms:Number(q.at(-1)[8]),...ext};
+    if(adjusted&&sameSamples) {
+      segment.rawClock=raw;
+      segment.adjustedClock=check;
+    }
     if(!check.coherent) issues.push(name+'-clocks');
     if(check.sustained) segment.sustained=check.severe??check.sustained;
     if ( Number(m.at(-1)[3])<=Number(m[0][3]) || frames<elapsed/100 ||
         q.some(r=>r.at(-1)!=='Playing')) issues.push(name+'-continuity');
     if (name==='seek' && (!Number.isFinite(Number(stage('seek')?.[2])) ||
         Math.abs(q[0][2]-stage('seek')[2]-100000000)>20000000)) issues.push('seek-target');
-    const presentation=summarizePresentation((release?.first??[]).filter(c=>c.t>=start&&c.t<=end));
+    const presentation=summarizePresentation(observed);
     if(presentation) segment.presentation=presentation;
+    segment.displayEvidence=displayEvidence(observed,release?.mode);
     segments.push(segment);
   }
   return {run,category,resume,resumePosition,resumeOutput,resumeToSampleMs,dv5Path,status:issues.length?'fail':incomplete.length?'unverified':'pass',issues,incomplete,
+    ...(replay.paired.some(c=>c.delay)?{replayClock:{raw:clockWindowEvidence(replay.paired,replayRate),adjusted:replayClock}}:{}),
     stream:stage('stream')?.slice(2).join(' '),display:stage('display')?.slice(2).join(' '),
     startupToSampleMs:time('metrics')-time('play-click'),seekMs:time('seek-complete')-time('seek'),
     seekCommandMs:time('seek-complete')-time('seek-start'),seekRecoveryMs:Number(landing.recovery),

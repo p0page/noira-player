@@ -8,6 +8,7 @@ import {readFileSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
+import {displayEvidence} from './display-evidence.mjs';
 
 const root = process.argv[2];
 const helper = join(root, 'native-helper/NativePlaybackGraphHeadlessSmokeTests.exe');
@@ -77,11 +78,19 @@ async function checkRecovery(delayMs) {
       line.split(' ').slice(1).map(Number)));
     for(const sample of tail) assert.equal(applied.get(sample.ms),delayMs*10000);
   }
-  const worstMs = Math.max(...tail.map(s=>Math.abs(s.audio-s.video+delayMs)));
+  assert.ok(tail.every(s=>(s.delayMs??0)===delayMs));
+  const residuals=tail.map(s=>s.audio-s.video+delayMs);
+  const worstMs=Math.max(...residuals.map(Math.abs));
+  const sorted=residuals.slice().sort((a,b)=>a-b);
+  const medianMs=(sorted[(sorted.length-1)>>1]+sorted[sorted.length>>1])/2;
   const presentation=summarizePresentation(tail);
   assert.ok(presentation?.submitted>0, 'no presentation telemetry after recovery');
   assert.equal(presentation.appliedDelayMs,delayMs);
+  const early=samples.filter(s=>s.queued&&s.audio>=gapMs+2000&&s.audio<gapMs+3500);
+  const earlyWorstMs=early.length?Math.max(...early.map(s=>Math.abs(s.audio-s.video+(s.delayMs??0)))):null;
   console.log(JSON.stringify({gapMs,delayMs,stallMs:+fields.maxFrameGapMs,worstMs,presentation,
+    clock:{samples:tail.length,spanMs:tail.at(-1).ms-tail[0].ms,medianMs,earlyWorstMs},
+    displayEvidence:displayEvidence(tail,{surface:'offscreen',rate:+fields.sourceFrameRate}),
     last:{audio:last.audio,video:last.video,frames:last.frames}}));
   assert.ok(worstMs < 100);
   assert.ok(Math.abs(last.audio-duration*1000) < 5);

@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { digest } from './identity.mjs';
 import { summarizePresentation } from './presentation-timing.mjs';
+import {displayEvidence} from './display-evidence.mjs';
 import { recoveryWindows, stability } from './emby-endurance.mjs';
 import { continuityLimits } from './baseline.mjs';
 
@@ -114,6 +115,7 @@ export function summarize(e) {
     frames:m.renderedVideoFrames,drops:m.droppedVideoFrames,maxGapMs:m.maxFrameGapMs,
     p99GapMs:m.renderIntervalMsP99,driftP99Ms:m.audioVideoDriftMsP99,
     ...(presentation?{presentation}:{}),
+    displayEvidence:displayEvidence(samples,{surface:'offscreen',rate:m.sourceFrameRate}),
     videoMs:ms(m.videoPositionTicks),audioMs:ms(m.audioClockTicks),
     tailFreezeMs:last?Math.round(m.observedSampleWallClockDurationMs-last.ms):samples.length?0:null,
     maxSnapshotWaitMs:samples.length?Math.max(...samples.map(s=>s.snapshotWaitMs)):null,

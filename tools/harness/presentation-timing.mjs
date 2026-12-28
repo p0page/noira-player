@@ -3,11 +3,30 @@
 // buffer count, media frame rate or a successful Present call.
 import {readFileSync} from 'node:fs';
 
-const fields=JSON.parse(readFileSync(new URL('../../contracts/playback-diagnostics.json',import.meta.url)))
-  .events.presentation;
+const {presentation:fields,cadence:cadenceFields}=JSON.parse(readFileSync(
+  new URL('../../contracts/playback-diagnostics.json',import.meta.url))).events;
 const uint=s=>/^\d+$/.test(s)&&Number.isSafeInteger(+s);
 const decimal=s=>/^-?\d+(?:\.\d{1,3})?$/.test(s)&&Number.isFinite(+s)&&Math.abs(+s)<=Number.MAX_SAFE_INTEGER;
 export const validMode=s=>decimal(s)&&+s>0&&+s<=1000;
+
+export function parseCadence(args) {
+  if(args.length!==cadenceFields.length||!args.every(uint)) return;
+  const counters=Object.fromEntries(cadenceFields.map((name,i)=>[name,+args[i]]));
+  const {generation,submitted,possible,settled,checked,irregular,conflicts,breaks,
+    pairsSettled,pairConflicts,singleRefresh,twoRefresh,threeRefresh,overThree}=counters;
+  const pairs=singleRefresh+twoRefresh+threeRefresh+overThree;
+  if(!generation||possible>Math.max(0,submitted-2)||settled>possible||checked+conflicts>settled||
+      irregular>checked||breaks>Math.max(0,submitted-1)||possible+breaks>submitted) return;
+  if(pairsSettled>Math.max(0,submitted-1)||pairs+pairConflicts>pairsSettled||
+      settled>Math.max(0,pairsSettled-1)||checked>Math.max(0,pairs-1)||conflicts>2*pairConflicts) return;
+  return counters;
+}
+
+function attachCadence(p,c) {
+  if(c&&c.generation===p.generation&&c.submitted===p.submitted&&c.checked<=Math.max(0,p.matched-2)&&
+      c.singleRefresh+c.twoRefresh+c.threeRefresh+c.overThree+c.pairConflicts<=Math.max(0,p.matched-1))
+    p.cadence=c;
+}
 
 export function parsePresentation(args) {
   if(args.length!==fields.length||!args.slice(0,7).every(uint)||!args.slice(7).every(decimal)) return;
@@ -39,7 +58,12 @@ export function presentationAt(events,index) {
   const prefix=events[index+delta];
   if(prefix?.name!=='presentation'||!adjacent(prefix,delta)) return;
   const p=parsePresentation(prefix.args);
-  if(p) return {...p,delayMs:delay/10000};
+  if(p) {
+    const cadence=events[index+delta-1];
+    if(cadence?.name==='cadence'&&adjacent(cadence,delta-1))
+      attachCadence(p,parseCadence(cadence.args));
+    return {...p,delayMs:delay/10000};
+  }
 }
 
 export function labPresentation(line, sample) {
@@ -51,6 +75,7 @@ export function labPresentation(line, sample) {
     const p=parsePresentation(args);
     if(p) sample.presentation={...p,delayMs:sample.delayMs??0};
   }
+  if(kind==='labCadence'&&sample.presentation) attachCadence(sample.presentation,parseCadence(args));
 }
 
 const median=values=>{
@@ -59,7 +84,7 @@ const median=values=>{
   return +((values[Math.floor((values.length-1)/2)]+values[Math.floor(values.length/2)])/2).toFixed(3);
 };
 
-const epochChanged=(prev,p)=>p.generation!==prev.generation || p.queueLimit!==prev.queueLimit ||
+export const epochChanged=(prev,p)=>p.generation!==prev.generation || p.queueLimit!==prev.queueLimit ||
   p.delayMs!==prev.delayMs || p.submitted<prev.submitted || p.matched<prev.matched || p.estimated<prev.estimated;
 
 // Use only the last continuous observation epoch. The native counters are

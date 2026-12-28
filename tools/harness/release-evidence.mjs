@@ -1,9 +1,10 @@
 // Bind app-emitted facts to the actual process. The script's expected values never enter Noira.
 import { readFileSync } from 'node:fs';
 import { digest } from './identity.mjs';
-import { coherentClocks, summarize, windowEvidence } from './remote-evidence.mjs';
+import { clockWindowEvidence, coherentClocks, summarize, windowEvidence } from './remote-evidence.mjs';
 import { hostname } from 'node:os';
-import { parsePresentation, presentationAt, summarizePresentation, validMode } from './presentation-timing.mjs';
+import { parseCadence, parsePresentation, presentationAt, summarizePresentation, validMode } from './presentation-timing.mjs';
+import {displayEvidence} from './display-evidence.mjs';
 
 const schema=JSON.parse(readFileSync(new URL('../../contracts/playback-diagnostics.json',import.meta.url)));
 const endpoint=value=>new URL(value).href.replace(/\/+$/,'');
@@ -46,11 +47,13 @@ function diagnosticGroups(lines,version,expected,acceptLaunch) {
     if(![time,pid,seq,open].every(num)||+pid<=0||!/^([0-9a-f]{32})$/.test(nonce)||
        !Object.hasOwn(schema.events,name)||schema.events[name].length!==args.length) return;
     if(name==='presentation'&&!parsePresentation(args)) return;
+    if(name==='cadence'&&!parseCadence(args)) return;
     if(name==='app-unhandled'&&(+open!==0||!/^(?:unknown|[0-9A-F]{8})$/.test(args[0]))) return;
     if(name==='playback-failed'&&(!+open||!['timeout','read','other'].includes(args[0]))) return;
     if(name==='output-mode'&&!validMode(args[0])) return;
     if(name==='av-offset'&&(!/^-?\d+$/.test(args[0])||Math.abs(+args[0])>2500000)) return;
     const event={t:+time,pid:+pid,nonce,seq:+seq,id:+open,name,args};
+    if(previous?.name==='av-offset'&&(name!=='metrics'||event.id!==previous.id||event.t!==previous.t)) return;
     if(name==='launch'){
       if(!acceptLaunch(event,groups.length)||event.seq!==1||event.id||
          args[0]!==version||groups.some(group=>group[0].nonce===nonce)) return;
@@ -62,7 +65,7 @@ function diagnosticGroups(lines,version,expected,acceptLaunch) {
     groups.at(-1).push(event);
     previous=event;
   }
-  if(groups.length===expected) return groups;
+  if(previous?.name!=='av-offset'&&groups.length===expected) return groups;
 }
 const numBig=s=>/^\d{15,20}$/.test(String(s));
 const active=(row,login,url)=>row?.args[0]===tag(row,endpoint(url))&&row.args[1]===tag(row,login.username);
@@ -112,8 +115,10 @@ function samples(group) {
     const event=group[i], q=group[i+1];
     if(event.name!=='metrics') continue;
     if(q?.name!=='quality'||event.t!==q.t||!event.args.every(num)||!num(q.args[0])) return [];
+    const offset=group[i-1];
+    const delay=offset?.name==='av-offset'?+offset.args[0]:0;
     clocks.push({t:event.t,audio:+event.args[2],video:+q.args[0],frames:+event.args[0],state:q.args.at(-1),
-      presentation:presentationAt(group,i)});
+      delay,presentation:presentationAt(group,i)});
   }
   return clocks;
 }
@@ -141,7 +146,7 @@ export function interruptedPosition(app,login,target,now=Date.now()) {
   const actions=app.actions?.filter(a=>a.t<=start.t);
   if(!sequence(actions,['play-click','seek-right','seek-right','seek-left'])) return;
   const preceding=samples(rows.filter(e=>e.id===1&&e.seq>open.seq&&e.seq<origin.seq)).slice(-3);
-  if(preceding.length<3||!coherentClocks(preceding)) return;
+  if(preceding.length<3||!coherentClocks(preceding,{applied:true})) return;
   const last=preceding.at(-1);
   if(!last||last.state!=='Playing'||last.audio<=0||!num(origin.args[0])||origin.t-last.t>=1000||
      now<start.t||now-last.t>=30*60*1000||Math.abs(last.audio-Number(origin.args[0]))>2e7) return;
@@ -167,7 +172,7 @@ export function firstStopPosition(app,login,target,expectedTicks) {
   const first=rows.filter(e=>e.id===1), stop=first.find(e=>e.name==='stop-report');
   const returned=first.find(e=>e.name==='returned'), clocks=samples(first);
   const last=clocks.at(-1), tail=clocks.slice(-3);
-  if(!returned||tail.length<3||tail.some(s=>s.state!=='Playing')||!coherentClocks(tail)||
+  if(!returned||tail.length<3||tail.some(s=>s.state!=='Playing')||!coherentClocks(tail,{applied:true})||
      !atPosition(clocks[0],expectedTicks)||last.t>Math.min(stop.t,returned.t)||last.audio<=expectedTicks||
      Math.abs(app.actions.find(a=>a.action==='back').t-last.t)>2000) return;
   return last.audio;
@@ -176,6 +181,14 @@ export function firstStopPosition(app,login,target,expectedTicks) {
 function atPosition(sample,ticks,tolerance=2e7) {
   return Number.isSafeInteger(ticks)&&ticks>=0&&Math.abs(sample.audio-ticks)<=tolerance&&
     Math.abs(sample.video-ticks)<=tolerance;
+}
+
+function displayMode(rows,id) {
+  const group=rows.filter(e=>e.id===id);
+  const unique=values=>new Set(values).size===1?values[0]:null;
+  return {surface:'desktop',
+    modeHz:unique(group.filter(e=>e.name==='output-mode').map(e=>+e.args[0])),
+    rate:unique(group.filter(e=>e.name==='stream').map(e=>+e.args[2]))};
 }
 
 // Check UI, authorization and the new stream for each direction independently.
@@ -188,10 +201,11 @@ export function roundTrip(rows,actions,login,observation){
   if(!replay) return missing('route-replay');
   const replayClocks=samples(rows.filter(e=>e.id===2)).filter(s=>s.state==='Playing');
   if(replayClocks.length<5) return missing('route-replay-samples');
-  if(!coherentClocks(replayClocks)||!atPosition(replayClocks[0],+replay.args[4],1.5e7))
+  const replayClock=clockWindowEvidence(replayClocks,displayMode(rows,2).rate,{applied:true});
+  if(!replayClock.coherent||replayClock.severe||!atPosition(replayClocks[0],+replay.args[4],1.5e7))
     return failure('route-replay-clock');
   let previous=replayClocks.at(-1);
-  const presentation=[];
+  const presentation=[],observations=[];
   for(const id of [3,4]){
     const url=id===3?login.alternate:login.serverUrl;
     const group=rows.filter(e=>e.id===id);
@@ -207,16 +221,20 @@ export function roundTrip(rows,actions,login,observation){
     const first=clocks[0],last=clocks.at(-1);
     if(!previous||!first||clocks.length<5||last.t-first.t<1900) return missing('route-clock-samples');
     const ticks=+open.args[4], delta=ticks-previous.audio;
+    const mode=displayMode(rows,id);
+    const adjustedClock=clockWindowEvidence(clocks,mode.rate,{applied:true});
     if(previous.t>=open.t||delta< -2e6||delta>(open.t-previous.t)*10000+2e6||
-       !coherentClocks(clocks)||!atPosition(first,ticks)||last.audio<=previous.audio)
+       !adjustedClock.coherent||adjustedClock.severe||!atPosition(first,ticks)||last.audio<=previous.audio)
       return failure('route-clock');
     previous=last;
     const signal=windowEvidence(observation.data,first.t,last.t);
     if(signal.changes<10 || signal.videoGapMs>=250 || signal.audibleMs<100) return missing('route-output');
     const timing=summarizePresentation(clocks);
+    observations.push({direction:id===3?'outbound':'home',...displayEvidence(clocks,mode),
+      ...(clocks.some(s=>s.delay)?{rawClock:clockWindowEvidence(clocks,mode.rate),adjustedClock}:{})});
     if(timing) presentation.push({direction:id===3?'outbound':'home',...timing});
   }
-  return {status:'pass',roundTrip:true,...(presentation.length?{presentation}:{})};
+  return {status:'pass',roundTrip:true,observations,...(presentation.length?{presentation}:{})};
 }
 
 // Preserve the existing detector's timeline vocabulary. Only translate observations
@@ -260,7 +278,7 @@ export function assessPlayback({app,login,target,category,scenario,observation,r
   const lines=[];
   const add=(t,event)=>lines.push(t+' '+event);
   // No raw account, route, item tags, launch nonce or UI text in persisted artifacts.
-  const allowed=new Set(['presentation','av-offset','output-mode','quality','metrics','stream','display',
+  const allowed=new Set(['cadence','presentation','av-offset','output-mode','quality','metrics','stream','display',
     'memory','rgb-shader-scale','paused','resume',
     'seek-start','seek-complete','landing','seek-timing','returned']);
   for(const e of rows){
@@ -276,13 +294,15 @@ export function assessPlayback({app,login,target,category,scenario,observation,r
   for(const a of actions) if(['play-click','pause','return-focus','subtitle-initial-off','subtitle-on','subtitle-off'].includes(a.action))
     add(a.t,a.action);
   add(returned[0].t,'replay '+stop);
-  for(const s of replay) add(s.t,'replay-clock '+s.video+' '+s.audio+' '+s.frames);
+  for(const s of replay) add(s.t,'replay-clock '+s.video+' '+s.audio+' '+s.frames+(s.delay?' '+s.delay:''));
   lines.sort((a,b)=>parseInt(a)-parseInt(b));
-  const {run:attempt,...summary}=summarize({run,category,lines,observation,release:{stops,detailPath,first}});
+  const mode=displayMode(rows,1);
+  const replayMode=displayMode(rows,2);
+  const {run:attempt,...summary}=summarize({run,category,lines,observation,release:{stops,detailPath,first,mode,replayRate:replayMode.rate}});
   const replayPresentation=summarizePresentation(replay);
   if(replayPresentation) summary.replayPresentation=replayPresentation;
-  const modes=new Set(rows.filter(e=>e.id===1&&e.name==='output-mode').map(e=>+e.args[0]));
-  if(modes.size===1) summary.modeRefreshHz=[...modes][0];
+  summary.replayDisplayEvidence=displayEvidence(replay,replayMode);
+  if(mode.modeHz) summary.modeRefreshHz=mode.modeHz;
   const route=login.alternate?roundTrip(rows,actions,login,observation):null;
   const changes=rows.filter(r=>r.name==='subtitle-switch').map(e=>+e.args[0]);
   const audio=find('audio-switch');

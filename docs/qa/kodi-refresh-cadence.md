@@ -1,6 +1,6 @@
 # Xbox 保持刷新率后，Kodi 怎样处理电影节奏
 
-[Noira 的实机队列实验](xbox-av-queue-study.md) · [两款播放器的时钟与延迟计算](xbox-av-timing-study.md)
+[Noira 的实机队列实验](xbox-av-queue-study.md) · [两款播放器的时钟与延迟计算](xbox-av-timing-study.md) · [Xbox 选帧策略实测](xbox-refresh-selection.md) · [Noira 正式调度](refresh-alignment-release.md)
 
 **限制排队能缩短画面到达时间，不能让每个电影帧在 59.94 Hz 屏幕上停留一样久。** Kodi 21.3 的 Windows DXVA 路径明确处理 3:2 重复显示。相同输入帧、相同输出场和处理参数不变时，直接复用上次已处理的图像，省去重复的视频处理。这条路径用重复显示适配刷新率，不插入新的运动画面。见[输出速率](https://github.com/xbmc/xbmc/blob/a3a448d26b8d560a65655dab2cd122994dc4e146/xbmc/cores/VideoPlayer/VideoRenderers/HwDecRender/DXVAHD.cpp#L181-L184)和[处理结果复用](https://github.com/xbmc/xbmc/blob/a3a448d26b8d560a65655dab2cd122994dc4e146/xbmc/cores/VideoPlayer/VideoRenderers/HwDecRender/DXVAHD.cpp#L418-L440)。
 

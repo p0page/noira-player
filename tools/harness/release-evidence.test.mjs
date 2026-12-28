@@ -114,6 +114,88 @@ test('Release separates displayed-frame timing from raw clock continuity and rep
   }
 });
 
+test('the Release reader carries paired display evidence through seek, replay and both routes',()=>{
+  const f=fixture();
+  let i=0;
+  const rows=f.events.flatMap(([t,id,s])=>{
+    if(s.startsWith('stream ')) return [[t,id,'output-mode 59.940'],[t,id,s.replace('30.000','23.976')]];
+    if(!s.startsWith('metrics ')) return [[t,id,s]];
+    const n=100+12*i, lead=t<32000?120:-100;
+    const counts=[id,n,n-2,n-3,n-5,1+i,1,0,n-2,1,0,48+6*i,49+6*i,0];
+    i++;
+    return [[t,id,'cadence '+counts.join(' ')],
+      [t,id,'presentation '+[id,1,n,n-1,n-2,32,32,59.94,11,12,40,lead].join(' ')],
+      ...(lead<0?[[t,id,'av-offset 1000000']]:[]),[t,id,s]];
+  });
+  f.app.lines=trace(rows);
+  const {release}=assessPlayback(f);
+  assert.equal(release.status,'pass');
+  for(const [i,phase] of release.segments.entries()) {
+    const e=phase.displayEvidence;
+    assert.equal(e.sync.state,'measured');
+    assert.equal(e.sync.residualMs,i?0:120);
+    assert.equal(e.sync.sustained.leadMs,i?null:120);
+    assert.equal(e.cadence.holds.p99Refreshes,'3');
+    assert.equal(e.cadence.ratePct,8.333);
+  }
+  assert.equal(release.replayDisplayEvidence.sync.residualMs,0);
+  assert.deepEqual(release.route.observations.map(r=>r.sync.state),['partial','partial']);
+  assert.ok(release.route.observations.every(r=>r.cadence.holds.checked>0));
+  f.app.lines=trace(rows.map(([t,id,s])=>[t,id,s.replace(/^cadence [0-9]+ /,'cadence invalid ')]));
+  assert.equal(assessPlayback(f).release.status,'unverified');
+});
+
+test('Release scores the applied per-sample offset independently of direct display availability',()=>{
+  function check(raw,delay,stale=false) {
+    const f=fixture();
+    let i=0;
+    f.app.lines=trace(f.events.flatMap(([t,id,s])=>{
+      if(id!==1||t<33010||t>43010||!s.startsWith('metrics '))return [[t,id,s]];
+      const fields=s.split(' '),value=delay(i++);
+      fields[3]=String(+fields[3]+raw(value)*10000);
+      return [[t-Number(stale),id,'av-offset '+value*10000],[t,id,fields.join(' ')]];
+    }));
+    return assessPlayback(f).release;
+  }
+  for(const sign of [-1,1]) {
+    const delay=()=>sign*125;
+    const correct=check(d=>-d,delay);
+    assert.equal(correct.status,'pass');
+    assert.equal(correct.segments[1].adjustedClock.level,'clear');
+    assert.equal(correct.segments[1].rawClock.level,'severe');
+    const missed=check(()=>0,delay);
+    assert.deepEqual(missed.issues,['resume-sustained-offset']);
+    assert.equal(missed.segments[1].sustained.medianMs,sign*125);
+    assert.equal(check(d=>-d,i=>sign*Math.min(175,15+i*10)).status,'pass');
+    assert.equal(check(d=>-d,delay,true).status,'unverified');
+  }
+});
+
+test('replay and line changes only apply the paired delay to separation',()=>{
+  function trial(raw,delay,ids){
+    const f=fixture();
+    f.app.lines=trace(f.events.flatMap(([t,id,s])=>{
+      if(!ids.includes(id)||!s.startsWith('quality ')) return [[t,id,s]];
+      return [[t,id,s.replace(/^quality (\d+)/,(_,v)=>'quality '+(+v-raw*10000))]];
+    }).flatMap(([t,id,s])=>ids.includes(id)&&s.startsWith('metrics ')?
+      [[t,id,'av-offset '+delay*10000],[t,id,s]]:[[t,id,s]]));
+    return assessPlayback(f).release;
+  }
+  for(const sign of [1,-1]){
+    const r=trial(260*sign,-250*sign,[2,3,4]);
+    assert.equal(r.status,'pass');
+    assert.equal(r.replayClock.raw.level,'severe');
+    assert.equal(r.replayClock.adjusted.level,'clear');
+    assert.equal(r.route.status,'pass');
+    assert.ok(r.route.observations.every(e=>!e.rawClock.coherent&&e.adjustedClock.coherent));
+    const failed=trial(0,125*sign,[2]);
+    assert.equal(failed.status,'fail');
+    assert.ok(failed.issues.includes('replay-sustained-offset'));
+    const badRoute=trial(150*sign,125*sign,[3,4]);
+    assert.equal(badRoute.route.status,'fail');
+  }
+});
+
 test('advancing Release clocks with zero drops still expose persistent lip-sync offsets',()=>{
   // Model a 23.976 fps source. The old 250 ms continuity check accepts both
   // offsets even when they persist for the entire phase.

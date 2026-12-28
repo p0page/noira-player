@@ -12,7 +12,7 @@ namespace winrt::NoiraPlayer::Native::implementation
 {
     using namespace std::chrono_literals;
     constexpr size_t MinimumQueuedAudioBuffers = 12;
-    constexpr int64_t SeekPrerollToleranceTicks = 500000;
+    constexpr int64_t SeekPrerollToleranceTicks = VideoPreroll::ToleranceTicks;
     constexpr uint32_t MaxDroppedVideoFramesPerPass = 4;
     constexpr uint32_t MaxSeekPrerollDroppedVideoFramesPerPass = 300;
     constexpr uint32_t MaxVideoFramesBeforeAudioPrime = 90;
@@ -86,7 +86,8 @@ namespace winrt::NoiraPlayer::Native::implementation
           m_hdrOutputChanged(std::move(hdrOutputChanged)),
           m_videoRenderer(deviceResources),
           m_subtitleRenderer(deviceResources),
-          m_presentationTiming(PresentationFrequency())
+          m_presentationTiming(PresentationFrequency()),
+          m_filmPacing(PresentationFrequency())
     {
     }
 
@@ -232,6 +233,8 @@ namespace winrt::NoiraPlayer::Native::implementation
             m_preferredVideoFrameRate = request.VideoFrameRate > 0.0
                 ? request.VideoFrameRate
                 : (sourceVideo ? sourceVideo->FrameRate : 0.0);
+            m_filmRate = sourceVideo && FilmRefreshPacing::Supports(
+                sourceVideo->FrameRate, m_preferredVideoFrameRate);
             m_hasSeenVideoFrameColor = false;
             m_requestedHdrOutput = false;
             m_hdrOutputActive = false;
@@ -264,7 +267,8 @@ namespace winrt::NoiraPlayer::Native::implementation
             auto const transportBytesBeforeFirstFrame = m_mediaSource.TransportBytesRead();
             auto const transportCallsBeforeFirstFrame = m_mediaSource.TransportCallSnapshot();
             auto const firstFrameStartedAt = std::chrono::steady_clock::now();
-            if (!RenderNextFrame() || (!m_renderedVideoFrameCount && !m_pendingVideoFrame && !m_videoPrerollTargetTicks))
+            if (!RenderNextFrame(VideoPass::Open) ||
+                (!m_renderedVideoFrameCount && !m_pendingVideoFrame && !m_videoPrerollTargetTicks))
                 throw winrt::hresult_error(E_FAIL, L"Playback ended before the first video frame.");
             m_qualityMetrics.NativeFirstFrameDurationMs =
                 std::chrono::duration<double, std::milli>(
@@ -455,7 +459,7 @@ namespace winrt::NoiraPlayer::Native::implementation
 
         auto const prerollRenderStartedAt = std::chrono::steady_clock::now();
         SetVideoPrerollTarget(positionTicks);
-        RenderNextFrame(true);
+        RenderNextFrame(VideoPass::Seek);
         timing.PrerollRenderDurationMs = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - prerollRenderStartedAt).count();
         m_stateChanged.notify_all();
@@ -526,6 +530,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         });
 
         auto shouldResumeAudio = !m_paused;
+        auto const audioAnchor = AudioSwitchAnchor();
         m_videoLateness.Reset();
         ResetPresentationTiming();
         m_audioRenderer.Stop();
@@ -537,7 +542,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             std::chrono::duration<double, std::milli>(quiescedAt - acquiredAt).count();
         auto const packetCache = m_mediaSource.SwitchPacketCacheSnapshot(
             audioStreamIndex,
-            m_positionTicks,
+            audioAnchor,
             true);
         auto const useSwitchPacketCache = packetCache.HasCoverage;
         timing.PacketCacheHit = packetCache.HasCoverage;
@@ -547,7 +552,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         if (!useSwitchPacketCache)
         {
             auto const seekStartedAt = std::chrono::steady_clock::now();
-            m_videoDecoder.Seek(m_positionTicks);
+            m_videoDecoder.Seek((std::min)(m_positionTicks, audioAnchor));
             m_subtitleDecoder.Flush();
             m_subtitleRenderer.ClearCue();
             SetVideoPrerollTarget(m_positionTicks);
@@ -565,7 +570,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             throw winrt::hresult_error(E_FAIL, L"Requested audio stream was not selected.");
         }
 
-        m_audioDecoder.Flush(m_positionTicks);
+        m_audioDecoder.Flush(audioAnchor);
         auto const decoderOpenedAt = std::chrono::steady_clock::now();
         timing.DecoderOpenDurationMs =
             std::chrono::duration<double, std::milli>(decoderOpenedAt - decoderStartedAt).count();
@@ -623,7 +628,8 @@ namespace winrt::NoiraPlayer::Native::implementation
         });
 
         auto const previousText = m_externalSubtitleText;
-        auto resumePositionTicks = m_positionTicks;
+        auto const resumePositionTicks = m_positionTicks;
+        auto const audioAnchor = AudioSwitchAnchor();
         auto useSwitchPacketCache = false;
         SubtitleSwitchOperations operations;
         operations.DisableSelection = [this, &timing]
@@ -668,7 +674,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         {
             return !useSwitchPacketCache;
         };
-        operations.SeekVideo = [this, resumePositionTicks, &timing, &useSwitchPacketCache]
+        operations.SeekVideo = [this, resumePositionTicks, audioAnchor, &timing, &useSwitchPacketCache]
         {
             if (useSwitchPacketCache)
             {
@@ -681,19 +687,19 @@ namespace winrt::NoiraPlayer::Native::implementation
             ResetAudioAheadWait();
             ResetVideoClock();
             m_audioRenderer.Flush();
-            m_videoDecoder.Seek(resumePositionTicks);
+            m_videoDecoder.Seek((std::min)(resumePositionTicks, audioAnchor));
             SetVideoPrerollTarget(resumePositionTicks);
             timing.SeekDurationMs += std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - startedAt).count();
         };
-        operations.FlushAudioDecoder = [this, resumePositionTicks, &timing, &useSwitchPacketCache]
+        operations.FlushAudioDecoder = [this, audioAnchor, &timing, &useSwitchPacketCache]
         {
             if (useSwitchPacketCache)
             {
                 return;
             }
             auto const startedAt = std::chrono::steady_clock::now();
-            m_audioDecoder.Flush(resumePositionTicks);
+            m_audioDecoder.Flush(audioAnchor);
             timing.QuiesceDurationMs += std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - startedAt).count();
         };
@@ -721,7 +727,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         {
             if (m_subtitleDecoder.IsOpen() && !useSwitchPacketCache)
             {
-                RenderNextFrame(true);
+                RenderNextFrame(VideoPass::Seek);
             }
             else
             {
@@ -749,6 +755,20 @@ namespace winrt::NoiraPlayer::Native::implementation
         }
 
         throw winrt::hresult_error(E_UNEXPECTED, L"Subtitle switch returned an unknown result.");
+    }
+
+    // With a presentation offset, video PTS is deliberately ahead of or
+    // behind audio. Rebuild each stream at its own position, reading from
+    // the earlier one if we must seek the demuxer. Preserve zero-delay
+    // switch behavior and the current ramp on both cache paths.
+    int64_t PlaybackGraph::AudioSwitchAnchor() noexcept
+    {
+        if (!m_presentationOffset.AppliedTicks()) return m_positionTicks;
+        // Another selection can arrive while paused, before the replacement
+        // voice has any samples. Keep the last live anchor until it does.
+        if (auto ticks = m_audioRenderer.CurrentPositionTicks())
+            m_audioRestartTicks = ticks;
+        return m_audioRestartTicks.value_or(CurrentPositionTicks());
     }
 
     int64_t PlaybackGraph::CurrentPositionTicks() const noexcept
@@ -1221,8 +1241,9 @@ namespace winrt::NoiraPlayer::Native::implementation
         }
     }
 
-    bool PlaybackGraph::RenderNextFrame(bool synchronousPreroll)
+    bool PlaybackGraph::RenderNextFrame(VideoPass pass)
     {
+        auto const synchronousPreroll = pass == VideoPass::Seek;
         ++m_renderPassCount;
         ++m_qualityMetrics.RenderPasses;
         auto primeAudio = [&]
@@ -1232,13 +1253,13 @@ namespace winrt::NoiraPlayer::Native::implementation
         // Seek resets the pass counter and holds the audio clock. Feed the HEVC
         // device while the same demuxer queues audio. Prime in full before the
         // landing frame, on EOF, or after bounded video work for a very long GOP.
-        // Keep normal playback, subtitle redraws, startup and packet replay unchanged.
-        auto const hardwareSeek = synchronousPreroll && m_renderPassCount == 1 &&
-            m_videoPrerollTargetTicks && !m_lastSeekReplaySnapshot.Hit && m_videoDecoder.UsesHardwareHevc();
-        auto pendingAudio = hardwareSeek;
-        // Keep one extra tolerance window before the earliest presentable PTS.
-        auto const discardBeforeTicks = hardwareSeek
-            ? *m_videoPrerollTargetTicks - 2 * SeekPrerollToleranceTicks : 0;
+        // A nonzero open can reduce HEVC work before the same landing PTS,
+        // but still primes audio immediately and never performs a seek refill.
+        auto preroll = m_renderPassCount == 1 && m_videoPrerollTargetTicks
+            ? VideoPreroll::ForFirstPass(pass, *m_videoPrerollTargetTicks,
+                m_videoDecoder.UsesHardwareHevc(), m_lastSeekReplaySnapshot.Hit)
+            : VideoPreroll{};
+        auto pendingAudio = preroll.Pass == VideoPass::Seek;
         if (!pendingAudio) primeAudio();
 
         auto droppedFrames = uint32_t{0};
@@ -1275,7 +1296,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                 else
                 {
                     auto decodeStartedAt = std::chrono::steady_clock::now();
-                    frame = m_videoDecoder.TryReadFrame(discardBeforeTicks);
+                    frame = m_videoDecoder.TryReadFrame(preroll);
                     decodeDurationMs = std::chrono::duration<double, std::milli>(
                         std::chrono::steady_clock::now() - decodeStartedAt).count();
                 }
@@ -1292,6 +1313,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                     }
                     else if (m_audioDecoder.IsOpen())
                     {
+                        m_filmPacing.Reset();
                         ++m_audioStarvedPassCount;
                         ++m_qualityMetrics.AudioStarvedPasses;
                     }
@@ -1329,6 +1351,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             }
             if (beforeTarget)
             {
+                m_filmPacing.Reset();
                 m_pendingVideoFrame.reset();
                 ++droppedFrames;
                 ++m_droppedVideoFrameCount;
@@ -1347,6 +1370,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                     L" frame=" + std::to_wstring(frame.PositionTicks) +
                     L" dropped=" + std::to_wstring(m_seekPrerollDroppedVideoFrameCount));
                 m_videoPrerollTargetTicks.reset();
+                if (pass == VideoPass::Open) preroll = {};
             }
 
 #ifdef NOIRA_ENABLE_DV5
@@ -1364,12 +1388,19 @@ namespace winrt::NoiraPlayer::Native::implementation
             auto audioPosition = m_audioRenderer.CurrentPositionTicks();
             auto const decisionQpc = PresentationQpc();
             bool observeAudio = false;
-            int64_t delayTicks{};
+            bool alignRefresh = false;
+            // A paused, uncached subtitle switch redraws the same video
+            // position after flushing audio. It must not restart the ramp.
+            // A real seek or open has already reset the applied delay.
+            int64_t delayTicks = synchronousPreroll && m_paused
+                ? m_presentationOffset.AppliedTicks() : 0;
             if (audioPosition)
             {
                 m_positionSnapshotTicks.store(*audioPosition, std::memory_order_relaxed);
+                m_audioRestartTicks.reset();
                 ResetVideoClock();
-                auto hasQueuedAudio = m_audioRenderer.QueuedBufferCount() > 0;
+                auto const queuedAudio = m_audioRenderer.QueuedBufferCount();
+                bool const hasQueuedAudio = queuedAudio > 0;
                 // The landing frame and video-only clock retain their original
                 // PTS. Only final presentation decisions use the shifted target.
                 if (hasQueuedAudio && !synchronousPreroll && m_renderedVideoFrameCount != 0)
@@ -1378,16 +1409,23 @@ namespace winrt::NoiraPlayer::Native::implementation
                     delayTicks = m_presentationOffset.ForFrame(m_hdrOutputActive, m_preferredVideoFrameRate);
                 }
                 auto const presentationTarget = *audioPosition + delayTicks;
-                if (PlaybackFramePacing::ShouldWaitForAudio(
-                    frame.PositionTicks,
-                    presentationTarget,
-                    hasQueuedAudio))
+                // The first buffer can be nearly empty. Keep at least three
+                // more (normally 20 ms each) for the long half of a 3:2 pair.
+                // At low water preserve the original refill opportunity.
+                alignRefresh = m_filmRate && observeAudio && queuedAudio >= 4 &&
+                    m_deviceResources.FrameLatencyLimit() == 1 &&
+                    delayTicks == m_presentationOffset.AppliedTicks();
+                if (!alignRefresh) m_filmPacing.Reset();
+                auto const aligned = alignRefresh
+                    ? m_filmPacing.Wait(frame.PositionTicks, presentationTarget, decisionQpc, delayTicks)
+                    : std::nullopt;
+                if (aligned ? aligned->count() > 0 : PlaybackFramePacing::ShouldWaitForAudio(
+                    frame.PositionTicks, presentationTarget, hasQueuedAudio))
                 {
                     m_videoLateness.Reset();
-                    auto audioAheadWaitDuration = PlaybackFramePacing::AudioAheadWaitDuration(
-                        frame.PositionTicks,
-                        presentationTarget,
-                        hasQueuedAudio);
+                    auto const audioAheadWaitDuration = aligned ? *aligned :
+                        PlaybackFramePacing::AudioAheadWaitDuration(
+                            frame.PositionTicks, presentationTarget, hasQueuedAudio);
                     if (!m_audioAheadWaitStartedAt)
                     {
                         m_audioAheadWaitStartedAt = std::chrono::steady_clock::now();
@@ -1420,6 +1458,7 @@ namespace winrt::NoiraPlayer::Native::implementation
                     m_preferredVideoFrameRate) && (!m_videoDecodeWorker || m_videoDecodeWorker->Snapshot().Depth > 0);
                 if (tooLate || catchUp)
                 {
+                    m_filmPacing.Reset();
                     m_videoLateness.Reset();
                     if (catchUp) ++m_catchUpFrameCount;
                     m_pendingVideoFrame.reset();
@@ -1435,6 +1474,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             }
             else
             {
+                m_filmPacing.Reset();
                 m_videoLateness.Reset();
                 ResetAudioAheadWait();
                 if (ShouldWaitForVideoClock(frame))
@@ -1489,9 +1529,11 @@ namespace winrt::NoiraPlayer::Native::implementation
                 auto const observedAt = PresentationQpc();
                 if (observeAudio && (m_latencyAge++ % 8 == 0))
                     m_engineLatencyMs = m_audioRenderer.EngineLatencyMs();
-                m_presentationTiming.Observe({decisionQpc, submitQpc, returnQpc,
+                FrameSubmission const submission{decisionQpc, submitQpc, returnQpc,
                     observeAudio ? *audioPosition : -1, frame.PositionTicks, delayTicks,
-                    observeAudio ? m_engineLatencyMs : 0.0}, feedback, observedAt);
+                    observeAudio ? m_engineLatencyMs : 0.0};
+                if (alignRefresh) m_filmPacing.Observe(submission, feedback, observedAt);
+                m_presentationTiming.Observe(submission, feedback, observedAt);
                 if (!audioPosition)
                     m_positionSnapshotTicks.store(frame.PositionTicks, std::memory_order_relaxed);
                 if (auto elapsed = m_renderIntervalTracker.Observe(renderedAt))
@@ -1515,7 +1557,13 @@ namespace winrt::NoiraPlayer::Native::implementation
                     m_lastAudioAheadWaitEndedAt.reset();
                 }
 
-                if (!m_renderedVideoFrameCount) m_mediaSource.MarkPresented();
+                if (!m_renderedVideoFrameCount)
+                {
+#ifdef NOIRA_HEADLESS_MEDIA_TEST
+                    m_firstFrameTicksForTest = frame.PositionTicks;
+#endif
+                    m_mediaSource.MarkPresented();
+                }
                 ++m_renderedVideoFrameCount;
                 ++m_qualityMetrics.RenderedVideoFrames;
                 m_seekPresentationTracker.RecordPresentedFrame(
@@ -1533,6 +1581,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             }
             else
             {
+                m_filmPacing.Reset();
                 m_videoLateness.Reset();
             }
 
@@ -1584,9 +1633,13 @@ namespace winrt::NoiraPlayer::Native::implementation
     {
         auto submittedFrames = uint32_t{0};
         auto const refillStarted = std::chrono::steady_clock::now();
-        while (m_audioDecoder.IsOpen() &&
-            m_audioRenderer.QueuedBufferCount() < MinimumQueuedAudioBuffers)
+        while (m_audioDecoder.IsOpen())
         {
+            auto const queued = m_audioRenderer.QueuedBufferCount();
+            if (queued >= MinimumQueuedAudioBuffers) break;
+            // A successful refill can hide a short underrun from the later
+            // presentation decision. Never carry phase across that gap.
+            if (!queued) m_filmPacing.Reset();
             auto frame = m_audioDecoder.TryReadFrame();
             if (!frame)
             {
@@ -1657,6 +1710,7 @@ namespace winrt::NoiraPlayer::Native::implementation
 
     void PlaybackGraph::ResetPresentationTiming() noexcept
     {
+        m_filmPacing.Reset();
         m_presentationTiming.Reset();
         m_engineLatencyMs = 0;
         m_latencyAge = 0;
@@ -1666,8 +1720,12 @@ namespace winrt::NoiraPlayer::Native::implementation
     {
         ResetPresentationTiming();
         m_presentationOffset.Presented(0);
+        m_audioRestartTicks.reset();
         m_renderPassCount = 0;
         m_renderedVideoFrameCount = 0;
+#ifdef NOIRA_HEADLESS_MEDIA_TEST
+        m_firstFrameTicksForTest = -1;
+#endif
         m_decodedVideoFrameCount = 0;
         m_submittedAudioFrameCount = 0;
         m_subtitleCueRenderCount = 0;

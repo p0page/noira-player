@@ -1,5 +1,6 @@
 import {clockWindowEvidence} from '../remote-evidence.mjs';
 import {presentationAt, summarizePresentation, validMode} from '../presentation-timing.mjs';
+import {displayEvidence} from '../display-evidence.mjs';
 
 // Only after readAssistedDiagnostics has validated one complete launch.
 // A stop receipt can arrive before or after a shell return. Keep both in
@@ -47,13 +48,14 @@ export function syncWindows(lines) {
         };
         window.appliedDelayMs=middle(clocks.map(c=>c.delay));
         window.residualMs=middle(clocks.map(c=>c.audio-c.video+c.delay));
-        window.adjustedClock=clockWindowEvidence(clocks.map(c=>({...c,audio:c.audio+c.delay})),rate);
+        window.adjustedClock=clockWindowEvidence(clocks,rate,{applied:true});
       }
       const {sustained,...clock}=clockWindowEvidence(clocks,rate);
       window.clock=clock;
       if(sustained) window.sustained=sustained;
       const presentation=summarizePresentation(clocks);
       if(presentation) window.presentation=presentation;
+      window.displayEvidence=displayEvidence(clocks,{surface:'xbox',rate,modeHz:modeRefreshHz});
       if(modeRefreshHz) window.modeRefreshHz=modeRefreshHz;
       windows.push(window);
     }

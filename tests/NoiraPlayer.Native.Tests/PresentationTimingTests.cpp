@@ -41,6 +41,56 @@ namespace
 
 int main()
 {
+    // 60000 ticks/s, one refresh every 1001 ticks. Queue one frame so
+    // that feedback received during submit N belongs to frame N-1.
+    {
+        PresentationTiming film(60000);
+        const uint32_t vblank[] = {100, 102, 105, 108, 110, 113, 115, 118};
+        for (uint32_t n = 0; n < 8; ++n)
+        {
+            const auto t = int64_t(vblank[n]) * 1001;
+            const auto shown = n ? vblank[n-1] : 0u;
+            film.Observe({t-100, t-50, t+10, -1, int64_t(n) * 417083},
+                {n+1, n, shown, shown, int64_t(shown)*1001}, t+20);
+        }
+        const auto c = film.Snapshot(118*1001+30,1).Cadence;
+        assert(c.Possible == 6 && c.Settled == 5 && c.Checked == 5);
+        assert(c.Irregular == 1 && !c.Conflicts && !c.Breaks);
+        assert(c.PairsSettled == 6 && c.TwoRefresh == 3 && c.ThreeRefresh == 3);
+        assert(!c.SingleRefresh && !c.OverThree && !c.PairConflicts);
+        film.Reset();
+        assert(!film.Snapshot(120000,1).Cadence.Possible);
+    }
+    {
+        PresentationTiming film(60000);
+        // A mismatched refresh counter makes both adjacent windows unknown.
+        for (uint32_t n = 0; n < 7; ++n)
+        {
+            const auto t = 1001 * (50 + n * 2);
+            const auto refresh = 50 + n*2 + (n == 1 ? 1u : 0u);
+            const auto pts = int64_t(n + (n >= 4 ? 1 : 0)) * 417083;
+            film.Observe({t-50,t-30,t+10,-1,pts},
+                {n+1,n+1,refresh,refresh,t}, t+20);
+        }
+        const auto c = film.Snapshot(62090,1).Cadence;
+        assert(c.Possible == 3 && c.Settled == 3 && c.Breaks == 1);
+        assert(c.Conflicts == 2 && c.Checked == 1 && c.Irregular == 1);
+        assert(c.PairConflicts == 2 && c.TwoRefresh == 4 && c.PairsSettled == 6);
+    }
+    {
+        // A PTS break cannot hide a four-refresh hold in the pair counts.
+        PresentationTiming film(60000);
+        const uint32_t refresh[] = {100, 101, 105, 108};
+        for (uint32_t i = 0; i < 4; ++i)
+        {
+            const auto t = int64_t(refresh[i]) * 1001;
+            film.Observe({t-50,t-30,t+10,-1,int64_t(i + i/2)*417083},
+                {i+1,i+1,refresh[i],refresh[i],t}, t+20);
+        }
+        const auto c = film.Snapshot(108200,1).Cadence;
+        assert(!c.Checked && c.Breaks == 1 && c.PairsSettled == 3);
+        assert(c.SingleRefresh == 1 && c.ThreeRefresh == 1 && c.OverThree == 1);
+    }
     // Batch 35, run 02AH
     Replay(3, 23.976, 12, 124.698, 86.115, {
         {500000, 500796, 517789, 517797, 10, 7, 1000, 517421, -60000, 2395},

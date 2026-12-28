@@ -34,6 +34,10 @@ $since = [DateTimeOffset]::UtcNow
 
 如有 `sustained`，它描述这段里符合[持续偏移条件](../README.md#入口与证据)的最长连续区间，包含样本数、跨度和带方向的中位数。暂停、跳转或采样中断前后的数据不拼接。没有帧率或足够样本时不推断是否同步。
 
+同一次 `-IncludeSync` 还给出每段的 `displayEvidence`，详见[测试体系](../../../docs/qa/playback-test-system.md)。先看 `sync.state` 和 `cadence.state` 各自的状态。前者按同帧显示估计给出声画差、已生效补偿、残差、波动与首尾差。这里的 `sync.sustained` 以至少 4 秒的连续观测分别记录领先和落后最少持续了多少毫秒的偏差，不套用原始时钟阈值。后者只对确认的 23.976 fps 与 59.94 Hz 组合统计 2、3 刷交替。另看 `cadence.holds.overThree` 是否出现至少四刷的长停留。没有显示序列的旧包只保留原有可证实部分。
+
+普通事件仍按每个进程 2 MiB 轮转，额外的节奏记录最多占用 1 MiB，单文件最多 3 MiB，最多保留三个进程的记录。轮转后缺启动标记的日志继续拒绝判定。采集器只导出数字统计，不能用读到新字段证明用户实际看到了画面。
+
 `-IncludeSync` 同时返回最近 32 个 `transitions`，保留相对启动时间、播放编号、事件名及允许的错误类别、停止上报结果或 HRESULT。先看 `playback-failed`、`retry-begin`、`retry-open` 和下一次 `open`，再与页面卸载和引擎停止对照。手动重试也会上报旧播放停止。`stop-report accepted` 不能单独证明用户按了返回，缺少 `returned` 也无法确证进程崩溃。旧包缺少阶段事件时不要补推。详见[失败与重试判读](../../../docs/qa/hdr-retry.md#如何判断重试到哪一步)。
 
 门户清单不能证明机上文件逐字节一致，日志也不能证明手柄输入和最终画面。即使读到完整事件，结果仍为 `input=assisted`、`status=unverified`，退出码 2。缺包、权限不足、日志轮转或多次启动时查看 `reason`。完整 Windows 回归和 Xbox 辅助验证分别报告。

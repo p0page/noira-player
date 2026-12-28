@@ -60,7 +60,7 @@
 
 | 范围 | 现有入口和验证边界 |
 | --- | --- |
-| 离线基础 | 全量 .NET 与焦点策略共用一次运行，生成本轮手柄记录并在 Web 回放前后比对。原生 23 个单测与矩阵的 3 个专用测试覆盖全部 26 个 C++ 测试源。Web 还检查 TypeScript 与 Orbit 图层一致性。 |
+| 离线基础 | 全量 .NET 与焦点策略共用一次运行，生成本轮手柄记录并在 Web 回放前后比对。原生单测与矩阵专用测试共同覆盖[原生测试目录](../../tests/NoiraPlayer.Native.Tests)，数量按当前文件清单校验。Web 还检查 TypeScript 与 Orbit 图层一致性。 |
 | 焦点、布局 | `focus-logic`、`focus-native`、`focus-web`、`auth-layout` 检查策略与模拟宿主。安装包内返回后是否恢复焦点、能否继续导航由真实详情用例检查。 |
 | 账号与线路 | `routes-bridge` 在回环中覆盖现有目录、旧单账号迁移、切线持久化及过期隔离，`routes-live` 走真实协议，`routes-ui` 走正常应用和重启。 |
 | 详情与播放 | `detail-play-return`、`marked-av`、`pause`、`seek` 共用同一段实际操作，检查恢复焦点、音画、暂停时钟、三次方向键合并与首帧落点。 |
@@ -81,13 +81,28 @@
 
 ### 显示反馈
 
+[测试体系](../../docs/qa/playback-test-system.md)列出各观测所在的管线位置和适用条件。[场景表](../../docs/qa/playback-test-cases.md)和[指标表](../../docs/qa/playback-test-signals.md)由离线检测器核对覆盖。修改用例或增加指标时同步更新。
+
 `node tools/harness/measure-presentation.mjs --repeat 3 --sweep` 是可选的本机可见窗口测试。Windows 桌面保持解锁，需原生编译环境、Node、FFmpeg 的 libx265 和 dca 编码器。默认自动生成同画面的 4K PQ 与 SDR 静音短片，或同时传入 `--pq <文件> --sdr <文件>` 使用本地配对素材。默认每轮 10 秒，`--seconds` 可选 5–60，重复 1–5 轮。测试窗口会置顶但不抢焦点。不会切换桌面模式、注册应用或登录服务器。使用自己的素材时会正常播放声音。
 
 - 报告在 `artifacts/quality-run/presentation-<id>/presentation.json`。观察实际刷新率、驱动队列上限、帧号配对和估算覆盖。缺乏有效反馈时报告 `unverified` 并返回 2。测量完成只代表有证据，不能据此宣称口型或性能合格。选项 `--sweep` 在首轮 SDR 播放停止后压满同一条交换链，单列上限 1、3、1 的黑帧队列对照。
 - `--module core` 用 Xbox 记录回放时钟与帧号，`--module native` 保留离屏矩阵和断流校准。离屏的 `displayRefreshRateHz` 为软件候选，可能与桌面完全不同。驱动反馈写入 `sync.presentation`，若无匹配，保留未知。`offscreen` 即使返回成对反馈，也没有可见桌面的证据。原始时钟阈值、丢帧和恢复预算不变。只有显式要求匹配刷新率的旧用例检查媒体节奏，23.976 fps 和 59.94 Hz 已支持 2.5 倍匹配。
 - Release 分播放、恢复、跳转及再次打开分别记录。Xbox 采集加 `-IncludeSync`。报告不会把某次快照的补偿套到下一次。字段含义、时间基准和实机结果见[显示测量](../../docs/qa/presentation-timing.md)。
+- [Xbox 选帧对照](../../docs/qa/xbox-refresh-selection.md)使用专用逐帧记录。离线复算主实验用 `node tools/harness/cadence/xbox-selection.mjs <console-53 目录> 53`，独立时钟复核用 `node tools/harness/cadence/xbox-selection.mjs <console-55 目录> 55 --clock`。加 `--csv` 导出逐轮数据。两批的调度组合不同，不能拼在一起。脚本按预定顺序核对模式、样本、硬解、补偿、队列和帧反馈，不操作设备。
 - `node tools/harness/refresh-cadence.mjs --hz 59.94006 <逐帧记录>` 只用于 23.976 fps 到实测 59.94 Hz 的电影节奏。输入为实验记录，不能从普通 Release 的半秒快照或 PC 的 240 Hz 结果推算。分别报告潜在、有效、缺测、冲突和未交替窗口，冲突计入缺测。缺少有效窗口或模式不适用时退出码为 2。详见 [Xbox 交叉对照](../../docs/qa/xbox-refresh-alignment.md)。
 - [断流回归](../../docs/qa/hdr-retry.md)区分准确续传、最终失败与按钮重新打开。同时覆盖时间戳空洞内停止、暂停时连续定位和不断音推进。运行 `--module native` 与 `--module core` 时在同一工作树中依次执行，两者都会使用原生无界面测试的独占锁。
+
+普通日志保留累计次数。查看 `displayEvidence.sync` 的输出估计、实际补偿、残差、P95、波动和首尾差。单次 `measured` 只说明观测覆盖，不能保证口型准确。查看 `displayEvidence.cadence` 的连续三帧交替情况及缺测界限，另看 `cadence.holds` 的一刷到四刷以上计数、有效间隔和 P99 档位。机内实际输出模式不明、反馈过期、旧日志缺少帧序时，不使用软件候选或当前提交返回时间代填。PC 可见探针通过 [QueryDisplayConfig](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-querydisplayconfig) 对照窗口所在显示器的活动目标模式，未找到唯一目标时保留未知。
+
+离线对照用 `--phase=startup`、`--phase=steady` 分别看普通播放前两秒与稳定段。第一批还可用 `--phase=beforeSeek`、`--phase=afterSeek`、`--phase=resumed`。不要把三帧窗口与两帧实际显示间隔共用分母。使用 x64 开发者命令行，从仓库根目录将复算程序放到本机已有的 `artifacts` 目录。以下示例中 `<记录包>` 为本地解压后的脱敏记录目录。
+
+```text
+cl /nologo /EHsc /std:c++20 /W4 /WX /utf-8 /Isrc/NoiraPlayer.Native/Media tools/harness/cadence/ReplayPresentation.cpp /Fo:artifacts/ReplayPresentation.obj /Fe:artifacts/ReplayPresentation.exe
+node tools/harness/cadence/check-presentation.mjs ./artifacts/ReplayPresentation.exe "<记录包>/console-53"
+node tools/harness/cadence/check-presentation.mjs ./artifacts/ReplayPresentation.exe "<记录包>/console-55" --clock
+```
+
+逐帧复算验证每次匹配、滚动中位数、窗口与间隔计数。普通日志的半秒汇总从本轮原始记录重新采样，不能与实机发布版本新写出的日志混用。正式调度的边界和长时间仿真见 [FilmRefreshPacingTests](../../tests/NoiraPlayer.Native.Tests/FilmRefreshPacingTests.cpp)，随核心模块执行。仓库只保留历史实验的离线读取器，不包含实验选帧器或设备入口。
 
 ### 原生读取与恢复
 
@@ -102,7 +117,9 @@
 | [MKV 包边界](mkv-recovery.mjs) | 对比本地文件、无故障和限速对照。在同一视频包开头和中部断开，均须一次续传到准确字节。8 秒 24 fps 样本至少呈现 188 帧，音视频时钟均达到 7.8 秒，片尾不能冻结。原生输出下的 `mkv-<run>` 保存追踪记录 |
 | [MKV 正文超时](mkv-recovery.mjs) | 在常规采样完成后另测断点续传也超时。只允许从零和精确断点读取，禁止解复用器往回请求同一包。必须报告超时，不能误报片尾 |
 | [停供时操作](stalled-playback.mjs) | `stall-seek` 和 `stall-stop` 先同步查询片长，要求值正确且用时小于 250 ms。再分别按原有 1500 ms 门槛验证跳转、停止 |
-| [断流后音画校准](av-sync-recovery.mjs) | 停供 3.1 秒，保留视频并让音频时间戳前跳 1.5 秒。检查恢复后的多次音画采样、画面推进和片尾时钟与片源时长的一致性。1.5 秒用例先跑零补偿，再分别跑声音延后和提前 125 ms，逐个核对实际补偿和剩余偏差。也可用 `node tools/harness/av-sync-recovery.mjs <原生输出目录> <毫秒>` 单测 0、500、1500 或 10000 毫秒，0 表示只停供 |
+| [断流后音画校准](av-sync-recovery.mjs) | 原生矩阵停供 3.1 秒，保留视频，分别引入 0、500、1500、10000 ms 音频时间戳缺口。1500 ms 另测提前和延后 125 ms。六次检查各自核对补偿、剩余偏差、画面推进和片尾时钟，结果在 `extra.av-sync-recovery.measure.trials`。可用 `node tools/harness/av-sync-recovery.mjs <原生输出目录> <毫秒>` 单测一个缺口 |
+| [带补偿的换轨](switch-offset.mjs) | 0、±250 ms 各测开关包缓存。覆盖播放中换音轨、暂停连换三次音轨、暂停换内嵌字幕。等待补偿完全生效，检查时钟跳变、即时重绘、恢复推进、残差和非预卷丢帧。结果见 `extra.switch-offset.measure.trials` |
+| [HEVC 预卷](open-preroll.mjs) | 用含重排帧的长 GOP 测试七处开播，对照 ffprobe 给出的原始 PTS 逐一验证首帧和后续采样。核对非预卷丢帧、音频推进和时钟残差，记录软硬解帧数。仅软件解码时只能证明回退路径。结果见 `extra.open-preroll.measure.trials` |
 | [音轨、慢速和突发断流](../../docs/qa/playback-regressions.md) | 检查目标音轨、时钟、呈现和停止。区分恢复成功与画面连续，性能比较单独运行 |
 
 独立的 MKV 回环测试不需要真实媒体库。要让同一生成器经过真实的本地 Emby 服务，见[本地实验](../../docs/qa/local-emby-lab.md)的 `-Synthetic` 用法。无界面实验不能替代已安装应用的恢复测试。

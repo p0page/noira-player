@@ -7,6 +7,7 @@
 #include <dcomp.h>
 #include <future>
 #include <thread>
+#include <vector>
 #include <windows.h>
 #include <wrl/client.h>
 #include <winrt/base.h>
@@ -55,6 +56,17 @@ public:
         winrt::check_hresult(m_target->SetRoot(m_visual.Get()));
         winrt::check_hresult(m_composition->Commit());
         ShowWindowAsync(window, SW_SHOWNOACTIVATE);
+        m_window = window;
+        m_initialHz = ReadModeHz();
+    }
+
+    // Query the active path, not the integer desktop setting or the frame
+    // rate suggested by the offscreen policy. Clones have no single target.
+    double StableModeHz() const
+    {
+        if (!m_initialHz) return 0;
+        const auto end = ReadModeHz();
+        return m_initialHz == end ? end : 0;
     }
 
     // Run AFTER the media graph stops. Saturate this same VSync swap chain
@@ -105,6 +117,40 @@ public:
     }
 
 private:
+    double ReadModeHz() const
+    {
+        const auto monitor = MonitorFromWindow(m_window, MONITOR_DEFAULTTONULL);
+        MONITORINFOEXW info{};
+        info.cbSize = sizeof(info);
+        if (!monitor || !GetMonitorInfoW(monitor, &info)) return 0;
+        UINT32 count{}, size{};
+        if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &count, &size) != ERROR_SUCCESS ||
+            !count || !size) return 0;
+        std::vector<DISPLAYCONFIG_PATH_INFO> paths(count);
+        std::vector<DISPLAYCONFIG_MODE_INFO> modes(size);
+        if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &count, paths.data(), &size, modes.data(), nullptr)
+            != ERROR_SUCCESS) return 0;
+        double hz{};
+        for (UINT32 i = 0; i < count; ++i)
+        {
+            const auto& path = paths[i];
+            DISPLAYCONFIG_SOURCE_DEVICE_NAME name{};
+            name.header = {DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, sizeof(name),
+                path.sourceInfo.adapterId, path.sourceInfo.id};
+            if (DisplayConfigGetDeviceInfo(&name.header) != ERROR_SUCCESS) return 0;
+            if (lstrcmpiW(info.szDevice, name.viewGdiDeviceName) != 0) continue;
+            const auto index = path.targetInfo.modeInfoIdx;
+            if (hz || index >= size || modes[index].infoType != DISPLAYCONFIG_MODE_INFO_TYPE_TARGET)
+                return 0;
+            const auto rate = modes[index].targetMode.targetVideoSignalInfo.vSyncFreq;
+            if (!rate.Numerator || !rate.Denominator) return 0;
+            hz = double(rate.Numerator) / rate.Denominator;
+        }
+        return hz;
+    }
+
+    HWND m_window{};
+    double m_initialHz{};
     DWORD m_threadId{};
     std::thread m_thread;
     Microsoft::WRL::ComPtr<IDCompositionDevice> m_composition;

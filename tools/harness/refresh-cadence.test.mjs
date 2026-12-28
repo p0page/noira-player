@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFrameTrace,matchDisplays,cadence32} from './refresh-cadence.mjs';
+import {readFrameTrace,matchDisplays,cadence32,displayIntervals32} from './refresh-cadence.mjs';
 
 const hz=60000/1001;
 // Each row reports the preceding frame, so the final submission is unobserved.
@@ -18,6 +18,58 @@ function trace(gaps) {
   });
   return {frames,frequency:1e6};
 }
+
+test('rounded HDMI readback preserves the exact native half-refresh boundary',()=>{
+  const rows=matchDisplays(trace([2,3,2,3,2])).slice(0,6);
+  const at=[100000,433667,1017584,1351251,1851751,2185418];
+  for(const [i,f] of rows.entries()) f.display={...f.display,at:at[i],frequency:1e7};
+  const c=cadence32(rows,59.940);
+  assert.deepEqual([c.checked,c.conflicts],[2,2]);
+  assert.deepEqual(c,cadence32(rows,hz));
+  assert.equal(displayIntervals32(rows,59.940).conflicts,1);
+});
+
+test('a repeated refresh number invalidates its interval without losing a direct display sample',()=>{
+  const run=trace([2,3,3,2,3]);
+  for(const f of run.frames.slice(3)) {
+    f.presentRefresh-=3;
+    f.syncRefresh-=3;
+  }
+  const rows=matchDisplays(run).slice(0,6);
+  assert.equal(rows.filter(f=>f.display).length,6);
+  const c=cadence32(rows,hz);
+  assert.deepEqual([c.checked,c.conflicts],[2,2]);
+  assert.equal(displayIntervals32(rows,hz).conflicts,1);
+});
+
+test('no fresh display for 250 ms expires the pending history even with continuous submits',()=>{
+  const run=trace([2,3,2,3,2,3,2,3,2,3,2]);
+  for(const f of run.frames.slice(2,9))f.matched=false;
+  const rows=matchDisplays(run);
+  assert.notEqual(rows[1].epoch,rows[8].epoch);
+  // One initial match, seven missing observations, then four fresh ones.
+  assert.deepEqual(rows.flatMap((r,i)=>r.display?[i]:[]),[0,8,9,10,11]);
+});
+
+test('a four-refresh hold can be invisible at P99 and must survive a PTS discontinuity',()=>{
+  const rows=matchDisplays(trace([...Array.from({length:100},(_,i)=>i%2+2),4]));
+  rows.at(-2).pts+=417083;
+  const h=displayIntervals32(rows,hz);
+  assert.equal(h.checked,101);
+  assert.equal(h.missing,1);
+  assert.equal(h.overThree,1);
+  assert.equal(h.overThreeAtBreak,1);
+  assert.ok(Math.abs(h.p99-50.05)<.002);
+  assert.ok(Math.abs(h.max-66.733)<.002);
+  assert.equal(displayIntervals32(rows,60).state,'unsupported');
+  rows.at(-2).display.refresh--;
+  const c=displayIntervals32(rows,hz);
+  assert.equal(c.conflicts,1);
+  assert.equal(c.overThree,0);
+  assert.equal(c.missing,2);
+  rows.at(-2).segment++;
+  assert.equal(displayIntervals32(rows,hz).possible,100);
+});
 
 test('Xbox 01BH refresh intervals, continuous timestamps and a missing final observation',()=>{
   // Refresh deltas from PresentationTimingTests.cpp, with synthetic consecutive PTS.

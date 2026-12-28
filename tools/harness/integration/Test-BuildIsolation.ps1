@@ -36,4 +36,10 @@ if (Get-ChildItem -LiteralPath $layout -File -Recurse |
     Where-Object { $_.Name -match '\.(mkv|mp4|m2ts|dpapi|login)$|^(integration|dev-command|emby-qa|.*selection|lab\.local)\.json$' }) {
     throw 'Unexpected media, login or integration settings in app.'
 }
+# Temporary timing studies and fault injection can leave a launch route
+# in the app or a local transport in the native DLL. Check both payloads.
+foreach ($marker in 'TStudy','Xlab','PlayTimingSeriesAsync','noira.invalid/TStudy','noira_retry_lab','aligned-recovery') {
+    Assert-BinaryText $exe $marker $false
+    Assert-BinaryText $native $marker $false
+}
 Write-Output "Verified $Mode layout ($expectedName)."
