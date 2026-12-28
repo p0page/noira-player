@@ -40,12 +40,23 @@ public sealed class PlaybackMoreDrawerFocusPolicyTests
             Assert.Null(layer.Attribute("Height"));
         }
 
-        // Alternative content shares the same fitted viewport, close button and glow gutter.
+        // The height limit covers both rows. Only the body scrolls, even for a wrapped title.
         var drawer = Named("MoreDrawer");
+        var layout = Named("MoreMenuLayout");
+        var header = Named("OptionsTitle").Parent!;
         var viewport = Named("MoreMenuViewport");
-        Assert.Contains(drawer, viewport.Ancestors());
-        Assert.Single(drawer.Descendants(), node => node.Name.LocalName == "Viewbox");
-        foreach (var name in new[] { "PlaybackSettings", "OptionsTitle", "CloseOptionsButton", "ChoiceRows", "ChoiceDescription", "AudioSyncSettings" })
+        Assert.Same(Assert.Single(drawer.Descendants(), node => node.Name.LocalName == "Viewbox"), layout.Parent);
+        Assert.Equal("{StaticResource TvPlaybackMoreMenuMaxHeight}", layout.Attribute("MaxHeight")?.Value);
+        var definitions = layout.Elements().Single(e => e.Name.LocalName == "Grid.RowDefinitions");
+        Assert.Equal(new[] { "Auto", "*" }, definitions.Elements().Select(row => row.Attribute("Height")?.Value));
+        Assert.Same(layout, header.Parent);
+        Assert.Same(header, Named("CloseOptionsButton").Parent);
+        Assert.Equal("0", header.Attribute("Grid.Row")?.Value ?? "0");
+        Assert.Equal("Wrap", Named("OptionsTitle").Attribute("TextWrapping")?.Value);
+        Assert.Same(layout, viewport.Parent);
+        Assert.Equal("1", viewport.Attribute("Grid.Row")?.Value);
+        Assert.Same(viewport, Assert.Single(drawer.Descendants(), node => node.Name.LocalName == "ScrollViewer"));
+        foreach (var name in new[] { "PlaybackSettings", "ChoiceRows", "ChoiceDescription", "AudioSyncSettings" })
             Assert.Contains(viewport, Named(name).Ancestors());
         Assert.Same(Named("PlaybackSettings").Parent, Named("AudioSyncSettings").Parent);
         foreach (var id in new[] { "AudioSyncButton", "AudioDelaySlider", "SaveDelayButton", "SetDelayDefaultButton", "FollowDefaultButton" })
@@ -83,6 +94,10 @@ public sealed class PlaybackMoreDrawerFocusPolicyTests
         var margin = Resource("OrbitLayer").Elements().Single(e => e.Attribute("Property")?.Value == "Margin");
         var bleed = Math.Abs(int.Parse(margin.Attribute("Value")!.Value));
         Assert.True(padding[0] >= bleed && padding[2] >= bleed && padding[3] >= bleed);
+        var firstControlMargin = Resource("TvPlaybackMoreMenuFocusMargin").Value.Split(',').Select(int.Parse).ToArray();
+        Assert.True(padding[1] + firstControlMargin[1] >= bleed);
+        foreach (var name in new[] { "ChoiceRows", "AudioSyncSettings" })
+            Assert.Equal("{StaticResource TvPlaybackMoreMenuFocusMargin}", Named(name).Attribute("Margin")?.Value);
     }
 
     internal sealed record Row(Field Kind, bool Enabled = true, bool Selected = false, string? Key = null) : IPlaybackDrawerItem;

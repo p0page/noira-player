@@ -345,222 +345,228 @@
                 Margin="{StaticResource TvPlaybackMoreMenuMargin}"
                 BorderThickness="1" BorderBrush="#21E1D9FF" Visibility="Collapsed">
                 <Viewbox Stretch="Uniform">
-                    <ScrollViewer x:Name="MoreMenuViewport" Width="480" MaxHeight="{StaticResource TvPlaybackMoreMenuMaxHeight}">
-                        <StackPanel
-                            x:Name="MoreMenuPanel"
-                            Padding="{StaticResource TvPlaybackMoreMenuPadding}"
-                            GotFocus="MoreMenuPanel_OnGotFocus">
-                            <StackPanel.Resources>
-                                <!-- Only the Orbit layer paints focus, not the ComboBox template. -->
-                                <StaticResource x:Key="ComboBoxBackgroundUnfocused" ResourceKey="AppTransparentBrush" />
-                                <StaticResource x:Key="ComboBoxBackgroundBorderBrushFocused" ResourceKey="AppTransparentBrush" />
-                                <StaticResource x:Key="ComboBoxForegroundFocused" ResourceKey="PlaybackFocusBrush" />
-                                <StaticResource x:Key="ComboBoxDropDownGlyphForegroundFocused" ResourceKey="PlaybackFocusBrush" />
-                            </StackPanel.Resources>
-                            <Grid>
-                                <TextBlock x:Name="OptionsTitle" Text="播放选项" FontSize="23" FontWeight="SemiBold"
-                                    Margin="0,0,50,0" TextWrapping="Wrap" VerticalAlignment="Center" />
-                                <Button x:Name="CloseOptionsButton" HorizontalAlignment="Right" Width="40" Height="40" IsTabStop="False"
-                                    AutomationProperties.Name="关闭" Click="CloseOptions_OnClick" Style="{StaticResource TvPlaybackTransportButtonStyle}">
-                                    <SymbolIcon Symbol="Cancel" />
-                                </Button>
-                            </Grid>
-                            <!-- A collapsed sibling must not reserve a StackPanel spacing slot. -->
-                            <TextBlock x:Name="ChoiceDescription" Margin="0,14,0,0" TextWrapping="Wrap" FontSize="15"
-                                Foreground="{StaticResource PlaybackSecondaryBrush}" Visibility="Collapsed" />
-                            <StackPanel x:Name="ChoiceRows" Margin="0,14,0,0" Spacing="8" Visibility="Collapsed" />
-                            <StackPanel x:Name="AudioSyncSettings" Margin="0,14,0,0" Visibility="Collapsed">
-                                <Grid>
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="128" />
-                                    </Grid.RowDefinitions>
-                                    <Image x:Name="AudioDelaySliderFocus" Style="{StaticResource OrbitFieldLayer}" />
-                                    <Border x:Name="DelaySurface" Background="{StaticResource PlaybackActionBrush}" CornerRadius="14" />
-                                    <StackPanel Padding="18,12,18,14" Spacing="4">
-                                        <TextBlock x:Name="AudioDelayValue" FontSize="24" FontWeight="SemiBold" HorizontalAlignment="Center" />
-                                        <!-- Same split as the transport timeline. The native slider owns
-                                             pointer and accessibility. Its zero mark stays in the middle. -->
-                                        <Grid Height="40">
-                                            <Grid Margin="10,0" VerticalAlignment="Center" IsHitTestVisible="False">
-                                                <Border Background="#45FFFFFF" Height="4" CornerRadius="2" />
-                                                <Border Width="2" Height="14" Background="#A6FFFFFF" CornerRadius="1" />
-                                                <Grid>
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition x:Name="DelayBefore" Width="*" />
-                                                        <ColumnDefinition x:Name="DelayAfter" Width="*" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <Ellipse Width="16" Height="16" HorizontalAlignment="Right" Margin="0,0,-8,0"
-                                                        Fill="{StaticResource PlaybackFocusBrush}" />
+                    <Grid x:Name="MoreMenuLayout" Width="480" MaxHeight="{StaticResource TvPlaybackMoreMenuMaxHeight}">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <Grid Margin="{StaticResource TvPlaybackMoreMenuHeaderMargin}">
+                            <TextBlock x:Name="OptionsTitle" Text="播放选项" FontSize="23" FontWeight="SemiBold"
+                                Margin="0,0,50,0" TextWrapping="Wrap" VerticalAlignment="Center" />
+                            <Button x:Name="CloseOptionsButton" HorizontalAlignment="Right" Width="40" Height="40" IsTabStop="False"
+                                AutomationProperties.Name="关闭" Click="CloseOptions_OnClick" Style="{StaticResource TvPlaybackTransportButtonStyle}">
+                                <SymbolIcon Symbol="Cancel" />
+                            </Button>
+                        </Grid>
+                        <ScrollViewer x:Name="MoreMenuViewport" Grid.Row="1">
+                            <StackPanel
+                                x:Name="MoreMenuPanel"
+                                Padding="{StaticResource TvPlaybackMoreMenuPadding}"
+                                GotFocus="MoreMenuPanel_OnGotFocus">
+                                <StackPanel.Resources>
+                                    <!-- Only the Orbit layer paints focus, not the ComboBox template. -->
+                                    <StaticResource x:Key="ComboBoxBackgroundUnfocused" ResourceKey="AppTransparentBrush" />
+                                    <StaticResource x:Key="ComboBoxBackgroundBorderBrushFocused" ResourceKey="AppTransparentBrush" />
+                                    <StaticResource x:Key="ComboBoxForegroundFocused" ResourceKey="PlaybackFocusBrush" />
+                                    <StaticResource x:Key="ComboBoxDropDownGlyphForegroundFocused" ResourceKey="PlaybackFocusBrush" />
+                                </StackPanel.Resources>
+                                <!-- A collapsed sibling must not reserve a StackPanel spacing slot. -->
+                                <TextBlock x:Name="ChoiceDescription" Margin="0,8,0,0" TextWrapping="Wrap" FontSize="15"
+                                    Foreground="{StaticResource PlaybackSecondaryBrush}" Visibility="Collapsed" />
+                                <StackPanel x:Name="ChoiceRows" Margin="{StaticResource TvPlaybackMoreMenuFocusMargin}" Spacing="8" Visibility="Collapsed" />
+                                <StackPanel x:Name="AudioSyncSettings" Margin="{StaticResource TvPlaybackMoreMenuFocusMargin}" Visibility="Collapsed">
+                                    <Grid>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="128" />
+                                        </Grid.RowDefinitions>
+                                        <Image x:Name="AudioDelaySliderFocus" Style="{StaticResource OrbitFieldLayer}" />
+                                        <Border x:Name="DelaySurface" Background="{StaticResource PlaybackActionBrush}" CornerRadius="14" />
+                                        <StackPanel Padding="18,12,18,14" Spacing="4">
+                                            <TextBlock x:Name="AudioDelayValue" FontSize="24" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                            <!-- Same split as the transport timeline. The native slider owns
+                                                 pointer and accessibility. Its zero mark stays in the middle. -->
+                                            <Grid Height="40">
+                                                <Grid Margin="10,0" VerticalAlignment="Center" IsHitTestVisible="False">
+                                                    <Border Background="#45FFFFFF" Height="4" CornerRadius="2" />
+                                                    <Border Width="2" Height="14" Background="#A6FFFFFF" CornerRadius="1" />
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition x:Name="DelayBefore" Width="*" />
+                                                            <ColumnDefinition x:Name="DelayAfter" Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Ellipse Width="16" Height="16" HorizontalAlignment="Right" Margin="0,0,-8,0"
+                                                            Fill="{StaticResource PlaybackFocusBrush}" />
+                                                    </Grid>
                                                 </Grid>
+                                                <Slider x:Name="AudioDelaySlider" Opacity="0" IsTabStop="True"
+                                                    AutomationProperties.Name="音画同步"
+                                                    IsThumbToolTipEnabled="False" IsFocusEngagementEnabled="False"
+                                                    Minimum="-250" Maximum="250" StepFrequency="5" SmallChange="5" LargeChange="5"
+                                                    Value="0" ValueChanged="AudioDelaySlider_OnValueChanged"
+                                                    UseSystemFocusVisuals="False" />
                                             </Grid>
-                                            <Slider x:Name="AudioDelaySlider" Opacity="0" IsTabStop="True"
-                                                AutomationProperties.Name="音画同步"
-                                                IsThumbToolTipEnabled="False" IsFocusEngagementEnabled="False"
-                                                Minimum="-250" Maximum="250" StepFrequency="5" SmallChange="5" LargeChange="5"
-                                                Value="0" ValueChanged="AudioDelaySlider_OnValueChanged"
-                                                UseSystemFocusVisuals="False" />
-                                        </Grid>
-                                        <Grid>
-                                            <TextBlock x:Name="DelayEarlier" Text="声音提前" FontSize="15"
-                                                Foreground="{StaticResource PlaybackSecondaryBrush}" />
-                                            <TextBlock Text="0" HorizontalAlignment="Center" FontSize="15"
-                                                Foreground="{StaticResource PlaybackSecondaryBrush}" />
-                                            <TextBlock x:Name="DelayLater" Text="声音延后" FontSize="15"
-                                                Foreground="{StaticResource PlaybackSecondaryBrush}" HorizontalAlignment="Right" />
-                                        </Grid>
-                                    </StackPanel>
-                                </Grid>
-                                <Grid x:Name="SaveDelayRow" Margin="0,14,0,0" Visibility="Collapsed">
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="{StaticResource TvPlaybackFieldRowHeight}" />
-                                    </Grid.RowDefinitions>
-                                    <Image x:Name="SaveDelayButtonFocus" Style="{StaticResource OrbitFieldLayer}" />
-                                    <Button x:Name="SaveDelayButton" Click="AudioSync_OnClick" Style="{StaticResource TvPlaybackMoreMenuButtonStyle}">
-                                        <TextBlock x:Name="SaveDelayLabel" Text="仅保存到此片源" TextWrapping="Wrap" />
-                                    </Button>
-                                </Grid>
-                                <Grid x:Name="SetDelayDefaultRow" Margin="0,14,0,0" Visibility="Collapsed">
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="{StaticResource TvPlaybackFieldRowHeight}" />
-                                    </Grid.RowDefinitions>
-                                    <Image x:Name="SetDelayDefaultButtonFocus" Style="{StaticResource OrbitFieldLayer}" />
-                                    <Button x:Name="SetDelayDefaultButton" Click="AudioSync_OnClick" Style="{StaticResource TvPlaybackMoreMenuButtonStyle}">
-                                        <Grid ColumnSpacing="12">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-                                            <TextBlock x:Name="SetDelayDefaultLabel" Text="设为默认值…" TextWrapping="Wrap" />
-                                            <FontIcon Grid.Column="1" FontFamily="Segoe MDL2 Assets" Glyph="&#xE76C;" FontSize="14" />
-                                        </Grid>
-                                    </Button>
-                                </Grid>
-                                <Grid x:Name="FollowDefaultRow" Margin="0,14,0,0" Visibility="Collapsed">
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="{StaticResource TvPlaybackFieldRowHeight}" />
-                                    </Grid.RowDefinitions>
-                                    <Image x:Name="FollowDefaultButtonFocus" Style="{StaticResource OrbitFieldLayer}" />
-                                    <Button x:Name="FollowDefaultButton" Click="AudioSync_OnClick" Style="{StaticResource TvPlaybackMoreMenuButtonStyle}">
-                                        <TextBlock x:Name="FollowDefaultLabel" TextWrapping="Wrap" />
-                                    </Button>
-                                </Grid>
-                            </StackPanel>
-                            <StackPanel x:Name="PlaybackSettings">
-                                <Grid Margin="0,14,0,0" RowSpacing="8">
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="{StaticResource TvPlaybackFieldRowHeight}" />
-                                    </Grid.RowDefinitions>
-                                    <TextBlock x:Name="SourceBoxLabel" Text="片源" />
-                                    <Image Grid.Row="1" x:Name="SourceBoxFocus" Style="{StaticResource OrbitFieldLayer}" />
-                                    <ComboBox Grid.Row="1"
-                                        x:Name="SourceBox"
-                                        AutomationProperties.Name="片源"
-                                        HorizontalAlignment="Stretch"
-                                        ProcessKeyboardAccelerators="MoreDrawerComboBox_OnProcessKeyboardAccelerators"
-                                        Style="{StaticResource TvPlaybackOptionComboBoxStyle}"
-                                        SelectionChanged="SourceBox_OnSelectionChanged" />
-                                </Grid>
-                                <Grid Margin="0,14,0,0" RowSpacing="8">
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="{StaticResource TvPlaybackFieldRowHeight}" />
-                                    </Grid.RowDefinitions>
-                                    <TextBlock x:Name="AudioStreamBoxLabel" Text="音轨" />
-                                    <Image Grid.Row="1" x:Name="AudioStreamBoxFocus" Style="{StaticResource OrbitFieldLayer}" />
-                                    <ComboBox Grid.Row="1"
-                                        x:Name="AudioStreamBox"
-                                        AutomationProperties.Name="音轨"
-                                        HorizontalAlignment="Stretch"
-                                        ProcessKeyboardAccelerators="MoreDrawerComboBox_OnProcessKeyboardAccelerators"
-                                        Style="{StaticResource TvPlaybackOptionComboBoxStyle}"
-                                        SelectionChanged="TrackBox_OnSelectionChanged" />
-                                </Grid>
-                                <Grid Margin="0,14,0,0" RowSpacing="8">
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="{StaticResource TvPlaybackFieldRowHeight}" />
-                                    </Grid.RowDefinitions>
-                                    <TextBlock x:Name="SubtitleStreamBoxLabel" Text="字幕" />
-                                    <Image Grid.Row="1" x:Name="SubtitleStreamBoxFocus" Style="{StaticResource OrbitFieldLayer}" />
-                                    <ComboBox Grid.Row="1"
-                                        x:Name="SubtitleStreamBox"
-                                        AutomationProperties.Name="字幕"
-                                        HorizontalAlignment="Stretch"
-                                        ProcessKeyboardAccelerators="MoreDrawerComboBox_OnProcessKeyboardAccelerators"
-                                        Style="{StaticResource TvPlaybackOptionComboBoxStyle}"
-                                        SelectionChanged="TrackBox_OnSelectionChanged" />
-                                </Grid>
-                                <Grid Margin="0,14,0,0" x:Name="SubtitleEncodingRow" Visibility="Collapsed" RowSpacing="8">
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="{StaticResource TvPlaybackFieldRowHeight}" />
-                                    </Grid.RowDefinitions>
-                                    <TextBlock x:Name="SubtitleEncodingBoxLabel" Text="字幕编码" />
-                                    <Image Grid.Row="1" x:Name="SubtitleEncodingBoxFocus" Style="{StaticResource OrbitFieldLayer}" />
-                                    <ComboBox Grid.Row="1"
-                                        x:Name="SubtitleEncodingBox"
-                                        AutomationProperties.Name="字幕编码"
-                                        HorizontalAlignment="Stretch"
-                                        ProcessKeyboardAccelerators="MoreDrawerComboBox_OnProcessKeyboardAccelerators"
-                                        Style="{StaticResource TvPlaybackOptionComboBoxStyle}"
-                                        SelectionChanged="SubtitleEncodingBox_OnSelectionChanged" />
-                                </Grid>
-                                <Grid Margin="0,14,0,0" x:Name="AudioSyncRow" Visibility="Collapsed">
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="{StaticResource TvPlaybackFieldRowHeight}" />
-                                    </Grid.RowDefinitions>
-                                    <Image x:Name="AudioSyncButtonFocus" Style="{StaticResource OrbitFieldLayer}" />
-                                    <Button x:Name="AudioSyncButton" Click="AudioSync_OnClick" IsEnabled="False"
-                                        AutomationProperties.Name="音画同步" Style="{StaticResource TvPlaybackMoreMenuButtonStyle}">
-                                        <Grid ColumnSpacing="12">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-                                            <TextBlock x:Name="AudioSyncLabel" Text="音画同步" VerticalAlignment="Center" />
-                                            <TextBlock x:Name="AudioSyncSummary" Grid.Column="1" TextWrapping="Wrap" TextAlignment="Right"
-                                                VerticalAlignment="Center" Foreground="{StaticResource PlaybackSecondaryBrush}"
-                                                FontSize="15" FontWeight="Normal" />
-                                            <FontIcon Grid.Column="2" FontFamily="Segoe MDL2 Assets" Glyph="&#xE76C;" FontSize="14" />
-                                        </Grid>
-                                    </Button>
-                                </Grid>
-                                <Grid Margin="0,14,0,0">
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="{StaticResource TvPlaybackFieldRowHeight}" />
-                                    </Grid.RowDefinitions>
-                                    <Image x:Name="InfoButtonFocus" Style="{StaticResource OrbitFieldLayer}" />
-                                    <Button
-                                        x:Name="InfoButton"
-                                        AutomationProperties.Name="播放信息"
-                                        HorizontalAlignment="Stretch"
-                                        Click="Info_OnClick"
-                                        Style="{StaticResource TvPlaybackMoreMenuButtonStyle}"
-                                        ToolTipService.ToolTip="查看播放信息">
-                                        <StackPanel Orientation="Horizontal" Spacing="10">
-                                            <SymbolIcon Symbol="More" />
-                                            <TextBlock x:Name="InfoLabel" Text="播放信息" />
+                                            <Grid>
+                                                <TextBlock x:Name="DelayEarlier" Text="声音提前" FontSize="15"
+                                                    Foreground="{StaticResource PlaybackSecondaryBrush}" />
+                                                <TextBlock Text="0" HorizontalAlignment="Center" FontSize="15"
+                                                    Foreground="{StaticResource PlaybackSecondaryBrush}" />
+                                                <TextBlock x:Name="DelayLater" Text="声音延后" FontSize="15"
+                                                    Foreground="{StaticResource PlaybackSecondaryBrush}" HorizontalAlignment="Right" />
+                                            </Grid>
                                         </StackPanel>
-                                    </Button>
-                                </Grid>
-                                <Border
-                                    x:Name="InfoPanel"
-                                    Margin="0,14,0,0"
-                                    CornerRadius="14"
-                                    Background="{StaticResource PlaybackActionBrush}"
-                                    Padding="14"
-                                    Visibility="Collapsed">
-                                    <TextBlock
-                                        x:Name="InfoBlock"
-                                        FontSize="15"
-                                        Foreground="{StaticResource AppMutedTextBrush}"
-                                        TextWrapping="Wrap" />
-                                </Border>
+                                    </Grid>
+                                    <Grid x:Name="SaveDelayRow" Margin="0,14,0,0" Visibility="Collapsed">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="{StaticResource TvPlaybackFieldRowHeight}" />
+                                        </Grid.RowDefinitions>
+                                        <Image x:Name="SaveDelayButtonFocus" Style="{StaticResource OrbitFieldLayer}" />
+                                        <Button x:Name="SaveDelayButton" Click="AudioSync_OnClick" Style="{StaticResource TvPlaybackMoreMenuButtonStyle}">
+                                            <TextBlock x:Name="SaveDelayLabel" Text="仅保存到此片源" TextWrapping="Wrap" />
+                                        </Button>
+                                    </Grid>
+                                    <Grid x:Name="SetDelayDefaultRow" Margin="0,14,0,0" Visibility="Collapsed">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="{StaticResource TvPlaybackFieldRowHeight}" />
+                                        </Grid.RowDefinitions>
+                                        <Image x:Name="SetDelayDefaultButtonFocus" Style="{StaticResource OrbitFieldLayer}" />
+                                        <Button x:Name="SetDelayDefaultButton" Click="AudioSync_OnClick" Style="{StaticResource TvPlaybackMoreMenuButtonStyle}">
+                                            <Grid ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock x:Name="SetDelayDefaultLabel" Text="设为默认值…" TextWrapping="Wrap" />
+                                                <FontIcon Grid.Column="1" FontFamily="Segoe MDL2 Assets" Glyph="&#xE76C;" FontSize="14" />
+                                            </Grid>
+                                        </Button>
+                                    </Grid>
+                                    <Grid x:Name="FollowDefaultRow" Margin="0,14,0,0" Visibility="Collapsed">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="{StaticResource TvPlaybackFieldRowHeight}" />
+                                        </Grid.RowDefinitions>
+                                        <Image x:Name="FollowDefaultButtonFocus" Style="{StaticResource OrbitFieldLayer}" />
+                                        <Button x:Name="FollowDefaultButton" Click="AudioSync_OnClick" Style="{StaticResource TvPlaybackMoreMenuButtonStyle}">
+                                            <TextBlock x:Name="FollowDefaultLabel" TextWrapping="Wrap" />
+                                        </Button>
+                                    </Grid>
+                                </StackPanel>
+                                <StackPanel x:Name="PlaybackSettings">
+                                    <Grid Margin="0,8,0,0" RowSpacing="8">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="{StaticResource TvPlaybackFieldRowHeight}" />
+                                        </Grid.RowDefinitions>
+                                        <TextBlock x:Name="SourceBoxLabel" Text="片源" />
+                                        <Image Grid.Row="1" x:Name="SourceBoxFocus" Style="{StaticResource OrbitFieldLayer}" />
+                                        <ComboBox Grid.Row="1"
+                                            x:Name="SourceBox"
+                                            AutomationProperties.Name="片源"
+                                            HorizontalAlignment="Stretch"
+                                            ProcessKeyboardAccelerators="MoreDrawerComboBox_OnProcessKeyboardAccelerators"
+                                            Style="{StaticResource TvPlaybackOptionComboBoxStyle}"
+                                            SelectionChanged="SourceBox_OnSelectionChanged" />
+                                    </Grid>
+                                    <Grid Margin="0,14,0,0" RowSpacing="8">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="{StaticResource TvPlaybackFieldRowHeight}" />
+                                        </Grid.RowDefinitions>
+                                        <TextBlock x:Name="AudioStreamBoxLabel" Text="音轨" />
+                                        <Image Grid.Row="1" x:Name="AudioStreamBoxFocus" Style="{StaticResource OrbitFieldLayer}" />
+                                        <ComboBox Grid.Row="1"
+                                            x:Name="AudioStreamBox"
+                                            AutomationProperties.Name="音轨"
+                                            HorizontalAlignment="Stretch"
+                                            ProcessKeyboardAccelerators="MoreDrawerComboBox_OnProcessKeyboardAccelerators"
+                                            Style="{StaticResource TvPlaybackOptionComboBoxStyle}"
+                                            SelectionChanged="TrackBox_OnSelectionChanged" />
+                                    </Grid>
+                                    <Grid Margin="0,14,0,0" RowSpacing="8">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="{StaticResource TvPlaybackFieldRowHeight}" />
+                                        </Grid.RowDefinitions>
+                                        <TextBlock x:Name="SubtitleStreamBoxLabel" Text="字幕" />
+                                        <Image Grid.Row="1" x:Name="SubtitleStreamBoxFocus" Style="{StaticResource OrbitFieldLayer}" />
+                                        <ComboBox Grid.Row="1"
+                                            x:Name="SubtitleStreamBox"
+                                            AutomationProperties.Name="字幕"
+                                            HorizontalAlignment="Stretch"
+                                            ProcessKeyboardAccelerators="MoreDrawerComboBox_OnProcessKeyboardAccelerators"
+                                            Style="{StaticResource TvPlaybackOptionComboBoxStyle}"
+                                            SelectionChanged="TrackBox_OnSelectionChanged" />
+                                    </Grid>
+                                    <Grid Margin="0,14,0,0" x:Name="SubtitleEncodingRow" Visibility="Collapsed" RowSpacing="8">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="{StaticResource TvPlaybackFieldRowHeight}" />
+                                        </Grid.RowDefinitions>
+                                        <TextBlock x:Name="SubtitleEncodingBoxLabel" Text="字幕编码" />
+                                        <Image Grid.Row="1" x:Name="SubtitleEncodingBoxFocus" Style="{StaticResource OrbitFieldLayer}" />
+                                        <ComboBox Grid.Row="1"
+                                            x:Name="SubtitleEncodingBox"
+                                            AutomationProperties.Name="字幕编码"
+                                            HorizontalAlignment="Stretch"
+                                            ProcessKeyboardAccelerators="MoreDrawerComboBox_OnProcessKeyboardAccelerators"
+                                            Style="{StaticResource TvPlaybackOptionComboBoxStyle}"
+                                            SelectionChanged="SubtitleEncodingBox_OnSelectionChanged" />
+                                    </Grid>
+                                    <Grid Margin="0,14,0,0" x:Name="AudioSyncRow" Visibility="Collapsed">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="{StaticResource TvPlaybackFieldRowHeight}" />
+                                        </Grid.RowDefinitions>
+                                        <Image x:Name="AudioSyncButtonFocus" Style="{StaticResource OrbitFieldLayer}" />
+                                        <Button x:Name="AudioSyncButton" Click="AudioSync_OnClick" IsEnabled="False"
+                                            AutomationProperties.Name="音画同步" Style="{StaticResource TvPlaybackMoreMenuButtonStyle}">
+                                            <Grid ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock x:Name="AudioSyncLabel" Text="音画同步" VerticalAlignment="Center" />
+                                                <TextBlock x:Name="AudioSyncSummary" Grid.Column="1" TextWrapping="Wrap" TextAlignment="Right"
+                                                    VerticalAlignment="Center" Foreground="{StaticResource PlaybackSecondaryBrush}"
+                                                    FontSize="15" FontWeight="Normal" />
+                                                <FontIcon Grid.Column="2" FontFamily="Segoe MDL2 Assets" Glyph="&#xE76C;" FontSize="14" />
+                                            </Grid>
+                                        </Button>
+                                    </Grid>
+                                    <Grid Margin="0,14,0,0">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="{StaticResource TvPlaybackFieldRowHeight}" />
+                                        </Grid.RowDefinitions>
+                                        <Image x:Name="InfoButtonFocus" Style="{StaticResource OrbitFieldLayer}" />
+                                        <Button
+                                            x:Name="InfoButton"
+                                            AutomationProperties.Name="播放信息"
+                                            HorizontalAlignment="Stretch"
+                                            Click="Info_OnClick"
+                                            Style="{StaticResource TvPlaybackMoreMenuButtonStyle}"
+                                            ToolTipService.ToolTip="查看播放信息">
+                                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                                <SymbolIcon Symbol="More" />
+                                                <TextBlock x:Name="InfoLabel" Text="播放信息" />
+                                            </StackPanel>
+                                        </Button>
+                                    </Grid>
+                                    <Border
+                                        x:Name="InfoPanel"
+                                        Margin="0,14,0,0"
+                                        CornerRadius="14"
+                                        Background="{StaticResource PlaybackActionBrush}"
+                                        Padding="14"
+                                        Visibility="Collapsed">
+                                        <TextBlock
+                                            x:Name="InfoBlock"
+                                            FontSize="15"
+                                            Foreground="{StaticResource AppMutedTextBrush}"
+                                            TextWrapping="Wrap" />
+                                    </Border>
+                                </StackPanel>
                             </StackPanel>
-                        </StackPanel>
-                    </ScrollViewer>
+                        </ScrollViewer>
+                    </Grid>
                 </Viewbox>
             </Border>
         </Grid>

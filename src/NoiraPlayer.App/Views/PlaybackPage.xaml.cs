@@ -123,7 +123,7 @@ namespace NoiraPlayer.App.Views
         private bool _manualDirectStreamPageLoaded;
         private readonly Thickness _transportMargin;
         private readonly Thickness _drawerMargin;
-        private readonly double _drawerViewportHeight;
+        private readonly double _drawerLayoutMaxHeight;
 
         public PlaybackPage()
         {
@@ -202,7 +202,7 @@ namespace NoiraPlayer.App.Views
             // Thickness can fail with E_NOINTERFACE on the NativeAOT projection.
             _transportMargin = PlaybackTransportStrip.Margin;
             _drawerMargin = MoreDrawer.Margin;
-            _drawerViewportHeight = MoreMenuViewport.MaxHeight;
+            _drawerLayoutMaxHeight = MoreMenuLayout.MaxHeight;
 
             if (UseNativePlaybackBackend)
             {
@@ -4150,9 +4150,9 @@ namespace NoiraPlayer.App.Views
             MoreDrawer.Margin = xbox ? margin : compact ? new Thickness(8) : _drawerMargin;
             var drawer = layout.FitDrawer(ActualHeight, fittedHeight, MoreDrawer.Margin.Bottom,
                 _orchestrator.CurrentDescriptor?.SubtitleStreamIndex is >= 0,
-                MoreMenuViewport.Width, _drawerViewportHeight);
+                MoreMenuLayout.Width, _drawerLayoutMaxHeight);
             MoreDrawer.MaxHeight = drawer.Height;
-            MoreMenuViewport.MaxHeight = drawer.Viewport;
+            MoreMenuLayout.MaxHeight = drawer.Viewport;
             UpdateSubtitleInset();
         }
 

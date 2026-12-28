@@ -36,9 +36,23 @@ public readonly record struct PlaybackOverlayLayout(
         double top, double bottom, double contextBottom)
     {
         if (viewport <= 0 || bottom <= top) return offset;
-        if (contextBottom - top <= viewport) bottom = Math.Max(bottom, contextBottom);
+        // Reveal as much of the expanded information as fits below the focused row.
+        bottom = Math.Max(bottom, Math.Min(contextBottom, top + viewport));
         var delta = top < 0 || bottom - top > viewport ? top : Math.Max(0, bottom - viewport);
         return Math.Clamp(offset + delta, 0, limit);
+    }
+
+    // When the information extends past the fold, page through it before moving
+    // back to the previous control. A null result leaves normal navigation in charge.
+    public static double? PageDrawerContext(double offset, double limit, double viewport,
+        double top, double contextBottom, PlaybackMoreDrawerFocusDirection direction)
+    {
+        if (viewport <= 0 || contextBottom - top <= viewport) return null;
+        var step = viewport * .8; // Keep some text in common between pages.
+        if (direction == PlaybackMoreDrawerFocusDirection.Down)
+            return Math.Clamp(offset + Math.Clamp(contextBottom - viewport, 0, step), 0, limit);
+        if (top >= -.5) return null;
+        return Math.Clamp(offset + Math.Max(top, -step), 0, limit);
     }
 
     public static PlaybackOverlayLayout Measure(double width, double height, bool xbox)

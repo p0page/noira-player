@@ -168,8 +168,22 @@ internal sealed class PlaybackDrawer
         if (row >= 0) await Activate(row);
     }
 
-    internal void Move(PlaybackMoreDrawerFocusDirection direction) =>
-        Focus(PlaybackMoreDrawerFocusPolicy.Move(FocusedIndex, direction, Rows));
+    internal void Move(PlaybackMoreDrawerFocusDirection direction)
+    {
+        var current = FocusedIndex;
+        if (current is { } i && Rows[i].Context is { Visibility: Visibility.Visible } extra)
+        {
+            var top = Rows[i].Layer.TransformToVisual(Viewport).TransformPoint(default).Y;
+            var end = extra.TransformToVisual(Viewport).TransformPoint(default).Y + extra.ActualHeight;
+            if (PlaybackOverlayLayout.PageDrawerContext(Viewport.VerticalOffset, Viewport.ScrollableHeight,
+                Viewport.ActualHeight, top, end, direction) is { } offset)
+            {
+                ScrollTo(offset);
+                return;
+            }
+        }
+        Focus(PlaybackMoreDrawerFocusPolicy.Move(current, direction, Rows));
+    }
 
     internal void Focus(int index)
     {
@@ -214,8 +228,13 @@ internal sealed class PlaybackDrawer
                 : bottom;
             var offset = PlaybackOverlayLayout.DrawerOffset(Viewport.VerticalOffset, Viewport.ScrollableHeight,
                 Viewport.ActualHeight, top, bottom, context);
-            if (Math.Abs(offset - Viewport.VerticalOffset) >= .5)
-                Viewport.ChangeView(null, offset, null, true);
+            ScrollTo(offset);
         });
+    }
+
+    private void ScrollTo(double offset)
+    {
+        if (Math.Abs(offset - Viewport.VerticalOffset) >= .5)
+            Viewport.ChangeView(null, offset, null, true);
     }
 }

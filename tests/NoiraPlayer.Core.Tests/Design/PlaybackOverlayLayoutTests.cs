@@ -52,11 +52,37 @@ public sealed class PlaybackOverlayLayoutTests
     {
         Assert.Equal(90, PlaybackOverlayLayout.DrawerOffset(140, 300, 400, -50, 68, 68));
         Assert.Equal(120, PlaybackOverlayLayout.DrawerOffset(0, 300, 400, 300, 418, 520));
-        Assert.Equal(18, PlaybackOverlayLayout.DrawerOffset(0, 300, 400, 300, 418, 900));
+        Assert.Equal(300, PlaybackOverlayLayout.DrawerOffset(0, 600, 400, 300, 418, 900));
         Assert.Equal(300, PlaybackOverlayLayout.DrawerOffset(290, 300, 400, 300, 418, 900));
         Assert.Equal(120, PlaybackOverlayLayout.DrawerOffset(120, 300, 400, 180, 298, 400));
         // The row is already visible at y=0, but the focus layer extends above it.
         Assert.Equal(108, PlaybackOverlayLayout.DrawerOffset(140, 300, 620, -32, 106, 106));
+    }
+
+    [Fact]
+    public void Expanded_Info_Pages_Only_When_It_Exceeds_The_Scrollable_Body()
+    {
+        const PlaybackMoreDrawerFocusDirection down = PlaybackMoreDrawerFocusDirection.Down;
+        const PlaybackMoreDrawerFocusDirection up = PlaybackMoreDrawerFocusDirection.Up;
+        // A 520-unit drawer with a fixed 68-unit header and 17 lines of information.
+        const double height = 452;
+        Assert.Null(PlaybackOverlayLayout.PageDrawerContext(260, 307, height, 0, height, down));
+        Assert.Equal(260, PlaybackOverlayLayout.DrawerOffset(0, 307, height, 260, 378, 727));
+        Assert.Equal(275d, PlaybackOverlayLayout.PageDrawerContext(260, 307, height, 0, 467, down));
+        Assert.Equal(275d, PlaybackOverlayLayout.PageDrawerContext(275, 307, height, -15, 452, down));
+        Assert.Equal(260d, PlaybackOverlayLayout.PageDrawerContext(275, 307, height, -15, 452, up));
+        Assert.Null(PlaybackOverlayLayout.PageDrawerContext(260, 307, height, 0, 467, up));
+    }
+
+    [Fact]
+    public void Multi_Page_Info_Keeps_Overlapping_Lines_And_Stays_Within_The_Viewport_Limits()
+    {
+        const PlaybackMoreDrawerFocusDirection down = PlaybackMoreDrawerFocusDirection.Down;
+        const PlaybackMoreDrawerFocusDirection up = PlaybackMoreDrawerFocusDirection.Up;
+        Assert.Equal(520d, PlaybackOverlayLayout.PageDrawerContext(200, 900, 400, 0, 1100, down));
+        Assert.Equal(200d, PlaybackOverlayLayout.PageDrawerContext(520, 900, 400, -320, 780, up));
+        Assert.Equal(900d, PlaybackOverlayLayout.PageDrawerContext(880, 900, 400, -680, 421, down));
+        Assert.Null(PlaybackOverlayLayout.PageDrawerContext(0, 0, 0, 0, 1100, down));
     }
 
     [Theory]
