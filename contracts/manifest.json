@@ -10,6 +10,14 @@
       "SettingsPayload",
       "Empty"
     ],
+    "settings.getAudioDelay": [
+      "Empty",
+      "AudioDelayDefaults"
+    ],
+    "settings.setAudioDelay": [
+      "AudioDelayDefaults",
+      "Empty"
+    ],
     "auth.login": [
       "LoginPayload",
       "BootstrapResult"

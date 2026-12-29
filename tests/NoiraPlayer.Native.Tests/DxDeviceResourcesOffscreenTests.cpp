@@ -13,11 +13,18 @@ int main()
 {
     DxDeviceResources resources;
     assert(!resources.HasRenderTarget());
+    assert(resources.FrameLatencyLimit() == 0);
+    assert(!resources.ReadPresentationFeedback().SubmittedId);
     assert(!resources.HasCachedVideoProcessor());
     assert(resources.VideoProcessorCacheHitCount() == 0);
     assert(resources.VideoProcessorCacheMissCount() == 0);
 
     resources.CreateSwapChain(16, 16, false);
+    Microsoft::WRL::ComPtr<IDXGIDevice1> device;
+    assert(SUCCEEDED(resources.Device()->QueryInterface(IID_PPV_ARGS(&device))));
+    UINT limit{};
+    assert(SUCCEEDED(device->GetMaximumFrameLatency(&limit)));
+    assert(limit == 1 && resources.FrameLatencyLimit() == limit);
 
     assert(resources.HasRenderTarget());
     assert(resources.ClearToBlack());
@@ -85,7 +92,10 @@ int main()
     assert(resources.VideoProcessorCacheHitCount() == 1);
     assert(resources.VideoProcessorCacheMissCount() == 1);
 
+    assert(SUCCEEDED(device->SetMaximumFrameLatency(3)));
     resources.CreateSwapChain(32, 16, false);
+    assert(SUCCEEDED(device->GetMaximumFrameLatency(&limit)));
+    assert(limit == 1 && resources.FrameLatencyLimit() == limit);
     assert(!resources.HasCachedVideoProcessor());
 
     VideoRenderPhaseSample recreatedVideoSample{};

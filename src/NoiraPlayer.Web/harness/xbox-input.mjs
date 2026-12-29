@@ -623,6 +623,9 @@ try {
     await page.waitForTimeout(100); // Separate the physical Right key from the next gamepad press.
     const account = page.locator('[data-focus-key="guide:logout"]');
     await press('moveRight');
+    await focused(page.locator('[data-focus-key="guide:settings"]'));
+    await checkSurface();
+    await press('moveRight');
     await focused(account);
     await checkSurface();
     await press('accept');
@@ -648,6 +651,8 @@ try {
     await focused(privacy);
     await press('back');
     await focused(account);
+    await press('moveLeft');
+    await focused(page.locator('[data-focus-key="guide:settings"]'));
     await press('moveLeft');
     await focused(search);
     await page.waitForTimeout(100); // Enter is a new device press, not the preceding A echo.

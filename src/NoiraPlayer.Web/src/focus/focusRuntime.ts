@@ -8,6 +8,7 @@ export interface Member {
   node: HTMLElement;
   disabled: boolean;
   accept: () => void;
+  adjust?: (step: -1 | 1) => void;
   details?: () => void;
   reserveVertical?: boolean;
 }
@@ -165,6 +166,12 @@ export class FocusRuntime {
     const previous = this.previous;
     this.previous = undefined;
     if (!member || this.policy.isPaused()) return;
+    // A focused slider owns horizontal input, including at its limits. All
+    // other movement still goes through the registered region and lanes.
+    if (member.adjust && (direction === 'ArrowLeft' || direction === 'ArrowRight')) {
+      member.adjust(direction === 'ArrowLeft' ? -1 : 1);
+      return;
+    }
     const { target, crossing } = navigate(member.scope, member.key, direction, previous, this.resolveScope);
     if (target !== member.key && this.commit(target, crossing) && this.owner?.scope === member.scope) {
       member.scope.onNavigate?.(target);

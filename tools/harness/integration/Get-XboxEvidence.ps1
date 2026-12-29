@@ -2,11 +2,13 @@
 # Assisted, read-only evidence. The portal does not attest the installed bytes or user actions.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ipaddress]$Console,
-    [Parameter(Mandatory)][pscredential]$Credential,
+    [ipaddress]$Console,
+    [pscredential]$Credential,
     [Parameter(Mandatory)][string]$LayoutDirectory,
     [Parameter(Mandatory)][DateTimeOffset]$Since,
-    [switch]$TrustDevelopmentConsole
+    [switch]$TrustDevelopmentConsole,
+    [ValidateRange(1,65535)][int]$Port = 11443,
+    [switch]$IncludeSync
 )
 $ErrorActionPreference = 'Stop'
 $report = [ordered]@{
@@ -14,7 +16,8 @@ $report = [ordered]@{
     packageIdentityMatched=$false; binaryVerified=$false; external=$false; counts=$null
 }
 function Get-PortalData([string]$Path) {
-    $response = Invoke-WebRequest -Uri "https://$($Console):11443$Path" -Method Get -Headers $auth -TimeoutSec 30 -MaximumRedirection 0 -SkipCertificateCheck:$TrustDevelopmentConsole -Verbose:$false -Debug:$false
+    if ($paired) { return Get-NoiraXboxPortalData $paired $Path }
+    $response = Invoke-WebRequest -Uri "https://$($Console):$Port$Path" -Method Get -Headers $auth -TimeoutSec 30 -MaximumRedirection 0 -SkipCertificateCheck:$TrustDevelopmentConsole -Verbose:$false -Debug:$false
     if ($response.StatusCode -ne 200) { throw 'Portal unavailable' }
     if ($response.Content -is [byte[]]) { return [Text.Encoding]::UTF8.GetString($response.Content) }
     return [string]$response.Content
@@ -40,9 +43,20 @@ try {
     $report.version = $id.Version
     $fullName = "$($id.Name)_$($id.Version)_x64__$(Get-PublisherId $id.Publisher)"
     $report.reason = 'invalid-console-or-window'
-    if ($Console.ToString() -notmatch '^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.)' -or $Since -ge [DateTimeOffset]::UtcNow) { throw 'Invalid parameters' }
-    $auth = @{ Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(
-        $Credential.UserName + ':' + $Credential.GetNetworkCredential().Password)) }
+    if ($Since -ge [DateTimeOffset]::UtcNow) { throw 'Invalid window' }
+    . "$PSScriptRoot/XboxPortal.ps1"
+    $paired = $null
+    if ($PSBoundParameters.ContainsKey('Console') -or $PSBoundParameters.ContainsKey('Credential') -or
+        $PSBoundParameters.ContainsKey('Port') -or $TrustDevelopmentConsole) {
+        # Do not combine an explicit endpoint or a TLS override with a saved login.
+        if (!$Console -or !$Credential) { throw 'Supply both console and credential' }
+        Assert-NoiraXboxEndpoint $Console.ToString() $Port
+        $auth = @{ Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(
+            $Credential.UserName + ':' + $Credential.GetNetworkCredential().Password)) }
+    } else {
+        $report.reason = 'xbox-settings-unavailable'
+        $paired = Read-NoiraXboxConnection
+    }
     $report.reason = 'package-inventory-unavailable'
     $inventory = Get-PortalData '/api/app/packagemanager/packages' | ConvertFrom-Json
     $matchesFound = @($inventory.InstalledPackages | Where-Object { $_.RegisteredUsers.Count -gt 0 -and $_.PackageFullName -ceq $fullName })
@@ -56,12 +70,14 @@ try {
     $report.reason = 'log-missing-or-ambiguous'
     if (!$entries.Count -or $entries.Count -gt 3) { throw 'Unexpected log inventory' }
     $fresh = @()
+    $schema = Get-Content -LiteralPath "$PSScriptRoot/../../../contracts/playback-diagnostics.json" -Raw | ConvertFrom-Json
     foreach ($entry in $entries) {
         $report.reason = 'diagnostics-incomplete'
         $data = Get-PortalData "/api/filesystem/apps/file?$path&filename=$($entry.Name)"
-        if ($data.Length -gt 2200000 -or !$data.EndsWith([char]10)) { throw 'Invalid log size' }
+        if ([Text.Encoding]::UTF8.GetByteCount($data) -gt $schema.maxFileBytes -or !$data.EndsWith([char]10)) { throw 'Invalid log size' }
         # Only the filename, time bound and candidate version are command arguments.
-        $parsed = $data | & node "$PSScriptRoot/summarize-xbox.mjs" $entry.Name $id.Version $Since.ToUnixTimeMilliseconds() 2>$null
+        $mode = if ($IncludeSync) { 'sync' } else { 'counts' }
+        $parsed = $data | & node "$PSScriptRoot/summarize-xbox.mjs" $entry.Name $id.Version $Since.ToUnixTimeMilliseconds() $mode 2>$null
         if ($LASTEXITCODE -or !$parsed) { throw 'Invalid log' }
         $summary = $parsed | ConvertFrom-Json
         if (!$summary.stale) { $fresh += $summary }
@@ -69,9 +85,15 @@ try {
     $report.reason = 'no-unique-fresh-launch'
     if ($fresh.Count -ne 1 -or !$fresh[0].counts.launch) { throw 'Fresh launch required' }
     $report.counts = $fresh[0].counts
+    if ($IncludeSync) {
+        $report.sync = $fresh[0].sync
+        $report.transitions = $fresh[0].transitions
+    }
     $report.reason = 'assisted-no-input-or-external-verification'
 } catch {
     # Transport exceptions may include response bodies. Only return the current stage.
 }
-$report | ConvertTo-Json -Depth 4 -Compress
+# A display epoch can contain independent audio-estimate windows, each
+# with its own signed sustained offsets. Preserve those objects on export.
+$report | ConvertTo-Json -Depth 12 -Compress
 exit 2

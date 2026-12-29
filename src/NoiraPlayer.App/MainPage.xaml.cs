@@ -233,7 +233,10 @@ namespace NoiraPlayer.App
                     args.ProcessFailedKind is CoreWebView2ProcessFailedKind.BrowserProcessExited
                         or CoreWebView2ProcessFailedKind.RenderProcessExited
                         or CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
+                {
+                    PlaybackEvents.Current?.Emit(0, "webview-failed");
                     ShowRecovery(args.ProcessFailedKind.ToString());
+                }
             };
             core.NewWindowRequested += (_, args) => args.Handled = true;
 #if !DEBUG
@@ -833,6 +836,7 @@ namespace NoiraPlayer.App
                 }
             }
             _playbackTeardownCompleted = true;
+            PlaybackEvents.Current?.Emit(_returnedOpen, "return-pending");
             TryPostPlaybackReturned();
         }
 

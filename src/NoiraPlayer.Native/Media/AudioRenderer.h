@@ -29,6 +29,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         bool DrainPendingFrame();
         size_t QueuedBufferCount() const;
         std::optional<int64_t> CurrentPositionTicks() const noexcept;
+        double EngineLatencyMs() const noexcept;
         std::optional<int32_t> SelectedStreamIndex() const noexcept;
 
     private:
@@ -60,6 +61,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         VoiceCallback m_voiceCallback;
         Microsoft::WRL::ComPtr<IXAudio2> m_audioEngine;
         IXAudio2MasteringVoice* m_masteringVoice{nullptr};
+        uint32_t m_masteringRate{};
         IXAudio2SourceVoice* m_sourceVoice{nullptr};
         mutable std::mutex m_bufferMutex;
         AudioBufferAccumulator m_audioBufferAccumulator;

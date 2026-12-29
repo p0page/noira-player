@@ -26,8 +26,13 @@ export function compare(samples, baseline, policy, {update=false}={}) {
         s.detailPath===true && s.actualPackage===true) &&
     keys.every(k=>Number.isFinite(s.values?.[k]) && s.values[k]>=0);
   const runs=new Set(samples.map(s=>s?.run));
-  if(!samples.every(s=>valid(s) && s.build===first.build) || runs.size!==samples.length)
+  if(!samples.every(s=>valid(s) && s.build===first.build && s.displayProfile===first.displayProfile) ||
+     runs.size!==samples.length)
     return unavailable('mixed-or-invalid-samples');
+  // Older performance generations did not record the display profile.
+  // Only the original workload retains that key. Once known, never mix.
+  if(baseline?.displayProfile!==undefined&&baseline.displayProfile!==first.displayProfile)
+    return unavailable('changed-display-profile');
   if(baseline && (!valid(baseline) || !Array.isArray(baseline.runs) ||
       new Set(baseline.runs).size<repeats || !baseline.runs.includes(baseline.run) ||
       baseline.runs.some(r=>!r || runs.has(r)))) return unavailable('invalid-baseline');

@@ -123,6 +123,7 @@ namespace NoiraPlayer.App.Views
         private bool _manualDirectStreamPageLoaded;
         private readonly Thickness _transportMargin;
         private readonly Thickness _drawerMargin;
+        private readonly double _drawerLayoutMaxHeight;
 
         public PlaybackPage()
         {
@@ -201,10 +202,14 @@ namespace NoiraPlayer.App.Views
             // Thickness can fail with E_NOINTERFACE on the NativeAOT projection.
             _transportMargin = PlaybackTransportStrip.Margin;
             _drawerMargin = MoreDrawer.Margin;
+            _drawerLayoutMaxHeight = MoreMenuLayout.MaxHeight;
 
             if (UseNativePlaybackBackend)
             {
-                var nativeEngine = new WinRtNativePlaybackEngine(new NoiraPlayer.Native.NativePlaybackEngine());
+                var nativeEngine = new WinRtNativePlaybackEngine(new NoiraPlayer.Native.NativePlaybackEngine())
+                {
+                    ResolveAudioDelay = ResolveAudioDelay
+                };
                 _nativeEngine = nativeEngine;
                 _backend = new NativeDirectXPlaybackBackend(nativeEngine);
                 NativeSurface.Visibility = Visibility.Visible;
@@ -275,6 +280,11 @@ namespace NoiraPlayer.App.Views
             Label(MoreButton, "Playback options");
             Label(CloseOptionsButton, "Close");
             Label(InfoButton, "Playback info");
+            AudioSyncLabel.Text = "A/V sync";
+            DelayEarlier.Text = "Audio earlier";
+            DelayLater.Text = "Audio later";
+            SaveDelayLabel.Text = "Save for this version only";
+            SetDelayDefaultLabel.Text = "Set as default…";
             Label(SourceBox, "Source");
             Label(AudioStreamBox, "Audio");
             Label(SubtitleStreamBox, "Subtitles");
@@ -498,6 +508,7 @@ namespace NoiraPlayer.App.Views
         {
             var request = _playback.PrepareRetry(sourceId);
             if (request == null) return;
+            PlaybackEvents.Current?.Emit(ObservedOpen, "retry-begin");
             _retrying = true;
             try
             {
@@ -645,7 +656,7 @@ namespace NoiraPlayer.App.Views
 
         private void CloseOptions_OnClick(object sender, RoutedEventArgs e)
         {
-            if (_moreVisible) CloseMoreDrawer();
+            if (_moreVisible) BackFromDrawer();
         }
 
         private bool OnTimeline => _transportNavigation.Current == PlaybackTransportFocusTarget.Timeline;
@@ -1162,6 +1173,15 @@ namespace NoiraPlayer.App.Views
                 return false;
             }
 
+            if (_choicePage == ChoicePage.AudioSync && TryMapTransportFocusDirection(key) is { } step)
+            {
+                if (ReferenceEquals(FocusManager.GetFocusedElement(), AudioDelaySlider))
+                {
+                    var current = _previewMs ?? _delay.Effective.For(_delayHdr);
+                    PreviewAudioDelay(AudioDelay.Adjust(current, step == PlaybackTransportFocusDirection.Left ? -1 : 1));
+                }
+                return true;
+            }
             var direction = TryMapMoreDrawerFocusDirection(key);
             if (!direction.HasValue)
             {
@@ -1238,7 +1258,8 @@ namespace NoiraPlayer.App.Views
         {
             return _moreVisible &&
                 !_drawer.Editing &&
-                TryMapMoreDrawerFocusDirection(key).HasValue;
+                (TryMapMoreDrawerFocusDirection(key).HasValue ||
+                    _choicePage == ChoicePage.AudioSync && TryMapTransportFocusDirection(key).HasValue);
         }
 
         private static PlaybackMoreDrawerFocusDirection? TryMapMoreDrawerFocusDirection(VirtualKey key)
@@ -1291,7 +1312,7 @@ namespace NoiraPlayer.App.Views
                 var point = e.GetCurrentPoint(MoreDrawer).Position;
                 if (point.X < 0 || point.Y < 0 || point.X > MoreDrawer.ActualWidth || point.Y > MoreDrawer.ActualHeight)
                 {
-                    CloseMoreDrawer();
+                    BackFromDrawer();
                     e.Handled = true;
                     return;
                 }
@@ -1393,7 +1414,7 @@ namespace NoiraPlayer.App.Views
                     return;
 
                 case PlaybackOverlayInputAction.CloseMore:
-                    CloseMoreDrawer();
+                    BackFromDrawer();
                     return;
 
                 case PlaybackOverlayInputAction.HideOverlay:
@@ -1448,6 +1469,7 @@ namespace NoiraPlayer.App.Views
 
                 if (args.State == CorePlaybackState.Failed)
                 {
+                    if (ObservedOpen > 0) PlaybackEvents.Current?.Failed(ObservedOpen, args.Message);
                     _lastPlaybackFailureMessage = args.Message ?? "";
                 }
 
@@ -1468,6 +1490,7 @@ namespace NoiraPlayer.App.Views
 
                 if (shouldReportStopped)
                 {
+                    if (args.Message == "Playback ended.") PlaybackEvents.Current?.Emit(ObservedOpen, "playback-ended");
                     _playback.Terminal(args.Message == "Playback ended.");
                 }
             });
@@ -1477,6 +1500,7 @@ namespace NoiraPlayer.App.Views
         {
             SessionRecovery.Shared.Expired -= OnSessionExpired;
             if (!_playback.BeginTeardown()) return;
+            PlaybackEvents.Current?.Emit(ObservedOpen, "view-unloading");
             if (_sampling != null)
             {
                 _sampling.Stop();
@@ -1505,11 +1529,14 @@ namespace NoiraPlayer.App.Views
                 try { stoppedRequest = _playback.CreateStoppedSessionRequest(); }
                 catch (Exception ex) { PlaybackDiagnosticsLog.WriteLine("Stop snapshot failed " + ex.GetType().Name); }
                 await PlaybackDiagnosticsLog.WriteLineAsync("Playback page unloaded stop begin");
+                PlaybackEvents.Current?.Emit(ObservedOpen, "engine-stop-begin");
                 await _orchestrator.StopAsync();
+                PlaybackEvents.Current?.Emit(ObservedOpen, "engine-stop-end");
                 await PlaybackDiagnosticsLog.WriteLineAsync("Playback page unloaded stop end");
             }
             catch (Exception ex)
             {
+                PlaybackEvents.Current?.Emit(ObservedOpen, "teardown-failed");
                 await PlaybackDiagnosticsLog.WriteLineAsync(
                     "Playback page unloaded exception " + ex.GetType().FullName + " " + ex.Message);
             }
@@ -1914,6 +1941,7 @@ namespace NoiraPlayer.App.Views
 #endif
             if (_leaving) return;
             cancellation.ThrowIfCancellationRequested();
+            if (_retrying) PlaybackEvents.Current?.Emit(ObservedOpen, "retry-open");
             _playback.BeginOpen(request.StartPositionTicks);
             if (_opening is { } opening)
             {
@@ -3247,6 +3275,7 @@ namespace NoiraPlayer.App.Views
                     QueuedAudioBuffers = source.QueuedAudioBuffers,
                     AudioClockTicks = source.AudioClockTicks,
                     VideoPositionTicks = source.VideoPositionTicks,
+                    AppliedAudioDelayTicks = source.AppliedAudioDelayTicks,
                     NativeGraphOpenDurationMs = source.NativeGraphOpenDurationMs,
                     FfmpegOpenInputDurationMs = source.FfmpegOpenInputDurationMs,
                     FfmpegStreamInfoDurationMs = source.FfmpegStreamInfoDurationMs,
@@ -3745,6 +3774,7 @@ namespace NoiraPlayer.App.Views
         internal async Task SuspendPlaybackAsync(DateTimeOffset deadline)
         {
             _suspended = true;
+            if (_choicePage is ChoicePage.AudioSync or ChoicePage.AudioDelayScope) CloseMoreDrawer();
             _playback.SuspendRoute();
             CancelScrub();
             _progressTimer.Stop();
@@ -4038,6 +4068,7 @@ namespace NoiraPlayer.App.Views
 
             // Replace a preview with authoritative options without switching
             // categories, stealing focus from another drawer or committing.
+            if (_moreVisible && _choicePage == null) RefreshAudioSyncEntry();
             if (!_leaving && _choicePage == ChoicePage.Tracks && _transportNavigation.DrawerOrigin is { } target)
                 PresentTrackMenu(target);
         }
@@ -4116,8 +4147,12 @@ namespace NoiraPlayer.App.Views
             SeekBackLabel.Text = narrow ? "10" : AppLanguage.Text("10 秒", "10 s");
             SeekForwardLabel.Text = SeekBackLabel.Text;
             MoreDrawer.MaxWidth = layout.DrawerWidth;
-            MoreDrawer.MaxHeight = Math.Min(ActualHeight * .8, fittedHeight);
             MoreDrawer.Margin = xbox ? margin : compact ? new Thickness(8) : _drawerMargin;
+            var drawer = layout.FitDrawer(ActualHeight, fittedHeight, MoreDrawer.Margin.Bottom,
+                _orchestrator.CurrentDescriptor?.SubtitleStreamIndex is >= 0,
+                MoreMenuLayout.Width, _drawerLayoutMaxHeight);
+            MoreDrawer.MaxHeight = drawer.Height;
+            MoreMenuLayout.MaxHeight = drawer.Viewport;
             UpdateSubtitleInset();
         }
 
@@ -4126,7 +4161,7 @@ namespace NoiraPlayer.App.Views
             // Use a fraction so the inset works across XAML scaling and swap chain resolutions.
             var panel = _moreVisible ? MoreDrawer : PlaybackTransportStrip;
             var inset = _overlayVisible && ActualHeight > 0 && panel.ActualHeight > 0
-                ? (panel.ActualHeight + panel.Margin.Bottom + 12) / ActualHeight
+                ? (panel.ActualHeight + panel.Margin.Bottom + PlaybackOverlayLayout.SubtitleGap) / ActualHeight
                 : 0;
             _nativeEngine?.SetSubtitleBottomInset((float)inset);
         }
@@ -4221,7 +4256,8 @@ namespace NoiraPlayer.App.Views
             if (failed && !_retryAvailable)
             {
                 _retryAvailable = true;
-                if (_moreVisible && _choicePage is null or ChoicePage.Tracks) CloseMoreDrawer();
+                if (_moreVisible && _choicePage is null or ChoicePage.Tracks or ChoicePage.AudioSync or ChoicePage.AudioDelayScope)
+                    CloseMoreDrawer();
                 UpdateStreamControls();
             }
             _retryAvailable = failed;
@@ -4283,6 +4319,7 @@ namespace NoiraPlayer.App.Views
 
             if (showMore) _transportNavigation.OpenDrawer(origin);
             else if (_moreVisible) DismissDrawer();
+            if (showMore && !preserveMoreDrawerFocus) RefreshAudioSyncEntry();
             MoreDrawer.Visibility = _moreVisible ? Visibility.Visible : Visibility.Collapsed;
             UpdateOverlayPlacement();
             if (_moreVisible)

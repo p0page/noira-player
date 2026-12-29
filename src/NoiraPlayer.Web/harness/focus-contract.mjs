@@ -5,7 +5,8 @@ export const regions = declarations.map(r=>[r.id,r.owner,r.journey,new RegExp(r.
 export const nativeRegions = {
   launch:['StreamUrlBox','ManualStartButton'], header:['StopButton'], timeline:['ProgressSlider'],
   transport:['RouteButton','RetryButton','SourceButton','AudioButton','SeekBackButton','PauseButton','ResumeButton','SeekForwardButton','SubtitleButton','MoreButton'],
-  drawer:['SourceBox','AudioStreamBox','SubtitleStreamBox','SubtitleEncodingBox','InfoButton'],
+  drawer:['SourceBox','AudioStreamBox','SubtitleStreamBox','SubtitleEncodingBox','AudioSyncButton','InfoButton'],
+  audioSync:['AudioDelaySlider','SaveDelayButton','SetDelayDefaultButton','FollowDefaultButton'],
   // A pointer alternative to Back, outside the directional row sequence.
   drawerPointer:['CloseOptionsButton'],
 };

@@ -76,6 +76,8 @@ namespace NoiraPlayer.App.Playback
                     return false;
                 }
 
+                var timing = nativeMetrics.Presentation;
+                var cadence = nativeMetrics.Cadence;
                 metrics = new PlaybackQualityMetricsSnapshot
                 {
                     ObservedVideoSourceAvailable = nativeMetrics.ObservedVideoSourceAvailable,
@@ -113,6 +115,34 @@ namespace NoiraPlayer.App.Playback
                     QueuedAudioBuffers = nativeMetrics.QueuedAudioBuffers,
                     AudioClockTicks = nativeMetrics.AudioClockTicks,
                     VideoPositionTicks = nativeMetrics.VideoPositionTicks,
+                    AppliedAudioDelayTicks = nativeMetrics.AppliedAudioDelayTicks,
+                    Presentation = new PlaybackPresentationTiming
+                    {
+                        Generation = timing.Generation,
+                        QueueLimit = timing.QueueLimit,
+                        Submitted = timing.Submitted,
+                        Matched = timing.Matched,
+                        Estimated = timing.Estimated,
+                        WindowMatched = timing.WindowMatched,
+                        WindowEstimated = timing.WindowEstimated,
+                        RefreshHz = timing.RefreshHz,
+                        ReturnToDisplayMs = timing.ReturnToDisplayMs,
+                        DecisionToDisplayMs = timing.DecisionToDisplayMs,
+                        EngineMs = timing.EngineMs,
+                        OutputLeadMs = timing.OutputLeadMs,
+                        CadencePossible = cadence.Possible,
+                        CadenceSettled = cadence.Settled,
+                        CadenceChecked = cadence.Checked,
+                        CadenceIrregular = cadence.Irregular,
+                        CadenceConflicts = cadence.Conflicts,
+                        CadenceBreaks = cadence.Breaks,
+                        CadencePairsSettled = cadence.PairsSettled,
+                        CadencePairConflicts = cadence.PairConflicts,
+                        CadenceSingleRefresh = cadence.SingleRefresh,
+                        CadenceTwoRefresh = cadence.TwoRefresh,
+                        CadenceThreeRefresh = cadence.ThreeRefresh,
+                        CadenceOverThree = cadence.OverThree,
+                    },
                     NativeGraphOpenDurationMs = nativeMetrics.NativeGraphOpenDurationMs,
                     FfmpegOpenInputDurationMs = nativeMetrics.FfmpegOpenInputDurationMs,
                     FfmpegStreamInfoDurationMs = nativeMetrics.FfmpegStreamInfoDurationMs,
@@ -357,6 +387,9 @@ namespace NoiraPlayer.App.Playback
 
         public void SetSubtitleBottomInset(float fraction) => _engine.SetSubtitleBottomInset(fraction);
 
+        internal Func<string, string, AudioDelay>? ResolveAudioDelay { get; init; }
+        internal void SetAudioDelay(AudioDelay delay) => _engine.SetAudioDelay(delay.SdrMs, delay.HdrMs);
+
         public void AttachSurface(Windows.UI.Xaml.Controls.SwapChainPanel panel)
         {
             PlaybackDiagnosticsLog.WriteLine("Native attach surface begin");
@@ -429,6 +462,9 @@ namespace NoiraPlayer.App.Playback
             {
                 cancellation.ThrowIfCancellationRequested();
                 // Cancel the WinRT action, then await its actual completion before reusing the graph.
+                // Resolve for the actual native request, including retries, route
+                // changes and rollbacks. No lookup or storage on the render loop.
+                SetAudioDelay(ResolveAudioDelay?.Invoke(request.ItemId, request.MediaSourceId) ?? default);
                 await _engine.OpenAsync(nativeRequest).AsTask(cancellation);
                 cancellation.ThrowIfCancellationRequested();
                 PlaybackDiagnosticsLog.WriteLine("Native open end " + FormatDisplayStatus(DisplayStatus));

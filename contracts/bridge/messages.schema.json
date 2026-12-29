@@ -162,6 +162,14 @@
         "language"
       ]
     },
+    "AudioDelayDefaults": {
+      "type": "object",
+      "properties": {
+        "sdrMs": { "type": "integer", "format": "int32", "minimum": -250, "maximum": 250 },
+        "hdrMs": { "type": "integer", "format": "int32", "minimum": -250, "maximum": 250 }
+      },
+      "required": ["sdrMs", "hdrMs"]
+    },
     "EditorPayload": {
       "type": "object",
       "properties": {

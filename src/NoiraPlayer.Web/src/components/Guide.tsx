@@ -1,7 +1,7 @@
 import { Planet } from './Planet';
 import { t, bilingual } from '../i18n';
 import { restoreProps } from '../focus/usePageFocus';
-import { ChevronDown, ChevronRight, LogOut, Search } from 'lucide-react';
+import { ChevronDown, ChevronRight, LogOut, Search, Settings } from 'lucide-react';
 import { Focusable } from '../focus/Focusable';
 import { FocusScope } from '../focus/FocusScope';
 import { navigatedTab } from '../focus/globalInputPolicy';
@@ -30,6 +30,7 @@ export interface GuideProps {
   onHome: () => void;
   onLogout: () => void;
   onSearch: () => void;
+  onSettings: () => void;
   restoreRequest?: FocusRestoreRequest | null;
 }
 
@@ -38,6 +39,7 @@ export const guideScopeKey = 'home-guide';
 const librariesFocusKey = 'guide:libraries';
 const homeFocusKey = 'guide:home';
 const searchFocusKey = 'guide:search';
+export const settingsFocusKey = 'guide:settings';
 const favoritesFocusKey = 'guide:favorites';
 const logoutFocusKey = 'guide:logout';
 
@@ -54,9 +56,10 @@ export function Guide({
   onHome,
   onLogout,
   onSearch,
+  onSettings,
   restoreRequest,
 }: GuideProps) {
-  const orderedKeys = [homeFocusKey, librariesFocusKey, favoritesFocusKey, searchFocusKey, logoutFocusKey];
+  const orderedKeys = [homeFocusKey, librariesFocusKey, favoritesFocusKey, searchFocusKey, settingsFocusKey, logoutFocusKey];
 
   return (
     <aside
@@ -116,6 +119,17 @@ export function Guide({
           onSelect={onSearch}
         >
           <Search aria-hidden="true" strokeWidth={1.8} />
+        </Focusable>
+        <Focusable
+          aria-label={bilingual('设置', 'Settings')}
+          aria-haspopup="dialog"
+          className="guide__button guide__button--settings"
+          disabled={disabled}
+          focusKey={settingsFocusKey}
+          title={bilingual('设置', 'Settings')}
+          onSelect={onSettings}
+        >
+          <Settings aria-hidden="true" strokeWidth={1.8} />
         </Focusable>
         <Focusable
           aria-label={iconSeed != null ? bilingual(`切换服务器 · ${userName}`, `Switch server · ${userName}`) : userName ? bilingual(`账户 · ${userName}`, `Account · ${userName}`) : t('退出登录')}

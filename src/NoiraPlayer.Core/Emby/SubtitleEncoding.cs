@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Security.Cryptography;
-using System.Text;
 
 namespace NoiraPlayer.Core.Emby;
 
@@ -38,13 +36,6 @@ public static class SubtitleEncoding
         _ => throw new ArgumentOutOfRangeException(nameof(page))
     };
 
-    public static string PreferenceKey(EmbySession session, string item, string source, int index)
-    {
-        // Length-prefix each part. Server subpaths and opaque IDs are case-sensitive.
-        var server = new Uri(session.ServerUrl).GetLeftPart(UriPartial.Path).TrimEnd('/');
-        var key = new StringBuilder();
-        foreach (var part in new[] { server, session.UserId, item, source, index.ToString(CultureInfo.InvariantCulture) })
-            key.Append(part.Length.ToString(CultureInfo.InvariantCulture)).Append(':').Append(part);
-        return "Playback.SubtitleEncoding." + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key.ToString())));
-    }
+    public static string PreferenceKey(EmbySession session, string item, string source, int index) =>
+        MediaPreferenceKey.SubtitleEncoding(session, item, source, index);
 }

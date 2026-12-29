@@ -27,7 +27,8 @@ public sealed class PlaybackTimelineDurationBridgeContractTests
         Assert.DoesNotContain("m_graph->TimelineSnapshot().LogicalDurationTicks", engineSource, StringComparison.Ordinal);
         Assert.Contains("int64_t DurationTicks() const noexcept;", graphHeader, StringComparison.Ordinal);
         Assert.Contains("PlaybackGraph::DurationTicks() const noexcept", graphSource, StringComparison.Ordinal);
-        Assert.Contains("if (!m_open)", graphSource, StringComparison.Ordinal);
+        Assert.Contains("m_durationSnapshotTicks.store(0,", graphSource, StringComparison.Ordinal);
+        Assert.Contains("timeline.LogicalDurationTicks", graphSource, StringComparison.Ordinal);
         Assert.Contains("public long DurationTicks => _engine.DurationTicks();", nativeBridge, StringComparison.Ordinal);
         Assert.Contains("public long DurationTicks => _engine.DurationTicks;", coreBackend, StringComparison.Ordinal);
         Assert.Contains("RefreshTimelineDuration", playbackPage, StringComparison.Ordinal);

@@ -19,11 +19,11 @@ internal sealed record DrawerChoice(string Title, Func<Task> Choose, string? Det
     bool Selected = false, string? Key = null);
 
 internal sealed record DrawerRow(Field Kind, Control Control, Image Layer,
-    DrawerChoice? Choice = null, FrameworkElement? Context = null) : IPlaybackDrawerItem
+    DrawerChoice? Choice = null, FrameworkElement? Context = null, Border? Surface = null) : IPlaybackDrawerItem
 {
     public bool Enabled => Control.IsEnabled && Control.Visibility == Visibility.Visible;
     public bool Selected => Choice?.Selected == true;
-    public string? Key => Choice?.Key;
+    public string? Key => Choice != null ? Choice.Key : Kind.ToString();
 }
 
 // The nine-slice Orbit image has a natural size even at opacity zero.
@@ -72,8 +72,10 @@ internal sealed class PlaybackDrawer
     internal required Button ButtonTemplate { get; init; }
     internal required Image GlowTemplate { get; init; }
     private readonly List<DrawerRow> _choices = new();
+    private FrameworkElement? _subForm;
+    private DrawerRow[]? _subFields;
     private bool _revealQueued;
-    internal IReadOnlyList<DrawerRow> Rows => _choices.Count == 0 ? Fields : _choices;
+    internal IReadOnlyList<DrawerRow> Rows => _choices.Count == 0 ? _subFields ?? Fields : _choices;
     internal bool Editing => Fields.Any(row => row.Control is ComboBox { IsDropDownOpen: true });
     internal int? FocusedIndex
     {
@@ -85,6 +87,15 @@ internal sealed class PlaybackDrawer
                 if (ReferenceEquals(focused, Rows[i].Control)) return i;
             return null;
         }
+    }
+
+    internal void PresentForm(string title, FrameworkElement form, DrawerRow[] rows)
+    {
+        Title.Text = title;
+        Form.Visibility = Visibility.Collapsed;
+        _subForm = form;
+        _subFields = rows;
+        form.Visibility = Visibility.Visible;
     }
 
     internal void Present(string title, DrawerChoice[] choices, string? description)
@@ -100,7 +111,10 @@ internal sealed class PlaybackDrawer
     internal void Reset()
     {
         Highlight(null);
-        if (_choices.Count == 0) return;
+        if (_choices.Count == 0 && _subForm == null) return;
+        if (_subForm != null) _subForm.Visibility = Visibility.Collapsed;
+        _subForm = null;
+        _subFields = null;
         foreach (var row in _choices) ((Button)row.Control).Click -= Choice_OnClick;
         _choices.Clear();
         ChoiceRows.Children.Clear();
@@ -154,8 +168,22 @@ internal sealed class PlaybackDrawer
         if (row >= 0) await Activate(row);
     }
 
-    internal void Move(PlaybackMoreDrawerFocusDirection direction) =>
-        Focus(PlaybackMoreDrawerFocusPolicy.Move(FocusedIndex, direction, Rows));
+    internal void Move(PlaybackMoreDrawerFocusDirection direction)
+    {
+        var current = FocusedIndex;
+        if (current is { } i && Rows[i].Context is { Visibility: Visibility.Visible } extra)
+        {
+            var top = Rows[i].Layer.TransformToVisual(Viewport).TransformPoint(default).Y;
+            var end = extra.TransformToVisual(Viewport).TransformPoint(default).Y + extra.ActualHeight;
+            if (PlaybackOverlayLayout.PageDrawerContext(Viewport.VerticalOffset, Viewport.ScrollableHeight,
+                Viewport.ActualHeight, top, end, direction) is { } offset)
+            {
+                ScrollTo(offset);
+                return;
+            }
+        }
+        Focus(PlaybackMoreDrawerFocusPolicy.Move(current, direction, Rows));
+    }
 
     internal void Focus(int index)
     {
@@ -172,8 +200,10 @@ internal sealed class PlaybackDrawer
         {
             var row = Rows[i];
             row.Layer.Opacity = i == focused ? 1 : 0;
-            row.Control.Background = (Brush)Application.Current.Resources[
+            var background = (Brush)Application.Current.Resources[
                 i == focused ? "AppTransparentBrush" : "PlaybackActionBrush"];
+            if (row.Surface != null) row.Surface.Background = background;
+            else row.Control.Background = background;
         }
     }
 
@@ -198,8 +228,13 @@ internal sealed class PlaybackDrawer
                 : bottom;
             var offset = PlaybackOverlayLayout.DrawerOffset(Viewport.VerticalOffset, Viewport.ScrollableHeight,
                 Viewport.ActualHeight, top, bottom, context);
-            if (Math.Abs(offset - Viewport.VerticalOffset) >= .5)
-                Viewport.ChangeView(null, offset, null, true);
+            ScrollTo(offset);
         });
+    }
+
+    private void ScrollTo(double offset)
+    {
+        if (Math.Abs(offset - Viewport.VerticalOffset) >= .5)
+            Viewport.ChangeView(null, offset, null, true);
     }
 }

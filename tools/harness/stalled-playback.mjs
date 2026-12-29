@@ -1,14 +1,54 @@
 // Run against the isolated directory from run-native-headless-harness-smoke-test.ps1.
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 
 const root = process.argv[2];
 const helper = join(root, 'native-helper/NativePlaybackGraphHeadlessSmokeTests.exe');
 const media = readFileSync(join(root, 'samples/native-headless-av-smoke.mp4'));
 const cut = Math.round(media.length / 3);
+// Move video packet 30 and all later packets five seconds forward. This
+// exercises the presentation timer and audio refill independent of network I/O.
+const discontinuity=join(root,'samples','pts-gap-'+randomUUID()+'.mp4');
+execFileSync('ffmpeg',['-v','error','-nostdin','-n','-i',join(root,'samples','native-headless-av-smoke.mp4'),
+  '-stream_loop','1','-i',join(root,'samples','native-headless-av-smoke.mp4'),
+  '-map','0:v:0','-map','1:a:0','-c','copy','-bsf:v',
+  'setts=pts=PTS+gte(N\\,30)*5/TB:dts=DTS+gte(N\\,30)*5/TB',discontinuity],{windowsHide:true});
+const stop=execFileSync(helper,['--stream-url',pathToFileURL(discontinuity).href,
+  '--scenario','stall-stop','--duration-seconds','2'],{windowsHide:true,timeout:15000,encoding:'utf8'});
+assert.match(stop,/unexpectedEof=0/);
+assert.ok(Number(/commandMs=(\d+)/.exec(stop)?.[1])<1500);
+console.log('pts-gap-stop',stop.trim());
+const replay=execFileSync(helper,['--stream-url',pathToFileURL(discontinuity).href,
+  '--scenario','paused-gap-seek','--duration-seconds','2'],{windowsHide:true,timeout:15000,encoding:'utf8'});
+assert.match(replay,/gapWaits=[1-9]\d* gapFrames=0/);
+assert.match(replay,/unexpectedEof=0/);
+assert.ok(Number(/commandMs=(\d+)/.exec(replay)?.[1])<1500);
+console.log('pts-gap-paused-seek',replay.trim());
+
+// There is real, continuous audio throughout the five-second hole. A quick
+// Stop response alone doesn't show that the renderer kept feeding it.
+const crossing=spawnSync(helper,['--stream-url',pathToFileURL(discontinuity).href,
+  '--scenario','playback','--duration-seconds','8'],{windowsHide:true,timeout:20000,
+  env:{...process.env,NOIRA_LAB_SAMPLES:'1'},encoding:'utf8'});
+assert.equal(crossing.status,0,'timestamp gap playback');
+const snapshots=crossing.stderr.split(/\r?\n/).filter(s=>s.startsWith('labSample ')).map(line=>{
+  const [,t,frames,,video,audio,queued]=line.split(' ').map(Number);
+  return {t,frames,video,audio,queued};
+});
+const gap=snapshots.filter(x=>x.t>=1500&&x.t<=5500);
+assert.ok(gap.length>=10&&gap.at(-1).t-gap[0].t>=3000);
+assert.ok(gap.every((x,i)=>x.frames===gap[0].frames&&x.video>=9_000_000&&x.video<10_000_000&&x.queued>0&&(!i||x.audio>gap[i-1].audio)));
+const progressMs=(gap.at(-1).audio-gap[0].audio)/10000;
+assert.ok(Math.abs(progressMs-(gap.at(-1).t-gap[0].t))<250,'audio should follow elapsed time during the gap');
+const landed=snapshots.at(-1);
+assert.ok(landed.video>65_000_000&&landed.audio>65_000_000&&Math.abs(landed.video-landed.audio)<2_500_000);
+console.log('pts-gap-cross',gap.length,landed.video,landed.audio);
+
 for (const scenario of ['jitter', 'stall-seek', 'stall-stop', 'recover', 'permanent']) {
   const permanent = scenario === 'permanent';
   const command = scenario.startsWith('stall-');

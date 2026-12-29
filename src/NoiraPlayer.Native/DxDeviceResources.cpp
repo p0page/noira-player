@@ -296,6 +296,12 @@ float4 PSMain(VertexOutput input) : SV_TARGET
         winrt::check_hresult(hr);
         ResetVideoProcessorCache();
         m_swapChain = swapChain;
+        // A composition swap chain is not waitable. Limit driver read-ahead
+        // on the device, keeping all three flip buffers and VSync intact.
+        // On unsupported drivers continue presenting with the actual limit.
+        (void)dxgiDevice->SetMaximumFrameLatency(1);
+        UINT limit{};
+        m_frameLatencyLimit = SUCCEEDED(dxgiDevice->GetMaximumFrameLatency(&limit)) ? limit : 0;
         m_swapChainColorSpace = DXGI_COLOR_SPACE_CUSTOM;
         m_appliedMetadata.reset();
         m_swapChainFormat = actualFormat;
@@ -329,13 +335,7 @@ float4 PSMain(VertexOutput input) : SV_TARGET
         }
 
         auto colorSpace = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
-        if (m_appliedMetadata)
-        {
-            Microsoft::WRL::ComPtr<IDXGISwapChain4> chain;
-            if (SUCCEEDED(m_swapChain.As(&chain)))
-                chain->SetHDRMetaData(DXGI_HDR_METADATA_TYPE_NONE, 0, nullptr);
-            m_appliedMetadata.reset();
-        }
+        ClearHdr10Metadata();
         auto hr = m_swapChain->SetColorSpace1(colorSpace);
         if (SUCCEEDED(hr))
         {
@@ -343,6 +343,15 @@ float4 PSMain(VertexOutput input) : SV_TARGET
         }
 
         return SUCCEEDED(hr);
+    }
+
+    void DxDeviceResources::ClearHdr10Metadata() noexcept
+    {
+        if (!m_appliedMetadata) return;
+        Microsoft::WRL::ComPtr<IDXGISwapChain4> chain;
+        if (m_swapChain && SUCCEEDED(m_swapChain.As(&chain)))
+            chain->SetHDRMetaData(DXGI_HDR_METADATA_TYPE_NONE, 0, nullptr);
+        m_appliedMetadata.reset();
     }
 
     bool DxDeviceResources::SetHdr10Metadata(DXGI_HDR_METADATA_HDR10 const& metadata)
@@ -1449,6 +1458,17 @@ float4 PSMain(VertexOutput input) : SV_TARGET
         }
 
         return SUCCEEDED(m_swapChain->Present(1, 0));
+    }
+
+    PresentationFeedback DxDeviceResources::ReadPresentationFeedback() const noexcept
+    {
+        UINT id{};
+        if (!m_swapChain || FAILED(m_swapChain->GetLastPresentCount(&id))) return {};
+        DXGI_FRAME_STATISTICS stats{};
+        auto const result = m_swapChain->GetFrameStatistics(&stats);
+        if (FAILED(result)) return {id, 0, 0, 0, 0, result == DXGI_ERROR_FRAME_STATISTICS_DISJOINT};
+        return {id, stats.PresentCount, stats.PresentRefreshCount, stats.SyncRefreshCount,
+            stats.SyncQPCTime.QuadPart};
     }
 
     void DxDeviceResources::ObserveVideoColorMapping(

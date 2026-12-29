@@ -19,9 +19,13 @@ namespace NoiraPlayer.App.Services;
 // contracts/playback-diagnostics.json. Do not add titles, paths or exception text.
 internal sealed class PlaybackEvents
 {
-    private const int MaxFileBytes = 2 * 1024 * 1024;
-    private readonly Channel<string> _lines = Channel.CreateBounded<string>(
-        new BoundedChannelOptions(256) { SingleReader = true, AllowSynchronousContinuations = false });
+    // Keep the original two MiB of diagnostics. Only the extra ASCII cadence
+    // prefixes may extend that budget, up to one more MiB per process.
+    private const int OriginalBytes = 2 * 1024 * 1024;
+    internal const int MaxFileBytes = OriginalBytes + 1024 * 1024;
+    private readonly Channel<(string Text, int CadenceBytes)> _lines =
+        Channel.CreateBounded<(string Text, int CadenceBytes)>(
+            new BoundedChannelOptions(256) { SingleReader = true, AllowSynchronousContinuations = false });
     private readonly string _nonce = Guid.NewGuid().ToString("N");
     private readonly string _identity = Environment.ProcessId.ToString(CultureInfo.InvariantCulture);
     private readonly long _epoch = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -55,6 +59,21 @@ internal sealed class PlaybackEvents
 
     internal long NextOpen() => Interlocked.Increment(ref _open);
 
+    // Best effort only. Do not wait for disk I/O in an exception handler or
+    // include exception text, which may contain a URL or account information.
+    internal void Unhandled(int? hresult) =>
+        Emit(0, "app-unhandled " + (hresult?.ToString("X8", CultureInfo.InvariantCulture) ?? "unknown"));
+
+    internal void Failed(long open, string? message)
+    {
+        // Match only known native prefixes. Even a suffix on an FFmpeg error
+        // can contain a private server URL, so never forward the text.
+        var category = message?.StartsWith("Network media read timed out.", StringComparison.Ordinal) == true
+            ? "timeout"
+            : message?.StartsWith("av_read_frame failed:", StringComparison.Ordinal) == true ? "read" : "other";
+        Emit(open, "playback-failed " + category);
+    }
+
     internal const int SamplePeriodMs = 500;
     private long Now => _epoch + _clock.ElapsedMilliseconds;
 
@@ -84,7 +103,21 @@ internal sealed class PlaybackEvents
             if (m == null || Now - started >= SamplePeriodMs || !current()) return null;
             var clocks = FormattableString.Invariant($"metrics {m.RenderedVideoFrames} {m.SubmittedAudioFrames} {m.AudioClockTicks}");
             var quality = FormattableString.Invariant($"quality {m.VideoPositionTicks} {m.DroppedVideoFrames} {m.SeekPrerollDroppedFrames} {m.HardwareDecodedVideoFrames} {m.SoftwareDecodedVideoFrames} {m.MaxFrameGapMs:F1} {m.RenderIntervalMsP99:F1} {m.AudioStarvedPasses} {m.VideoStarvedPasses} {state}");
-            if (!TryEmit(open, clocks, quality, sample.captured, revision)) return null;
+            // Preserve the original clock pair and its adjacency. Emit the
+            // applied value for this presentation, never the pending UI value.
+            var p = m.Presentation;
+            var presentation = p.Generation == 0 || state != PlaybackState.Playing ? null :
+                FormattableString.Invariant($"presentation {p.Generation} {p.QueueLimit} {p.Submitted} {p.Matched} {p.Estimated} {p.WindowMatched} {p.WindowEstimated} {p.RefreshHz:F3} {p.ReturnToDisplayMs:F3} {p.DecisionToDisplayMs:F3} {p.EngineMs:F3} {p.OutputLeadMs:F3}");
+            // Cadence is only meaningful for film at a confirmed 59.94 Hz.
+            // The reader checks the independently reported output mode.
+            var cadence = presentation != null && Math.Abs(m.ObservedVideoFrameRate - 24000.0 / 1001) <= 0.002
+                ? string.Create(CultureInfo.InvariantCulture,
+                    $"cadence {p.Generation} {p.Submitted} {p.CadencePossible} {p.CadenceSettled} " +
+                    $"{p.CadenceChecked} {p.CadenceIrregular} {p.CadenceConflicts} {p.CadenceBreaks} " +
+                    $"{p.CadencePairsSettled} {p.CadencePairConflicts} {p.CadenceSingleRefresh} " +
+                    $"{p.CadenceTwoRefresh} {p.CadenceThreeRefresh} {p.CadenceOverThree}")
+                : null;
+            if (!TryEmit(open, clocks, quality, sample.captured, revision, m.AppliedAudioDelayTicks, presentation, cadence)) return null;
             return (m, sample.display);
         }
         catch (Exception) { return null; }
@@ -93,7 +126,8 @@ internal sealed class PlaybackEvents
 
     internal void Emit(long open, string value, string? paired = null) => TryEmit(open, value, paired);
 
-    private bool TryEmit(long open, string value, string? paired, long? capturedAt = null, long? revision = null)
+    private bool TryEmit(long open, string value, string? paired, long? capturedAt = null, long? revision = null,
+        long delayTicks = 0, string? presentation = null, string? cadence = null)
     {
         try
         {
@@ -106,8 +140,14 @@ internal sealed class PlaybackEvents
                 var time = capturedAt ?? Now;
                 string Row(string payload) => FormattableString.Invariant(
                     $"{time} {_identity} {_nonce} {++_sequence} {open} {payload}\n");
-                var row = Row(value);
-                return _lines.Writer.TryWrite(paired == null ? row : row + Row(paired));
+                // Prefix the same atomic write. Keep [av-offset,] metrics,
+                // quality contiguous even when the display has no feedback.
+                var row = cadence == null ? "" : Row(cadence);
+                var cadenceBytes = row.Length;
+                if (presentation != null) row += Row(presentation);
+                if (delayTicks != 0) row += Row(FormattableString.Invariant($"av-offset {delayTicks}"));
+                row += Row(value);
+                return _lines.Writer.TryWrite((paired == null ? row : row + Row(paired), cadenceBytes));
             }
         }
         catch (Exception) { return false; }
@@ -164,17 +204,21 @@ internal sealed class PlaybackEvents
                 try { old.Delete(); } catch (IOException) { }
             }
             using var output = new FileStream(file, FileMode.Create, FileAccess.Write, FileShare.Read | FileShare.Delete);
+            long originalBytes = 0;
             while (await _lines.Reader.WaitToReadAsync().ConfigureAwait(false))
             {
                 while (_lines.Reader.TryRead(out var line))
                 {
-                    var bytes = Encoding.UTF8.GetBytes(line);
-                    if (output.Position + bytes.Length > MaxFileBytes)
+                    var bytes = Encoding.UTF8.GetBytes(line.Text);
+                    var originalSize = bytes.Length - line.CadenceBytes;
+                    if (originalBytes + originalSize > OriginalBytes || output.Position + bytes.Length > MaxFileBytes)
                     {
                         output.SetLength(0);
                         output.Position = 0;
+                        originalBytes = 0;
                     }
                     output.Write(bytes);
+                    originalBytes += originalSize;
                 }
                 output.Flush();
             }

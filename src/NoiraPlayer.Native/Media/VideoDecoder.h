@@ -12,6 +12,7 @@
 #include "D3D11SharedDecodeBridge.h"
 #include "DecoderEagainRecovery.h"
 #include "DxgiColorSpaceMapper.h"
+#include "VideoPreroll.h"
 
 struct AVCodecContext;
 struct AVBufferRef;
@@ -69,7 +70,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             int32_t selectedVideoStreamIndex,
             ID3D11Device* d3dDevice,
             ID3D11DeviceContext* d3dContext);
-        std::optional<DecodedVideoFrame> TryReadFrame(int64_t discardBeforeTicks = 0);
+        std::optional<DecodedVideoFrame> TryReadFrame(VideoPreroll preroll = {});
         std::optional<DolbyVisionConfiguration> DolbyVisionConfigurationSnapshot() const noexcept;
         bool UsesHardwareHevc() const noexcept;
         bool UsesHardwareDecode() const noexcept { return m_hardwareDeviceContext != nullptr; }

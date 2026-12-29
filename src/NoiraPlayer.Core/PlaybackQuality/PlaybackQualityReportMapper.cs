@@ -163,6 +163,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
             report.Timing.FramePacingSourceFrameRate = metrics.FramePacingSourceFrameRate;
             report.Timing.LateFrameDropToleranceMs = metrics.LateFrameDropToleranceMs;
 
+            report.Sync.Presentation = PlaybackQualityPresentation.From(metrics);
             report.Sync.AudioClockTicks = metrics.AudioClockTicks;
             report.Sync.VideoPositionTicks = metrics.VideoPositionTicks;
             report.Sync.AudioVideoDriftMsP50 = metrics.AudioVideoDriftMsP50;

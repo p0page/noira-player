@@ -40,13 +40,44 @@ public sealed class PlaybackMoreDrawerFocusPolicyTests
             Assert.Null(layer.Attribute("Height"));
         }
 
-        // Alternative content shares the same fitted viewport, close button and glow gutter.
+        // The height limit covers both rows. Only the body scrolls, even for a wrapped title.
         var drawer = Named("MoreDrawer");
+        var layout = Named("MoreMenuLayout");
+        var header = Named("OptionsTitle").Parent!;
         var viewport = Named("MoreMenuViewport");
-        Assert.Contains(drawer, viewport.Ancestors());
-        Assert.Single(drawer.Descendants(), node => node.Name.LocalName == "Viewbox");
-        foreach (var name in new[] { "PlaybackSettings", "OptionsTitle", "CloseOptionsButton", "ChoiceRows", "ChoiceDescription" })
+        Assert.Same(Assert.Single(drawer.Descendants(), node => node.Name.LocalName == "Viewbox"), layout.Parent);
+        Assert.Equal("{StaticResource TvPlaybackMoreMenuMaxHeight}", layout.Attribute("MaxHeight")?.Value);
+        var definitions = layout.Elements().Single(e => e.Name.LocalName == "Grid.RowDefinitions");
+        Assert.Equal(new[] { "Auto", "*" }, definitions.Elements().Select(row => row.Attribute("Height")?.Value));
+        Assert.Same(layout, header.Parent);
+        Assert.Same(header, Named("CloseOptionsButton").Parent);
+        Assert.Equal("0", header.Attribute("Grid.Row")?.Value ?? "0");
+        Assert.Equal("Wrap", Named("OptionsTitle").Attribute("TextWrapping")?.Value);
+        Assert.Same(layout, viewport.Parent);
+        Assert.Equal("1", viewport.Attribute("Grid.Row")?.Value);
+        Assert.Same(viewport, Assert.Single(drawer.Descendants(), node => node.Name.LocalName == "ScrollViewer"));
+        foreach (var name in new[] { "PlaybackSettings", "ChoiceRows", "ChoiceDescription", "AudioSyncSettings" })
             Assert.Contains(viewport, Named(name).Ancestors());
+        Assert.Same(Named("PlaybackSettings").Parent, Named("AudioSyncSettings").Parent);
+        foreach (var id in new[] { "AudioSyncButton", "AudioDelaySlider", "SaveDelayButton", "SetDelayDefaultButton", "FollowDefaultButton" })
+        {
+            Assert.Contains(viewport, Named(id).Ancestors());
+            Assert.Equal("{StaticResource OrbitFieldLayer}", Named(id + "Focus").Attribute("Style")!.Value);
+        }
+        var slider = Named("AudioDelaySlider");
+        // The nine-slice image has a natural height, even when transparent.
+        // Constrain the slot just like the existing playback info action.
+        foreach (var id in new[] { "AudioSyncButton", "SaveDelayButton", "SetDelayDefaultButton", "FollowDefaultButton", "InfoButton" })
+        {
+            var row = Named(id).Parent!;
+            Assert.Same(row, Named(id + "Focus").Parent);
+            var height = row.Elements().Single(e => e.Name.LocalName == "Grid.RowDefinitions")
+                .Elements().Single().Attribute("Height");
+            Assert.Equal("{StaticResource TvPlaybackFieldRowHeight}", height?.Value);
+        }
+        Assert.Equal(-AudioDelay.Limit, (int)slider.Attribute("Minimum")!);
+        Assert.Equal(AudioDelay.Limit, (int)slider.Attribute("Maximum")!);
+        Assert.Equal(AudioDelay.Step, (int)slider.Attribute("StepFrequency")!);
         // A shortcut is a sibling presentation, never a picker inside settings.
         Assert.Same(Named("PlaybackSettings").Parent, Named("ChoiceRows").Parent);
         foreach (var name in new[] { "RouteButton", "SourceButton", "AudioButton", "SubtitleButton", "MoreButton" })
@@ -63,19 +94,23 @@ public sealed class PlaybackMoreDrawerFocusPolicyTests
         var margin = Resource("OrbitLayer").Elements().Single(e => e.Attribute("Property")?.Value == "Margin");
         var bleed = Math.Abs(int.Parse(margin.Attribute("Value")!.Value));
         Assert.True(padding[0] >= bleed && padding[2] >= bleed && padding[3] >= bleed);
+        var firstControlMargin = Resource("TvPlaybackMoreMenuFocusMargin").Value.Split(',').Select(int.Parse).ToArray();
+        Assert.True(padding[1] + firstControlMargin[1] >= bleed);
+        foreach (var name in new[] { "ChoiceRows", "AudioSyncSettings" })
+            Assert.Equal("{StaticResource TvPlaybackMoreMenuFocusMargin}", Named(name).Attribute("Margin")?.Value);
     }
 
     internal sealed record Row(Field Kind, bool Enabled = true, bool Selected = false, string? Key = null) : IPlaybackDrawerItem;
 
     internal static Row[] Settings(bool source = true, bool audio = true, bool subtitles = true, bool encoding = false) =>
         [new(Field.Source, source), new(Field.Audio, audio), new(Field.Subtitles, subtitles),
-            new(Field.SubtitleEncoding, subtitles && encoding), new(Field.Info)];
+            new(Field.SubtitleEncoding, subtitles && encoding), new(Field.AudioSync), new(Field.Info)];
 
     [Theory]
     [InlineData(true, true, true, Field.Source)]
     [InlineData(false, true, true, Field.Audio)]
     [InlineData(false, false, true, Field.Subtitles)]
-    [InlineData(false, false, false, Field.Info)]
+    [InlineData(false, false, false, Field.AudioSync)]
     public void More_focus_uses_first_available_control_without_expanding_it(bool source, bool audio, bool subtitles, Field first)
     {
         var rows = Settings(source, audio, subtitles);
@@ -90,13 +125,36 @@ public sealed class PlaybackMoreDrawerFocusPolicyTests
     public void Settings_skip_disabled_rows_and_reach_encoding_only_when_available(bool subtitles, bool encoding)
     {
         var rows = Settings(false, true, subtitles, encoding);
-        var order = subtitles ? encoding ? new[] { 1, 2, 3, 4 } : [1, 2, 4] : [1, 4];
+        var order = subtitles ? encoding ? new[] { 1, 2, 3, 4, 5 } : [1, 2, 4, 5] : [1, 4, 5];
         Assert.Equal(order[0], PlaybackMoreDrawerFocusPolicy.Move(0, Direction.Down, rows));
         for (var i = 0; i < order.Length; i++)
         {
             Assert.Equal(order[Math.Min(order.Length - 1, i + 1)], PlaybackMoreDrawerFocusPolicy.Move(order[i], Direction.Down, rows));
             Assert.Equal(order[Math.Max(0, i - 1)], PlaybackMoreDrawerFocusPolicy.Move(order[i], Direction.Up, rows));
         }
+    }
+
+    [Theory]
+    [InlineData(true, false, Field.SaveDelay)]
+    [InlineData(true, true, Field.SaveDelay)]
+    [InlineData(false, true, Field.SetDelayDefault)]
+    [InlineData(false, false, Field.AudioDelay)]
+    public void PreviewOffersSourceSaveBeforeDefaultScopeAndBackRestoresSync(bool editing, bool custom, Field down)
+    {
+        Row[] rows = [new(Field.AudioDelay), new(Field.SaveDelay, editing),
+            new(Field.SetDelayDefault, editing || custom), new(Field.FollowDefault, !editing && custom)];
+        var first = PlaybackMoreDrawerFocusPolicy.Entry(rows);
+        Assert.Equal(Field.AudioDelay, rows[first].Kind);
+        var next = PlaybackMoreDrawerFocusPolicy.Move(first, Direction.Down, rows);
+        Assert.Equal(down, rows[next].Kind);
+        Assert.Equal(first, PlaybackMoreDrawerFocusPolicy.Move(next, Direction.Up, rows));
+        if (editing)
+            Assert.Equal(Field.SetDelayDefault, rows[PlaybackMoreDrawerFocusPolicy.Move(next, Direction.Down, rows)].Kind);
+        if (custom && !editing)
+            Assert.Equal(Field.FollowDefault, rows[PlaybackMoreDrawerFocusPolicy.Move(next, Direction.Down, rows)].Kind);
+        var settings = Settings();
+        settings[4] = settings[4] with { Key = nameof(Field.AudioSync) };
+        Assert.Equal(4, PlaybackMoreDrawerFocusPolicy.Entry(settings, nameof(Field.AudioSync)));
     }
 
     [Theory]

@@ -61,6 +61,177 @@ function fixture(){
     app:{files,version,starts:[start(123,0)],actions,lines:trace(events)}};
 }
 
+test('a late runtime failure invalidates an otherwise complete release run',()=>{
+  const f=fixture();
+  for(const fault of ['app-unhandled 8001010E','webview-failed','teardown-failed','playback-failed timeout']){
+    f.app.lines=trace([...f.events,[74999,fault.startsWith('playback-failed')?1:0,fault]]);
+    const {release,lines}=assessPlayback(f);
+    assert.equal(release.status,'fail');
+    assert.equal(release.reason,'app-lifecycle');
+    assert.deepEqual(lines,[]);
+  }
+});
+
+test('Release separates displayed-frame timing from raw clock continuity and replay',()=>{
+  const f=fixture();
+  let submitted=36;
+  const withFeedback=f.events.flatMap(row=>{
+    const [t,id,s]=row;
+    if(s.startsWith('stream ')) return [[t,id,'output-mode 59.940'],row];
+    if(!s.startsWith('metrics ')) return [row];
+    const wait=id===2?8:125;
+    // The same estimated latency can recur while fresh frames are displayed.
+    submitted+=15;
+    return [[t,id,'presentation 5 1 '+[submitted,submitted-3,submitted-4].join(' ')+
+      ' 32 31 59.940 '+wait+' '+(wait+1)+' 40 -36.125'],row];
+  });
+  f.app.lines=trace(withFeedback);
+  const {release,lines}=assessPlayback(f);
+  assert.equal(release.status,'pass');
+  assert.equal(release.modeRefreshHz,59.94);
+  assert.equal(release.segments.length,3);
+  for(const s of release.segments) {
+    assert.equal(s.presentation.returnToDisplayMs,125);
+    assert.equal(s.sustained,undefined);
+  }
+  assert.equal(release.replayPresentation.returnToDisplayMs,8);
+  assert.deepEqual(release.route.presentation.map(p=>p.direction),['outbound','home']);
+  assert.ok(lines.some(l=>l.includes(' presentation ')));
+  // Frozen counters must never make an old snapshot look current.
+  f.app.lines=trace(withFeedback.map(([t,id,s])=>[t,id,
+    s.replace(/^presentation 5 1 \d+ \d+ \d+ /,'presentation 5 1 36 33 32 ')]));
+  const stale=assessPlayback(f).release;
+  for(const s of [...stale.segments,{presentation:stale.replayPresentation}]) {
+    assert.equal(s.presentation.state,'unavailable');
+    assert.equal(s.presentation.returnToDisplayMs,null);
+    assert.equal(s.presentation.outputLeadMs,null);
+  }
+  for(const bad of ['output-mode NaN','presentation 5 1 36 33 32 32 31 59.940 8 9 40 private','av-offset 2500001']) {
+    f.app.lines=trace([withFeedback[0],[1,0,bad],...withFeedback.slice(1)]);
+    const result=assessPlayback(f);
+    assert.equal(result.release.status,'unverified');
+    assert.deepEqual(result.lines,[]);
+  }
+});
+
+test('the Release reader carries paired display evidence through seek, replay and both routes',()=>{
+  const f=fixture();
+  let i=0;
+  const rows=f.events.flatMap(([t,id,s])=>{
+    if(s.startsWith('stream ')) return [[t,id,'output-mode 59.940'],[t,id,s.replace('30.000','23.976')]];
+    if(!s.startsWith('metrics ')) return [[t,id,s]];
+    const n=100+12*i, lead=t<32000?120:-100;
+    const counts=[id,n,n-2,n-3,n-5,1+i,1,0,n-2,1,0,48+6*i,49+6*i,0];
+    i++;
+    return [[t,id,'cadence '+counts.join(' ')],
+      [t,id,'presentation '+[id,1,n,n-1,n-2,32,32,59.94,11,12,40,lead].join(' ')],
+      ...(lead<0?[[t,id,'av-offset 1000000']]:[]),[t,id,s]];
+  });
+  f.app.lines=trace(rows);
+  const {release}=assessPlayback(f);
+  assert.equal(release.status,'pass');
+  for(const [i,phase] of release.segments.entries()) {
+    const e=phase.displayEvidence;
+    assert.equal(e.sync.state,'measured');
+    assert.equal(e.sync.residualMs,i?0:120);
+    assert.equal(e.sync.sustained.leadMs,i?null:120);
+    assert.equal(e.cadence.holds.p99Refreshes,'3');
+    assert.equal(e.cadence.ratePct,8.333);
+  }
+  assert.equal(release.replayDisplayEvidence.sync.residualMs,0);
+  assert.deepEqual(release.route.observations.map(r=>r.sync.state),['partial','partial']);
+  assert.ok(release.route.observations.every(r=>r.cadence.holds.checked>0));
+  f.app.lines=trace(rows.map(([t,id,s])=>[t,id,s.replace(/^cadence [0-9]+ /,'cadence invalid ')]));
+  assert.equal(assessPlayback(f).release.status,'unverified');
+});
+
+test('Release scores the applied per-sample offset independently of direct display availability',()=>{
+  function check(raw,delay,stale=false) {
+    const f=fixture();
+    let i=0;
+    f.app.lines=trace(f.events.flatMap(([t,id,s])=>{
+      if(id!==1||t<33010||t>43010||!s.startsWith('metrics '))return [[t,id,s]];
+      const fields=s.split(' '),value=delay(i++);
+      fields[3]=String(+fields[3]+raw(value)*10000);
+      return [[t-Number(stale),id,'av-offset '+value*10000],[t,id,fields.join(' ')]];
+    }));
+    return assessPlayback(f).release;
+  }
+  for(const sign of [-1,1]) {
+    const delay=()=>sign*125;
+    const correct=check(d=>-d,delay);
+    assert.equal(correct.status,'pass');
+    assert.equal(correct.segments[1].adjustedClock.level,'clear');
+    assert.equal(correct.segments[1].rawClock.level,'severe');
+    const missed=check(()=>0,delay);
+    assert.deepEqual(missed.issues,['resume-sustained-offset']);
+    assert.equal(missed.segments[1].sustained.medianMs,sign*125);
+    assert.equal(check(d=>-d,i=>sign*Math.min(175,15+i*10)).status,'pass');
+    assert.equal(check(d=>-d,delay,true).status,'unverified');
+  }
+});
+
+test('replay and line changes only apply the paired delay to separation',()=>{
+  function trial(raw,delay,ids){
+    const f=fixture();
+    f.app.lines=trace(f.events.flatMap(([t,id,s])=>{
+      if(!ids.includes(id)||!s.startsWith('quality ')) return [[t,id,s]];
+      return [[t,id,s.replace(/^quality (\d+)/,(_,v)=>'quality '+(+v-raw*10000))]];
+    }).flatMap(([t,id,s])=>ids.includes(id)&&s.startsWith('metrics ')?
+      [[t,id,'av-offset '+delay*10000],[t,id,s]]:[[t,id,s]]));
+    return assessPlayback(f).release;
+  }
+  for(const sign of [1,-1]){
+    const r=trial(260*sign,-250*sign,[2,3,4]);
+    assert.equal(r.status,'pass');
+    assert.equal(r.replayClock.raw.level,'severe');
+    assert.equal(r.replayClock.adjusted.level,'clear');
+    assert.equal(r.route.status,'pass');
+    assert.ok(r.route.observations.every(e=>!e.rawClock.coherent&&e.adjustedClock.coherent));
+    const failed=trial(0,125*sign,[2]);
+    assert.equal(failed.status,'fail');
+    assert.ok(failed.issues.includes('replay-sustained-offset'));
+    const badRoute=trial(150*sign,125*sign,[3,4]);
+    assert.equal(badRoute.route.status,'fail');
+  }
+});
+
+test('advancing Release clocks with zero drops still expose persistent lip-sync offsets',()=>{
+  // Model a 23.976 fps source. The old 250 ms continuity check accepts both
+  // offsets even when they persist for the entire phase.
+  function check(lead) {
+    const f=fixture();
+    for(const row of f.events) {
+      const [t,id,value]=row;
+      if(value.startsWith('stream ')) row[2]=value.replace('30.000','23.976');
+      if(id!==1||!value.startsWith('metrics ')) continue;
+      const fields=value.split(' ');
+      fields[3]=String(+fields[3]+lead(t)*10000);
+      row[2]=fields.join(' ');
+    }
+    f.app.lines=trace(f.events);
+    return assessPlayback(f).release;
+  }
+  const steady=check(t=>t<=31000?119:t>=44060?60:0);
+  assert.equal(steady.status,'fail');
+  assert.deepEqual(steady.issues,['play-sustained-offset']);
+  assert.equal(steady.segments[0].sustained.medianMs,119);
+  assert.equal(steady.segments[2].sustained.medianMs,60);
+  const late=check(t=>t>=33010&&t<=43010?-110:0);
+  assert.deepEqual(late.issues,['resume-sustained-offset']);
+  assert.deepEqual(check(t=>t>=44060?115:0).issues,['seek-sustained-offset']);
+  const mixed=check(t=>t<=25500?60:t<=31000?119:0);
+  assert.deepEqual(mixed.issues,['play-sustained-offset']);
+  assert.equal(mixed.segments[0].sustained.medianMs,119);
+  const advisory=check(t=>t<=31000?80:0);
+  assert.equal(advisory.status,'pass');
+  assert.equal(advisory.segments[0].sustained.medianMs,80);
+  // A two-frame catch-up at startup and small signed variations after
+  // resume/seek must keep their original result.
+  assert.equal(check(t=>t===1000?93:t<6000?49:t<33000?10:t<44000?26:3).status,'pass');
+  assert.equal(check(t=>t<4500?119:0).status,'pass');
+});
+
 test('only a recent interrupted UI seek on the same source can supply the previous clock',()=>{
   const {app,events}=fixture();
   const rows=events.filter(([t])=>t<=44000);

@@ -11,6 +11,36 @@
         public ulong SeekDistanceBytes { get; set; }
     }
 
+    // A window of matched DXGI presentations, independent of the raw media
+    // clock pair. A zero sample count means that the value is unavailable.
+    public struct PlaybackPresentationTiming
+    {
+        public uint Generation { get; set; }
+        public uint QueueLimit { get; set; }
+        public ulong Submitted { get; set; }
+        public ulong Matched { get; set; }
+        public ulong Estimated { get; set; }
+        public uint WindowMatched { get; set; }
+        public uint WindowEstimated { get; set; }
+        public double RefreshHz { get; set; }
+        public double ReturnToDisplayMs { get; set; }
+        public double DecisionToDisplayMs { get; set; }
+        public double EngineMs { get; set; }
+        public double OutputLeadMs { get; set; }
+        public ulong CadencePossible { get; set; }
+        public ulong CadenceSettled { get; set; }
+        public ulong CadenceChecked { get; set; }
+        public ulong CadenceIrregular { get; set; }
+        public ulong CadenceConflicts { get; set; }
+        public ulong CadenceBreaks { get; set; }
+        public ulong CadencePairsSettled { get; set; }
+        public ulong CadencePairConflicts { get; set; }
+        public ulong CadenceSingleRefresh { get; set; }
+        public ulong CadenceTwoRefresh { get; set; }
+        public ulong CadenceThreeRefresh { get; set; }
+        public ulong CadenceOverThree { get; set; }
+    }
+
     public sealed class PlaybackQualityMetricsSnapshot
     {
         public bool ObservedVideoSourceAvailable { get; set; }
@@ -48,6 +78,8 @@
         public ulong QueuedAudioBuffers { get; set; }
         public long AudioClockTicks { get; set; }
         public long VideoPositionTicks { get; set; }
+        public long AppliedAudioDelayTicks { get; set; }
+        public PlaybackPresentationTiming Presentation { get; set; }
         public double NativeGraphOpenDurationMs { get; set; }
         public double FfmpegOpenInputDurationMs { get; set; }
         public double FfmpegStreamInfoDurationMs { get; set; }

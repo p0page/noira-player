@@ -14,6 +14,8 @@
 
 开播头几帧停顿时，对照[HDR 开播记录](xbox-hdr-startup.md)检查显示模式切换和画面提交。播放一段时间后遇到断流时，对照[Series X 预读实验](xbox-read-ahead.md)检查吞吐、可用内存与消耗速度。
 
+画面播放流畅、对白和口型仍有偏差时，参考[电视回传音响的同步排查](xbox-av-sync.md)。分别记录播放器时钟差和电视、音响的实际输出，比较跳转前后的连续片段。
+
 ## 选择显示模式
 
 排查 HDR 时分别核对 HDMI 模式请求、交换链色彩空间和电视实际信号。可对照 Kodi 的 [HDMI 模式选择与 EOTF 请求](https://github.com/xbmc/xbmc/blob/f0232910490189b97717bc5d309aec2e5751d6d3/xbmc/windowing/win10/WinSystemWin10.cpp#L317-L361)和 [DXGI 色彩空间设置](https://github.com/xbmc/xbmc/blob/f0232910490189b97717bc5d309aec2e5751d6d3/xbmc/rendering/dx/DeviceResources.cpp#L1330-L1351)。前一个调用成功，仍需检查后两项。

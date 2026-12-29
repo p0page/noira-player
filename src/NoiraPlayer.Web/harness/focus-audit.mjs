@@ -56,7 +56,8 @@ function checkFocusBoundary(name,program){
 // Count declarations, not data rows. Conditional actions must not disappear
 // behind a fixture which happens to omit their state.
 const registrations={
-  'components/AuthViews':7,'components/ServerPicker':9,'components/ServerRoutes':3,'components/Guide':5,'components/MediaCard':1,'components/MediaRow':1,
+  'components/AuthViews':7,'components/ServerPicker':9,'components/ServerRoutes':3,'components/Guide':6,'components/SettingsPanel':5,
+  'components/MediaCard':1,'components/MediaRow':1,
   'components/OrbitAction':1,'components/CatalogRecovery':1,
   'pages/SearchPage':1,'pages/DetailsPage':11,'pages/DetailsPanel':4,
 };

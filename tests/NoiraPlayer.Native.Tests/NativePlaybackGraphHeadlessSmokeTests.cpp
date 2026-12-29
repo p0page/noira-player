@@ -20,6 +20,7 @@
 #include "DxDeviceResources.h"
 #include "HdrDisplayRefreshRatePolicy.h"
 #include "Media/PlaybackGraph.h"
+#include "PresentationWindow.h"
 #include <psapi.h>
 
 using namespace std::chrono_literals;
@@ -92,10 +93,13 @@ namespace
     {
         std::wstring StreamUrl{DefaultStreamUrl};
         int DurationSeconds{3};
+        std::optional<int32_t> AudioDelayMs;
         int PauseSeconds{0};
         int64_t StartPositionTicks{0};
         std::optional<int64_t> SeekTargetPositionTicks;
         std::wstring Scenario{L"playback"};
+        std::wstring PresentationWindowMode;
+        bool MeasureQueue{};
         bool EnableSwitchPacketCache{true};
         bool EnableSeekPacketCache{false};
     };
@@ -200,6 +204,14 @@ namespace
                     options.DurationSeconds = static_cast<int>(parsed);
                 }
             }
+            else if (std::wcscmp(argv[index], L"--audio-delay-ms") == 0 && index + 1 < argc)
+            {
+                auto const value = argv[++index];
+                wchar_t* end{};
+                auto const parsed = std::wcstol(value, &end, 10);
+                if (end != value && *end == 0 && parsed >= -250 && parsed <= 250 && parsed % 5 == 0)
+                    options.AudioDelayMs = static_cast<int32_t>(parsed);
+            }
             else if (std::wcscmp(argv[index], L"--pause-seconds") == 0 && index + 1 < argc)
             {
                 auto parsed = std::wcstol(argv[++index], nullptr, 10);
@@ -228,14 +240,22 @@ namespace
             {
                 auto scenario = std::wstring{argv[++index]};
                 if (scenario == L"stall-seek" || scenario == L"stall-stop" || scenario == L"playback" ||
-                    scenario == L"timeline" || scenario == L"cancel-open" ||
+                    scenario == L"timeline" || scenario == L"cancel-open" || scenario == L"retry-hdr" ||
                     scenario == L"audio-switch" || scenario == L"paused-audio-switch" ||
                     scenario == L"subtitle-switch" || scenario == L"subtitle-reload" ||
-                    scenario == L"pause-resume" ||
-                    scenario == L"end-of-stream")
+                    scenario == L"pause-resume" || scenario == L"paused-gap-seek" ||
+                    scenario == L"open-preroll" || scenario == L"end-of-stream")
                 {
                     options.Scenario = std::move(scenario);
                 }
+            }
+            else if (std::wcscmp(argv[index], L"--presentation-sweep") == 0)
+            {
+                options.MeasureQueue = true;
+            }
+            else if (std::wcscmp(argv[index], L"--presentation-window") == 0)
+            {
+                options.PresentationWindowMode = index + 1 < argc ? argv[++index] : L"invalid";
             }
             else if (std::wcscmp(argv[index], L"--disable-switch-packet-cache") == 0)
             {
@@ -321,7 +341,56 @@ int wmain(int argc, wchar_t** argv)
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
 
     DxDeviceResources resources;
-    resources.CreateSwapChain(1280, 720, false);
+    PresentationWindow window;
+    winrt::NoiraPlayer::Native::implementation::PlaybackGraphHdrOutputChangedHandler hdrOutput;
+    auto const windowed = !options.PresentationWindowMode.empty();
+    auto const retryHdr = options.Scenario == L"retry-hdr";
+    std::atomic<unsigned> hdrRequests{};
+    std::atomic<bool> retainedPq{};
+    auto const pq = options.PresentationWindowMode == L"pq";
+    if (options.MeasureQueue && !windowed) return 2;
+    if (windowed)
+    {
+        if (!pq && options.PresentationWindowMode != L"sdr") return 2;
+        try
+        {
+            resources.CreateSwapChain(640, 360, true);
+            if (!resources.IsTenBitSwapChain()) return 3;
+            window.Attach(resources.Device(), resources.TestSwapChain());
+            hdrOutput = [&](bool desired, double)
+            {
+                if (desired && pq) return resources.SetHdr10ColorSpace();
+                resources.SetSdrColorSpace();
+                return false;
+            };
+        }
+        catch (winrt::hresult_error const& error)
+        {
+            std::cerr << "No presentation window: " << error.code().value << std::endl;
+            return 3;
+        }
+    }
+    else if (retryHdr)
+    {
+        // Off-screen swap chain only. Check the color space *before* the new
+        // source's first frame can hide an intermediate switch back to SDR.
+        resources.CreateSwapChain(640, 360, true);
+        hdrOutput = [&](bool desired, double)
+        {
+            if (!desired)
+            {
+                resources.SetSdrColorSpace();
+                return false;
+            }
+            if (++hdrRequests == 2)
+                retainedPq = resources.SwapChainColorSpace() == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+            return resources.SetHdr10ColorSpace();
+        };
+    }
+    else
+    {
+        resources.CreateSwapChain(1280, 720, false);
+    }
     assert(resources.HasRenderTarget());
 
     std::atomic<bool> playbackFailed{false};
@@ -340,7 +409,10 @@ int wmain(int argc, wchar_t** argv)
             {
                 playbackEnded.store(true, std::memory_order_relaxed);
             }
-        });
+        },
+        std::move(hdrOutput));
+    if (options.AudioDelayMs)
+        graph.SetAudioDelay(*options.AudioDelayMs, *options.AudioDelayMs);
     PlaybackGraphOpenRequest request{};
         request.DirectStreamUrl = options.StreamUrl;
         request.StartPositionTicks = options.StartPositionTicks;
@@ -349,6 +421,47 @@ int wmain(int argc, wchar_t** argv)
 
     try
     {
+        if (retryHdr)
+        {
+            auto const isPq = [&]{ return resources.SwapChainColorSpace() == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020; };
+            auto const isSdr = [&]{ return resources.SwapChainColorSpace() == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709; };
+            graph.Open(request);
+            auto const failedBy = std::chrono::steady_clock::now() + 25s;
+            while (!playbackFailed && !playbackEnded && std::chrono::steady_clock::now() < failedBy)
+                std::this_thread::sleep_for(20ms);
+            auto const anchor = graph.CurrentPositionTicks();
+            if (!playbackFailed || playbackEnded || anchor <= 0 || hdrRequests != 1 ||
+                !isPq() || graph.DurationTicks() != 0) return 2;
+            // Same graph, fresh request at the last known position, no explicit Stop.
+            playbackFailed = false;
+            request.StartPositionTicks = anchor;
+            request.DirectStreamUrl = options.StreamUrl + L"/missing/windows-media.mp4";
+            bool rejected = false;
+            try { graph.Open(request); }
+            catch (winrt::hresult_error const&) { rejected = true; }
+            if (!rejected || !isPq() || graph.DurationTicks() != 0) return 2;
+            request.DirectStreamUrl = options.StreamUrl;
+            graph.Open(request);
+            auto const deadline = std::chrono::steady_clock::now() + 5s;
+            while (graph.CurrentPositionTicks() < anchor + 5'000'000 && !playbackFailed &&
+                   std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(20ms);
+            auto const resumed = graph.CurrentPositionTicks();
+            std::cout << "retryAnchor=" << anchor << " retryResumed=" << resumed
+                      << " hdrRequests=" << hdrRequests.load() << " retainedPq=" << retainedPq.load()
+                      << " resumedPq=" << isPq() << std::endl;
+            if (playbackFailed || playbackEnded || resumed < anchor + 5'000'000 ||
+                hdrRequests != 2 || !retainedPq || !isPq() || graph.DurationTicks() <= resumed) return 2;
+            request.StartPositionTicks = 0;
+            request.DirectStreamUrl = options.StreamUrl + L"/sdr/windows-media.mp4";
+            graph.Open(request);
+            if (!isSdr() || playbackFailed) return 2;
+            request.DirectStreamUrl = options.StreamUrl;
+            graph.Open(request);
+            if (!isPq() || playbackFailed || hdrRequests != 3) return 2;
+            graph.Stop();
+            return isSdr() && !playbackFailed && graph.DurationTicks() == 0 ? 0 : 2;
+        }
         if (options.Scenario == L"subtitle-reload")
         {
             request.HasSubtitleStreamIndex = true;
@@ -395,6 +508,29 @@ int wmain(int argc, wchar_t** argv)
         ReportStage("graph-open-started");
         graph.Open(request);
         ReportStage("graph-open-completed");
+        if (options.Scenario == L"open-preroll")
+        {
+            // Match the presentation order with the independently probed PTS,
+            // including cases where Open returns before the first presentation.
+            auto const until = std::chrono::steady_clock::now() + 650ms;
+            uint64_t previous{};
+            do
+            {
+                auto const sample = graph.QualityMetricsSnapshot();
+                if (sample.RenderedVideoFrames > previous)
+                {
+                    previous = sample.RenderedVideoFrames;
+                    std::cerr << "openingFrame " << previous << " " << sample.VideoPositionTicks
+                        << " " << sample.AudioClockTicks << " " << sample.DroppedVideoFrames
+                        << " " << sample.SeekPrerollDroppedFrames << " " << sample.HardwareDecodedVideoFrames
+                        << " " << sample.SoftwareDecodedVideoFrames << "\n";
+                }
+                std::this_thread::sleep_for(5ms);
+            } while (!playbackFailed && std::chrono::steady_clock::now() < until);
+            std::cout << "openingFirst=" << graph.FirstFrameTicksForTest() << "\n";
+            graph.Stop();
+            return !playbackFailed && previous > 0 ? 0 : 2;
+        }
         if (options.Scenario == L"subtitle-reload")
         {
             std::this_thread::sleep_for(300ms);
@@ -418,11 +554,39 @@ int wmain(int argc, wchar_t** argv)
             std::cout << "subtitleReload=" << (ok && !playbackFailed ? "passed" : "failed") << std::endl;
             return ok && !playbackFailed ? 0 : 2;
         }
+        if (options.Scenario == L"paused-gap-seek")
+        {
+            std::this_thread::sleep_for(150ms);
+            graph.Pause();
+            graph.Seek(20'000'000);
+            auto const gap = graph.QualityMetricsSnapshot();
+            graph.Seek(0);
+            graph.Resume();
+            std::this_thread::sleep_for(220ms);
+            auto const resumed = graph.QualityMetricsSnapshot();
+            auto const start = std::chrono::steady_clock::now();
+            graph.Stop();
+            auto const elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - start).count();
+            std::cout << "gapWaits=" << gap.AudioAheadWaitCount
+                << " gapFrames=" << gap.RenderedVideoFrames << " resumed=" << resumed.RenderedVideoFrames
+                << " commandMs=" << elapsed << " unexpectedEof=" << (playbackEnded ? 1 : 0) << std::endl;
+            return gap.AudioAheadWaitCount > 0 && gap.RenderedVideoFrames == 0 &&
+                elapsed < 1500 && resumed.RenderedVideoFrames >= 3 &&
+                !playbackFailed && !playbackEnded && graph.DurationTicks() == 0 ? 0 : 2;
+        }
         if (options.Scenario == L"stall-seek" || options.Scenario == L"stall-stop")
         {
-            // The loopback fixture stops sending at ~2s. Do not query metrics
-            // before the command: a snapshot could itself wait for the graph lock.
+            // The UI checks the duration on the same thread that receives
+            // Seek and Stop. It must be able to read it during a blocked read.
+            auto const openedDuration = graph.DurationTicks();
             std::this_thread::sleep_for(2800ms);
+            auto const queryStart = std::chrono::steady_clock::now();
+            auto const stalledDuration = graph.DurationTicks();
+            auto const durationReadMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - queryStart).count();
+            std::cout << "durationReadMs=" << durationReadMs << " ";
+            if (openedDuration <= 0 || stalledDuration != openedDuration || durationReadMs >= 250) return 2;
             auto start = std::chrono::steady_clock::now();
             bool seek = options.Scenario == L"stall-seek";
             if (seek) graph.Seek(40'000'000);
@@ -438,7 +602,8 @@ int wmain(int argc, wchar_t** argv)
                 graph.Stop();
                 if (position <= 40'000'000) return 2;
             }
-            return elapsed < 1500 && !playbackFailed ? 0 : 2;
+            std::cout << " unexpectedEof=" << (playbackEnded ? 1 : 0);
+            return elapsed < 1500 && !playbackFailed && !playbackEnded && graph.DurationTicks() == 0 ? 0 : 2;
         }
         auto const sampleStartedAt = std::chrono::steady_clock::now();
         auto excludedSampleDuration = std::chrono::steady_clock::duration::zero();
@@ -453,6 +618,12 @@ int wmain(int argc, wchar_t** argv)
         {
             halfWindow = 1500ms;
         }
+        // At 30 fps a live 250 ms correction takes 75 presents. The
+        // switch must happen after the ramp, not halfway through it.
+        const bool checkSwitchOffset = options.AudioDelayMs.has_value() && sampleWindow >= 4000ms &&
+            (options.Scenario == L"audio-switch" || options.Scenario == L"subtitle-switch" ||
+                options.Scenario == L"paused-audio-switch");
+        if (checkSwitchOffset) halfWindow = 3000ms;
 
         auto const endOfStreamAttempted = options.Scenario == L"end-of-stream";
         auto endOfStreamObserved = false;
@@ -493,6 +664,23 @@ int wmain(int argc, wchar_t** argv)
                     metrics.VideoStarvedPasses, metrics.AudioStarvedPasses, metrics.ReadRetryCount,
                     metrics.ReadRecoveryCount, metrics.MaxFrameGapMs, ms(now - before),
                     metrics.PlaybackDemuxBytes, metrics.PlaybackTransportCalls.ReadWaitMs);
+                // Keep the existing labSample columns and raw clocks unchanged.
+                if (options.AudioDelayMs)
+                    std::fprintf(stderr, "labDelay %lld %lld\n", ms(now - sampleStartedAt), metrics.AppliedAudioDelayTicks);
+                auto const& p = metrics.Presentation;
+                std::fprintf(stderr, "labPresentation %lld %u %u %llu %llu %llu %u %u %.3f %.3f %.3f %.3f %.3f\n",
+                    ms(now - sampleStartedAt), p.Generation, p.QueueLimit, p.Submitted, p.Matched, p.Estimated,
+                    p.WindowMatched, p.WindowEstimated, p.RefreshHz, p.ReturnToDisplayMs,
+                    p.DecisionToDisplayMs, p.EngineMs, p.OutputLeadMs);
+                if (windowed)
+                {
+                    auto const& c = p.Cadence;
+                    std::fprintf(stderr, "labCadence %lld %u %llu %llu %llu %llu %llu %llu %llu "
+                        "%llu %llu %llu %llu %llu %llu\n",
+                        ms(now - sampleStartedAt), p.Generation, p.Submitted, c.Possible, c.Settled,
+                        c.Checked, c.Irregular, c.Conflicts, c.Breaks, c.PairsSettled, c.PairConflicts,
+                        c.SingleRefresh, c.TwoRefresh, c.ThreeRefresh, c.OverThree);
+                }
                 PROCESS_MEMORY_COUNTERS_EX memory{};
                 if (::K32GetProcessMemoryInfo(::GetCurrentProcess(),
                     reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof(memory)))
@@ -508,6 +696,9 @@ int wmain(int argc, wchar_t** argv)
             std::this_thread::sleep_for(halfWindow);
         }
         auto playbackSnapshot = graph.QualityMetricsSnapshot();
+        if (checkSwitchOffset)
+            std::fprintf(stderr, "switchOffset %lld %lld %lld\n", playbackSnapshot.AppliedAudioDelayTicks,
+                playbackSnapshot.AudioClockTicks, playbackSnapshot.VideoPositionTicks);
         auto source = graph.VideoSourceSnapshot();
         auto tracks = graph.SourceTrackSnapshots();
         ReportStage("initial-sample-captured");
@@ -632,6 +823,13 @@ int wmain(int argc, wchar_t** argv)
             graph.Pause();
             auto const before = graph.QualityMetricsSnapshot();
             auto const timing = graph.SwitchAudioStream(audioStreamIndexes[1]);
+            if (checkSwitchOffset)
+            {
+                // The first replacement voice is still empty. A second
+                // selection must resume at the very same audio position.
+                graph.SwitchAudioStream(audioStreamIndexes[0]);
+                graph.SwitchAudioStream(audioStreamIndexes[1]);
+            }
             auto const switched = graph.QualityMetricsSnapshot();
             std::this_thread::sleep_for(150ms);
             auto const held = graph.QualityMetricsSnapshot();
@@ -654,6 +852,14 @@ int wmain(int argc, wchar_t** argv)
                     next.RenderedVideoFrames > first.RenderedVideoFrames;
             });
             bool const changed = graph.SelectedAudioStreamIndex() == audioStreamIndexes[1];
+            if (checkSwitchOffset)
+            {
+                auto const tail = graph.QualityMetricsSnapshot();
+                std::fprintf(stderr, "switchTail %lld %lld %lld\n", tail.AppliedAudioDelayTicks,
+                    tail.AudioClockTicks, tail.VideoPositionTicks);
+                std::cout << "firstAudioDeltaTicks=" << first.AudioClockTicks - before.AudioClockTicks
+                    << " dropped=" << tail.DroppedVideoFrames - tail.SeekPrerollDroppedFrames << " ";
+            }
             graph.Stop();
             std::cout << "stayedPaused=" << stayedPaused << " changed=" << changed
                 << " resumed=" << resumed << " cacheHit=" << timing.PacketCacheHit << std::endl;
@@ -715,7 +921,7 @@ int wmain(int argc, wchar_t** argv)
             }
         }
 
-        auto runSubtitleSwitch = [&graph, &waitForEvidence, &excludedSampleDuration](int32_t streamIndex, bool pauseBeforeSwitch)
+        auto runSubtitleSwitch = [&graph, &waitForEvidence, &excludedSampleDuration, checkSwitchOffset](int32_t streamIndex, bool pauseBeforeSwitch)
         {
             SubtitleSwitchOutcome outcome;
             outcome.Attempted = true;
@@ -731,6 +937,8 @@ int wmain(int argc, wchar_t** argv)
                 {
                     graph.Pause();
                     resumeAfterFailure = true;
+                    if (checkSwitchOffset)
+                        std::fprintf(stderr, "switchPaused %lld\n", graph.QualityMetricsSnapshot().AudioClockTicks);
                 }
 
                 auto const switchTiming = graph.SwitchSubtitleStream(streamIndex);
@@ -752,6 +960,8 @@ int wmain(int argc, wchar_t** argv)
                 if (pauseBeforeSwitch)
                 {
                     outcome.PausedPositionBeforeTicks = graph.CurrentPositionTicks();
+                    if (checkSwitchOffset)
+                        std::fprintf(stderr, "switchDrawn %lld\n", graph.QualityMetricsSnapshot().AudioClockTicks);
                     std::this_thread::sleep_for(100ms);
                     outcome.PausedPositionAfterTicks = graph.CurrentPositionTicks();
                     outcome.PositionBeforeResumeTicks = outcome.PausedPositionAfterTicks;
@@ -916,9 +1126,14 @@ int wmain(int argc, wchar_t** argv)
         auto selectedSubtitleStreamIndex = graph.SelectedSubtitleStreamIndex();
         auto timeline = graph.TimelineSnapshot();
         playbackSnapshot = graph.QualityMetricsSnapshot();
+        if (checkSwitchOffset)
+            std::fprintf(stderr, "switchTail %lld %lld %lld\n", playbackSnapshot.AppliedAudioDelayTicks,
+                playbackSnapshot.AudioClockTicks, playbackSnapshot.VideoPositionTicks);
+        auto const pqActive = resources.SwapChainColorSpace() == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
         ReportStage("graph-stop-started");
         graph.Stop();
         ReportStage("graph-stop-completed");
+        if (options.MeasureQueue) PresentationWindow::MeasureQueue(resources);
 
         std::cout << "decodedVideoFrames=" << playbackSnapshot.DecodedVideoFrames
             << " hardwareDecodedVideoFrames=" << playbackSnapshot.HardwareDecodedVideoFrames
@@ -1274,6 +1489,22 @@ int wmain(int argc, wchar_t** argv)
             << " isVideoProcessorColorSpaceValidated=" << (resources.LastVideoProcessorConversionWasValidated() ? 1 : 0)
             << " displayRefreshRateHz=" << displayRefreshRateHz
             << " displayRefreshPolicy=software-only-cadence-policy"
+            << " displayGeneration=" << playbackSnapshot.Presentation.Generation
+            << " displayQueueLimit=" << playbackSnapshot.Presentation.QueueLimit
+            << " appliedAudioDelayTicks=" << playbackSnapshot.AppliedAudioDelayTicks
+            << " presentationSurface=" << (windowed ? "desktop-composition" : "offscreen")
+            << " presentationModeHz=" << window.StableModeHz()
+            << " presentationPq=" << (pqActive ? 1 : 0)
+            << " displaySubmissions=" << playbackSnapshot.Presentation.Submitted
+            << " displayMatches=" << playbackSnapshot.Presentation.Matched
+            << " displayEstimates=" << playbackSnapshot.Presentation.Estimated
+            << " displayWindowMatches=" << playbackSnapshot.Presentation.WindowMatched
+            << " displayWindowEstimates=" << playbackSnapshot.Presentation.WindowEstimated
+            << " observedRefreshHz=" << playbackSnapshot.Presentation.RefreshHz
+            << " returnToDisplayMs=" << playbackSnapshot.Presentation.ReturnToDisplayMs
+            << " decisionToDisplayMs=" << playbackSnapshot.Presentation.DecisionToDisplayMs
+            << " audioEngineMs=" << playbackSnapshot.Presentation.EngineMs
+            << " outputLeadMs=" << playbackSnapshot.Presentation.OutputLeadMs
             << " sourceTrackCount=" << tracks.size()
             << " playbackFailed=" << (playbackFailed.load(std::memory_order_relaxed) ? 1 : 0)
             << " endOfStreamAttempted=" << (endOfStreamAttempted ? 1 : 0)

@@ -776,19 +776,22 @@ public sealed class NativePlaybackGraphDecouplingContractTests
         Assert.Contains("m_lastAudioAheadWaitEndedAt.reset();", graphSource, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void Playback_Position_Read_Uses_A_Lock_Free_Snapshot()
+    [Theory]
+    [InlineData("CurrentPositionTicks", "m_positionSnapshotTicks")]
+    [InlineData("DurationTicks", "m_durationSnapshotTicks")]
+    public void Playback_Timeline_Reads_Use_Lock_Free_Snapshots(string getter, string snapshot)
     {
         var root = FindRepositoryRoot();
         var graphHeader = File.ReadAllText(Path.Combine(root, "src", "NoiraPlayer.Native", "Media", "PlaybackGraph.h"));
         var graphSource = File.ReadAllText(Path.Combine(root, "src", "NoiraPlayer.Native", "Media", "PlaybackGraph.cpp"));
-        var body = ReadMethodBody(graphSource, "PlaybackGraph::CurrentPositionTicks");
+        var body = ReadMethodBody(graphSource, "PlaybackGraph::" + getter);
 
         Assert.Contains("#include <atomic>", graphHeader, StringComparison.Ordinal);
-        Assert.Contains("std::atomic<int64_t> m_positionSnapshotTicks", graphHeader, StringComparison.Ordinal);
-        Assert.Contains("m_positionSnapshotTicks.load", body, StringComparison.Ordinal);
+        Assert.Contains("std::atomic<int64_t> " + snapshot, graphHeader, StringComparison.Ordinal);
+        Assert.Contains(snapshot + ".load", body, StringComparison.Ordinal);
         Assert.DoesNotContain("m_graphMutex", body, StringComparison.Ordinal);
         Assert.DoesNotContain("m_audioRenderer", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("m_mediaSource", body, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -833,11 +836,25 @@ public sealed class NativePlaybackGraphDecouplingContractTests
         var seek = ReadMethodBody(graph, "PlaybackGraph::Seek");
         var pause = seek.IndexOf("m_audioRenderer.Pause()", StringComparison.Ordinal);
         var flush = seek.IndexOf("m_audioRenderer.Flush()", StringComparison.Ordinal);
-        var preroll = seek.IndexOf("RenderNextFrame(true)", StringComparison.Ordinal);
+        var preroll = seek.IndexOf("RenderNextFrame(VideoPass::Seek)", StringComparison.Ordinal);
         Assert.True(pause >= 0 && flush > pause && preroll > flush);
         Assert.Contains("resumeAfterPreroll = !m_paused", seek, StringComparison.Ordinal);
         Assert.Contains("if (resumeAfterPreroll) m_audioRenderer.Resume()", seek, StringComparison.Ordinal);
-        Assert.Contains("m_videoDecodeWorker && !synchronousPreroll", ReadMethodBody(graph, "bool PlaybackGraph::RenderNextFrame"), StringComparison.Ordinal);
+        var render = ReadMethodBody(graph, "bool PlaybackGraph::RenderNextFrame");
+        Assert.Contains("synchronousPreroll = pass == VideoPass::Seek", render, StringComparison.Ordinal);
+        Assert.Contains("pendingAudio = preroll.Pass == VideoPass::Seek", render, StringComparison.Ordinal);
+        Assert.Contains("m_videoDecodeWorker && !synchronousPreroll", render, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Open_Passes_The_First_Preroll_To_The_Synchronous_Decoder()
+    {
+        var graph = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src", "NoiraPlayer.Native", "Media", "PlaybackGraph.cpp"));
+        var open = ReadMethodBody(graph, "void PlaybackGraph::Open");
+        var render = ReadMethodBody(graph, "bool PlaybackGraph::RenderNextFrame");
+        Assert.Contains("RenderNextFrame(VideoPass::Open)", open, StringComparison.Ordinal);
+        Assert.Contains("m_renderPassCount == 1 && m_videoPrerollTargetTicks", render, StringComparison.Ordinal);
+        Assert.Contains("m_videoDecoder.TryReadFrame(preroll)", render, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -896,6 +913,20 @@ public sealed class NativePlaybackGraphDecouplingContractTests
         var resumeBackgroundIndex = stopBody.IndexOf("co_await winrt::resume_background();", StringComparison.Ordinal);
         var restoreDisplayIndex = stopBody.IndexOf("m_hdr.RestoreInitialState()", StringComparison.Ordinal);
         Assert.True(restoreDisplayIndex > resumeBackgroundIndex, "Display restoration must use the cached agile HDMI object off the UI apartment.");
+    }
+
+    [Fact]
+    public void Failed_graph_keeps_the_display_until_reopen_or_explicit_stop()
+    {
+        var root = FindRepositoryRoot();
+        var source = File.ReadAllText(Path.Combine(root, "src", "NoiraPlayer.Native", "NativePlaybackEngine.cpp"));
+        var terminal = ReadMethodBody(source, "NativePlaybackEngine::OnGraphStateChanged");
+        var preamble = terminal[..terminal.IndexOf("switch (state)", StringComparison.Ordinal)];
+        Assert.Contains("if (state == PlaybackGraphState::Stopped)", preamble);
+        Assert.DoesNotContain("PlaybackGraphState::Failed", preamble);
+        Assert.DoesNotContain("RestoreInitialState", terminal[terminal.IndexOf("case PlaybackGraphState::Failed:", StringComparison.Ordinal)..]);
+        Assert.Contains("m_probeOnOpen.exchange(false)", ReadMethodBody(source, "NativePlaybackEngine::OpenAsync"));
+        Assert.Contains("m_probeOnOpen = true", ReadMethodBody(source, "NativePlaybackEngine::StopAsync"));
     }
 
     private static string ReadMethodBody(string source, string methodName)

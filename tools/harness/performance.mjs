@@ -4,6 +4,7 @@ import {join} from 'node:path';
 import {hostname,release,arch} from 'node:os';
 import {digest} from './identity.mjs';
 import {continuityLimits,evaluateBaseline} from './baseline.mjs';
+import {repeatedDisplayEvidence} from './display-evidence.mjs';
 
 // Limits are local diagnostics. The version and the complete policy form
 // part of each baseline key, including the workload and observation path.
@@ -82,6 +83,25 @@ export function performanceSample(report,id) {
       throw Error('incomplete-playback-workload');
     Object.assign(sample,{run:attempt,actualPackage,detailPath,internal,external});
     settings=[profile,row.input,'detail-resume'];
+    // Keep the history of the original zero-delay, queue-one workload.
+    // A PC without HDMI readback can still measure gaps, drops and seeks.
+    // An unknown delay, queue change or contradictory readback is different.
+    if(segments.some(s=>s.displayEvidence)){
+      const displays=segments.map(({displayEvidence:e})=>{
+        if(!e||e.surface!=='desktop'||e.version!==1||!Number.isFinite(e.rate)||e.rate<=0||
+            (e.modeHz!==null&&(!Number.isFinite(e.modeHz)||e.modeHz<=0))||
+            !Number.isSafeInteger(e.queueLimit)||e.queueLimit<=0||
+            !Number.isFinite(e.appliedDelayMs)||e.cadence?.reason==='conflicting-refresh-rate')return null;
+        if(e.modeHz===null&&(e.appliedDelayMs!==0||e.queueLimit!==1))return null;
+        return [e.version,e.rate,e.modeHz,e.queueLimit,e.appliedDelayMs];
+      });
+      const consistent=displays.every(p=>p&&JSON.stringify(p)===JSON.stringify(displays[0]));
+      if(!consistent) sample.inconsistentDisplay=true;
+      // A separate fingerprint checks both other attempts and any recent
+      // baseline without renaming the original performance profile.
+      sample.displayProfile=digest(JSON.stringify(displays));
+      if(!consistent||displays[0][3]!==1||displays[0][4]!==0) settings.push(displays);
+    }
     if(policy===soak) {
       if(!row.verified||!row.reported||!(row.memory?.samples>=60)||!(row.memory.peakPermille>0)||
         row.memory.withinLimit!==(row.memory.peakPermille<=1000)) throw Error('missing-memory-evidence');
@@ -121,7 +141,7 @@ export function runPerformance({root,directory,run,cases,argv,update=false},exec
       comparisons.push({case:id,samples:0,status:'unverified',reason:'restore-pending'});
       continue;
     }
-    const samples=[];
+    const samples=[],displayRounds=[];
     let source;
     for(let i=1;i<=repeats;i++) {
       const row={case:id,round:i};
@@ -141,6 +161,11 @@ export function runPerformance({root,directory,run,cases,argv,update=false},exec
         if(source!==report.source || seen.has(report.run)) throw Error('stale-report');
         seen.add(report.run);
         const sample=performanceSample(report,id);
+        if(application) {
+          const segments=one(report,id).segments;
+          if(!samples.length||samples.every(s=>s.profile===sample.profile&&s.build===sample.build&&s.run!==sample.run))
+            displayRounds.push(segments);
+        }
         row.values=sample.values;
         samples.push(sample);
       } catch {
@@ -150,8 +175,11 @@ export function runPerformance({root,directory,run,cases,argv,update=false},exec
         break;
       }
     }
-    const result=evaluateBaseline(join(directory,'baselines'),samples,policies[id],{update});
-    comparisons.push({case:id,samples:samples.length,...result});
+    const updateEligible=samples.every(s=>!s.inconsistentDisplay);
+    const result=evaluateBaseline(join(directory,'baselines'),samples,policies[id],{update:update&&updateEligible});
+    if(update&&!updateEligible)result.displayBaselineBlocked=true;
+    comparisons.push({case:id,samples:samples.length,...result,
+      ...(application?{displayEvidence:repeatedDisplayEvidence(displayRounds,repeats)}:{})});
   }
   const status=comparisons.some(c=>c.status==='fail')?'fail':
     !comparisons.length || comparisons.some(c=>c.status==='unverified')?'unverified':'pass';

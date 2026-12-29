@@ -1,7 +1,88 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {assessAppMovie,subtitleOutput} from './app-movies.mjs';
-import {acceptedStops,playbackReturned,hdrEvidence,resumeEvidence,summarize} from './remote-evidence.mjs';
+import {acceptedStops,clockWindowEvidence,coherentClocks,hdrEvidence,playbackReturned,resumeEvidence,
+  summarize,sustainedClockOffset} from './remote-evidence.mjs';
+
+test('a ramp never moves a frozen audio clock or makes a raw negative position valid',()=>{
+  const clocks=[{t:0,audio:500000,video:500000,frames:1,delay:0},
+    {t:1,audio:500000,video:510000,frames:2,delay:10000}];
+  assert.equal(clockWindowEvidence(clocks,24,{applied:true}).coherent,false);
+  assert.equal(coherentClocks([{...clocks[0],audio:-1,delay:500001}],{applied:true}),false);
+});
+
+test('fixed-rate output can advance normally with a persistent signed clock offset',()=>{
+  const rate=24000/1001;
+  function clocks(ms) {
+    return ms.map((lead,i)=>{
+      const video=10000000+i*5420000;
+      return {t:542*i,audio:video+lead*10000,video,frames:24+13*i};
+    });
+  }
+  // Representative signed observations in ms, no source or session identifiers.
+  const before=clocks([114,112,120,118,115,113,121,119,115,113,120,118,116,114,122,119,117,115,113,
+    120,118,116,114,132,119,117,115,123,131,118,116,124,132,120,117,125,123,121,129,126,124,122,130,127]);
+  assert.ok(coherentClocks(before));
+  assert.deepEqual(sustainedClockOffset(before,rate),{samples:44,spanMs:23306,medianMs:119});
+  const after=clocks([16,24,22,20,18,25,23,21,19,17,24,22,20,18,26,23,21,19,17,
+    65,62,60,68,66,63,61,59,67,65,62,60,68,66,64,61,59,67,65,63,60,68,66,64,62,59,67,65,63,60,58]);
+  assert.deepEqual(sustainedClockOffset(after,rate),{samples:31,spanMs:16260,medianMs:63});
+  const recovered=clocks([93,49,47,44,44,52,50,47,63,8,6,3,19,17,5,3,21,18,16,14,22,10]);
+  assert.equal(sustainedClockOffset(recovered,rate),undefined);
+  const stable=clocks(Array.from({length:165},(_,i)=>2+i%13));
+  assert.equal(sustainedClockOffset(stable,rate),undefined);
+});
+
+test('a shorter severe excursion is retained independently of the longest warning',()=>{
+  const clocks=Array.from({length:19},(_,i)=>({
+    t:500*i,frames:1+12*i,video:1e7+5e6*i,audio:1e7+5e6*i+(i>=5&&i<14?11e5:6e5)
+  }));
+  const result=clockWindowEvidence(clocks,24);
+  assert.deepEqual(result.sustained,{samples:19,spanMs:9000,medianMs:60});
+  assert.deepEqual(result.severe,{samples:9,spanMs:4000,medianMs:110});
+  assert.equal(result.level,'severe');
+  const gapped=clockWindowEvidence(clocks.slice(0,14).concat(clocks.slice(17)),24);
+  assert.equal(gapped.coverage,'gapped');
+  assert.deepEqual(gapped.severe,result.severe);
+});
+
+test('active assessments cannot clear a gap or suppress a proven failure in a short recording',()=>{
+  const play=(times,offset)=>{
+    const lines=['0 stream hevc 3840x2160 23.976'];
+    for(const t of times){
+      lines.push(t+' metrics '+t+' '+t*48+' '+(t+offset)*10000,
+        t+' quality '+t*10000+' 0 0 10 0 40 42 0 0 Playing');
+    }
+    lines.push('40000 pause');
+    return summarize({category:'sdr',lines,observation:{data:[]}});
+  };
+  const times=Array.from({length:21},(_,i)=>500+i*500);
+  const failure=play(times.slice(0,9),110);
+  assert.ok(failure.incomplete.includes('play-samples'));
+  assert.ok(failure.issues.includes('play-sustained-offset'));
+  const hole=play([...times.slice(0,10),...times.slice(14)],20);
+  assert.ok(hole.incomplete.includes('play-clock-coverage'));
+  assert.ok(!hole.issues.includes('play-sustained-offset'));
+});
+
+test('persistent offset must span live consecutive samples on one side of the frame tolerance',()=>{
+  const clocks=Array.from({length:12},(_,i)=>({
+    t:i*500,frames:12+12*i,video:2e6+5e6*i,audio:14e5+5e6*i
+  }));
+  const check=(values,rate=24)=>sustainedClockOffset(values,rate);
+  assert.deepEqual(check(clocks.slice(0,9)),{samples:9,spanMs:4000,medianMs:-60});
+  assert.equal(check(clocks.slice(0,8)),undefined);
+  assert.equal(check(clocks,0),undefined);
+  assert.equal(check(clocks,15),undefined); // within a single video frame
+  assert.equal(check(clocks.map(c=>({...c,audio:c.video+500000})),60),undefined);
+  assert.equal(check(clocks.map((c,i)=>({...c,audio:c.video+(i<6?600000:-600000)}))),undefined);
+  for(const key of ['frames','t','video','audio']){
+    const interrupted=structuredClone(clocks);
+    interrupted[6][key]=interrupted[5][key];
+    assert.equal(check(interrupted),undefined,key);
+  }
+  assert.equal(check(clocks.map((c,i)=>({...c,t:c.t+(i>=6?2500:0)}))),undefined);
+});
 
 test('an observed, advancing replay reports startup separately from resume correctness',()=>{
   function replay(wait,numbered) {

@@ -182,7 +182,8 @@ describe('LibraryPage paging', () => {
     const guideButtons = within(
       screen.getByRole('navigation', { name: '主导航' }),
     ).getAllByRole('button');
-    expect(guideButtons).toHaveLength(4);
+    expect(guideButtons).toHaveLength(5);
+    expect(guideButtons.some(button => button.dataset.focusKey === 'guide:settings')).toBe(true);
     expect(guideButtons.some((button) => button.hasAttribute('aria-current'))).toBe(false);
   });
 

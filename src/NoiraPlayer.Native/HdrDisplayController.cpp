@@ -84,18 +84,26 @@ namespace winrt::NoiraPlayer::Native::implementation
 
         HdmiDisplayMode FindDisplayMode(
             HdmiDisplayInformation const& hdmi, HdmiDisplayMode const& current,
-            bool enableHdr, double preferredRefreshRate)
+            bool enableHdr, double preferredRefreshRate, HdmiDisplayMode* fallback = nullptr)
         {
             HdmiDisplayMode selected = nullptr;
-            std::optional<HdmiModeRank> best;
+            std::optional<HdmiModeRank> best, second;
             auto const initial = Describe(current);
             for (auto const& mode : hdmi.GetSupportedDisplayModes())
             {
-                auto rank = RankHdmiMode(Describe(mode), initial, enableHdr, preferredRefreshRate);
-                if (rank && (!best || *rank < *best))
+                auto const rank = RankHdmiMode(Describe(mode), initial, enableHdr, preferredRefreshRate);
+                if (!rank) continue;
+                if (!best || *rank < *best)
                 {
+                    if (fallback) *fallback = selected;
+                    second = best;
                     best = rank;
                     selected = mode;
+                }
+                else if (fallback && (!second || *rank < *second))
+                {
+                    *fallback = mode;
+                    second = rank;
                 }
             }
             AppendNativePlaybackDiagnostic(L"HdrDisplayController.FindDisplayMode selected " + FormatDisplayMode(selected));
@@ -221,11 +229,8 @@ namespace winrt::NoiraPlayer::Native::implementation
 
         if (current.IsHdrOutputActive)
         {
-            if (!HdrDisplayRefreshRatePolicy::HasUsableVideoFrameRate(videoFrameRate))
-            {
-                AppendNativePlaybackDiagnostic(L"HdrDisplayController.EnterHdr10 already active");
-                return current;
-            }
+            AppendNativePlaybackDiagnostic(L"HdrDisplayController.EnterHdr10 already active");
+            return current;
         }
 
         AppendNativePlaybackDiagnostic(L"HdrDisplayController.EnterHdr10 Apply(true) begin");
@@ -235,6 +240,10 @@ namespace winrt::NoiraPlayer::Native::implementation
     HdrDisplaySnapshot HdrDisplayController::LeaveHdr10()
     {
         AppendNativePlaybackDiagnostic(L"HdrDisplayController.LeaveHdr10 begin");
+        // A new SDR stream can return to the stored SDR mode immediately.
+        // Release it on success so a later Stop won't request it a second time.
+        if (m_initialMode != nullptr && !m_initialHdrActive)
+            return RestoreInitialState();
         if (!m_lastSnapshot.IsHdrOutputActive && m_initialMode == nullptr)
             return m_lastSnapshot;
         CaptureInitialStateIfNeeded(m_lastSnapshot);
@@ -314,9 +323,10 @@ namespace winrt::NoiraPlayer::Native::implementation
         }
 
         CaptureRefreshRate(snapshot, mode);
-        auto targetMode = restoring || (!enableHdr && !m_initialHdrActive && m_initialMode != nullptr)
+        HdmiDisplayMode fallback = nullptr;
+        auto targetMode = restoring
             ? m_initialMode
-            : FindDisplayMode(hdmi, mode, enableHdr, preferredRefreshRate);
+            : FindDisplayMode(hdmi, mode, enableHdr, preferredRefreshRate, &fallback);
         if (targetMode == nullptr)
         {
             snapshot.Status = NoiraPlayer::Native::NativeHdrStatus::NativeHdrStatus_Unsupported;
@@ -327,18 +337,10 @@ namespace winrt::NoiraPlayer::Native::implementation
         }
 
         auto result = RequestMode(hdmi, targetMode, enableHdr);
-        // A receiver may reject the cinema refresh even if advertised.
-        // Retry HDR10 at the current timing before falling back to SDR.
-        if (!result && !restoring && enableHdr &&
-            std::fabs(targetMode.RefreshRate() - mode.RefreshRate()) > 0.1)
-        {
-            auto fallback = FindDisplayMode(hdmi, mode, true, 0.0);
-            if (fallback != nullptr)
-            {
-                targetMode = fallback;
-                result = RequestMode(hdmi, targetMode, true);
-            }
-        }
+        // Some receivers advertise a mode but reject it. Try the next
+        // compatible mode once. Never substitute another mode on restore.
+        if (!result && !restoring && enableHdr && fallback != nullptr)
+            result = RequestMode(hdmi, fallback, true);
         if (!result)
         {
             snapshot.Status = NoiraPlayer::Native::NativeHdrStatus::NativeHdrStatus_Failed;
@@ -351,7 +353,11 @@ namespace winrt::NoiraPlayer::Native::implementation
         if (!restoring && m_initialMode == nullptr)
             m_initialMode = mode;
 
-        CaptureRefreshRate(snapshot, targetMode);
+        // Requested Hz is not evidence of the actual signal. Failure of this
+        // optional readback must not undo a successful mode change.
+        snapshot.RefreshRateHz = 0.0;
+        try { CaptureRefreshRate(snapshot, hdmi.GetCurrentDisplayMode()); }
+        catch (winrt::hresult_error const&) {}
         snapshot.IsHdrDisplayAvailable = true;
         snapshot.IsHdrOutputActive = enableHdr;
         snapshot.Status = enableHdr

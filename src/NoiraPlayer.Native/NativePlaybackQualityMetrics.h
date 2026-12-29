@@ -99,6 +99,13 @@ namespace winrt::NoiraPlayer::Native::implementation
         int64_t VideoPositionTicks() const noexcept { return m_videoPositionTicks; }
         void VideoPositionTicks(int64_t value) noexcept { m_videoPositionTicks = value; }
 
+        int64_t AppliedAudioDelayTicks() const noexcept { return m_appliedAudioDelayTicks; }
+        void AppliedAudioDelayTicks(int64_t value) noexcept { m_appliedAudioDelayTicks = value; }
+        NativePresentationTiming Presentation() const noexcept { return m_presentation; }
+        void Presentation(NativePresentationTiming const& value) noexcept { m_presentation = value; }
+        NativePresentationCadence Cadence() const noexcept { return m_cadence; }
+        void Cadence(NativePresentationCadence const& value) noexcept { m_cadence = value; }
+
         double NativeGraphOpenDurationMs() const noexcept { return m_nativeGraphOpenDurationMs; }
         void NativeGraphOpenDurationMs(double value) noexcept { m_nativeGraphOpenDurationMs = value; }
 
@@ -666,6 +673,9 @@ namespace winrt::NoiraPlayer::Native::implementation
         uint64_t m_queuedAudioBuffers{0};
         int64_t m_audioClockTicks{0};
         int64_t m_videoPositionTicks{0};
+        int64_t m_appliedAudioDelayTicks{0};
+        NativePresentationTiming m_presentation{};
+        NativePresentationCadence m_cadence{};
         double m_nativeGraphOpenDurationMs{0.0};
         double m_ffmpegOpenInputDurationMs{0.0};
         double m_ffmpegStreamInfoDurationMs{0.0};

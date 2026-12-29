@@ -1,6 +1,7 @@
 import { flushSync } from 'react-dom';
 import { t, bilingual } from '../i18n';
 import { useLanguagePicker } from './LanguagePicker';
+import { SettingsPanel } from './SettingsPanel';
 import { useOwnerChange, useOwnerReader } from '../focus/spatialOwner';
 import { useGridRowFeedback } from './useGridRowFeedback';
 import { BrowseShellContext, useBrowseFocusOwner } from '../focus/browseOwner';
@@ -23,6 +24,8 @@ import type { BrowseRoute, FocusTarget } from '../navigation/routes';
 import {
   getGuideFocusTarget,
   Guide,
+  guideScopeKey,
+  settingsFocusKey,
   type GuideActiveRoute,
 } from './Guide';
 
@@ -72,7 +75,7 @@ export function BrowseShell({
   defaultGuideFocus,
   guideHidden,
   guideOverlayOnly,
-  modalLayer,
+  modalLayer: pageModal,
   previewEntry,
   onSwitchTab,
   onLibraries,
@@ -94,6 +97,11 @@ export function BrowseShell({
   const guideReturnTargetRef = useRef<FocusTarget | null>(null);
   const textInputOriginRef = useRef<FocusTarget | null>(null);
   const [guideExpanded, setGuideExpanded] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsSaving = useRef(false);
+  const settingsOrigin = { scopeKey: guideScopeKey, focusKey: settingsFocusKey };
+  const modalLayer = settingsOpen
+    ? { onClose: () => setSettingsOpen(false), returnTarget: settingsOrigin } : pageModal;
   const [tabPreview, setTabPreview] = useState<BrowseTab | null>(null);
   const previewing = tabPreview !== null && tabPreview === browseTab(activeRoute.kind);
   const [localRequest, setLocalRequest] = useState<{
@@ -249,6 +257,7 @@ export function BrowseShell({
         case 'nativeBack':
           return onNativeBack();
         case 'closeLayer':
+          if (decision.layer === 'modal' && settingsSaving.current) return;
           closeActiveLayer(decision.layer);
           return restoreFocus(decision.restoreTarget);
       }
@@ -276,7 +285,7 @@ export function BrowseShell({
 
   return (
     <div ref={shell} inert={serversOpen} className="tv-shell" data-focus-shell {...inputProps}>
-      <div className="browse-content" inert={accountOpen}>
+      <div className="browse-content" inert={accountOpen || settingsOpen}>
         <Guide
           userName={serverName || userName} iconSeed={iconSeed}
           activeRoute={activeRoute}
@@ -298,6 +307,7 @@ export function BrowseShell({
             else onLogout();
           }}
           onSearch={onSearch}
+          onSettings={() => setSettingsOpen(true)}
           restoreRequest={
             guideRestoreRequest ??
             (restoreRequest?.target.scopeKey === 'home-guide'
@@ -308,7 +318,7 @@ export function BrowseShell({
         <BrowseShellContext.Provider
           value={{
             contentRestoreRequest,
-            holdEntry: previewing && (guideExpanded || accountOpen),
+            holdEntry: previewing && (guideExpanded || accountOpen || settingsOpen),
             routeRequest: restoreRequest?.target.scopeKey === 'home-guide' ? null : restoreRequest ?? null,
             engageTextInput,
             clock,
@@ -320,6 +330,10 @@ export function BrowseShell({
         </BrowseShellContext.Provider>
       </div>
       {language.panel}
+      {settingsOpen && <SettingsPanel saving={settingsSaving} close={() => {
+        setSettingsOpen(false);
+        restoreFocus(settingsOrigin);
+      }} />}
       {accountOpen && !language.open && <div className="account-panel">
         <DetailsPanel key={about ? 'about' : 'account'}
           initialIndex={accountIndex}

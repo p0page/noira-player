@@ -1,5 +1,6 @@
 {
   "version": 1,
+  "maxFileBytes": 3145728,
   "description": "Read-only per-process diagnostic log. UTF-8, LF, single space separators, invariant decimal numbers. No inbound commands. First row launch, sequence begins at 1, gaps are data loss. Open ID is 0 outside playback, positive per new open. Late stop receipts use the originating ID.",
   "header": [
     "utcMs",
@@ -36,6 +37,23 @@
       "serverHash"
     ],
     "route-rollback": [],
+    "version-switch": [],
+    "version-restore": [],
+    "playback-ended": [],
+    "playback-failed": [
+      "timeoutReadOrOther"
+    ],
+    "retry-begin": [],
+    "retry-open": [],
+    "view-unloading": [],
+    "engine-stop-begin": [],
+    "engine-stop-end": [],
+    "teardown-failed": [],
+    "return-pending": [],
+    "webview-failed": [],
+    "app-unhandled": [
+      "hresultHexOrUnknown"
+    ],
     "open-failed": [],
     "dv5-disabled": [],
     "dv5-extension-unavailable": [],
@@ -58,6 +76,42 @@
     ],
     "subtitle-switch": [
       "subtitleIndexOrMinusOne"
+    ],
+    "av-offset": [
+      "appliedAudioDelayTicks"
+    ],
+    "cadence": [
+      "generation",
+      "submitted",
+      "possible",
+      "settled",
+      "checked",
+      "irregular",
+      "conflicts",
+      "breaks",
+      "pairsSettled",
+      "pairConflicts",
+      "singleRefresh",
+      "twoRefresh",
+      "threeRefresh",
+      "overThree"
+    ],
+    "presentation": [
+      "generation",
+      "queueLimit",
+      "submitted",
+      "matched",
+      "estimated",
+      "windowMatched",
+      "windowEstimated",
+      "refreshHz",
+      "returnToDisplayMs",
+      "decisionToDisplayMs",
+      "engineMs",
+      "outputLeadMs"
+    ],
+    "output-mode": [
+      "refreshHz"
     ],
     "metrics": [
       "renderedVideoFrames",

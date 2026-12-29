@@ -150,6 +150,11 @@ namespace winrt::NoiraPlayer::Native::implementation
         m_dx.SetSubtitleBottomInset(fraction);
     }
 
+    void NativePlaybackEngine::SetAudioDelay(int32_t sdrMs, int32_t hdrMs) noexcept
+    {
+        m_graph->SetAudioDelay(sdrMs, hdrMs);
+    }
+
     void NativePlaybackEngine::AttachSurface(winrt::Windows::UI::Xaml::Controls::SwapChainPanel const& panel)
     {
         m_dx.AttachSurface(panel);
@@ -240,6 +245,16 @@ namespace winrt::NoiraPlayer::Native::implementation
         metrics.QueuedAudioBuffers(snapshot.QueuedAudioBuffers);
         metrics.AudioClockTicks(snapshot.AudioClockTicks);
         metrics.VideoPositionTicks(snapshot.VideoPositionTicks);
+        metrics.AppliedAudioDelayTicks(snapshot.AppliedAudioDelayTicks);
+        auto const& p = snapshot.Presentation;
+        metrics.Presentation(NativePresentationTiming{
+            p.Generation, p.QueueLimit, p.Submitted, p.Matched, p.Estimated,
+            p.WindowMatched, p.WindowEstimated, p.RefreshHz, p.ReturnToDisplayMs,
+            p.DecisionToDisplayMs, p.EngineMs, p.OutputLeadMs});
+        auto const& c = p.Cadence;
+        metrics.Cadence(NativePresentationCadence{c.Possible, c.Settled, c.Checked,
+            c.Irregular, c.Conflicts, c.Breaks, c.PairsSettled, c.PairConflicts,
+            c.SingleRefresh, c.TwoRefresh, c.ThreeRefresh, c.OverThree});
         metrics.NativeGraphOpenDurationMs(snapshot.NativeGraphOpenDurationMs);
         metrics.FfmpegOpenInputDurationMs(snapshot.FfmpegOpenInputDurationMs);
         metrics.FfmpegStreamInfoDurationMs(snapshot.FfmpegStreamInfoDurationMs);
@@ -477,7 +492,9 @@ namespace winrt::NoiraPlayer::Native::implementation
             graphRequest.OpenCancelled = cancelled;
             auto videoFrameRate = graphRequest.VideoFrameRate;
             AppendNativePlaybackDiagnostic(L"NativePlaybackEngine.OpenAsync request videoFrameRate=" + std::to_wstring(videoFrameRate));
-            UpdateDisplayStatus(m_hdr.Probe());
+            // Reopening the graph can race its old render thread. Keep the
+            // view's HDMI handle and original mode until the session stops.
+            if (m_probeOnOpen.exchange(false)) UpdateDisplayStatus(m_hdr.Probe());
             co_await winrt::resume_background();
 
             AppendNativePlaybackDiagnostic(L"NativePlaybackEngine.OpenAsync graph Open begin");
@@ -592,6 +609,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             auto display = m_hdr.RestoreInitialState();
             UpdateDisplayStatus(display);
             ApplySwapChainColorSpace(display);
+            m_probeOnOpen = true;
             Raise(NoiraPlayer::Native::NativePlaybackState::NativePlaybackState_Stopped);
         }
         catch (winrt::hresult_error const& error)
@@ -716,13 +734,16 @@ namespace winrt::NoiraPlayer::Native::implementation
         PlaybackGraphState state,
         winrt::hstring const& message)
     {
-        // EOF and render failures can precede the managed StopAsync call.
-        // Restore before notifying the shell so its UI uses the original mode.
-        if (state == PlaybackGraphState::Stopped || state == PlaybackGraphState::Failed)
+        // EOF is terminal. A failed read leaves the playback page open for
+        // retry. Its next decoded frame or an explicit Stop owns the mode.
+        if (state == PlaybackGraphState::Stopped)
         {
             auto display = m_hdr.RestoreInitialState();
             UpdateDisplayStatus(display);
             ApplySwapChainColorSpace(display);
+            // A new open can interrupt this worker and start joining it
+            // during the HDMI transition. Its session must not receive EOF.
+            if (m_graph->Interrupted()) return;
         }
         switch (state)
         {

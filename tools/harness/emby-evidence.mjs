@@ -2,6 +2,8 @@ import { isDeepStrictEqual as same } from 'node:util';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { digest } from './identity.mjs';
+import { summarizePresentation } from './presentation-timing.mjs';
+import {displayEvidence} from './display-evidence.mjs';
 import { recoveryWindows, stability } from './emby-endurance.mjs';
 import { continuityLimits } from './baseline.mjs';
 
@@ -106,11 +108,14 @@ export function summarize(e) {
   const status=reason==='ok'?'pass':/^(missing-|missed-|short-)/.test(reason)?'unverified':'fail';
   const {metrics:m,samples,buffers,exit,stage,opened}=e.playback;
   const last=samples.find(s=>s.frames===m.renderedVideoFrames);
+  const presentation=summarizePresentation(samples);
   const ms=t=>Number.isFinite(t)?Math.round(t/10000):null;
   return {attempt:e.attempt,round:e.round,name:e.profile.name,reader:e.profile.reader,
     status,reason,exit,stage,opened,openMs:e.openMs,firstFrameMs:m.nativeFirstFrameDurationMs,
     frames:m.renderedVideoFrames,drops:m.droppedVideoFrames,maxGapMs:m.maxFrameGapMs,
     p99GapMs:m.renderIntervalMsP99,driftP99Ms:m.audioVideoDriftMsP99,
+    ...(presentation?{presentation}:{}),
+    displayEvidence:displayEvidence(samples,{surface:'offscreen',rate:m.sourceFrameRate}),
     videoMs:ms(m.videoPositionTicks),audioMs:ms(m.audioClockTicks),
     tailFreezeMs:last?Math.round(m.observedSampleWallClockDurationMs-last.ms):samples.length?0:null,
     maxSnapshotWaitMs:samples.length?Math.max(...samples.map(s=>s.snapshotWaitMs)):null,

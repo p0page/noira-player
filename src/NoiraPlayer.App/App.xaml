@@ -248,8 +248,10 @@
             <x:Double x:Key="TvPlaybackMoreMenuWidth">430</x:Double>
             <x:Double x:Key="TvPlaybackMoreMenuMaxHeight">620</x:Double>
             <Thickness x:Key="TvPlaybackMoreMenuMargin">16,36,16,36</Thickness>
-            <!-- Scrollable content must include the entire OrbitLayer bleed. -->
-            <Thickness x:Key="TvPlaybackMoreMenuPadding">32,22,32,32</Thickness>
+            <Thickness x:Key="TvPlaybackMoreMenuHeaderMargin">32,20,32,8</Thickness>
+            <Thickness x:Key="TvPlaybackMoreMenuPadding">32,0,32,32</Thickness>
+            <!-- A leading control needs the top Orbit gutter. The settings form starts with a label. -->
+            <Thickness x:Key="TvPlaybackMoreMenuFocusMargin">0,32,0,0</Thickness>
             <!-- OrbitField is a 54-unit control with 32 units of bleed on each side.
                  Size the layout slot, not the image, so Fill cannot dictate row height. -->
             <GridLength x:Key="TvPlaybackFieldRowHeight">54</GridLength>

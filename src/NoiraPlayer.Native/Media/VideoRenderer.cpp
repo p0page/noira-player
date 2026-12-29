@@ -110,13 +110,22 @@ namespace winrt::NoiraPlayer::Native::implementation
         return sample;
     }
 
-    void VideoRenderer::ClearToBlack()
+    void VideoRenderer::ClearToBlack(bool keepOutput)
     {
 #ifdef NOIRA_ENABLE_DV5
         m_dv.reset();
 #endif
-        m_currentHdrKind = VideoHdrKind::None;
-        m_deviceResources.SetSdrColorSpace();
+        // Black is valid in PQ and SDR. Don't flash P709 while the HDMI link
+        // is still HDR. Mastering data belongs only to the previous stream.
+        if (keepOutput)
+        {
+            m_deviceResources.ClearHdr10Metadata();
+        }
+        else
+        {
+            m_currentHdrKind = VideoHdrKind::None;
+            m_deviceResources.SetSdrColorSpace();
+        }
         m_deviceResources.ClearToBlack();
     }
 }

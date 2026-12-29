@@ -13,11 +13,13 @@ const grid=i=>'library-card:movies:media:id'+i;
 const library='home-card:libraries:library:movies';
 const up=['ArrowUp','guide:home'], right=['ArrowRight',resume(1)];
 const search=[up,['ArrowRight','guide:libraries'],['ArrowRight','guide:favorites'],['ArrowRight','guide:search']];
-const changeLanguage=[...search,['ArrowRight','guide:logout'],['Enter','choice:0'],['ArrowDown','choice:1']];
+const settings=[...search,['ArrowRight','guide:settings']];
+const account=[...settings,['ArrowRight','guide:logout']];
+const changeLanguage=[...account,['Enter','choice:0'],['ArrowDown','choice:1']];
 const tab=['rightShoulder',library], play='details-action:play';
 // An independent path oracle. Every pair specifies exactly ONE input and its destination.
 // Never use click(), focus() or the app's own "nearest" function to obtain an expected key.
-const routeList=[...search,['ArrowRight','guide:logout'],['Enter','choice:0'],
+const routeList=[...account,['Enter','choice:0'],
   ['ArrowDown','choice:1'],['ArrowDown','choice:2'],['Enter','choice:0'],['ArrowDown','choice:1']];
 const paths={
   'server-single':[['start','server:select'],['ArrowRight','server:add'],['ArrowLeft','server:select'],
@@ -39,7 +41,7 @@ const paths={
     ['ArrowRight','auth:only'],['Escape','server:select'],['ArrowDown','server:manage'],
     ['Enter','choice:0'],['ArrowDown','choice:1'],['Enter','server:alias'],['ArrowDown','server:save'],
     ['ArrowDown','server:cancel'],['Escape','choice:0'],['Escape','server:select'],
-    ['Escape','guide:logout'],['ArrowLeft','guide:search']],
+    ['Escape','guide:logout'],['ArrowLeft','guide:settings'],['ArrowLeft','guide:search']],
   'keyboard-parity':[right,['ArrowRight',resume(2)],['ArrowLeft',resume(1)],up,['ArrowDown',resume(1)]],
   'host-parity':[['moveRight',resume(1)],['moveRight',resume(2)],['moveLeft',resume(1)],
     ['moveUp','guide:home'],['moveDown',resume(1)]],
@@ -67,7 +69,17 @@ const paths={
     ['Enter','auth:password'],['Escape','auth:password'],['ArrowDown','auth:submit']],
   'bootstrap-error':[['start','auth:retry'],['ArrowUp','auth:retry'],['Enter',resume(0)]],
   'home-error':[['start','home-retry'],['ArrowUp','guide:home'],['ArrowDown','home-retry'],['Enter',resume(0)]],
-  guide:[right,up,['ArrowRight','guide:libraries'],['ArrowDown',library]],
+  guide:[right,up,['ArrowRight','guide:libraries'],['ArrowRight','guide:favorites'],
+    ['ArrowRight','guide:search'],['ArrowRight','guide:settings'],['ArrowRight','guide:logout'],
+    ['ArrowRight','guide:logout'],['ArrowLeft','guide:settings'],['ArrowLeft','guide:search'],
+    ['ArrowLeft','guide:favorites'],['ArrowLeft','guide:libraries'],['ArrowDown',library]],
+  settings:[...settings,['Enter','settings:sdr'],['ArrowRight','settings:sdr'],['moveDown','settings:hdr'],
+    ['moveLeft','settings:hdr'],['moveDown','settings:save'],['accept','guide:settings'],
+    ['Enter','settings:sdr'],['ArrowDown','settings:hdr'],['ArrowDown','settings:save'],
+    ['ArrowLeft','settings:cancel'],['ArrowLeft','settings:reset'],['Enter','settings:reset'],
+    ['Escape','guide:settings'],['Enter','settings:sdr'],['ArrowUp','settings:close'],
+    ['Enter','guide:settings'],['Enter','settings:sdr'],['accept','settings:save'],['back','guide:settings'],
+    ['ArrowRight','guide:logout'],['ArrowLeft','guide:settings'],['ArrowLeft','guide:search']],
   'guide-back':[right,up,['Escape',resume(1)],['ArrowLeft',resume(0)]],
   'empty-favorites':[['leftShoulder','guide:favorites'],['rightShoulder',resume(0)],
     ['leftShoulder','guide:favorites'],['leftShoulder',library],['rightShoulder','guide:favorites']],
@@ -168,8 +180,8 @@ const paths={
   'long-info':[['details',play],['ArrowDown','details-action:info'],['Enter','choice:close'],
     ['ArrowLeft','choice:down'],['ArrowLeft','choice:up'],['ArrowRight','choice:down'],
     ['Escape','details-action:info']],
-  dialog:[...search,['ArrowRight','guide:logout'],['Enter','choice:0'],['rightShoulder','choice:0'],
-    ['Escape','guide:logout'],['ArrowLeft','guide:search']],
+  dialog:[...account,['Enter','choice:0'],['rightShoulder','choice:0'],
+    ['Escape','guide:logout'],['ArrowLeft','guide:settings'],['ArrowLeft','guide:search']],
 };
 async function mount(page,id){
   await page.addInitScript(id=>{
@@ -181,6 +193,7 @@ async function mount(page,id){
       if(type==='host.nativeBack') window.nativeBackCount=(window.nativeBackCount??0)+1;
       if(!request) return;
       if(type==='settings.language') sessionStorage.setItem('hostLanguage',payload.language);
+      if(type==='settings.setAudioDelay') window.audioDefaults=payload;
       if(type==='playback.nativePlayItem') {
         window.playedItem=payload.itemId;
         window.playedName=payload.itemName;
@@ -200,12 +213,13 @@ async function mount(page,id){
         ...(single?{revision:'v1',activeServerId:'',servers:[
           {id:'saved',serverUrl:'https://media.test',userName:'user',alias:'',iconSeed:42,expired:true},
         ]}:{}),
-        ...(id==='servers'?{revision:'v1',activeServerId:'home',servers:[
+        ...(id==='servers'||id==='settings'?{revision:'v1',activeServerId:'home',servers:[
           {id:'home',serverUrl:session.serverUrl,userName:'me',alias:'Home',iconSeed:4,expired:false,
             routes:[{id:'first',url:session.serverUrl,alias:''},{id:'second',url:'https://alternate.test',alias:'Backup'}]},
           {id:'movies',serverUrl:'https://movies.test',userName:'me',alias:'Movies',iconSeed:5,expired:false},
         ]}:{}),
         language:id==='login-store-en'||id==='episodes'?'en-US':sessionStorage.getItem('hostLanguage')??'zh-CN'}:
+        type==='settings.getAudioDelay'?(window.audioDefaults??{sdrMs:0,hdrMs:125}):
         type==='emby.setUserData'?{[payload.field]:payload.value}:type==='search.editQuery'?{value:'movie'}:{};
       setTimeout(()=>host.dispatchEvent(new MessageEvent('message',{data:{
         id:request,ok,result,error:ok?undefined:{code:trust?'route-confirm':'test',message:'test'},
@@ -554,6 +568,23 @@ async function exercise([id,steps,width=1920]){
       });
       const snapshot=await page.evaluate(collectFocus);
       const issues=inspect(snapshot,expected);
+      if(id==='settings'){
+        const suffix=width===1920?'':'-'+width;
+        if(expected==='guide:settings' && origin==='guide:search'){
+          if(!await page.locator('[data-focus-key="guide:logout"] .server-planet').isVisible())
+            issues.push('hidden-server-icon');
+          await page.screenshot({path:join(dir,'settings-entry'+suffix+'.png')});
+        }
+        if(expected==='settings:hdr' && action==='moveDown')
+          await page.screenshot({path:join(dir,'settings-panel'+suffix+'.png')});
+        if(expected==='settings:sdr' && action==='Enter'){
+          const values=await page.locator('[role=slider]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-valuenow')));
+          const saved=await page.evaluate(()=>window.audioDefaults);
+          if(values.join(',')!==(saved?'5,120':'0,125')) issues.push('incorrect-delay-settings');
+        }
+        if(action==='accept' && !await page.evaluate(()=>window.audioDefaults?.sdrMs===5 && window.audioDefaults?.hdrMs===120))
+          issues.push('incorrect-delay-save');
+      }
       // This fixture is an Xbox host. Text entry belongs to the native editor.
       if(id==='login' && expected==='auth:password' && !await page.evaluate(()=>{
         const fields=document.querySelectorAll('[id^="noira-auth:password--"]');
@@ -815,6 +846,7 @@ try{
   const queue=Object.entries({...paths,'generated-rails':[['start',resume(0)]],
     'generated-grid':[tab,['Enter',grid(0)]]});
   queue.push(['server-single',paths['server-single'],3840]);
+  queue.push(['settings',[...settings,['Enter','settings:sdr'],['moveDown','settings:hdr'],['back','guide:settings']],800]);
   // Edit an existing route with a scrollable form. The focused button must fit
   // inside the form itself, including on the way back from the last action.
   queue.push(['servers',[...routeList,['Enter','route:url'],['ArrowDown','route:https'],

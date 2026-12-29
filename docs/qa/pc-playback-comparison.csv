@@ -1,0 +1,13 @@
+round,mode,build,sourceWidth,sourceHeight,hardwareDecodedVideoFrames,renderedVideoFrames,droppedVideoFrames,audioStarvedPasses,videoStarvedPasses,nativeFirstFrameDurationMs,renderIntervalMsP99,presentDurationMsP99,audioVideoDriftMsP99
+1,pq,previous,3840,1636,241,240,0,0,0,72.8537,50.9448,0.1437,13
+1,pq,current,3840,1636,241,240,0,0,0,73.1598,48.3823,1.3516,13
+1,sdr,current,3840,1636,241,241,0,0,0,52.6302,50.0854,1.6348,13
+1,sdr,previous,3840,1636,241,241,0,0,0,52.4083,49.8867,0.079,13
+2,sdr,previous,3840,1636,242,241,0,0,0,52.6662,50.423,0.1039,13
+2,sdr,current,3840,1636,241,240,0,0,0,53.0381,48.9827,2.0355,13
+2,pq,current,3840,1636,241,241,0,0,0,70.4759,48.491,1.2198,13
+2,pq,previous,3840,1636,242,241,0,0,0,71.2328,48.9439,0.0913,13
+3,pq,previous,3840,1636,242,241,0,0,0,69.6625,50.1316,0.0767,13
+3,pq,current,3840,1636,241,241,0,0,0,70.4933,50.4612,1.1883,13
+3,sdr,current,3840,1636,242,241,0,0,0,53.8889,48.3427,1.5928,13
+3,sdr,previous,3840,1636,242,241,0,0,0,52.218,51.0437,0.0781,13

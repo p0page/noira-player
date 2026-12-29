@@ -1,6 +1,6 @@
 # 验证播放质量
 
-[文档首页](../README.md) · [样本与模板](private/README.md) · [报告判读](software-playback-quality-metric-contract.md) · [Xbox 实机](xbox-playback.md)
+[文档首页](../README.md) · [样本与模板](private/README.md) · [报告判读](software-playback-quality-metric-contract.md) · [显示与同步](playback-test-system.md) · [Xbox 实机](xbox-playback.md)
 
 在仓库根目录打开 PowerShell。整体验收只看[统一 Harness](../../tools/harness/README.md) 的本轮结果。本文后续的 CLI、旧报告比较和 App 专项采集只用于定位，不是另一条验收或自动更新基线的路径。
 
