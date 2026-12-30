@@ -1,72 +1,94 @@
 <p align="center">
   <img src="src/NoiraPlayer.App/Assets/Square150x150Logo.png" width="88" height="88" alt="">
 </p>
-<h1 align="center">Noira</h1>
-<p align="center">A controller-first Emby client for Xbox and Windows.</p>
+<h1 align="center">Noira Player</h1>
+<p align="center">An open-source Emby client for Xbox and Windows, designed for a controller and a big screen.</p>
 <p align="center">
   <a href="README.zh-CN.md">简体中文</a> ·
-  <a href="docs/README.md">Documentation</a> ·
+  <a href="#build-and-run-on-windows">Build from source</a> ·
+  <a href="docs/store/support.md#english">Help</a> ·
+  <a href="docs/README.md">Docs (中文)</a> ·
   <a href="https://github.com/p0page/noira-player/issues">Issues</a>
 </p>
 
-Browse your personal media library on the TV, see which episode is next, and resume a film you started on another device. Noira reads your watch history from Emby and reports playback progress back to the server.
+I originally built Noira for the way I like to watch movies at home. As the project grew, building the player became a hobby in its own right.
 
-> **1.0 candidate** · Not Store-certified. The interface supports Simplified Chinese and English. Change language in the account menu. Xbox hardware, HDR10 and audio still need verification.
+I hope Noira finds a place in your living room, too.
+
+> **1.0 candidate** · You can [build Noira from source on Windows x64](#build-and-run-on-windows). Some playback tests have run on Xbox Series X in Developer Mode. The release package still needs [console testing and Microsoft Store certification](docs/store/verification.md).
 
 ## Using Noira
 
-You need an account on a reachable Emby-compatible server. HTTPS is the default; HTTP is available by explicit choice. Press Up from the address field, then A or Enter to open the language list before signing in.
+You’ll need an Emby account with access to a server and media library. Noira doesn’t provide accounts or media. The interface is available in English and Simplified Chinese.
 
-- Private LAN addresses, single-label hosts, and names ending in `.local` or `.lan` default to HTTPS on port 8920. Other domains default to HTTPS on port 443. Selecting HTTP suggests 8096 unless you supplied a port.
-- Leave **Port** empty to use the number shown as a placeholder. To change the protocol or port, move down from the address field or up from the username field. Use left and right to reach HTTP, HTTPS or Port and press A to select or edit. Switching a local address to HTTPS suggests 8920. Clearing a custom port restores the suggested value.
-- You can also enter a port with the host (`nas:8097`) or paste a URL (`https://media.example.org/emby`). A full URL without a port uses 80 for HTTP or 443 for HTTPS. Noira keeps the base path. Use HTTP only on trusted networks.
+1. **Connect to your server.** Enter your server address, such as `https://media.example.org/emby`, and sign in with your Emby account. Noira uses HTTPS by default. Anyone using this device can open saved accounts.
+2. **Play your first movie.** Open **Libraries**, pick a movie and select **Play** on its details page. For a series, choose **Episodes** to change seasons or episodes. Versions, audio tracks, subtitles and chapters depend on your library.
+3. **Pick up where you left off.** Noira syncs watch progress with Emby. On Home, select a title under **Continue Watching** and press **A** or **Enter** to resume. Press **X** on the controller or **I** on the keyboard to open details.
 
-Your server supplies the media, artwork, and available playback options. Opening a cast profile can fill missing photos or biographies from Wikimedia using public person IDs. The list of related works stays within your library. See the [privacy notice](docs/store/privacy.md).
+<details>
+<summary>Server addresses, ports and language</summary>
 
-Audio uses 48 kHz stereo, 5.1 or 7.1 PCM according to the track and output device. Stereo devices and unknown layouts use stereo. Encoded bitstream passthrough is unavailable.
+- If you enter just a host, Noira uses HTTPS on port 8920 for private LAN addresses, single-label hosts and names ending in `.local` or `.lan`. Other domains use HTTPS on port 443.
+- Finish editing the address and press Down, then move left or right to the protocol or port. Press **A** or **Enter** to select or edit. An empty port field uses the suggested value. Selecting HTTP suggests 8096 unless you supplied a port. **HTTP sends credentials and tokens in plain text. Use it only on a trusted local network.**
+- You can include a port in the host, such as `nas:8097`. A full URL keeps its path and uses the standard port if omitted, 80 for HTTP or 443 for HTTPS.
+- Before signing in, press Up from the address field, then **A** or **Enter** to choose a language. After signing in, use the account menu.
+
+</details>
+
+<details>
+<summary>Controller and keyboard shortcuts</summary>
 
 | In the library | Xbox controller | Keyboard |
 | --- | --- | --- |
 | Move focus | D-pad or left stick | Arrow keys |
 | Cycle through Home, Libraries and Favorites | LB / RB | Page Up / Page Down |
-| Select | A | Enter |
-| Go back | B | Esc |
+| Select or go back | A / B | Enter / Esc |
+| Open details in Continue Watching | X | I |
 
-Select the **server name** at the right of the top bar to open the server picker. Move left or right and press **A** or **Enter** to switch. Press **Y** to add a server and choose **Add and switch** or **Save only**. Press **X** to rename, sign in again, or remove the selected account. Anyone using this device can open saved accounts.
+To refresh Home, press **A** or **Enter** on the already selected Home tab. You can also search your library, save favorites and mark titles as watched.
 
-Move left or right along the top bar to switch between Home, Libraries, and Favorites. Noira reuses content from the current session when you switch back. To refresh Home, press **A** or **Enter** on the already selected Home tab.
-
-On **Continue Watching**, move left or right by one title. Press **A** or **Enter** to resume. Press **X** on the controller, press **I** on the keyboard, or click **ⓘ** to choose a video version, switch audio tracks, select subtitles, or jump to a chapter when available. You can also search the library, save favorites, and mark titles as watched.
-
-For a series, open details and choose **Episodes** to change seasons or select an episode. Continue Watching shows the series title alongside the episode when the server provides both.
-
-With the playback controls hidden, use these shortcuts.
-
-| Playback action | Xbox controller | Keyboard |
+| During playback | Xbox controller | Keyboard |
 | --- | --- | --- |
-| Pause or resume | A | Space or Enter |
-| Skip back or forward 10 seconds | Tap left/right on the D-pad or left stick, or tap LB / RB | Tap Left / Right |
-| Preview a time | Hold left/right on the D-pad or left stick | Hold Left / Right or press Shift + Left / Right |
+| Pause or resume with controls hidden | A | Space or Enter |
+| Skip back or forward 10 seconds | Tap left or right on the D-pad or left stick | Tap Left / Right |
+| Skip back or forward 60 seconds | Tap LB / RB | — |
+| Preview a time | Hold left or right on the D-pad or left stick | Hold Left / Right or press Shift + Left / Right |
 | Confirm or cancel preview | A / B | Enter / Esc |
 | Show controls | X or up/down on the D-pad or left stick | X or Up / Down |
 | Hide controls | B or X | Esc or X |
 | Open playback options | Menu | M |
 
-**With controls hidden**, skipping shows only a small progress bar. Hold to accelerate the preview and release to keep it at the selected time. Each new press starts with a two-second step. Press A or Enter to confirm the preview.
+With controls hidden or the timeline focused, quick taps add up or cancel each other out. Noira jumps about half a second after the last release. Hold to accelerate the preview, release to keep the target time, then tap left or right to fine-tune it in two-second steps. A preview only takes effect when you confirm it.
 
-**With controls visible**, use the D-pad, left stick or arrow keys to move between buttons. Press Up to focus the timeline, then Left or Right to adjust in five-second steps. Press A or Enter to seek immediately or wait 1.8 seconds for automatic confirmation. Down returns to the previous button and discards a pending edit. B or Esc hides the controls and cancels any pending edit. During normal playback the controls hide after five seconds of inactivity.
+With controls visible, move left or right between buttons. Press Up to focus the timeline and Down to return to the buttons. During normal playback, the controls hide after five seconds of inactivity.
+
+</details>
+
+<details>
+<summary>Switching servers, routes and versions, or retrying playback</summary>
+
+Select the server name at the top right of Home.
+
+- **Switch servers or accounts.** Choose **Switch server**, move left or right and press **A** or **Enter** to switch. In the server picker, press **Y** to add a server and choose **Add and switch** or **Save only**. Press **X** to rename, sign in again or remove the selected account.
+- **Use another address for the same server.** Choose **Manage routes → Add route**. The new route uses your existing account. Saving it leaves the current route active. Select a route under the server name to switch. If Noira can’t verify the server’s identity, check the full address before allowing it to receive your sign-in token.
+
+During playback, the route control changes the server address and the source control selects a different version of the same title. Both can appear when alternatives are available. If playback fails, you can retry from the player or choose another available route or version.
+
+</details>
+
+**Audio and video output** depend on the file and device. Audio uses 48 kHz stereo, 5.1 or 7.1 PCM. Unknown layouts use stereo. Bitstream passthrough and native Dolby Vision output are unavailable.
+
+When you open a cast profile, Noira may request a missing photo or biography from Wikimedia. Related titles come from your library. See the [privacy notice](docs/store/privacy.md#english).
 
 ## Build and run on Windows
 
-The following commands target a local x64 Windows PC. Xbox deployment is a separate step.
-
-### Prerequisites
+These commands target a local x64 Windows PC. Xbox deployment is a separate step.
 
 - Windows 10 (build 19041 or later) or Windows 11, with Developer Mode enabled for local registration
-- Visual Studio 2026 with UWP development tools, MSVC v145, and Windows SDK 10.0.26100.0
-- .NET SDK 10, Node.js 22.12 or later, and npm
+- Visual Studio 2026 with UWP development tools, MSVC v145 and Windows SDK 10.0.26100.0
+- .NET SDK 10, Node.js 24 and npm
 
-For local debugging, close Noira first. The following PowerShell command publishes, registers and starts a Debug build. Registration can replace an existing installation for the current user. Run it from the repository root only when you intend to switch builds.
+Open PowerShell at the repository root. To try the Debug build, close Noira first. This command builds, registers and launches the app. Registration can replace an existing installation with the same package identity for the current user.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Register-NoiraModernUwp.ps1 -Configuration Debug -Platform x64 -Launch
@@ -82,18 +104,28 @@ The build restores NuGet dependencies and bundles the web interface. You can als
 
 ## Architecture
 
-The React and TypeScript interface runs in WebView2. When you press play, the UWP host passes the selected source, tracks, and resume position to the native player. Video decoding and presentation run outside the web view.
+The library interface runs in WebView2. When you press play, the UWP host passes the selected source, tracks and resume position to the native player. Video decoding and presentation run outside the web view.
 
 | Component | Responsibility |
 | --- | --- |
-| [Web](src/NoiraPlayer.Web/) | Sign-in, browsing, search, media details, and directional focus |
-| [App](src/NoiraPlayer.App/) | C# and XAML shell, controller input, web bridge, and playback controls |
-| [Core](src/NoiraPlayer.Core/) | Emby API models, playback policy, and session management |
-| [Native](src/NoiraPlayer.Native/) | C++/WinRT playback engine using FFmpeg, Direct3D 11, and XAudio2 |
+| [Web](src/NoiraPlayer.Web/) | Sign-in, browsing, search, media details and directional focus in React and TypeScript |
+| [App](src/NoiraPlayer.App/) | C# and XAML shell, controller input, web bridge and playback controls |
+| [Core](src/NoiraPlayer.Core/) | Emby API models, playback policy and session management |
+| [Native](src/NoiraPlayer.Native/) | C++/WinRT playback engine using FFmpeg, Direct3D 11 and XAudio2 |
+
+For a closer look at the player, see the engineering notes on [buffering and resume](docs/playback-buffering.md) and [matching film frames to display refreshes](docs/qa/refresh-alignment-release.md) (in Chinese).
+
+## Feedback and contributions
+
+Feedback, documentation fixes and code contributions are welcome. When [reporting a problem](https://github.com/p0page/noira-player/issues), include your device, version or commit, steps to reproduce and what you expected and observed. For playback issues, include the container, codecs and audio channel count if available.
+
+**GitHub issues are public. Keep passwords, tokens, server addresses, raw logs and screenshots of private libraries out of reports.**
+
+See the [development workflow](docs/development-workflow.md) before opening a pull request. Describe what the change fixes, which checks you ran and what remains untested. Report simulations and physical device tests separately.
 
 ## Development
 
-Use the [test harness](tools/harness/README.md) from the repository root with Node 24 and PowerShell 7. Restore dependencies once, then run the core module for .NET, native and web tests, scripts, TypeScript and shared contracts.
+Run the [test harness](tools/harness/README.md) from the repository root with Node.js 24 and PowerShell 7. Restore dependencies once, then run the core module for .NET, native and web tests, scripts, TypeScript and shared contracts.
 
 ```powershell
 dotnet restore .\tests\NoiraPlayer.Core.Tests
@@ -102,12 +134,12 @@ npm --prefix .\src\NoiraPlayer.Web ci
 node tools/harness/run.mjs --module core
 ```
 
-Preview the checks for your changes with `--plan`. Run `--module focus` for browser navigation or `--module routes` for local multi-route checks.
+Preview the checks for your changes with `node tools/harness/run.mjs --plan`. Run `--module focus` for browser navigation or `--module routes` for local multi-route checks.
 
 <details>
 <summary>Full Windows regression</summary>
 
-Follow the [setup instructions](tools/harness/README.md) for a matching installed Release build, local lab and QA account. The harness drives the app externally and leaves installation to you. The full run plays pinned media, including Dolby Vision Profile 5, and updates watch history.
+Follow the [setup instructions](tools/harness/README.md#运行前准备) for a matching installed Release build, local lab and QA account. The harness drives the app externally and leaves installation to you. The full run plays pinned media, including Dolby Vision Profile 5, and updates watch history.
 
 ```powershell
 node tools/harness/run.mjs --full --target qa
@@ -116,8 +148,6 @@ node tools/harness/run.mjs --full --target qa
 Use `--perf` separately for performance comparisons. The [development workflow](docs/development-workflow.md) covers publishing, registration and [targeted playback diagnostics](docs/qa/playback-core-quality-validation.md). Publishing treats Native AOT/trimming warnings as blockers (IL2xxx and IL3xxx).
 
 </details>
-
-When [reporting a playback issue](https://github.com/p0page/noira-player/issues), include your device, build revision, media format, and steps to reproduce. Remove server addresses, access tokens, and personal library details from logs and screenshots.
 
 ## License
 
