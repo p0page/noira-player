@@ -11,11 +11,9 @@
   <a href="https://github.com/p0page/noira-player/issues">问题反馈</a>
 </p>
 
-我最初写 Noira，只是想坐在沙发上，拿起 Xbox 手柄，按一下 A 就能接着看昨晚没看完的电影。
+Noira 最初是为了满足我自己的观影需求而开发的。随着项目不断完善，开发播放器本身也逐渐成了我的一项爱好。
 
-后来，项目越做越大，做播放器本身也成了我的爱好。有一次测试，同一段影片在 Xbox 上放了十遍，每次都[模拟 18 秒断流](docs/qa/xbox-read-ahead.md#18-秒连续停供)，就为了看看画面会不会卡住。
-
-我把 Noira 开源，希望它也能在你的客厅里派上用场。
+希望它也能在你的客厅里派上用场。
 
 > **1.0 候选版** · 目前可以[在 Windows x64 上从源码构建](#在-windows-上构建和运行)。部分播放测试已在开启开发模式的 Xbox Series X 上完成。正式包仍待[实机验证和 Microsoft Store 认证](docs/store/verification.md)。
 

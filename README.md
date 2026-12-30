@@ -11,11 +11,9 @@
   <a href="https://github.com/p0page/noira-player/issues">Issues</a>
 </p>
 
-I started Noira because I wanted to sit down on the couch, pick up my Xbox controller and press A to finish the movie I’d started the night before.
+I originally built Noira for the way I like to watch movies at home. As the project grew, building the player became a hobby in its own right.
 
-As the project grew, building the player became a hobby in its own right. One Xbox test involved playing the same clip ten times, each time [simulating an 18-second interruption](docs/qa/xbox-read-ahead.md#18-秒连续停供) to see if the movie would keep playing.
-
-I’ve open-sourced Noira in the hope that it’ll find a place in your living room, too.
+I hope Noira finds a place in your living room, too.
 
 > **1.0 candidate** · You can [build Noira from source on Windows x64](#build-and-run-on-windows). Some playback tests have run on Xbox Series X in Developer Mode. The release package still needs [console testing and Microsoft Store certification](docs/store/verification.md).
 
