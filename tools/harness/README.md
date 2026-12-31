@@ -54,9 +54,10 @@ node tools/harness/run.mjs --case core-tools
 node tools/harness/run.mjs --case web-types
 node tools/harness/run.mjs --module focus
 node tools/harness/run.mjs --case routes-bridge
+pwsh -NoProfile -File tools/quality-run/run-native-headless-harness-smoke-test.ps1 -IsolatedOutput -ParserContractOnly
 ```
 
-`core-dotnet` 使用 Release。改动 Debug 专项采集时另跑 `dotnet test tests/NoiraPlayer.Core.Tests -c Debug --no-restore`。`--module core` 包含依赖 Windows 原生工具链的 `core-units`，在 Linux 上该项标为未验证。原生矩阵、安装包和 Xbox 验收仍需在对应平台执行。
+`-ParserContractOnly` 用模拟程序检验原生输出的解析规则，不启动解码器。`core-dotnet` 使用 Release。改动 Debug 专项采集时另跑 `dotnet test tests/NoiraPlayer.Core.Tests -c Debug --no-restore`。`--module core` 包含依赖 Windows 原生工具链的 `core-units`，在 Linux 上该项标为未验证。原生矩阵、安装包和 Xbox 验收仍需在对应平台执行。
 
 ## 入口与证据
 

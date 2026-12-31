@@ -825,8 +825,10 @@ return File.Exists(exitCodePath) && int.TryParse(File.ReadAllText(exitCodePath),
         throw 'Failed to build native-headless parser fixture helper.'
     }
 
+    $appHost = 'NativeHeadlessParserFixture'
+    if ([Environment]::OSVersion.Platform -eq 'Win32NT') { $appHost += '.exe' }
     return [pscustomobject]@{
-        ExePath = Join-Path $outputDirectory 'NativeHeadlessParserFixture.exe'
+        ExePath = Join-Path $outputDirectory $appHost
         OutputPath = Join-Path $outputDirectory 'fixture-output.txt'
         ErrorPath = Join-Path $outputDirectory 'fixture-error.txt'
         ExitCodePath = Join-Path $outputDirectory 'fixture-exit-code.txt'
@@ -1203,7 +1205,7 @@ function Invoke-NativeHeadlessParserFixtureCase {
     $reportsDirectory = Join-Path $Root 'reports'
     $caseId = 'local/native-headless-parser-' + $Name
     $fixtureStreamUrl = if ([string]::IsNullOrWhiteSpace($StreamUrl)) {
-        ([System.Uri](Join-Path $Root 'fixture.mp4')).AbsoluteUri
+        [System.Uri]::new((Join-Path $Root 'fixture.mp4'), [System.UriKind]::Absolute).AbsoluteUri
     } else {
         $StreamUrl
     }
