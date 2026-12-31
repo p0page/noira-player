@@ -491,6 +491,106 @@ public sealed class PlaybackQualityRunComparatorTests
             delta.CandidateActual == "0.000");
     }
 
+    private static PlaybackQualityReport SeekReport(string id, int errorMs, int limitMs)
+    {
+        var report = CreateReport(id, Check("SeekPositionErrorMs", errorMs > limitMs ? "fail" : "pass",
+            "timeline", "position.seekPositionErrorMs", limitMs.ToString(), errorMs.ToString()));
+        report.Execution.Scenario = PlaybackQualityExecutionScenario.Timeline;
+        report.Position.SeekPositionErrorMs = errorMs;
+        return report;
+    }
+
+    [Theory]
+    [InlineData(1500, 200, "resolved")]
+    [InlineData(200, 1500, "new-failure")]
+    [InlineData(1500, 900, "decreased")]
+    [InlineData(100, 200, "increased")]
+    public void Seek_error_contributes_one_delta_even_with_a_threshold_check(
+        int before, int after, string direction)
+    {
+        var result = PlaybackQualityRunComparator.Compare(
+            SeekReport("baseline", before, 500), SeekReport("candidate", after, 500));
+
+        var changes = before > after ? result.Improvements : result.Regressions;
+        var change = Assert.Single(changes, delta => delta.Signal == "position.seekPositionErrorMs");
+        Assert.Equal(direction, change.Direction);
+        Assert.Empty(before > after ? result.Regressions : result.Improvements);
+        Assert.Empty(result.PolicyChanges);
+    }
+
+    [Theory]
+    [InlineData(1500, 2000, "unchanged")]
+    [InlineData(900, 100, "improved")]
+    [InlineData(1600, 2000, "regressed")]
+    public void Seek_limit_changes_separate_raw_trend_from_policy_and_block_automatic_acceptance(
+        int errorMs, int limitMs, string trend)
+    {
+        var baseline = SeekReport("baseline", 1500, 500);
+        var candidate = SeekReport("candidate", errorMs, limitMs);
+        var result = PlaybackQualityRunComparator.Compare(baseline, candidate);
+
+        var policy = Assert.Single(result.PolicyChanges);
+        Assert.Equal("expected.maxSeekPositionErrorMs", policy.Signal);
+        Assert.Equal(limitMs - 500, policy.NumericDelta);
+        Assert.Equal(trend, result.Result);
+        Assert.DoesNotContain(result.Improvements, delta => delta.Signal == "execution.outcome");
+        Assert.DoesNotContain(result.Regressions, delta => delta.Signal == "execution.outcome");
+        Assert.Empty(result.ResolvedFailureAreas);
+        Assert.Equal("collect-comparable-evidence", result.Decision);
+        Assert.Equal("collect-comparable-evidence", result.Optimization.Action);
+        Assert.Contains(policy.Signal, result.Optimization.Signals);
+        Assert.NotEqual("accept-candidate",
+            PlaybackQualityComparisonSuiteAggregator.Summarize(new[] { result }).Action);
+    }
+
+    [Fact]
+    public void Duplicate_seek_checks_preserve_coverage_and_use_the_first_candidate_once()
+    {
+        var baseline = SeekReport("baseline", 1500, 500);
+        var candidate = SeekReport("candidate", 200, 500);
+        baseline.Checks.Add(baseline.Checks[0]);
+        candidate.Checks.Add(baseline.Checks[0]);
+
+        var result = PlaybackQualityRunComparator.Compare(baseline, candidate);
+
+        Assert.Equal(2, result.Coverage.MatchedCheckCount);
+        Assert.Single(result.Coverage.MatchedSignals, signal => signal == "position.seekPositionErrorMs");
+        var change = Assert.Single(result.Improvements, delta => delta.Signal == "position.seekPositionErrorMs");
+        Assert.Equal("resolved", change.Direction);
+    }
+
+    [Fact]
+    public void Seek_limit_removal_is_a_policy_change_even_when_the_candidate_omits_the_check()
+    {
+        var baseline = SeekReport("baseline", 1500, 500);
+        baseline.Expected = new PlaybackQualityExpected { MaxSeekPositionErrorMs = 500 };
+        baseline.Checks.Add(Check("Codec", "observed", "media-load", "source.codec", "h264", "h264"));
+        var candidate = CreateReport("candidate", baseline.Checks[1]);
+        candidate.Execution.Scenario = baseline.Execution.Scenario;
+        candidate.Position.SeekPositionErrorMs = baseline.Position.SeekPositionErrorMs;
+
+        var result = PlaybackQualityRunComparator.Compare(baseline, candidate);
+
+        Assert.Equal("removed", Assert.Single(result.PolicyChanges).Direction);
+        Assert.Equal("unchanged", result.Result);
+        Assert.Equal("collect-comparable-evidence", result.Optimization.Action);
+    }
+
+    [Fact]
+    public void Seek_error_trend_without_a_check_can_be_derived_from_ticks()
+    {
+        var baseline = CreateReport("baseline", Check("Codec", "observed", "media-load", "source.codec", "h264", "h264"));
+        var candidate = CreateReport("candidate", baseline.Checks[0]);
+        baseline.Position.SeekTargetPositionTicks = candidate.Position.SeekTargetPositionTicks = 10_000_000;
+        baseline.Position.ActualPositionTicks = 8_000_000;
+        candidate.Position.ActualPositionTicks = 11_000_000;
+
+        var result = PlaybackQualityRunComparator.Compare(baseline, candidate);
+
+        Assert.Equal(-100, Assert.Single(result.Improvements).NumericDelta);
+        Assert.Empty(result.Regressions);
+    }
+
     [Fact]
     public void Compare_Reports_Includes_Timing_Buffering_And_Sync_Evidence_Signals()
     {
@@ -1322,6 +1422,29 @@ public sealed class PlaybackQualityRunComparatorTests
         Assert.Equal("unchanged", comparison.Result);
         Assert.DoesNotContain(comparison.Regressions, delta =>
             delta.Signal == "buffers.audioStarvedPasses");
+    }
+
+    [Theory]
+    [InlineData(0, true, false, "unchanged")]
+    [InlineData(1, true, true, "regressed")]
+    [InlineData(0, false, false, "regressed")]
+    public void Audio_starvation_applies_unless_the_track_layout_confirms_video_only(
+        int videoCount, bool videoListed, bool audioListed, string expectedResult)
+    {
+        var baseline = CreateReport("baseline",
+            Check("AudioStarvedPasses", "pass", "buffering", "buffers.audioStarvedPasses", "0", "0"));
+        var candidate = CreateReport("candidate",
+            Check("AudioStarvedPasses", "fail", "buffering", "buffers.audioStarvedPasses", "0", "1"));
+        foreach (var report in new[] { baseline, candidate })
+        {
+            report.Tracks.VideoTrackCount = videoCount;
+            if (videoListed) report.Tracks.Video.Add(new PlaybackQualityTrack());
+            if (audioListed) report.Tracks.Audio.Add(new PlaybackQualityTrack());
+        }
+
+        var comparison = PlaybackQualityRunComparator.Compare(baseline, candidate);
+
+        Assert.Equal(expectedResult, comparison.Result);
     }
 
     [Fact]

@@ -107,6 +107,8 @@ namespace NoiraPlayer.Core.PlaybackQuality
 
     public static class PlaybackQualityRunComparator
     {
+        private const string SeekErrorSignal = "position.seekPositionErrorMs";
+        private const string SeekLimitSignal = "expected.maxSeekPositionErrorMs";
         private const double DerivedSignalEpsilon = 0.0001;
         private const double MinimumFramePacingExpectedErrorDeltaMs = 2.0;
         private const double MinimumAudioAheadWaitOversleepDeltaMs = 2.0;
@@ -166,10 +168,6 @@ namespace NoiraPlayer.Core.PlaybackQuality
             };
             comparison.Coverage.BaselineCheckCount = baseline.Checks.Count;
             comparison.Coverage.CandidateCheckCount = candidate.Checks.Count;
-            var hasBaselineSignalPresence = baselinePresentSignals != null;
-            var hasCandidateSignalPresence = candidatePresentSignals != null;
-            var baselineSignals = CreateComparisonSignalSet(baseline, baselinePresentSignals);
-            var candidateSignals = CreateComparisonSignalSet(candidate, candidatePresentSignals);
             comparison.Comparability = AssessComparability(baseline, candidate);
             if (comparison.Comparability.Status == "incompatible")
             {
@@ -189,74 +187,71 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 return FinalizeComparison(comparison, context);
             }
 
-            var candidateByKey = CreateCheckMap(
-                candidate,
-                candidateSignals,
-                hasCandidateSignalPresence);
-            var baselineByKey = CreateCheckMap(
-                baseline,
-                baselineSignals,
-                hasBaselineSignalPresence);
-            var matchedKeys = new List<string>();
-            var matchedChecks = 0;
-            foreach (var baselineCheck in baseline.Checks)
+            var hasBaselineSignalPresence = baselinePresentSignals != null;
+            var hasCandidateSignalPresence = candidatePresentSignals != null;
+            var baselineSignals = CreateComparisonSignalSet(baseline, baselinePresentSignals);
+            var candidateSignals = CreateComparisonSignalSet(candidate, candidatePresentSignals);
+            var candidateChecks = ComparableChecks(candidate, candidateSignals, hasCandidateSignalPresence).ToList();
+            var candidateByKey = new Dictionary<string, PlaybackQualityCheck>(StringComparer.Ordinal);
+            foreach (var (key, check) in candidateChecks)
             {
-                if (!IsCheckSupportedBySignalPresence(
-                    baselineCheck,
-                    baselineSignals,
-                    hasBaselineSignalPresence))
-                {
-                    continue;
-                }
-
-                var key = GetCheckKey(baselineCheck);
-                if (string.IsNullOrWhiteSpace(key) || !candidateByKey.ContainsKey(key))
-                {
-                    continue;
-                }
-
-                matchedChecks++;
-                AddUnique(matchedKeys, key);
-                comparison.Coverage.MatchedCheckCount++;
-                AddUnique(comparison.Coverage.MatchedSignals, key);
-                if (ShouldIgnoreComparisonCheck(baseline, candidate, key))
-                {
-                    continue;
-                }
-
-                CompareCheck(comparison, baselineCheck, candidateByKey[key]);
-                TrackFailureArea(comparison, baselineCheck, candidateByKey[key]);
+                // Preserve the first candidate check for each key, and input order for coverage.
+                candidateByKey.TryAdd(key, check);
             }
 
-            AddUnmatchedBaselineSignals(
-                comparison,
-                baseline,
-                matchedKeys,
-                baselineSignals,
-                hasBaselineSignalPresence);
+            var seekLimitChanged = AddSeekLimitPolicyChange(comparison, baseline, candidate);
+            var matchedKeys = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var (key, baselineCheck) in ComparableChecks(baseline, baselineSignals, hasBaselineSignalPresence))
+            {
+                if (!candidateByKey.TryGetValue(key, out var candidateCheck))
+                {
+                    AddUnique(comparison.Coverage.UnmatchedBaselineSignals, key);
+                    continue;
+                }
 
-            if (matchedChecks == 0)
+                comparison.Coverage.MatchedCheckCount++;
+                var firstMatch = matchedKeys.Add(key);
+                if (firstMatch)
+                {
+                    comparison.Coverage.MatchedSignals.Add(key);
+                }
+
+                if ((key == SeekErrorSignal && (!firstMatch || seekLimitChanged)) ||
+                    ShouldIgnoreComparisonCheck(baseline, candidate, key))
+                {
+                    continue;
+                }
+
+                CompareCheck(comparison, baselineCheck, candidateCheck);
+                TrackFailureArea(comparison, baselineCheck, candidateCheck);
+            }
+
+            if (comparison.Coverage.MatchedCheckCount == 0)
             {
                 comparison.Result = "insufficient-evidence";
                 comparison.Limitations.Add("comparison requires at least one matching check signal");
                 return FinalizeComparison(comparison, context);
             }
 
-            AddCandidateOnlyFailures(
-                comparison,
-                candidate,
-                baselineByKey,
-                matchedKeys,
-                baselineSignals,
-                candidateSignals,
-                hasBaselineSignalPresence,
-                hasCandidateSignalPresence);
-            AddUnmatchedCandidateSignals(
-                comparison,
-                candidate,
-                matchedKeys,
-                candidateSignals,
-                hasCandidateSignalPresence);
+            foreach (var (key, check) in candidateChecks)
+            {
+                if (matchedKeys.Contains(key))
+                {
+                    continue;
+                }
+
+                AddUnique(comparison.Coverage.UnmatchedCandidateSignals, key);
+                if (check.Status != "fail" || (seekLimitChanged && key == SeekErrorSignal) ||
+                    (hasBaselineSignalPresence && PlaybackQualitySignalCatalog.IsReportSignal(key) &&
+                        !baselineSignals.Contains(key)))
+                {
+                    continue;
+                }
+
+                comparison.Regressions.Add(CreateCandidateOnlyDelta(check));
+                AddUnique(comparison.NewFailureAreas, check.FailureArea);
+            }
+
             AddFramePacingSeverityDeltas(
                 comparison,
                 baseline,
@@ -275,7 +270,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
             AddAudioAheadWaitOversleepDeltas(comparison, baseline, candidate);
             AddTrackAndSubtitleEvidenceDeltas(comparison, baseline, candidate);
             AddInteractionScenarioOutcomeDelta(comparison, baseline, candidate);
-            AddExecutionOutcomeDelta(comparison, baseline, candidate);
+            AddExecutionOutcomeDelta(comparison, baseline, candidate, seekLimitChanged);
 
             if (comparison.Improvements.Count > 0 && comparison.Regressions.Count > 0)
             {
@@ -296,10 +291,18 @@ namespace NoiraPlayer.Core.PlaybackQuality
         private static void AddExecutionOutcomeDelta(
             PlaybackQualityRunComparison comparison,
             PlaybackQualityReport baseline,
-            PlaybackQualityReport candidate)
+            PlaybackQualityReport candidate,
+            bool seekLimitChanged)
         {
             var baselineResult = GetComparableExecutionOutcome(baseline);
             var candidateResult = GetComparableExecutionOutcome(candidate);
+            // Pass/fail includes the seek check. An execution error remains comparable.
+            if (seekLimitChanged && baselineResult != PlaybackQualityReportResult.Error &&
+                candidateResult != PlaybackQualityReportResult.Error)
+            {
+                return;
+            }
+
             var baselineRank = GetExecutionOutcomeRank(baselineResult);
             var candidateRank = GetExecutionOutcomeRank(candidateResult);
             if (!baselineRank.HasValue ||
@@ -342,7 +345,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 return "unverified";
 
             if (!string.Equals(report.Result, PlaybackQualityReportResult.Fail, StringComparison.Ordinal) ||
-                !HasKnownVideoOnlyTrackLayout(report))
+                !PlaybackQualityFacts.IsVideoOnly(report))
             {
                 return report.Result;
             }
@@ -470,56 +473,6 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 !string.IsNullOrWhiteSpace(candidateValue))
             {
                 AddUnique(environment.Signals, signal);
-            }
-        }
-
-        private static void AddUnmatchedBaselineSignals(
-            PlaybackQualityRunComparison comparison,
-            PlaybackQualityReport baseline,
-            List<string> matchedKeys,
-            HashSet<string> baselineSignals,
-            bool hasBaselineSignalPresence)
-        {
-            foreach (var baselineCheck in baseline.Checks)
-            {
-                if (!IsCheckSupportedBySignalPresence(
-                    baselineCheck,
-                    baselineSignals,
-                    hasBaselineSignalPresence))
-                {
-                    continue;
-                }
-
-                var key = GetCheckKey(baselineCheck);
-                if (!string.IsNullOrWhiteSpace(key) && !matchedKeys.Contains(key))
-                {
-                    AddUnique(comparison.Coverage.UnmatchedBaselineSignals, key);
-                }
-            }
-        }
-
-        private static void AddUnmatchedCandidateSignals(
-            PlaybackQualityRunComparison comparison,
-            PlaybackQualityReport candidate,
-            List<string> matchedKeys,
-            HashSet<string> candidateSignals,
-            bool hasCandidateSignalPresence)
-        {
-            foreach (var candidateCheck in candidate.Checks)
-            {
-                if (!IsCheckSupportedBySignalPresence(
-                    candidateCheck,
-                    candidateSignals,
-                    hasCandidateSignalPresence))
-                {
-                    continue;
-                }
-
-                var key = GetCheckKey(candidateCheck);
-                if (!string.IsNullOrWhiteSpace(key) && !matchedKeys.Contains(key))
-                {
-                    AddUnique(comparison.Coverage.UnmatchedCandidateSignals, key);
-                }
             }
         }
 
@@ -666,13 +619,8 @@ namespace NoiraPlayer.Core.PlaybackQuality
             string signal)
         {
             return string.Equals(signal, "buffers.audioStarvedPasses", StringComparison.Ordinal) &&
-                HasKnownVideoOnlyTrackLayout(baseline) &&
-                HasKnownVideoOnlyTrackLayout(candidate);
-        }
-
-        private static bool HasKnownVideoOnlyTrackLayout(PlaybackQualityReport report)
-        {
-            return report.Tracks.VideoTrackCount > 0 && report.Tracks.AudioTrackCount == 0;
+                PlaybackQualityFacts.IsVideoOnly(baseline) &&
+                PlaybackQualityFacts.IsVideoOnly(candidate);
         }
 
         private static void ValidateExecutionEvidence(
@@ -908,6 +856,14 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 }
 
                 AddUnique(comparison.Confidence.Reasons, "comparison result is insufficient evidence");
+                return;
+            }
+
+            if (comparison.PolicyChanges.Exists(delta => delta.Signal == SeekLimitSignal))
+            {
+                comparison.Confidence.Level = "weak";
+                AddUnique(comparison.Confidence.Reasons, "seek position error limits differ");
+                AddUnique(comparison.Confidence.Signals, SeekLimitSignal);
                 return;
             }
 
@@ -1343,6 +1299,14 @@ namespace NoiraPlayer.Core.PlaybackQuality
 
         private static void ApplyDecision(PlaybackQualityRunComparison comparison)
         {
+            if (comparison.Confidence.Signals.Contains(SeekLimitSignal))
+            {
+                comparison.Decision = "collect-comparable-evidence";
+                comparison.SuggestedNextAction =
+                    "Compare both runs under the same seek position error limit before deciding on playback Core changes.";
+                return;
+            }
+
             if ((comparison.Environment.Status == "same-build" ||
                     comparison.Environment.Status == "missing-evidence" ||
                     comparison.Environment.Status == "partial") &&
@@ -1384,82 +1348,30 @@ namespace NoiraPlayer.Core.PlaybackQuality
             }
         }
 
-        private static void AddCandidateOnlyFailures(
-            PlaybackQualityRunComparison comparison,
-            PlaybackQualityReport candidate,
-            Dictionary<string, PlaybackQualityCheck> baselineByKey,
-            List<string> matchedKeys,
-            HashSet<string> baselineSignals,
-            HashSet<string> candidateSignals,
-            bool hasBaselineSignalPresence,
-            bool hasCandidateSignalPresence)
-        {
-            foreach (var candidateCheck in candidate.Checks)
-            {
-                if (!IsCheckSupportedBySignalPresence(
-                    candidateCheck,
-                    candidateSignals,
-                    hasCandidateSignalPresence))
-                {
-                    continue;
-                }
-
-                var key = GetCheckKey(candidateCheck);
-                if (string.IsNullOrWhiteSpace(key) ||
-                    baselineByKey.ContainsKey(key) ||
-                    matchedKeys.Contains(key) ||
-                    candidateCheck.Status != "fail" ||
-                    (hasBaselineSignalPresence &&
-                        PlaybackQualitySignalCatalog.IsReportSignal(key) &&
-                        !baselineSignals.Contains(key)))
-                {
-                    continue;
-                }
-
-                comparison.Regressions.Add(CreateCandidateOnlyDelta(candidateCheck));
-                AddUnique(comparison.NewFailureAreas, candidateCheck.FailureArea);
-            }
-        }
-
-        private static Dictionary<string, PlaybackQualityCheck> CreateCheckMap(
+        private static IEnumerable<(string Key, PlaybackQualityCheck Check)> ComparableChecks(
             PlaybackQualityReport report,
             HashSet<string> presentSignals,
             bool hasSignalPresence)
         {
-            var map = new Dictionary<string, PlaybackQualityCheck>();
             foreach (var check in report.Checks)
             {
-                if (!IsCheckSupportedBySignalPresence(
-                    check,
-                    presentSignals,
-                    hasSignalPresence))
+                var key = GetCheckKey(check);
+                // Raw drop checks from prior evaluator versions include preroll.
+                if (string.IsNullOrWhiteSpace(key) || key == "timing.droppedVideoFrames" ||
+                    check.Name == "DropCounterEvidence")
                 {
                     continue;
                 }
 
-                var key = GetCheckKey(check);
-                if (!string.IsNullOrWhiteSpace(key) && !map.ContainsKey(key))
+                if ((key == "timing.nonPrerollDroppedFrames" ||
+                    (hasSignalPresence && PlaybackQualitySignalCatalog.IsReportSignal(key))) &&
+                    !presentSignals.Contains(key))
                 {
-                    map.Add(key, check);
+                    continue;
                 }
+
+                yield return (key, check);
             }
-
-            return map;
-        }
-
-        private static bool IsCheckSupportedBySignalPresence(
-            PlaybackQualityCheck check,
-            HashSet<string> presentSignals,
-            bool hasSignalPresence)
-        {
-            var signal = GetCheckKey(check);
-            // Raw drop checks from prior evaluator versions include preroll.
-            // Keep their coverage, but do not score a saved status as a delta.
-            if (signal == "timing.droppedVideoFrames" || check.Name == "DropCounterEvidence") return false;
-            if (signal == "timing.nonPrerollDroppedFrames") return presentSignals.Contains(signal);
-            return !hasSignalPresence ||
-                !PlaybackQualitySignalCatalog.IsReportSignal(signal) ||
-                presentSignals.Contains(signal);
         }
 
         private static void CompareCheck(
@@ -1711,39 +1623,11 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 !string.IsNullOrWhiteSpace(baseline.Position.SeekFallbackReason),
                 !string.IsNullOrWhiteSpace(candidate.Position.SeekFallbackReason));
 
-            var baselineError = ResolveSeekPositionErrorMs(baseline.Position);
-            var candidateError = ResolveSeekPositionErrorMs(candidate.Position);
-            if (!baselineError.HasValue || !candidateError.HasValue)
+            var baselineError = PlaybackQualityFacts.SeekErrorMs(baseline.Position);
+            var candidateError = PlaybackQualityFacts.SeekErrorMs(candidate.Position);
+            if (baselineError.HasValue && candidateError.HasValue)
             {
-                return;
-            }
-
-            AddUnique(comparison.Coverage.MatchedSignals, "position.seekPositionErrorMs");
-            var numericDelta = candidateError.Value - baselineError.Value;
-            if (Math.Abs(numericDelta) <= DerivedSignalEpsilon)
-            {
-                return;
-            }
-
-            var baselineCheck = CreateTimelineCheck("position.seekPositionErrorMs", baselineError.Value);
-            var candidateCheck = CreateTimelineCheck("position.seekPositionErrorMs", candidateError.Value);
-            if (numericDelta < 0)
-            {
-                comparison.Improvements.Add(CreateDelta(
-                    baselineCheck,
-                    candidateCheck,
-                    "decreased",
-                    numericDelta));
-                AddUnique(comparison.Optimization.FailureAreas, "timeline");
-            }
-            else
-            {
-                comparison.Regressions.Add(CreateDelta(
-                    baselineCheck,
-                    candidateCheck,
-                    "increased",
-                    numericDelta));
-                AddUnique(comparison.NewFailureAreas, "timeline");
+                CompareLowerIsBetterTimelineMetric(comparison, SeekErrorSignal, baselineError, candidateError);
             }
         }
 
@@ -1881,22 +1765,43 @@ namespace NoiraPlayer.Core.PlaybackQuality
             }
         }
 
-        private static double? ResolveSeekPositionErrorMs(PlaybackQualityPosition position)
+        private static double? SeekLimitMs(PlaybackQualityReport report)
         {
-            if (position.SeekPositionErrorMs.HasValue)
+            if (report.Expected?.MaxSeekPositionErrorMs is double limit)
             {
-                return Math.Abs(position.SeekPositionErrorMs.Value);
+                return limit;
             }
 
-            if (position.SeekTargetPositionTicks.HasValue &&
-                position.ActualPositionTicks.HasValue)
+            // Older captures may only carry the applied limit on the check.
+            var check = report.Checks.Find(check => GetCheckKey(check) == SeekErrorSignal);
+            return check != null && TryParseDouble(check.Expected, out var value) ? value : null;
+        }
+
+        private static bool AddSeekLimitPolicyChange(
+            PlaybackQualityRunComparison comparison,
+            PlaybackQualityReport baseline,
+            PlaybackQualityReport candidate)
+        {
+            var before = SeekLimitMs(baseline);
+            var after = SeekLimitMs(candidate);
+            if (before == after)
             {
-                return Math.Abs(
-                    position.ActualPositionTicks.Value -
-                    position.SeekTargetPositionTicks.Value) / 10000.0;
+                return false;
             }
 
-            return null;
+            comparison.PolicyChanges.Add(new PlaybackQualitySignalDelta
+            {
+                Signal = SeekLimitSignal,
+                FailureArea = "timeline",
+                Direction = !before.HasValue ? "added" : !after.HasValue ? "removed" :
+                    after > before ? "increased" : "decreased",
+                BaselineStatus = before.HasValue ? "observed" : "missing",
+                CandidateStatus = after.HasValue ? "observed" : "missing",
+                BaselineActual = before?.ToString(CultureInfo.InvariantCulture) ?? "",
+                CandidateActual = after?.ToString(CultureInfo.InvariantCulture) ?? "",
+                NumericDelta = (after - before) ?? 0
+            });
+            return true;
         }
 
         private static PlaybackQualityCheck CreateTimelineCheck(
@@ -2329,8 +2234,10 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 return;
             }
 
-            var baselineAnalysis = PlaybackQualityReportAnalyzer.Analyze(baseline);
-            var candidateAnalysis = PlaybackQualityReportAnalyzer.Analyze(candidate);
+            var baselinePacing = PlaybackQualityFacts.FramePacing(
+                baseline, hasBaselineSignalPresence ? baselineSignals : null);
+            var candidatePacing = PlaybackQualityFacts.FramePacing(
+                candidate, hasCandidateSignalPresence ? candidateSignals : null);
             var suppressIsolatedMaxGapRegression =
                 baselineSignals.Contains("timing.nonPrerollDroppedFrames") &&
                 candidateSignals.Contains("timing.nonPrerollDroppedFrames") &&
@@ -2359,8 +2266,8 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 CompareDerivedFrameRatio(
                     comparison,
                     "framePacing.renderIntervalP95FrameRatio",
-                    baselineAnalysis.FramePacing.RenderIntervalP95FrameRatio,
-                    candidateAnalysis.FramePacing.RenderIntervalP95FrameRatio,
+                    baselinePacing.RenderIntervalP95FrameRatio,
+                    candidatePacing.RenderIntervalP95FrameRatio,
                     requirePositive: true);
             }
 
@@ -2377,8 +2284,8 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 CompareDerivedFrameRatio(
                     comparison,
                     "framePacing.renderIntervalP99FrameRatio",
-                    baselineAnalysis.FramePacing.RenderIntervalP99FrameRatio,
-                    candidateAnalysis.FramePacing.RenderIntervalP99FrameRatio,
+                    baselinePacing.RenderIntervalP99FrameRatio,
+                    candidatePacing.RenderIntervalP99FrameRatio,
                     requirePositive: true);
             }
 
@@ -2396,8 +2303,8 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 CompareDerivedFrameRatio(
                     comparison,
                     "framePacing.maxFrameGapFrameRatio",
-                    baselineAnalysis.FramePacing.MaxFrameGapFrameRatio,
-                    candidateAnalysis.FramePacing.MaxFrameGapFrameRatio,
+                    baselinePacing.MaxFrameGapFrameRatio,
+                    candidatePacing.MaxFrameGapFrameRatio,
                     requirePositive: true);
             }
 
@@ -2472,8 +2379,8 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 CompareDerivedPolicyChange(
                     comparison,
                     "framePacing.lateFrameDropToleranceFrameRatio",
-                    baselineAnalysis.FramePacing.LateFrameDropToleranceFrameRatio,
-                    candidateAnalysis.FramePacing.LateFrameDropToleranceFrameRatio,
+                    baselinePacing.LateFrameDropToleranceFrameRatio,
+                    candidatePacing.LateFrameDropToleranceFrameRatio,
                     requirePositive: true);
             }
 
@@ -2487,8 +2394,8 @@ namespace NoiraPlayer.Core.PlaybackQuality
                     "timing.renderedVideoFrames",
                     "timing.droppedVideoFrames",
                     "timing.seekPrerollDroppedFrames") &&
-                baselineAnalysis.FramePacing.DroppedVideoFramePercent is double baselinePercent &&
-                candidateAnalysis.FramePacing.DroppedVideoFramePercent is double candidatePercent)
+                baselinePacing.DroppedVideoFramePercent is double baselinePercent &&
+                candidatePacing.DroppedVideoFramePercent is double candidatePercent)
             {
                 CompareDerivedLowerIsBetter(
                     comparison,

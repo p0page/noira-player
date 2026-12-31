@@ -636,6 +636,12 @@ namespace NoiraPlayer.Core.PlaybackQuality
             {
                 if (comparison.Result != "insufficient-evidence")
                 {
+                    // Isolating transport noise cannot make another weak comparison reliable.
+                    if (comparison.Confidence.Level == "weak")
+                    {
+                        return false;
+                    }
+
                     continue;
                 }
 

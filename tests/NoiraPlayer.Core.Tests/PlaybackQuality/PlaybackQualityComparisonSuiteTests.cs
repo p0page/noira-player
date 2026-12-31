@@ -167,20 +167,7 @@ public sealed class PlaybackQualityComparisonSuiteTests
         var improved = Compare(
             Check("MaxFrameGapMs", "fail", "frame-pacing", "timing.maxFrameGapMs", "105.000", "180.000"),
             Check("MaxFrameGapMs", "pass", "frame-pacing", "timing.maxFrameGapMs", "105.000", "90.000"));
-        var transportBaseline = Report(
-            "transport-baseline",
-            Check("VideoStarvedPasses", "pass", "buffering", "buffers.videoStarvedPasses", "0", "0"));
-        var transportCandidate = Report(
-            "transport-candidate",
-            Check("VideoStarvedPasses", "pass", "buffering", "buffers.videoStarvedPasses", "0", "0"));
-        transportBaseline.Execution.RequestedSampleDurationMs = 30000;
-        transportCandidate.Execution.RequestedSampleDurationMs = 30000;
-        transportBaseline.Buffers.PlaybackTransportCallEvidenceStatus = "available";
-        transportBaseline.Buffers.PlaybackTransportReadWaitMs = 100;
-        transportCandidate.Buffers.PlaybackTransportCallEvidenceStatus = "available";
-        transportCandidate.Buffers.PlaybackTransportReadWaitMs = 7500;
-        var isolated = PlaybackQualityRunComparator.Compare(transportBaseline, transportCandidate);
-        isolated.CaseId = "remote/transport-dominated";
+        var isolated = IsolatedTransportComparison();
 
         var suite = PlaybackQualityComparisonSuiteAggregator.Summarize(new[] { improved, isolated });
 
@@ -195,6 +182,46 @@ public sealed class PlaybackQualityComparisonSuiteTests
         var isolatedCase = Assert.Single(suite.Cases, item =>
             item.CaseId == "remote/transport-dominated");
         Assert.Contains("comparison.incompatible-inputs", isolatedCase.Blockers);
+    }
+
+    [Fact]
+    public void Summarize_Does_Not_Accept_Changed_Seek_Limits_Alongside_An_Isolated_Transport_Gap()
+    {
+        var baseline = Report("baseline",
+            Check("SeekPositionErrorMs", "fail", "timeline", "position.seekPositionErrorMs", "100", "150"));
+        var candidate = Report("candidate",
+            Check("SeekPositionErrorMs", "pass", "timeline", "position.seekPositionErrorMs", "200", "120"));
+        baseline.Position.SeekPositionErrorMs = 150;
+        candidate.Position.SeekPositionErrorMs = 120;
+        var improved = PlaybackQualityRunComparator.Compare(baseline, candidate);
+        Assert.Equal("improved", improved.Result);
+        Assert.Equal("weak", improved.Confidence.Level);
+
+        var suite = PlaybackQualityComparisonSuiteAggregator.Summarize(
+            new[] { improved, IsolatedTransportComparison() });
+
+        Assert.Equal(1, suite.PolicyChangeCount);
+        Assert.Equal("collect-comparable-evidence", suite.Action);
+        Assert.Contains("suite.weak-evidence", suite.Blockers);
+    }
+
+    private static PlaybackQualityRunComparison IsolatedTransportComparison()
+    {
+        var transportBaseline = Report(
+            "transport-baseline",
+            Check("VideoStarvedPasses", "pass", "buffering", "buffers.videoStarvedPasses", "0", "0"));
+        var transportCandidate = Report(
+            "transport-candidate",
+            Check("VideoStarvedPasses", "pass", "buffering", "buffers.videoStarvedPasses", "0", "0"));
+        transportBaseline.Execution.RequestedSampleDurationMs = 30000;
+        transportCandidate.Execution.RequestedSampleDurationMs = 30000;
+        transportBaseline.Buffers.PlaybackTransportCallEvidenceStatus = "available";
+        transportBaseline.Buffers.PlaybackTransportReadWaitMs = 100;
+        transportCandidate.Buffers.PlaybackTransportCallEvidenceStatus = "available";
+        transportCandidate.Buffers.PlaybackTransportReadWaitMs = 7500;
+        var isolated = PlaybackQualityRunComparator.Compare(transportBaseline, transportCandidate);
+        isolated.CaseId = "remote/transport-dominated";
+        return isolated;
     }
 
     [Fact]
