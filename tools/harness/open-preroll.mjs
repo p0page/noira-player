@@ -1,6 +1,7 @@
 // Decode order is intentionally different from presentation order. Use
 // ffprobe's source timestamps so a skipped landing picture cannot pass
 // merely because the player reports a smaller preroll count.
+import {nonPrerollDrops} from './drop-counts.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {join} from 'node:path';
@@ -34,7 +35,7 @@ for(const startMs of [0,80,100,750,3900,4750,5940]){
     assert.equal(values.length,7,id);
     assert.ok(values.every(Number.isSafeInteger),id);
     const [n,video,audio,drops,preroll,hardware,software] = values;
-    assert.equal(drops-preroll,0,id+' normal drops');
+    assert.equal(nonPrerollDrops(drops,preroll),0,id+' normal drops');
     assert.equal(video,pts[first+n-1],id+' picture '+n);
     return {n,video,audio,preroll,hardware,software};
   });

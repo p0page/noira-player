@@ -1,5 +1,6 @@
 // Offline check for the Xbox reader trial. Operational success and smoothness
 // are separate: a completed recovery may still have a long presentation gap.
+import {sumSeekDrops} from '../drop-counts.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -97,8 +98,8 @@ export function verifyTrial(samples,folder){
   const stock=Math.max(...all('stock').map(o=>o.c));
   assert(stock>0 && stock<=32*1048576,'per-response allocation exceeded');
   const maxGap=Math.max(...values.map(r=>+r.gap));
-  const drops=values.reduce((n,r)=>n+(+r.drops-r.skipped),0);
-  assert(Number.isFinite(maxGap) && Number.isFinite(drops));
+  const drops=sumSeekDrops(values);
+  assert(Number.isFinite(maxGap));
   const first=rows[0];
   return {label:run.label,revision:run.revision,latency,rate,cut,pause,targets,
     first:rows.map(r=>+r.first),recovery:rows.map(r=>Math.round(+r.recovery)),

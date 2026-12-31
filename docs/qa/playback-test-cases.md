@@ -169,7 +169,7 @@
 | `MediaTimelineTests` | 媒体原点及归一化 | 保留跨起点检查，防止把负起点当用户补偿 |
 | `NativePlaybackGraphHeadlessSmokeTests` | 原生图与采样帮助程序 | 保留离屏和桌面合成两种来源，逐条区分可见性 |
 | `PlaybackGraphHdrOutputDecisionTests` | HDR 输出决策 | 保留实际能力和回退，配合实机验证重试期间的模式 |
-| `PlaybackQualityMetricsTests` | 直方图、计数和快照 | 保留原分位统计。补新旧分母与重置顺序 |
+| `PlaybackQualityMetricsTests` | 直方图、计数和快照 | 保留原分位统计。连续跳转时丢弃总数和预滚数同步清零 |
 | `PresentationTimingTests` | 提交编号、显示时刻和引擎时间 | 补真实逐帧节奏、冲突、迟到反馈、丢样及代际重置 |
 | `RenderLoopWaiterTests` | 渲染循环等待 | 保留唤醒和解除等待。另测实机 CPU 与长尾 |
 | `SeekPresentationTrackerTests` | 定位后的首次呈现 | 保留目标与世代。补首半秒丢帧和回稳 |

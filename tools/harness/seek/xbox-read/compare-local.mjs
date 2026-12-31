@@ -1,5 +1,6 @@
 // Short real-file control. The Xbox suite exercises the actual Emby host.
 // Use only the local sample selected by the maintainer, never a directory.
+import {playbackDrops} from '../../drop-counts.mjs';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {createReadStream,readFileSync,statSync} from 'node:fs';
@@ -51,7 +52,7 @@ try {
       first??=p.seekActualPositionTicks;
       if(p.seekActualPositionTicks!==first) issues.push('changed-landing');
       console.log(JSON.stringify({name,variant,recovery:p.seekRecoveryDurationMs,gap:p.maxFrameGapMs,
-        drops:p.droppedVideoFrames-p.seekPrerollDroppedFrames,first:p.seekActualPositionTicks,issues}));
+        drops:playbackDrops(p),first:p.seekActualPositionTicks,issues}));
       if(issues.length) process.exitCode=1;
     }
   }

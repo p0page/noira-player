@@ -245,6 +245,8 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 new PlaybackQualityReportSignalDescriptor("timing.hardwareDecodedVideoFrames", "timing", "hardwareDecodedVideoFrames"),
                 new PlaybackQualityReportSignalDescriptor("timing.softwareDecodedVideoFrames", "timing", "softwareDecodedVideoFrames"),
                 new PlaybackQualityReportSignalDescriptor("timing.droppedVideoFrames", "timing", "droppedVideoFrames"),
+                new PlaybackQualityReportSignalDescriptor("timing.seekPrerollDroppedFrames", "timing", "seekPrerollDroppedFrames"),
+                new PlaybackQualityReportSignalDescriptor("timing.nonPrerollDroppedFrames", "timing", "nonPrerollDroppedFrames"),
                 new PlaybackQualityReportSignalDescriptor("timing.expectedFrameDurationMs", "timing", "expectedFrameDurationMs"),
                 new PlaybackQualityReportSignalDescriptor("timing.renderIntervalMsP05", "timing", "renderIntervalMsP05"),
                 new PlaybackQualityReportSignalDescriptor("timing.minFrameGapMs", "timing", "minFrameGapMs"),
@@ -412,6 +414,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 new PlaybackQualitySignalDescriptor("framePacing.renderIntervalP99ExpectedErrorMs", "model"),
                 new PlaybackQualitySignalDescriptor("framePacing.maxFrameGapExpectedErrorMs", "model"),
                 new PlaybackQualitySignalDescriptor("framePacing.droppedVideoFramePercent", "model"),
+                new PlaybackQualitySignalDescriptor("framePacing.dropCounterStatus", "model"),
                 new PlaybackQualitySignalDescriptor("framePacing.lateFrameDropToleranceFrameRatio", "model")
             };
 

@@ -108,7 +108,7 @@ async function challenge(root,revision) {
     }
     const status=issues.length?'fail':result.status;
     console.log('measure '+JSON.stringify({gap:Math.max(...result.attempts.map(a=>a.maxGapMs)),
-      drops:Math.max(...result.attempts.map(a=>a.drops)),sample}));
+      drops:result.attempts.every(a=>a.drops!=null)?Math.max(...result.attempts.map(a=>a.drops)):null,sample}));
     console.log(JSON.stringify({run,status,issues,attempts:result.attempts.map(a=>({
       name:a.name,reason:a.reason,frames:a.frames,videoMs:a.videoMs,tailFreezeMs:a.tailFreezeMs,
       retries:a.retries,recoveries:a.recoveries}))}));

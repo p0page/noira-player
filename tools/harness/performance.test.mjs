@@ -73,6 +73,15 @@ function report(id='focus-web') {
   return {source:'src',build:'b',run,status:'pass',scope:'case',checks,plan:{cases:[id]}};
 }
 
+test('historical application summaries already exclude preroll and pause keeps the same window',()=>{
+  const r=report('remote-hdr');
+  const {segments}=r.checks.at(-1);
+  for(const [i,s] of segments.entries()) Object.assign(s,{drops:[2,2,4][i],preroll:96});
+  assert.equal(performanceSample(r,'remote-hdr').values.drops,4);
+  segments[2].drops=null;
+  assert.throws(()=>performanceSample(r,'remote-hdr'),/incomplete-playback-workload/);
+});
+
 test('long playback requires a complete memory trace and keeps the budget in performance',()=>{
   const r=report('long-play'),row=r.checks.at(-1);
   Object.assign(row,{environment:'local-emby',verified:true,reported:true});

@@ -2,6 +2,8 @@
 {
     public sealed class PlaybackQualityTransportCallSnapshot
     {
+        internal PlaybackQualityTransportCallSnapshot Copy() => (PlaybackQualityTransportCallSnapshot)MemberwiseClone();
+
         public string Provider { get; set; } = "";
         public bool EvidenceAvailable { get; set; }
         public ulong ReadCalls { get; set; }
@@ -43,6 +45,18 @@
 
     public sealed class PlaybackQualityMetricsSnapshot
     {
+        // Freeze all scalar samples and detach the mutable transport counters.
+        public PlaybackQualityMetricsSnapshot Copy()
+        {
+            var copy = (PlaybackQualityMetricsSnapshot)MemberwiseClone();
+            copy.FfmpegOpenInputTransportCalls = FfmpegOpenInputTransportCalls.Copy();
+            copy.FfmpegStreamInfoTransportCalls = FfmpegStreamInfoTransportCalls.Copy();
+            copy.NativeStartupSeekTransportCalls = NativeStartupSeekTransportCalls.Copy();
+            copy.NativeFirstFrameTransportCalls = NativeFirstFrameTransportCalls.Copy();
+            copy.PlaybackTransportCalls = PlaybackTransportCalls.Copy();
+            return copy;
+        }
+
         public bool ObservedVideoSourceAvailable { get; set; }
         public string ObservedVideoCodec { get; set; } = "";
         public uint ObservedVideoWidth { get; set; }

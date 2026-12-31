@@ -336,6 +336,11 @@ namespace NoiraPlayer.Core.PlaybackQuality
 
         private static string GetComparableExecutionOutcome(PlaybackQualityReport report)
         {
+            // A legacy failure can reflect ordinary preroll alone.
+            if (report.Checks.Exists(check => check.Status == "fail" &&
+                (GetCheckKey(check) == "timing.droppedVideoFrames" || check.Name == "DropCounterEvidence")))
+                return "unverified";
+
             if (!string.Equals(report.Result, PlaybackQualityReportResult.Fail, StringComparison.Ordinal) ||
                 !HasKnownVideoOnlyTrackLayout(report))
             {
@@ -1448,6 +1453,10 @@ namespace NoiraPlayer.Core.PlaybackQuality
             bool hasSignalPresence)
         {
             var signal = GetCheckKey(check);
+            // Raw drop checks from prior evaluator versions include preroll.
+            // Keep their coverage, but do not score a saved status as a delta.
+            if (signal == "timing.droppedVideoFrames" || check.Name == "DropCounterEvidence") return false;
+            if (signal == "timing.nonPrerollDroppedFrames") return presentSignals.Contains(signal);
             return !hasSignalPresence ||
                 !PlaybackQualitySignalCatalog.IsReportSignal(signal) ||
                 presentSignals.Contains(signal);
@@ -1934,9 +1943,18 @@ namespace NoiraPlayer.Core.PlaybackQuality
             PlaybackQualityReport report,
             IEnumerable<string>? presentSignals)
         {
-            return new HashSet<string>(
+            var signals = new HashSet<string>(
                 presentSignals ?? PlaybackQualityReportAnalyzer.Analyze(report).EvidenceSignals,
                 StringComparer.Ordinal);
+            // Older captures have only the raw pair. Derived coverage comes from
+            // those inputs even if a saved summary also contains a precomputed count.
+            if (report.Timing.NonPrerollDroppedFrames.HasValue &&
+                signals.Contains("timing.droppedVideoFrames") &&
+                signals.Contains("timing.seekPrerollDroppedFrames"))
+                signals.Add("timing.nonPrerollDroppedFrames");
+            else
+                signals.Remove("timing.nonPrerollDroppedFrames");
+            return signals;
         }
 
         private static bool IsRuntimePlaybackSignal(string signal)
@@ -2314,8 +2332,10 @@ namespace NoiraPlayer.Core.PlaybackQuality
             var baselineAnalysis = PlaybackQualityReportAnalyzer.Analyze(baseline);
             var candidateAnalysis = PlaybackQualityReportAnalyzer.Analyze(candidate);
             var suppressIsolatedMaxGapRegression =
-                baseline.Timing.DroppedVideoFrames == 0 &&
-                candidate.Timing.DroppedVideoFrames == 0 &&
+                baselineSignals.Contains("timing.nonPrerollDroppedFrames") &&
+                candidateSignals.Contains("timing.nonPrerollDroppedFrames") &&
+                baseline.Timing.NonPrerollDroppedFrames == 0 &&
+                candidate.Timing.NonPrerollDroppedFrames == 0 &&
                 baseline.Timing.RenderIntervalMsP95 > 0 &&
                 candidate.Timing.RenderIntervalMsP95 > 0 &&
                 baseline.Timing.RenderIntervalMsP99 > 0 &&
@@ -2465,15 +2485,16 @@ namespace NoiraPlayer.Core.PlaybackQuality
                     hasBaselineSignalPresence,
                     hasCandidateSignalPresence,
                     "timing.renderedVideoFrames",
-                    "timing.droppedVideoFrames") &&
-                HasObservedFrameCount(baseline) &&
-                HasObservedFrameCount(candidate))
+                    "timing.droppedVideoFrames",
+                    "timing.seekPrerollDroppedFrames") &&
+                baselineAnalysis.FramePacing.DroppedVideoFramePercent is double baselinePercent &&
+                candidateAnalysis.FramePacing.DroppedVideoFramePercent is double candidatePercent)
             {
                 CompareDerivedLowerIsBetter(
                     comparison,
                     "framePacing.droppedVideoFramePercent",
-                    baselineAnalysis.FramePacing.DroppedVideoFramePercent,
-                    candidateAnalysis.FramePacing.DroppedVideoFramePercent,
+                    baselinePercent,
+                    candidatePercent,
                     requirePositive: false);
             }
         }
@@ -2582,12 +2603,6 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 ((baseline.Timing.RenderIntervalMsP95 > 0 && candidate.Timing.RenderIntervalMsP95 > 0) ||
                     (baseline.Timing.RenderIntervalMsP99 > 0 && candidate.Timing.RenderIntervalMsP99 > 0) ||
                     (baseline.Timing.MaxFrameGapMs > 0 && candidate.Timing.MaxFrameGapMs > 0));
-        }
-
-        private static bool HasObservedFrameCount(PlaybackQualityReport report)
-        {
-            return report.Timing.RenderedVideoFrames > 0 ||
-                report.Timing.DroppedVideoFrames > 0;
         }
 
         private static void CompareDerivedFrameRatio(

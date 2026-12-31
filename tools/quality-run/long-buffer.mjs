@@ -2,6 +2,7 @@
 // node tools/quality-run/long-buffer.mjs artifacts/quality-run/native-headless-smoke-... 80 adaptive simulated
 // Rates in Mbit/s. Modes: fixed (32 MiB ceiling), capacity (unpaced), adaptive.
 // Without the final "simulated" argument use actual Windows budget readings.
+import {playbackDrops} from '../harness/drop-counts.mjs';
 import assert from 'node:assert/strict';
 import { execFile,execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -93,7 +94,8 @@ try{
   const fields=Object.fromEntries(result.stdout.trim().split(/\s+/).map(t=>t.split('=')));
   const {endOfStreamObserved,playbackFailed,renderedVideoFrames,droppedVideoFrames,maxFrameGapMs}=fields;
   const metrics={rate,mode,simulated,slow,firstMs:fields.nativeFirstFrameDurationMs,bytes,events,requests,budget:result.stderr.match(/^budget .*$/m)?.[0],endOfStreamObserved,playbackFailed,renderedVideoFrames,
-    droppedVideoFrames,maxFrameGapMs,peakMiB:Math.max(0,...traces.map(t=>t.peak))/mib,
+    droppedVideoFrames,seekPrerollDroppedFrames:fields.seekPrerollDroppedFrames,
+    nonPrerollDroppedFrames:playbackDrops(fields),maxFrameGapMs,peakMiB:Math.max(0,...traces.map(t=>t.peak))/mib,
     seconds:(performance.now()-started)/1000,code:result.code};
   console.log(JSON.stringify(metrics));
   writeFileSync(join(root,'long-'+rate+'-'+randomUUID()+'.json'),JSON.stringify({...metrics,traces}));
@@ -102,7 +104,8 @@ try{
   assert.equal(playbackFailed,'0');
   assert.ok(+renderedVideoFrames>3400 && traces.length>20);
   assert.equal(events.length,3);
-  if(slow) assert.ok(+maxFrameGapMs<1000 && +droppedVideoFrames<100);
+  assert.notEqual(metrics.nonPrerollDroppedFrames,null);
+  if(slow) assert.ok(+maxFrameGapMs<1000 && metrics.nonPrerollDroppedFrames<100);
   if(simulated && mode!=='fixed')assert.ok(metrics.peakMiB>32);
   assert.ok(metrics.peakMiB<=(mode==='fixed'?32:128));
 } finally {server.closeAllConnections();server.close();}

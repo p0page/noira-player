@@ -1,5 +1,6 @@
 // Keep audio and video advancing together while the link supplies only
 // 70% of the media bitrate. The audio queue cannot stay primed here.
+import {continuityMeasurement} from './drop-counts.mjs';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -47,13 +48,12 @@ try {
   ], { timeout: 30000, env: { ...process.env, NOIRAPLAYER_NATIVE_INSTRUMENTED_AVIO: '1' } });
   const fields = Object.fromEntries(stdout.trim().split(/\s+/).map(t => t.split('=')));
   const { renderedVideoFrames, submittedAudioFrames, droppedVideoFrames, maxFrameGapMs } = fields;
-  console.log({ offsets, renderedVideoFrames, submittedAudioFrames, droppedVideoFrames, maxFrameGapMs });
+  console.log({ offsets, renderedVideoFrames, submittedAudioFrames, droppedVideoFrames, seekPrerollDroppedFrames:fields.seekPrerollDroppedFrames, maxFrameGapMs });
   assert.deepEqual(offsets, [0]);
   assert.equal(fields.endOfStreamObserved, '1');
   assert.equal(fields.playbackFailed, '0');
   assert.ok(+renderedVideoFrames >= 210 && +submittedAudioFrames > 350);
-  assert.ok(Number.isFinite(+maxFrameGapMs) && +maxFrameGapMs>0 && Number.isInteger(+droppedVideoFrames) && +droppedVideoFrames>=0);
-  console.log('measure '+JSON.stringify({gap:+maxFrameGapMs,drops:+droppedVideoFrames}));
+  console.log('measure '+JSON.stringify(continuityMeasurement(fields)));
 } finally {
   server.closeAllConnections();
   server.close();

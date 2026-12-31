@@ -500,6 +500,7 @@ try {
         $presenceReport.timing | Add-Member -NotePropertyName hardwareDecodedVideoFrames -NotePropertyValue 120 -Force
         $presenceReport.timing | Add-Member -NotePropertyName softwareDecodedVideoFrames -NotePropertyValue 0 -Force
         $presenceReport.timing | Add-Member -NotePropertyName droppedVideoFrames -NotePropertyValue 12 -Force
+        $presenceReport.timing | Add-Member -NotePropertyName seekPrerollDroppedFrames -NotePropertyValue 8 -Force
         $presenceReport.timing | Add-Member -NotePropertyName audioAheadWaitPassDurationMsP95 -NotePropertyValue 8.0 -Force
         $presenceReport.timing | Add-Member -NotePropertyName audioAheadWaitFinalDeltaAbsMsP95 -NotePropertyValue 12.0 -Force
         $presenceReport.sync | Add-Member -NotePropertyName audioVideoDriftMsP95 -NotePropertyValue 40.0 -Force
@@ -737,8 +738,8 @@ try {
         throw 'Expected analyze-report-set output schemaVersion 1.'
     }
 
-    if ($analysisSet.evaluationVersion -ne 'playback-quality-v0.21') {
-        throw 'Expected analyze-report-set output evaluationVersion playback-quality-v0.21.'
+    if ($analysisSet.evaluationVersion -ne 'playback-quality-v0.22') {
+        throw 'Expected analyze-report-set output evaluationVersion playback-quality-v0.22.'
     }
 
     if ($analysisSet.action -ne 'fix-report-analysis') {
@@ -1052,8 +1053,8 @@ try {
         throw 'Expected playback quality CLI plan-runs output schemaVersion 1.'
     }
 
-    if ($runPlan.evaluationVersion -ne 'playback-quality-v0.21') {
-        throw 'Expected playback quality CLI plan-runs output evaluationVersion playback-quality-v0.21.'
+    if ($runPlan.evaluationVersion -ne 'playback-quality-v0.22') {
+        throw 'Expected playback quality CLI plan-runs output evaluationVersion playback-quality-v0.22.'
     }
 
     if ($runPlan.caseCount -ne 3) {
@@ -1103,7 +1104,7 @@ try {
 
     $materializedBaselineSummary = Get-Content -Raw -LiteralPath $materializedBaselineSummaryPath | ConvertFrom-Json
     if ($materializedBaselineSummary.schemaVersion -ne 1 -or
-        $materializedBaselineSummary.evaluationVersion -ne 'playback-quality-v0.21' -or
+        $materializedBaselineSummary.evaluationVersion -ne 'playback-quality-v0.22' -or
         $materializedBaselineSummary.caseCount -ne 3 -or
         $materializedBaselineSummary.reportsDirectory -ne $materializedBaselineDir) {
         throw 'Expected materialize-baseline-report-set summary to describe generated reports.'
@@ -1704,6 +1705,7 @@ try {
     "decodedVideoFrames": 241,
     "renderedVideoFrames": 240,
     "droppedVideoFrames": 0,
+    "seekPrerollDroppedFrames": 0,
     "expectedFrameDurationMs": 16.667,
     "renderIntervalMsP95": 16.9,
     "renderIntervalMsP99": 18.0,
@@ -3783,8 +3785,8 @@ try {
         throw 'Expected playback quality CLI evaluate-candidate output schemaVersion 1.'
     }
 
-    if ($candidateEvaluation.evaluationVersion -ne 'playback-quality-v0.21') {
-        throw 'Expected playback quality CLI evaluate-candidate output evaluationVersion playback-quality-v0.21.'
+    if ($candidateEvaluation.evaluationVersion -ne 'playback-quality-v0.22') {
+        throw 'Expected playback quality CLI evaluate-candidate output evaluationVersion playback-quality-v0.22.'
     }
 
     if ($candidateEvaluation.action -ne 'accept-candidate') {
@@ -4255,7 +4257,7 @@ try {
         $narrowCoverageGateNextActions[0].risk -ne 'high' -or
         -not ($narrowCoverageGateNextActions[0].signals -contains 'sdr-smoke') -or
         -not ($narrowCoverageGateNextActions[0].blockers -contains 'manifest-coverage.incomplete') -or
-        -not ($narrowCoverageGateNextActions[0].codeTargets -contains 'src/NoiraPlayer.Core/PlaybackQuality/PlaybackQualityReportMapper.cs')) {
+        -not ($narrowCoverageGateNextActions[0].codeTargets -contains 'src/NoiraPlayer.Quality/PlaybackQuality/PlaybackQualityReportMapper.cs')) {
         throw 'Expected incomplete manifest coverage active gate to expose ranked next action.'
     }
 
@@ -4880,7 +4882,7 @@ try {
     ]
   },
   "modelAnalysis": {
-    "analyzerVersion": 7,
+    "analyzerVersion": 8,
     "runId": "item-1/source-1",
     "result": "fail",
     "suggestedNextAction": "Collect a longer playback sample before optimizing playback Core.",
@@ -4894,7 +4896,7 @@ try {
           "sample.status"
         ],
         "codeTargets": [
-          "src/NoiraPlayer.Core/PlaybackQuality/PlaybackQualityReportComposer.cs"
+          "src/NoiraPlayer.Quality/PlaybackQuality/PlaybackQualityReportComposer.cs"
         ]
       }
     ],
@@ -5109,7 +5111,7 @@ try {
     ]
   },
   "modelAnalysis": {
-    "analyzerVersion": 7,
+    "analyzerVersion": 8,
     "runId": "item-1/source-1",
     "result": "fail",
     "suggestedNextAction": "Collect comparable source metadata before optimizing playback Core.",

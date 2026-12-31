@@ -1,3 +1,4 @@
+import {nonPrerollDrops} from './drop-counts.mjs';
 import {writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import { loadRun, statistics } from './emby-compare.mjs';
@@ -7,7 +8,8 @@ const {folder,lab,evidence}=loadRun(run);
 writeFileSync(join(folder,'statistics.json'),JSON.stringify({reference:run,...statistics(lab)},null,2));
 const data=lab.attempts.map((a,i)=>{
   const {trace,playback,openMs,profile}=evidence[i];
-  return {...a,profile,trace,openMs:openMs??0,samples:playback.samples,buffers:playback.buffers,memory:playback.memory};
+  return {...a,profile,trace,openMs:openMs??0,samples:playback.samples.map(s=>({...s,
+    nonPrerollDrops:nonPrerollDrops(s.drops,s.preroll)})),buffers:playback.buffers,memory:playback.memory};
 });
 const file=join(folder,'timeline.html');
 writeFileSync(file,renderTimeline(data));
@@ -26,12 +28,12 @@ tr.active,tr:hover{background:#263e54}button{font:inherit;border:none;background
 main>div:first-child{max-height:350px;overflow:auto}th{position:sticky;top:0;background:#172433}
 </style>
 <small>NOIRA PLAYER　 /　 WINDOWS NATIVE　 /　 EMBY LAB</small><h1 id="heading">同片播放对照</h1>
-<p>点击场景查看时间线，移动指针读取采样。故障组按恢复供数后音视频能否继续推进判定。连续性另看最长帧间隔 ≤ 160 ms、丢帧 ≤ 2、音视频进度均落后不超过 1 秒。</p>
-<main><div><table><thead><tr><th>轮次 / 读取器 / 场景</th><th>结果</th><th>连续性</th><th>播放进度 (s)</th><th>已渲染帧</th><th>丢帧</th><th>最大帧间隔 (ms)</th><th>尾部停滞 (s)</th></tr></thead><tbody></tbody></table></div>
+<p>点击场景查看时间线，移动指针读取采样。故障组按恢复供数后音视频能否继续推进判定。连续性另看最长帧间隔 ≤ 160 ms、非预滚丢帧 ≤ 2、音视频进度均落后不超过 1 秒。</p>
+<main><div><table><thead><tr><th>轮次 / 读取器 / 场景</th><th>结果</th><th>连续性</th><th>播放进度 (s)</th><th>已渲染帧</th><th>非预滚丢帧</th><th>最大帧间隔 (ms)</th><th>尾部停滞 (s)</th></tr></thead><tbody></tbody></table></div>
 <h2 id="title"></h2><p id="health"></p><div id="info"></div><canvas></canvas><div id="events"></div></main>
 <p>蓝色为代理每 250 ms 写入量换算的 Mbps，包含系统预读。绿色为相邻采样间的渲染帧率，黄色为音频时钟相对墙钟的推进倍速。橙色标出事件至下一次写入。文件组从播放图打开计时，其他组从首个请求计时。采样约每 250 ms 一次，音视频时间已按打开时刻近似对齐。无外部屏幕或扬声器采集。</p>
 <small>本机诊断　·　不代表整包或 Xbox 验收</small>
-<p>紫色为正在下载的响应中未消费的预读量，切换连接时不含旧响应剩余库存，粉色为进程私有内存。内存变化比较第 30–60 秒与最后 30 秒的中位数。推进时间从恢复供数算到首次观测到画面和音频共同推进，包含采样等待。每项事件按发生前至下一事件前的最近采样统计丢帧及进度损失，末项统计到最后采样。快照间隔超过 500 ms 时对应帧率和音频留空。空白代表缺少观测。</p>
+<p>紫色为正在下载的响应中未消费的预读量，切换连接时不含旧响应剩余库存，粉色为进程私有内存。内存变化比较第 30–60 秒与最后 30 秒的中位数。推进时间从恢复供数算到首次观测到画面和音频共同推进，包含采样等待。每项事件按发生前至下一事件前的最近采样统计非预滚丢帧及进度损失，末项统计到最后采样。快照间隔超过 500 ms 时对应帧率和音频留空。空白代表缺少观测。</p>
 <script>
 const data=DATA_HERE;
 if(data.length===1) document.getElementById('heading').textContent='单次播放观察 · 无配对对照';
@@ -57,7 +59,10 @@ function select(i){
     const loss=last.ms-start.ms-(last.videoTicks-start.videoTicks)/10000;
     const delay=event.actualMs-event.atMs;
     if(Math.abs(delay)>150) events[i]+='　注入偏差 '+delay+' ms';
-    events[i]+='　期间丢帧 '+(last.drops-start.drops)+'，视频落后增加 '+Math.max(0,loss/1000).toFixed(2)+' s';
+    const drops=start.nonPrerollDrops!=null && last.nonPrerollDrops!=null &&
+      last.nonPrerollDrops>=start.nonPrerollDrops && last.preroll>=start.preroll && last.frames>=start.frames
+      ? last.nonPrerollDrops-start.nonPrerollDrops : '—';
+    events[i]+='　期间非预滚丢帧 '+drops+'，视频落后增加 '+Math.max(0,loss/1000).toFixed(2)+' s';
   }
   for(const r of trace?.requests.slice(1)||[]) events.push((r.atMs/1000).toFixed(3)+' s　续传偏移 '+r.offset+'　HTTP '+r.status+'　写入 '+r.bytes+' 字节');
   document.getElementById('events').innerText=events.join('\n');

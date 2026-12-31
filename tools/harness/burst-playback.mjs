@@ -1,6 +1,7 @@
 // A paced 40 Mbit/s source loses its connection throughput for 3.8 s.
 // Stop accepting more data after 950 ms or 30 MiB, whichever comes first.
 // Respect backpressure so the server cannot hide the pause in its own buffer.
+import {continuityMeasurement} from './drop-counts.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, execFile } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -47,14 +48,13 @@ try {
   ], { timeout: 30000, env: { ...process.env, NOIRAPLAYER_NATIVE_INSTRUMENTED_AVIO: '1' } });
   const fields = Object.fromEntries(stdout.trim().split(/\s+/).map(t => t.split('=')));
   const { renderedVideoFrames, submittedAudioFrames, droppedVideoFrames, maxFrameGapMs } = fields;
-  console.log({ pausedAt, offsets, renderedVideoFrames, submittedAudioFrames, droppedVideoFrames, maxFrameGapMs });
+  console.log({ pausedAt, offsets, renderedVideoFrames, submittedAudioFrames, droppedVideoFrames, seekPrerollDroppedFrames:fields.seekPrerollDroppedFrames, maxFrameGapMs });
   assert.ok(pausedAt > 0 && pausedAt < bytes.length);
   assert.deepEqual(offsets, [0]);
   assert.equal(fields.endOfStreamObserved, '1');
   assert.equal(fields.playbackFailed, '0');
   assert.ok(+renderedVideoFrames >= 236 && +submittedAudioFrames > 350);
-  assert.ok(Number.isFinite(+maxFrameGapMs) && +maxFrameGapMs>0 && Number.isInteger(+droppedVideoFrames) && +droppedVideoFrames>=0);
-  console.log('measure '+JSON.stringify({gap:+maxFrameGapMs,drops:+droppedVideoFrames}));
+  console.log('measure '+JSON.stringify(continuityMeasurement(fields)));
 } finally {
   server.closeAllConnections();
   server.close();

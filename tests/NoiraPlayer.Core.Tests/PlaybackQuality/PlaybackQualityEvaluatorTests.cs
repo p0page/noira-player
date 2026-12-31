@@ -99,6 +99,7 @@ public sealed class PlaybackQualityEvaluatorTests
             Timing = new PlaybackQualityTiming
             {
                 DroppedVideoFrames = 1,
+                SeekPrerollDroppedFrames = 0,
                 MaxFrameGapMs = 83.4
             },
             Sync = new PlaybackQualitySync
@@ -189,6 +190,7 @@ public sealed class PlaybackQualityEvaluatorTests
         report.Position.SeekResetRuntimeMetrics = true;
         report.Position.PreSeekRenderedVideoFrames = 90;
         report.Position.PreSeekDroppedVideoFrames = 0;
+        report.Position.PreSeekPrerollDroppedFrames = 0;
 
         PlaybackQualityEvaluator.Evaluate(report);
 
@@ -1538,6 +1540,7 @@ public sealed class PlaybackQualityEvaluatorTests
             Timing = new PlaybackQualityTiming
             {
                 DroppedVideoFrames = 3,
+                SeekPrerollDroppedFrames = 0,
                 MaxFrameGapMs = 180
             },
             Sync = new PlaybackQualitySync
@@ -1561,7 +1564,7 @@ public sealed class PlaybackQualityEvaluatorTests
         PlaybackQualityEvaluator.Evaluate(report);
 
         Assert.Equal("fail", report.Result);
-        Assert.Contains("DroppedVideoFrames 3 exceeded MaxDroppedFrames 0.", report.FailureReasons);
+        Assert.Contains("NonPrerollDroppedFrames 3 exceeded MaxDroppedFrames 0.", report.FailureReasons);
         Assert.Contains("MaxFrameGapMs 180.000 exceeded MaxFrameGapMs 105.000.", report.FailureReasons);
         Assert.Contains("AudioVideoDriftMsP95 55.000 exceeded MaxAudioVideoDriftMsP95 40.000.", report.FailureReasons);
         Assert.Contains("VideoStarvedPasses 2 exceeded MaxVideoStarvedPasses 0.", report.FailureReasons);
@@ -1955,6 +1958,79 @@ public sealed class PlaybackQualityEvaluatorTests
         Assert.Equal(5009, parsed.Interaction.CueRenderDurationMs);
         Assert.Equal(24UL, parsed.Interaction.RenderedVideoFrameDelta);
         Assert.Equal(1UL, parsed.Interaction.SubtitleCueRenderCountDelta);
+    }
+
+    [Theory]
+    [InlineData(96, 96, 0)]
+    [InlineData(100, 96, 4)]
+    [InlineData(4, 0, 4)]
+    [InlineData(0, 0, 0)]
+    public void Continuity_Uses_Only_Non_Preroll_Frames(int total, int preroll, int drops)
+    {
+        var report = CreateSampleWindowReport(300);
+        report.Timing.DroppedVideoFrames = (ulong)total;
+        report.Timing.SeekPrerollDroppedFrames = (ulong)preroll;
+        report.Expected!.MaxDroppedFrames = 0;
+        PlaybackQualityEvaluator.Evaluate(report);
+        var model = PlaybackQualityReportAnalyzer.Analyze(report);
+        var roundTrip = PlaybackQualityReportSerializer.Deserialize(PlaybackQualityReportSerializer.Serialize(report));
+        Assert.Equal((ulong)total, roundTrip.Timing.DroppedVideoFrames);
+        Assert.Equal((ulong)preroll, roundTrip.Timing.SeekPrerollDroppedFrames);
+        Assert.Equal((ulong)drops, roundTrip.Timing.NonPrerollDroppedFrames);
+        Assert.Equal("valid", model.FramePacing.DropCounterStatus);
+        Assert.Equal(drops * 100.0 / (300 + drops), model.FramePacing.DroppedVideoFramePercent!.Value, 6);
+        Assert.Equal((300 + drops) * 1000.0 / 60, model.Sample.ObservedSampleDurationMs, 6);
+        Assert.Contains(report.Checks, check => check.Signal == "timing.nonPrerollDroppedFrames" &&
+            check.Actual == drops.ToString() && check.Status == (drops == 0 ? "pass" : "fail"));
+    }
+
+    [Theory]
+    [InlineData("{}", "missing")]
+    [InlineData("{\"droppedVideoFrames\":4}", "missing")]
+    [InlineData("{\"seekPrerollDroppedFrames\":4}", "missing")]
+    [InlineData("{\"nonPrerollDroppedFrames\":4}", "missing")]
+    [InlineData("{\"droppedVideoFrames\":4,\"seekPrerollDroppedFrames\":96,\"nonPrerollDroppedFrames\":4}", "inconsistent")]
+    public void Missing_Or_Inconsistent_Counters_Cannot_Pass_A_Drop_Threshold(string timing, string status)
+    {
+        var report = PlaybackQualityReportSerializer.Deserialize("{\"timing\":" + timing + "}");
+        report.Timing.RenderedVideoFrames = 240;
+        report.Expected = new PlaybackQualityExpected { MaxDroppedFrames = 0 };
+        PlaybackQualityEvaluator.Evaluate(report);
+        var analysis = PlaybackQualityReportAnalyzer.Analyze(report);
+        Assert.Null(report.Timing.NonPrerollDroppedFrames);
+        Assert.Null(analysis.FramePacing.DroppedVideoFramePercent);
+        Assert.Equal(status, analysis.FramePacing.DropCounterStatus);
+        Assert.False(analysis.OptimizationGate.CanOptimizePlaybackCore);
+        Assert.Contains(report.Checks, check => check.Name == "DropCounterEvidence" &&
+            check.FailureClass == PlaybackQualityFailureClassification.InsufficientInstrumentation);
+    }
+
+    [Fact]
+    public void Seek_Resets_Keep_Pre_And_Post_Seek_Counters_In_Their_Own_Windows()
+    {
+        var report = CreateSampleWindowReport(60);
+        report.Execution.Scenario = PlaybackQualityExecutionScenario.Timeline;
+        report.Position.SeekResetRuntimeMetrics = true;
+        report.Position.PreSeekRenderedVideoFrames = 58;
+        report.Position.PreSeekDroppedVideoFrames = 98;
+        report.Position.PreSeekPrerollDroppedFrames = 96;
+        report.Timing.DroppedVideoFrames = 20;
+        report.Timing.SeekPrerollDroppedFrames = 20;
+        Assert.Equal(2000, PlaybackQualitySampleWindowPolicy.GetObservedMediaDurationMs(report));
+        // A second reset replaces both windows. No prior seek totals survive.
+        report.Position.PreSeekRenderedVideoFrames = 60;
+        report.Position.PreSeekDroppedVideoFrames = report.Timing.DroppedVideoFrames;
+        report.Position.PreSeekPrerollDroppedFrames = report.Timing.SeekPrerollDroppedFrames;
+        report.Timing.DroppedVideoFrames = 4;
+        report.Timing.SeekPrerollDroppedFrames = 0;
+        report.Timing.RenderedVideoFrames = 56;
+        Assert.Equal(2000, PlaybackQualitySampleWindowPolicy.GetObservedMediaDurationMs(report));
+        Assert.Equal(4UL, report.Timing.NonPrerollDroppedFrames);
+        report.Position.PreSeekPrerollDroppedFrames = null;
+        PlaybackQualityEvaluator.Evaluate(report);
+        Assert.Contains(report.Checks, check => check.Name == "DropCounterEvidence");
+        report.Position.SeekResetRuntimeMetrics = false;
+        Assert.Equal(1000, PlaybackQualitySampleWindowPolicy.GetObservedMediaDurationMs(report));
     }
 
     private static PlaybackQualityReport CreateSampleWindowReport(ulong renderedVideoFrames)

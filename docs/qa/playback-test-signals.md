@@ -6,7 +6,11 @@ report 356 项，model 13 项，expected 46 项，diagnostics 47 项。同一行
 
 ## 原始报告
 
-[字段目录](../../src/NoiraPlayer.Core/PlaybackQuality/PlaybackQualitySignalCatalog.cs) · [评测器](../../src/NoiraPlayer.Core/PlaybackQuality/PlaybackQualityEvaluator.cs) · [比较器](../../src/NoiraPlayer.Core/PlaybackQuality/PlaybackQualityRunComparator.cs)。保留原有采集和条件检查。下表中“补”代表新增证据需求，不改变原有通过标准。
+[字段目录](../../src/NoiraPlayer.Quality/PlaybackQuality/PlaybackQualitySignalCatalog.cs) · [评测器](../../src/NoiraPlayer.Quality/PlaybackQuality/PlaybackQualityEvaluator.cs) · [比较器](../../src/NoiraPlayer.Quality/PlaybackQuality/PlaybackQualityRunComparator.cs)。保留原有采集和条件检查。下表中“补”代表新增证据需求，不改变原有通过标准。
+
+一次打开或一次重置计数的跳转开始一个新窗口。原始丢弃总数包含主动跳过的预滚帧。连续性只用同一快照的总数减去预滚数，缺失或倒挂时保留异常状态。时间线场景另存跳转前的 `position.preSeekDroppedVideoFrames` 与 `position.preSeekPrerollDroppedFrames`，计算媒体推进时各窗口分别扣除预滚。暂停恢复沿用同一窗口，不能把两次快照相加。跳转质量还要检查首次呈现等待、实际落点、最大呈现间隔与音视频推进。
+
+Xbox 读取器报告的 `drops`、CSV 的 `extra_drops`、跳转对照的 `extraDrops` 和正式应用分段摘要的 `drops` 已扣除预滚，后续比较直接使用。原生性能基线从 `matrix-v2` 开始统一这个口径，旧版混合口径的基线单独保留。
 
 <!-- inventory report -->
 
@@ -52,7 +56,8 @@ report 356 项，model 13 项，expected 46 项，diagnostics 47 项。同一行
 | `tracks` | `subtitleDecodedCueCount` `subtitleCueRenderCount` `subtitles.index` `subtitles.codec` `subtitles.language` `subtitles.displayTitle` `subtitles.isExternal` `subtitles.isDefault` `subtitles.isForced` | 字幕解码、绘制与轨道信息 | 保留目标轨、cue 解码与实际绘制。补暂停、跳转后首 cue 和旧内容残留 |
 | `tracks` | `video.index` `video.codec` `video.language` `video.displayTitle` `video.isExternal` `video.isDefault` `video.isForced` `video.realFrameRate` `video.averageFrameRate` | 视频轨及实测和平均帧率元数据 | 保留多轨身份。帧率不可靠时回到实际时间戳，不强算固定节奏 |
 | `tracks` | `audio.index` `audio.codec` `audio.language` `audio.channelLayout` `audio.channels` `audio.displayTitle` `audio.isExternal` `audio.isDefault` `audio.isForced` | 音轨、声道与默认选择 | 保留语言、声道和流身份。补实际解码输出、设备路由与是否直通 |
-| `timing` | `renderedVideoFrames` `hardwareDecodedVideoFrames` `softwareDecodedVideoFrames` `droppedVideoFrames` | 解码路径、呈现计数与丢帧 | 保留计数。补主动跳过、调度过晚、预卷和显示统计缺失分栏，按代算增量并去重 |
+| `timing` | `renderedVideoFrames` `hardwareDecodedVideoFrames` `softwareDecodedVideoFrames` | 解码路径和呈现计数 | 解码数可含预滚，连续性比例以呈现帧与非预滚丢帧为准 |
+| `timing` | `droppedVideoFrames` `seekPrerollDroppedFrames` `nonPrerollDroppedFrames` | 本窗口丢弃总数、预滚数及两者之差 | 保留两个原始计数。缺项或预滚数超过总数时差值为空，不能当作零丢帧 |
 | `timing` | `expectedFrameDurationMs` `framePacingSourceFrameRate` `lateFrameDropToleranceMs` | 调度帧率、帧时长与丢帧容差 | 保留调度参数。不能把允许丢帧的迟到量当成音画同步预算 |
 | `timing` | `renderIntervalOverExpected2MsCount` `renderIntervalOverExpected4MsCount` `renderIntervalUnderExpected2MsCount` `renderIntervalUnderExpected4MsCount` | 相对期望间隔过长或过短 2 和 4 ms 的次数 | 保留诊断。分数刷新比可能天然有长短交替，补基于实际刷新序列的检查 |
 | `timing` | `renderIntervalAfterAudioAheadWaitSampleCount` `renderIntervalAfterAudioAheadWaitMsP95` `renderIntervalAfterAudioAheadWaitMsP99` `renderIntervalAfterAudioAheadWaitMsMax` | 等音频后相邻提交间隔 | 保留等待路径分解。分母包含该类样本数，避免低占比拖尾被抹平 |
@@ -89,7 +94,7 @@ report 356 项，model 13 项，expected 46 项，diagnostics 47 项。同一行
 
 ## 分析器导出信号
 
-[派生逻辑](../../src/NoiraPlayer.Core/PlaybackQuality/PlaybackQualityReportAnalyzer.cs)。派生量依赖原始字段，不增加独立样本。
+[派生逻辑](../../src/NoiraPlayer.Quality/PlaybackQuality/PlaybackQualityReportAnalyzer.cs)。派生量依赖原始字段，不增加独立样本。
 
 <!-- inventory model -->
 
@@ -100,13 +105,14 @@ report 356 项，model 13 项，expected 46 项，diagnostics 47 项。同一行
 | `sync` | `clockDeltaMs` `driftDirection` | 单点视频减音频及其方向 | 保留原符号。统一看板改为声音领先为正，须先取反，不能再对已有音频减视频的值取反 |
 | `framePacing` | `renderIntervalP95FrameRatio` `renderIntervalP99FrameRatio` `maxFrameGapFrameRatio` `lateFrameDropToleranceFrameRatio` | 间隔和丢帧容差相对一帧的比值 | 保留跨帧率参考。只比较同类提交间隔，不能据此判断分数刷新比的顺序 |
 | `framePacing` | `renderIntervalP95ExpectedErrorMs` `renderIntervalP99ExpectedErrorMs` `maxFrameGapExpectedErrorMs` | 提交间隔与期望的差值 | 保留诊断。用有序刷新间隔判断交替，不将自然长短帧视作重复故障 |
-| `framePacing` | `droppedVideoFramePercent` | 丢帧占比 | 保留原分母。补每次跳转和单位媒体分钟事件数，列出丢帧原因 |
+| `framePacing` | `droppedVideoFramePercent` | 非预滚丢帧数 × 100 ÷（呈现帧数 + 非预滚丢帧数） | 只统计本窗口。分母为零或计数异常时留空 |
+| `framePacing` | `dropCounterStatus` | 丢帧计数有效、缺失或倒挂 | 只有有效计数能参与丢帧比较与调参 |
 
 <!-- /inventory -->
 
 ## 配置与适用范围
 
-[期望字段](../../src/NoiraPlayer.Core/PlaybackQuality/PlaybackQualityExpected.cs) · [默认值工厂](../../src/NoiraPlayer.Core/PlaybackQuality/PlaybackQualityExpectedFactory.cs)。下列默认值仅适用于调用此工厂的路径。清单可独立定义期望，每轮要回显真正参与判定的值和来源。
+[期望字段](../../src/NoiraPlayer.Quality/PlaybackQuality/PlaybackQualityExpected.cs) · [默认值工厂](../../src/NoiraPlayer.Quality/PlaybackQuality/PlaybackQualityExpectedFactory.cs)。下列默认值仅适用于调用此工厂的路径。清单可独立定义期望，每轮要回显真正参与判定的值和来源。
 
 <!-- inventory expected -->
 
@@ -117,7 +123,7 @@ report 356 项，model 13 项，expected 46 项，diagnostics 47 项。同一行
 | `Expected` | `HdrOutput` `DxgiInput` `DxgiOutput` `SdrDisplayFallback` `RequireValidatedConversion` | 主输出及回退要求 | 保留主路径与仅在适用时生效的回退，转换验证默认开启 |
 | `Expected` | `MaxStartupDurationMs` `MaxInteractionRecoveryDurationMs` | 启动和交互恢复上限 | 保留显式预算。工厂未统一设置，不允许用未配置当合格 |
 | `Expected` | `MinRenderedVideoFrames` | 帧率可用时默认至少向上取整的五秒帧数 | 保留，另查实际墙钟和媒体推进量，不把最少帧数当作稳定时长 |
-| `Expected` | `MaxDroppedFrames` `MaxVideoStarvedPasses` `MaxAudioStarvedPasses` | 默认丢帧、视频及音频缺数上限均为零 | 保留。确认纯视频后才排除音频项，预卷与正常丢帧分开列出 |
+| `Expected` | `MaxDroppedFrames` `MaxVideoStarvedPasses` `MaxAudioStarvedPasses` | 默认非预滚丢帧、视频及音频缺数上限均为零 | 保留。确认纯视频后才排除音频项 |
 | `Expected` | `MaxFrameGapMs` `MaxRenderIntervalMsP95` `MaxRenderIntervalMsP99` | 默认最大间隔、P95、P99 分别为 2.5、1.25、2 帧 | 保留原判定及适用的最小 P95 约束。增加真正显示的帧序列检查 |
 | `Expected` | `MaxAudioVideoDriftMsP95` | 默认提交前绝对差 P95 上限 40 ms | 保留历史判定，独立测试提前调度对该量的影响。不得直接移作输出误差门限 |
 | `Expected` | `MaxSeekPositionErrorMs` `MaxSeekRecoveryDurationMs` | 落点误差和恢复耗时 | 保留每条用例约定。另报首帧后的过冲、丢帧与回稳 |

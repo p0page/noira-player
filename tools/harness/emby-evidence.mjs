@@ -1,3 +1,4 @@
+import {nonPrerollDrops,playbackDrops} from './drop-counts.mjs';
 import { isDeepStrictEqual as same } from 'node:util';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -8,7 +9,7 @@ import { recoveryWindows, stability } from './emby-endurance.mjs';
 import { continuityLimits } from './baseline.mjs';
 
 export const fields=[
-  'decodedVideoFrames','renderedVideoFrames','submittedAudioFrames','droppedVideoFrames',
+  'decodedVideoFrames','renderedVideoFrames','submittedAudioFrames','droppedVideoFrames','seekPrerollDroppedFrames',
   'hardwareDecodedVideoFrames','softwareDecodedVideoFrames','sourceFrameRate','sourceWidth','sourceHeight',
   'maxFrameGapMs','renderIntervalMsP99','audioVideoDriftMsP99','playbackDemuxBytes',
   'videoPositionTicks','audioClockTicks','audioStarvedPasses','videoStarvedPasses',
@@ -17,7 +18,7 @@ export const fields=[
   'playbackTransportReadWaitMs','playbackTransportReadCalls','playbackTransportCallEvidenceAvailable'
 ];
 export const columns=['ms','frames','drops','videoTicks','audioTicks','audioBuffers','videoStarved',
-  'audioStarved','retries','recoveries','maxGapMs','snapshotWaitMs','demuxBytes','readWaitMs'];
+  'audioStarved','retries','recoveries','maxGapMs','snapshotWaitMs','demuxBytes','readWaitMs','preroll'];
 export const idPattern=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 export const hashPattern=/^[A-F0-9]{64}$/;
 
@@ -56,7 +57,8 @@ function transport({profile,trace,openMs,playback},windows) {
 }
 
 function continuous(m,duration) {
-  return m.maxFrameGapMs<=continuityLimits.gap.max && m.droppedVideoFrames<=continuityLimits.drops.max &&
+  const drops=playbackDrops(m);
+  return drops!==null && m.maxFrameGapMs<=continuityLimits.gap.max && drops<=continuityLimits.drops.max &&
     Math.min(m.videoPositionTicks,m.audioClockTicks)/10000>=duration*1000-1000;
 }
 
@@ -74,10 +76,10 @@ function evaluate(evidence,windows) {
   if(exit!==0 || m.playbackFailed || m.fatalReadErrorCode) return 'native-error';
   if(!playback.opened || playback.stage!=='completed' || !playback.codec ||
      fields.some(k=>!Number.isFinite(m[k])) || !(m.sourceFrameRate>0 && m.sourceWidth>0 && m.sourceHeight>0) ||
-     m.maxFrameGapMs<=0 || m.droppedVideoFrames<0 || m.decodedVideoFrames<0 ||
+     m.maxFrameGapMs<=0 || playbackDrops(m)===null || m.decodedVideoFrames<0 ||
      m.observedSampleWallClockDurationMs<duration*1000 || samples.length<2 ||
      samples.at(-1).ms<duration*1000-750 || samples.at(-1).ms>m.observedSampleWallClockDurationMs ||
-     samples.some((s,i)=>columns.some(k=>!Number.isFinite(s[k])) || s.ms<0 ||
+     samples.some((s,i)=>columns.some(k=>!Number.isFinite(s[k])) || s.ms<0 || nonPrerollDrops(s.drops,s.preroll)===null ||
        (i && (s.ms<=samples[i-1].ms || s.frames<samples[i-1].frames))) ||
      samples.at(-1).frames>m.renderedVideoFrames) return 'missing-metrics';
   const {memory}=playback;
@@ -112,7 +114,7 @@ export function summarize(e) {
   const ms=t=>Number.isFinite(t)?Math.round(t/10000):null;
   return {attempt:e.attempt,round:e.round,name:e.profile.name,reader:e.profile.reader,
     status,reason,exit,stage,opened,openMs:e.openMs,firstFrameMs:m.nativeFirstFrameDurationMs,
-    frames:m.renderedVideoFrames,drops:m.droppedVideoFrames,maxGapMs:m.maxFrameGapMs,
+    frames:m.renderedVideoFrames,drops:playbackDrops(m),maxGapMs:m.maxFrameGapMs,
     p99GapMs:m.renderIntervalMsP99,driftP99Ms:m.audioVideoDriftMsP99,
     ...(presentation?{presentation}:{}),
     displayEvidence:displayEvidence(samples,{surface:'offscreen',rate:m.sourceFrameRate}),

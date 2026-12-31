@@ -331,7 +331,8 @@ namespace NoiraPlayer.Core.PlaybackQuality
         public double RenderIntervalP95FrameRatio { get; set; }
         public double RenderIntervalP99FrameRatio { get; set; }
         public double MaxFrameGapFrameRatio { get; set; }
-        public double DroppedVideoFramePercent { get; set; }
+        public string DropCounterStatus { get; set; } = "missing";
+        public double? DroppedVideoFramePercent { get; set; }
         public double LateFrameDropToleranceMs { get; set; }
         public double LateFrameDropToleranceFrameRatio { get; set; }
         public List<string> Reasons { get; } = new List<string>();
@@ -340,7 +341,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
 
     public static class PlaybackQualityReportAnalyzer
     {
-        public const int CurrentAnalyzerVersion = 7;
+        public const int CurrentAnalyzerVersion = 8;
 
         public static PlaybackQualityModelAnalysis Analyze(PlaybackQualityReport report)
         {
@@ -424,7 +425,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
             AddMissingEvidence(analysis, report, signalPresence);
             analysis.PrimaryFailureClass = GetPrimaryFailureClass(analysis);
             analysis.OptimizationGate = AssessOptimizationGate(analysis);
-            analysis.FramePacing = ClassifyFramePacing(analysis, report);
+            analysis.FramePacing = ClassifyFramePacing(analysis, report, signalPresence);
             AddInvestigationHints(analysis);
             AddTriageSteps(analysis);
 
@@ -2026,10 +2027,11 @@ namespace NoiraPlayer.Core.PlaybackQuality
 
         private static PlaybackQualityFramePacingClassification ClassifyFramePacing(
             PlaybackQualityModelAnalysis analysis,
-            PlaybackQualityReport report)
+            PlaybackQualityReport report,
+            PlaybackQualitySignalPresence signalPresence)
         {
             var classification = new PlaybackQualityFramePacingClassification();
-            AddFramePacingSeverity(classification, report);
+            AddFramePacingSeverity(classification, report, signalPresence);
             if (!analysis.FailureAreas.Contains("frame-pacing"))
             {
                 return classification;
@@ -2043,7 +2045,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 classification.Pattern = "media-progress-shortfall";
                 AddUnique(classification.Signals, "execution.requestedSampleDurationMs");
                 AddUnique(classification.Signals, "timing.renderedVideoFrames");
-                AddUnique(classification.Signals, "timing.droppedVideoFrames");
+                AddUnique(classification.Signals, "timing.nonPrerollDroppedFrames");
                 AddUnique(
                     classification.Reasons,
                     "The completed observation window produced less media progress than requested without dominant transport or demux wait.");
@@ -2094,11 +2096,11 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 return classification;
             }
 
-            if (HasFailedSignal(analysis, "timing.droppedVideoFrames"))
+            if (HasFailedSignal(analysis, "timing.nonPrerollDroppedFrames"))
             {
                 classification.Pattern = "dropped-frames";
-                AddUnique(classification.Signals, "timing.droppedVideoFrames");
-                AddUnique(classification.Reasons, "Dropped video frames exceeded threshold.");
+                AddUnique(classification.Signals, "timing.nonPrerollDroppedFrames");
+                AddUnique(classification.Reasons, "Non-preroll video drops exceeded threshold.");
                 return classification;
             }
 
@@ -2126,7 +2128,8 @@ namespace NoiraPlayer.Core.PlaybackQuality
 
         private static void AddFramePacingSeverity(
             PlaybackQualityFramePacingClassification classification,
-            PlaybackQualityReport report)
+            PlaybackQualityReport report,
+            PlaybackQualitySignalPresence signalPresence)
         {
             classification.ExpectedFrameDurationMs = report.Timing.ExpectedFrameDurationMs;
             classification.LateFrameDropToleranceMs = report.Timing.LateFrameDropToleranceMs;
@@ -2142,13 +2145,24 @@ namespace NoiraPlayer.Core.PlaybackQuality
                     report.Timing.LateFrameDropToleranceMs / report.Timing.ExpectedFrameDurationMs;
             }
 
-            var observedFrames =
-                (double)report.Timing.RenderedVideoFrames + report.Timing.DroppedVideoFrames;
-            if (observedFrames > 0)
+            var timing = report.Timing;
+            if (!timing.DroppedVideoFrames.HasValue || !timing.SeekPrerollDroppedFrames.HasValue ||
+                (signalPresence.HasCapturedSignals &&
+                    (!signalPresence.Has("timing.droppedVideoFrames") ||
+                     !signalPresence.Has("timing.seekPrerollDroppedFrames"))))
+                return;
+
+            if (timing.NonPrerollDroppedFrames is not ulong drops)
             {
-                classification.DroppedVideoFramePercent =
-                    report.Timing.DroppedVideoFrames * 100.0 / observedFrames;
+                classification.DropCounterStatus = "inconsistent";
+                return;
             }
+
+            classification.DropCounterStatus = "valid";
+            var observedFrames = (double)timing.RenderedVideoFrames + drops;
+            if (observedFrames > 0 &&
+                (!signalPresence.HasCapturedSignals || signalPresence.Has("timing.renderedVideoFrames")))
+                classification.DroppedVideoFramePercent = drops * 100.0 / observedFrames;
         }
 
         private static bool HasFailedSignal(
@@ -2381,6 +2395,27 @@ namespace NoiraPlayer.Core.PlaybackQuality
             {
                 analysis.MissingEvidence.Add("source.frameRate");
             }
+
+            if (report.Timing.DroppedVideoFrames.HasValue || report.Timing.SeekPrerollDroppedFrames.HasValue ||
+                report.Expected?.MaxDroppedFrames.HasValue == true)
+            {
+                if (!report.Timing.DroppedVideoFrames.HasValue ||
+                    (signalPresence.HasCapturedSignals && !signalPresence.Has("timing.droppedVideoFrames")))
+                    AddUnique(analysis.MissingEvidence, "timing.droppedVideoFrames");
+                if (!report.Timing.SeekPrerollDroppedFrames.HasValue ||
+                    (signalPresence.HasCapturedSignals && !signalPresence.Has("timing.seekPrerollDroppedFrames")))
+                    AddUnique(analysis.MissingEvidence, "timing.seekPrerollDroppedFrames");
+                if (report.Timing.DroppedVideoFrames < report.Timing.SeekPrerollDroppedFrames)
+                    AddUnique(analysis.MissingEvidence, "timing.nonPrerollDroppedFrames");
+            }
+            if (PlaybackQualitySampleWindowPolicy.IncludesPreSeekWindow(report) &&
+                !PlaybackQualitySampleWindowPolicy.PreSeekDrops(report.Position).HasValue)
+                AddUnique(analysis.MissingEvidence, "position.preSeekPrerollDroppedFrames");
+
+            // Historical checks tested the raw total. Their recorded failure is
+            // retained for diagnosis but cannot authorize a continuity tuning run.
+            if (HasFailedSignal(analysis, "timing.droppedVideoFrames"))
+                AddUnique(analysis.MissingEvidence, "timing.nonPrerollDroppedFrames");
 
             if (report.Timing.RenderedVideoFrames == 0 &&
                 !signalPresence.Has("timing.renderedVideoFrames"))
@@ -2905,7 +2940,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
                             "Collect a longer rendered-frame sample and verify playback startup/render readiness before changing frame pacing thresholds.",
                             new[]
                             {
-                                "src/NoiraPlayer.Core/PlaybackQuality/PlaybackQualityReportComposer.cs",
+                                "src/NoiraPlayer.Quality/PlaybackQuality/PlaybackQualityReportComposer.cs",
                                 "src/NoiraPlayer.Native/NativePlaybackQualityMetrics.cpp",
                                 "src/NoiraPlayer.Native/Media/PlaybackGraph.cpp"
                             },
@@ -2949,7 +2984,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
                             "timing.renderIntervalMsP95",
                             "timing.renderIntervalMsP99",
                             "timing.maxFrameGapMs",
-                            "timing.droppedVideoFrames",
+                            "timing.nonPrerollDroppedFrames",
                             "display.refreshRateHz",
                             "source.frameRate"
                         });
@@ -3518,6 +3553,13 @@ namespace NoiraPlayer.Core.PlaybackQuality
             {
                 AddUnique(analysis.EvidenceSignals, "timing.renderIntervalAfterNonAudioWaitMsMax");
             }
+
+            if (report.Timing.DroppedVideoFrames.HasValue)
+                AddUnique(analysis.EvidenceSignals, "timing.droppedVideoFrames");
+            if (report.Timing.SeekPrerollDroppedFrames.HasValue)
+                AddUnique(analysis.EvidenceSignals, "timing.seekPrerollDroppedFrames");
+            if (report.Timing.NonPrerollDroppedFrames.HasValue)
+                AddUnique(analysis.EvidenceSignals, "timing.nonPrerollDroppedFrames");
 
             if (report.Timing.VideoAheadWaitCount > 0)
             {

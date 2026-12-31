@@ -131,6 +131,7 @@ int main()
     metrics.SoftwareDecodedVideoFrames = 1;
     metrics.RenderedVideoFrames = 3;
     metrics.DroppedVideoFrames = 1;
+    metrics.SeekPrerollDroppedFrames = 1;
     metrics.VideoAheadWaitCount = 7;
     metrics.AudioAheadWaitCount = 5;
     metrics.VideoClockWaitCount = 2;
@@ -195,6 +196,7 @@ int main()
     assert(snapshot.SoftwareDecodedVideoFrames == 1);
     assert(snapshot.RenderedVideoFrames == 3);
     assert(snapshot.DroppedVideoFrames == 1);
+    assert(snapshot.SeekPrerollDroppedFrames == 1);
     assert(snapshot.VideoAheadWaitCount == 7);
     assert(snapshot.AudioAheadWaitCount == 5);
     assert(snapshot.VideoClockWaitCount == 2);
@@ -349,6 +351,15 @@ int main()
     snapshot = metrics.Snapshot();
     assert(snapshot.RenderPasses == 0);
     assert(snapshot.RenderedVideoFrames == 0);
+    assert(snapshot.DroppedVideoFrames == 0 && snapshot.SeekPrerollDroppedFrames == 0);
+    // A later seek starts another fresh counter window.
+    metrics.DroppedVideoFrames = 100;
+    metrics.SeekPrerollDroppedFrames = 96;
+    snapshot = metrics.Snapshot();
+    assert(snapshot.DroppedVideoFrames == 100 && snapshot.SeekPrerollDroppedFrames == 96);
+    metrics.ResetRuntimeSamplesPreservingOpenTiming();
+    snapshot = metrics.Snapshot();
+    assert(snapshot.DroppedVideoFrames == 0 && snapshot.SeekPrerollDroppedFrames == 0);
     assert(snapshot.NativeGraphOpenDurationMs == 5000.0);
     assert(snapshot.FfmpegOpenInputDurationMs == 4000.0);
     assert(snapshot.FfmpegStreamInfoDurationMs == 500.0);

@@ -108,13 +108,5 @@ namespace NoiraPlayer.App.Views
                 events.Emit(0, "dv5-disabled");
             events.Emit(0, "open-failed");
         }
-
-        private bool TryReadQualityRunMetrics(out PlaybackQualityMetricsSnapshot metrics)
-        {
-            metrics = new PlaybackQualityMetricsSnapshot();
-            return _backend is IPlaybackQualityMetricsProvider provider &&
-                provider.TryGetQualityMetrics(out metrics) &&
-                metrics != null;
-        }
     }
 }

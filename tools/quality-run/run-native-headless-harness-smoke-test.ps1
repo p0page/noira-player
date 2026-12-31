@@ -1161,6 +1161,7 @@ function New-NativeHeadlessParserFixtureOutput {
         seekResetRuntimeMetrics = '1'
         preSeekRenderedVideoFrames = '45'
         preSeekDroppedVideoFrames = '0'
+        preSeekPrerollDroppedFrames = '0'
         selectedAudioStreamIndex = '1'
         selectedSubtitleStreamIndex = '-1'
         endOfStreamAttempted = '0'
@@ -1621,6 +1622,10 @@ function Assert-NativeHeadlessParserContracts {
         seekActualPositionTicks = '10000000'
         seekDemuxTargetTicks = '-1'
         postSeekPlaybackPositionTicks = '20000000'
+        preSeekDroppedVideoFrames = '4'
+        preSeekPrerollDroppedFrames = '4'
+        droppedVideoFrames = '96'
+        seekPrerollDroppedFrames = '96'
         seekOperationDurationMs = '4800.5'
         seekRecoveryDurationMs = '5100.25'
         seekPacketCacheEnabled = '1'
@@ -1639,6 +1644,11 @@ function Assert-NativeHeadlessParserContracts {
         -Scenario timeline `
         -SeekTargetPositionTicks 10000000
     if ($seek.ExitCode -ne 0 -or
+        $seek.Report.report.position.preSeekDroppedVideoFrames -ne 4 -or
+        $seek.Report.report.position.preSeekPrerollDroppedFrames -ne 4 -or
+        $seek.Report.report.timing.droppedVideoFrames -ne 96 -or
+        $seek.Report.report.timing.seekPrerollDroppedFrames -ne 96 -or
+        $seek.Report.report.timing.nonPrerollDroppedFrames -ne 0 -or
         $seek.Report.report.position.seekOperationDurationMs -ne 4800.5 -or
         $seek.Report.report.position.seekRecoveryDurationMs -ne 5100.25 -or
         -not $seek.Report.report.position.seekPacketCacheEnabled -or
@@ -1879,6 +1889,11 @@ function Assert-NativeHeadlessParserContracts {
             Output = New-NativeHeadlessParserFixtureOutput -Omit @('droppedVideoFrames')
         },
         [pscustomobject]@{
+            Name = 'missing-seek-preroll-dropped-frames'
+            ExpectedField = 'seekPrerollDroppedFrames'
+            Output = New-NativeHeadlessParserFixtureOutput -Omit @('seekPrerollDroppedFrames')
+        },
+        [pscustomobject]@{
             Name = 'missing-ffmpeg-open-input-bytes'
             ExpectedField = 'ffmpegOpenInputBytesRead'
             Output = New-NativeHeadlessParserFixtureOutput -Omit @('ffmpegOpenInputBytesRead')
@@ -2089,6 +2104,8 @@ function Assert-NativeHeadlessParserContracts {
     )
 
     foreach ($field in @(
+        'preSeekDroppedVideoFrames',
+        'preSeekPrerollDroppedFrames',
         'seekLockWaitDurationMs',
         'seekExecutionDurationMs',
         'seekQuiesceDurationMs',
@@ -3046,10 +3063,17 @@ foreach ($matrixItem in $nativeMatrixReports) {
         throw "Expected $($matrixItem.CaseId) to include DXGI color mapping evidence."
     }
 
-    if ($matrixItem.Report.report.timing.droppedVideoFrames -lt 0 -or
-        $matrixItem.Report.report.timing.videoAheadWaitCount -lt 0 -or
-        $matrixItem.Report.report.timing.audioAheadWaitCount -lt 0 -or
-        $matrixItem.Report.report.timing.videoClockWaitCount -lt 0 -or
+    $timing = $matrixItem.Report.report.timing
+    if ($null -eq $timing.droppedVideoFrames -or $null -eq $timing.seekPrerollDroppedFrames -or
+        $null -eq $timing.nonPrerollDroppedFrames -or $timing.seekPrerollDroppedFrames -lt 0 -or
+        $timing.seekPrerollDroppedFrames -gt $timing.droppedVideoFrames -or
+        $timing.nonPrerollDroppedFrames -ne ($timing.droppedVideoFrames - $timing.seekPrerollDroppedFrames)) {
+        throw "Missing or inconsistent drop counters in $($matrixItem.CaseId)."
+    }
+
+    if ($timing.videoAheadWaitCount -lt 0 -or
+        $timing.audioAheadWaitCount -lt 0 -or
+        $timing.videoClockWaitCount -lt 0 -or
         $matrixItem.Report.report.buffers.videoStarvedPasses -lt 0 -or
         $matrixItem.Report.report.buffers.audioStarvedPasses -lt 0) {
         throw "Expected $($matrixItem.CaseId) to include non-negative dropped/wait/starvation counters."

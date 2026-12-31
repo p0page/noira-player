@@ -1,4 +1,5 @@
 
+import {nonPrerollDrops} from './drop-counts.mjs';
 import {summarizePresentation} from './presentation-timing.mjs';
 import {displayEvidence} from './display-evidence.mjs';
 
@@ -314,11 +315,13 @@ export function summarize({run,category,lines,observation,release}) {
     const ext=windowEvidence(observation.data,Number(m[0][0]),Number(m.at(-1)[0]));
     const advanceMs=Math.round((q.at(-1)[2]-q[0][2])/10000);
     const frames=m.at(-1)[2]-m[0][2];
-    const drops=q.at(-1)[3]-q.at(-1)[4];
+    // Play and resume can share counters. Each segment keeps its last
+    // snapshot and performance takes their maximum, never their sum.
+    const drops=nonPrerollDrops(q.at(-1)[3],q.at(-1)[4]);
     const maxGapMs=Number(q.at(-1)[7]);
     if (m.some(r=>r.length!==5 || r.slice(2).some(v=>!Number.isFinite(+v))) ||
-        q.some(r=>r.length!==12 || r.slice(2,-1).some(v=>!Number.isFinite(+v))) ||
-        maxGapMs<=0 || drops<0) incomplete.push(name+'-invalid-metrics');
+        q.some(r=>r.length!==12 || nonPrerollDrops(r[3],r[4])===null || r.slice(2,-1).some(v=>!Number.isFinite(+v))) ||
+        maxGapMs<=0) incomplete.push(name+'-invalid-metrics');
     if (elapsed<(name==='play'?30000:9000) || ext.videoGapMs>250 || ext.audioGapMs>60 ||
         ext.changes<elapsed/200 || ext.audibleMs<300 || ext.maxStaticMs>2000 ||
         ext.maxQuietMs>3000) incomplete.push(name+'-output');

@@ -73,14 +73,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 "MinRenderedVideoFrames",
                 "timing.renderedVideoFrames",
                 "frame-pacing");
-            CheckMax(
-                report,
-                "DroppedVideoFrames",
-                (long)report.Timing.DroppedVideoFrames,
-                expected.MaxDroppedFrames,
-                "MaxDroppedFrames",
-                "timing.droppedVideoFrames",
-                "frame-pacing");
+            CheckDroppedFrames(report, expected.MaxDroppedFrames);
             CheckMeasuredMax(
                 report,
                 "MaxFrameGapMs",
@@ -120,7 +113,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
             CheckMax(
                 report,
                 "VideoStarvedPasses",
-                (long)report.Buffers.VideoStarvedPasses,
+                report.Buffers.VideoStarvedPasses,
                 expected.MaxVideoStarvedPasses,
                 "MaxVideoStarvedPasses",
                 "buffers.videoStarvedPasses",
@@ -130,7 +123,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 CheckMax(
                     report,
                     "AudioStarvedPasses",
-                    (long)report.Buffers.AudioStarvedPasses,
+                    report.Buffers.AudioStarvedPasses,
                     expected.MaxAudioStarvedPasses,
                     "MaxAudioStarvedPasses",
                     "buffers.audioStarvedPasses",
@@ -766,7 +759,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
             report.FailureReasons.Add(message);
             AddRelevantSignal(report, "execution.requestedSampleDurationMs");
             AddRelevantSignal(report, "timing.renderedVideoFrames");
-            AddRelevantSignal(report, "timing.droppedVideoFrames");
+            AddRelevantSignal(report, "timing.nonPrerollDroppedFrames");
             AddRelevantSignal(report, attributionSignal);
         }
 
@@ -842,8 +835,48 @@ namespace NoiraPlayer.Core.PlaybackQuality
             report.FailureReasons.Add(message);
             AddRelevantSignal(report, "execution.observedSampleWallClockDurationMs");
             AddRelevantSignal(report, "timing.renderedVideoFrames");
-            AddRelevantSignal(report, "timing.droppedVideoFrames");
+            AddRelevantSignal(report, "timing.nonPrerollDroppedFrames");
             AddRelevantSignal(report, attributionSignal);
+        }
+
+        private static void CheckDroppedFrames(PlaybackQualityReport report, long? max)
+        {
+            if (PlaybackQualitySampleWindowPolicy.IncludesPreSeekWindow(report) &&
+                !PlaybackQualitySampleWindowPolicy.PreSeekDrops(report.Position).HasValue)
+            {
+                InvalidDropCounters(report, "position.preSeekPrerollDroppedFrames");
+            }
+
+            var timing = report.Timing;
+            if (timing.NonPrerollDroppedFrames is not ulong drops)
+            {
+                if (max.HasValue || timing.DroppedVideoFrames.HasValue || timing.SeekPrerollDroppedFrames.HasValue)
+                    InvalidDropCounters(report, "timing.nonPrerollDroppedFrames");
+                return;
+            }
+
+            if (max.HasValue)
+            {
+                CheckMax(report, "NonPrerollDroppedFrames", drops, max,
+                    "MaxDroppedFrames", "timing.nonPrerollDroppedFrames", "frame-pacing");
+            }
+        }
+
+        private static void InvalidDropCounters(PlaybackQualityReport report, string signal)
+        {
+            var message = "Missing or inconsistent drop counters for " + signal + ".";
+            report.FailureReasons.Add(message);
+            report.Checks.Add(new PlaybackQualityCheck
+            {
+                Name = "DropCounterEvidence",
+                Signal = signal,
+                Status = "fail",
+                FailureArea = "evidence-collection",
+                FailureClass = PlaybackQualityFailureClassification.InsufficientInstrumentation,
+                Expected = "total >= preroll in one counter window",
+                Message = message
+            });
+            AddRelevantSignal(report, signal);
         }
 
         private static void CheckExpectedSourceMetadata(
@@ -1418,7 +1451,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
         private static void CheckMax(
             PlaybackQualityReport report,
             string metricName,
-            long actual,
+            ulong actual,
             long? max,
             string thresholdName,
             string signal,
@@ -1430,7 +1463,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
             }
 
             var message = metricName + " " + actual + " exceeded " + thresholdName + " " + max.Value + ".";
-            var failed = actual > max.Value;
+            var failed = max.Value < 0 || actual > (ulong)max.Value;
             report.Checks.Add(new PlaybackQualityCheck
             {
                 Name = metricName,
@@ -1923,7 +1956,14 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 return;
             }
 
-            if (HasReason(report, "DroppedVideoFrames", "MaxFrameGapMs", "RenderIntervalMs", "RenderedVideoFrames", "DisplayRefreshRateHz", "SourceFrameRate"))
+            if (HasReason(report, "Missing or inconsistent drop counters"))
+            {
+                report.Analysis.PrimaryFailureArea = "evidence-collection";
+                report.Analysis.SuggestedNextAction = "Capture both drop counters in the same sampling window.";
+                return;
+            }
+
+            if (HasReason(report, "NonPrerollDroppedFrames", "MaxFrameGapMs", "RenderIntervalMs", "RenderedVideoFrames", "DisplayRefreshRateHz", "SourceFrameRate"))
             {
                 report.Analysis.PrimaryFailureArea = "frame-pacing";
                 report.Analysis.SuggestedNextAction = "Inspect frame pacing wait/drop thresholds around PlaybackFramePacing.";
