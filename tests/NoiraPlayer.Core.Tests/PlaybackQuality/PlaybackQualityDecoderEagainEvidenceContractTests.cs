@@ -26,8 +26,8 @@ public sealed class PlaybackQualityDecoderEagainEvidenceContractTests
             Read("src", "NoiraPlayer.Native", "NativePlaybackEngine.cpp"),
             Read("src", "NoiraPlayer.App", "Playback", "WinRtNativePlaybackEngine.cs"),
             Read("src", "NoiraPlayer.Core", "PlaybackQuality", "PlaybackQualityMetricsSnapshot.cs"),
-            Read("src", "NoiraPlayer.Core", "PlaybackQuality", "PlaybackQualityReport.cs"),
-            Read("src", "NoiraPlayer.Core", "PlaybackQuality", "PlaybackQualityReportMapper.cs")
+            Read("src", "NoiraPlayer.Quality", "PlaybackQuality", "PlaybackQualityReport.cs"),
+            Read("src", "NoiraPlayer.Quality", "PlaybackQuality", "PlaybackQualityReportMapper.cs")
         };
 
         foreach (var evidenceName in EvidenceNames)
@@ -53,12 +53,12 @@ public sealed class PlaybackQualityDecoderEagainEvidenceContractTests
     {
         var composer = Read(
             "src",
-            "NoiraPlayer.Core",
+            "NoiraPlayer.Quality",
             "PlaybackQuality",
             "PlaybackQualityReportComposer.cs");
 
         Assert.Contains(
-            "CurrentEvaluationVersion = \"playback-quality-v0.21\"",
+            "CurrentEvaluationVersion = \"playback-quality-v0.22\"",
             composer,
             StringComparison.Ordinal);
     }

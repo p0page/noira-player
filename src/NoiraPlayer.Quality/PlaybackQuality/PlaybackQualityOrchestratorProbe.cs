@@ -64,7 +64,9 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 itemId,
                 new[] { mediaSource },
                 referenceCase.StartPositionTicks,
-                mediaSource.Id).ConfigureAwait(false);
+                mediaSource.Id,
+                // Start with subtitles off so a scripted switch always exercises the backend.
+                subtitleStreamIndex: -1).ConfigureAwait(false);
             AddLifecycleEvent(
                 lifecycle,
                 "load",

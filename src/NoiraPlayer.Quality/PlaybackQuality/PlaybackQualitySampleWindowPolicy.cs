@@ -5,6 +5,16 @@ namespace NoiraPlayer.Core.PlaybackQuality
 {
     public static class PlaybackQualitySampleWindowPolicy
     {
+        internal static ulong? NonPrerollDrops(ulong? total, ulong? preroll) =>
+            total >= preroll ? total - preroll : null;
+
+        internal static bool IncludesPreSeekWindow(PlaybackQualityReport report) =>
+            report.Execution?.Scenario == PlaybackQualityExecutionScenario.Timeline &&
+            report.Position.SeekResetRuntimeMetrics == true;
+
+        internal static ulong? PreSeekDrops(PlaybackQualityPosition position) =>
+            NonPrerollDrops(position.PreSeekDroppedVideoFrames, position.PreSeekPrerollDroppedFrames);
+
         public static double GetObservedMediaDurationMs(PlaybackQualityReport report)
         {
             if (report == null || report.Source.FrameRate <= 0)
@@ -12,18 +22,14 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 return 0;
             }
 
-            var observedFrames =
-                (double)report.Timing.RenderedVideoFrames + report.Timing.DroppedVideoFrames;
-            if (report.Execution != null &&
-                string.Equals(
-                    report.Execution.Scenario,
-                    PlaybackQualityExecutionScenario.Timeline,
-                    StringComparison.Ordinal) &&
-                report.Position.SeekResetRuntimeMetrics == true)
+            // If a pair is invalid, credit only the frames known to have been
+            // rendered. The evaluator reports the missing evidence separately.
+            var observedFrames = (double)report.Timing.RenderedVideoFrames +
+                report.Timing.NonPrerollDroppedFrames.GetValueOrDefault();
+            if (IncludesPreSeekWindow(report))
             {
-                observedFrames +=
-                    report.Position.PreSeekRenderedVideoFrames.GetValueOrDefault() +
-                    report.Position.PreSeekDroppedVideoFrames.GetValueOrDefault();
+                observedFrames += (double)report.Position.PreSeekRenderedVideoFrames.GetValueOrDefault() +
+                    PreSeekDrops(report.Position).GetValueOrDefault();
             }
             return observedFrames * 1000.0 / report.Source.FrameRate;
         }

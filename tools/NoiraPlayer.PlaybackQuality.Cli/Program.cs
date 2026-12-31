@@ -3413,6 +3413,8 @@ internal static class Program
                 false,
                 "timing.renderedVideoFrames",
                 "timing.droppedVideoFrames",
+                "timing.seekPrerollDroppedFrames",
+                "timing.nonPrerollDroppedFrames",
                 "timing.expectedFrameDurationMs",
                 "timing.maxFrameGapMs",
                 "timing.framePacingSourceFrameRate",
@@ -3426,6 +3428,7 @@ internal static class Program
                 "framePacing.renderIntervalP99FrameRatio",
                 "framePacing.maxFrameGapFrameRatio",
                 "framePacing.droppedVideoFramePercent",
+                "framePacing.dropCounterStatus",
                 "framePacing.lateFrameDropToleranceFrameRatio"),
             new ReportAnalysisCapabilityDefinition(
                 "av-sync",

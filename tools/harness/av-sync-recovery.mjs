@@ -53,8 +53,8 @@ async function checkRecovery(delayMs) {
       labPresentation(line,samples.at(-1));
       continue;
     }
-    const [ms,frames,drops,v,a,queued] = line.split(' ').slice(1).map(Number);
-    samples.push({ms,frames,drops,video:v/10000,audio:a/10000,queued});
+    const [ms,frames,,v,a,queued] = line.split(' ').slice(1).map(Number);
+    samples.push({ms,frames,video:v/10000,audio:a/10000,queued});
   }
 
   assert.ok(stalled && +fields.maxFrameGapMs > 500);

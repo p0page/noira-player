@@ -234,6 +234,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
             if (expected.MaxDroppedFrames.HasValue)
             {
                 AddUnique(requiredSignals, "timing.droppedVideoFrames");
+                AddUnique(requiredSignals, "timing.seekPrerollDroppedFrames");
             }
 
             if (expected.MaxFrameGapMs.HasValue ||
@@ -783,12 +784,10 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 case "timing.renderedVideoFrames":
                     return report.Timing.RenderedVideoFrames > 0;
                 case "timing.droppedVideoFrames":
-                    if (presentSignals != null)
-                    {
-                        return true;
-                    }
-
-                    return HasTimingEvidence(report);
+                    return report.Timing.DroppedVideoFrames.HasValue;
+                case "timing.seekPrerollDroppedFrames":
+                case "timing.nonPrerollDroppedFrames":
+                    return report.Timing.NonPrerollDroppedFrames.HasValue;
                 case "timing.expectedFrameDurationMs":
                     return report.Timing.ExpectedFrameDurationMs > 0;
                 case "timing.maxFrameGapMs":
@@ -1024,46 +1023,6 @@ namespace NoiraPlayer.Core.PlaybackQuality
             string purpose)
         {
             return referenceCase.Purpose.Contains(purpose);
-        }
-
-        private static bool HasTimingEvidence(PlaybackQualityReport report)
-        {
-            return report.Timing.RenderPasses > 0 ||
-                report.Timing.DecodedVideoFrames > 0 ||
-                report.Timing.RenderedVideoFrames > 0 ||
-                report.Timing.DroppedVideoFrames > 0 ||
-                report.Timing.VideoAheadWaitCount > 0 ||
-                report.Timing.AudioAheadWaitCount > 0 ||
-                report.Timing.VideoClockWaitCount > 0 ||
-                report.Timing.AudioAheadWaitFinalDeltaAbsMsP50 > 0 ||
-                report.Timing.AudioAheadWaitFinalDeltaAbsMsP95 > 0 ||
-                report.Timing.AudioAheadWaitFinalDeltaAbsMsP99 > 0 ||
-                report.Timing.AudioAheadWaitFinalDeltaAbsMsMax > 0 ||
-                report.Timing.AudioAheadWaitPassDurationMsP50 > 0 ||
-                report.Timing.AudioAheadWaitPassDurationMsP95 > 0 ||
-                report.Timing.AudioAheadWaitPassDurationMsP99 > 0 ||
-                report.Timing.AudioAheadWaitPassDurationMsMax > 0 ||
-                report.Timing.AudioAheadWaitPassTargetMsP50 > 0 ||
-                report.Timing.AudioAheadWaitPassTargetMsP95 > 0 ||
-                report.Timing.AudioAheadWaitPassTargetMsP99 > 0 ||
-                report.Timing.AudioAheadWaitPassTargetMsMax > 0 ||
-                report.Timing.AudioAheadWaitPassOversleepMsP50 > 0 ||
-                report.Timing.AudioAheadWaitPassOversleepMsP95 > 0 ||
-                report.Timing.AudioAheadWaitPassOversleepMsP99 > 0 ||
-                report.Timing.AudioAheadWaitPassOversleepMsMax > 0 ||
-                report.Timing.RenderIntervalAfterAudioAheadWaitSampleCount > 0 ||
-                report.Timing.RenderIntervalAfterAudioAheadWaitMsP95 > 0 ||
-                report.Timing.RenderIntervalAfterAudioAheadWaitMsP99 > 0 ||
-                report.Timing.RenderIntervalAfterAudioAheadWaitMsMax > 0 ||
-                report.Timing.AudioAheadWaitEndToPresentSampleCount > 0 ||
-                report.Timing.AudioAheadWaitEndToPresentMsP50 > 0 ||
-                report.Timing.AudioAheadWaitEndToPresentMsP95 > 0 ||
-                report.Timing.AudioAheadWaitEndToPresentMsP99 > 0 ||
-                report.Timing.AudioAheadWaitEndToPresentMsMax > 0 ||
-                report.Timing.RenderIntervalAfterNonAudioWaitSampleCount > 0 ||
-                report.Timing.RenderIntervalAfterNonAudioWaitMsP95 > 0 ||
-                report.Timing.RenderIntervalAfterNonAudioWaitMsP99 > 0 ||
-                report.Timing.RenderIntervalAfterNonAudioWaitMsMax > 0;
         }
 
         private static bool HasTrackEvidence(PlaybackQualityReport report)

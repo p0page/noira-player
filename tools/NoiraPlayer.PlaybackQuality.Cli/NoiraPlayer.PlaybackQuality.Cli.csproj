@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\NoiraPlayer.Core\NoiraPlayer.Core.csproj" />
+    <ProjectReference Include="..\..\src\NoiraPlayer.Quality\NoiraPlayer.Quality.csproj" />
   </ItemGroup>
 </Project>

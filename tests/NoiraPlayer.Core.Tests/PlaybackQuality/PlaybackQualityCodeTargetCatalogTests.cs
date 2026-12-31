@@ -13,7 +13,7 @@ public sealed class PlaybackQualityCodeTargetCatalogTests
 
         Assert.Contains("src/NoiraPlayer.Native/Media/FramePacing.h", targets);
         Assert.Contains("src/NoiraPlayer.Native/Media/PlaybackGraph.cpp", targets);
-        Assert.Contains("src/NoiraPlayer.Core/PlaybackQuality/PlaybackRefreshRatePolicy.cs", targets);
+        Assert.Contains("src/NoiraPlayer.Quality/PlaybackQuality/PlaybackRefreshRatePolicy.cs", targets);
     }
 
     [Fact]
@@ -34,7 +34,7 @@ public sealed class PlaybackQualityCodeTargetCatalogTests
     {
         var targets = PlaybackQualityCodeTargetCatalog.GetForFailureArea("new-area");
 
-        Assert.Contains("src/NoiraPlayer.Core/PlaybackQuality", targets);
+        Assert.Contains("src/NoiraPlayer.Quality/PlaybackQuality", targets);
         Assert.Contains("src/NoiraPlayer.Native", targets);
     }
 
@@ -60,7 +60,7 @@ public sealed class PlaybackQualityCodeTargetCatalogTests
     {
         var targets = PlaybackQualityCodeTargetCatalog.GetForSignal("custom.missingSignal");
 
-        Assert.Contains("src/NoiraPlayer.Core/PlaybackQuality/PlaybackQualityReportMapper.cs", targets);
+        Assert.Contains("src/NoiraPlayer.Quality/PlaybackQuality/PlaybackQualityReportMapper.cs", targets);
     }
 
     [Fact]

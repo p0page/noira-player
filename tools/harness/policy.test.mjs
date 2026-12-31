@@ -8,6 +8,11 @@ test('UI, subtitle, major and unknown changes select increasing coverage',()=>{
   assert.equal(subs.level,'L2');
   assert.ok(subs.cases.includes('subtitle'));
   assert.equal(select(['src/NoiraPlayer.Native/Media/VideoDecoder.cpp']).level,'L3');
+  const quality=select(['src/NoiraPlayer.Quality/PlaybackQuality/PlaybackQualityEvaluator.cs']);
+  assert.equal(quality.level,'L3');
+  assert.equal(quality.uncertain,false);
+  for(const worker of ['core-dotnet','native-matrix','auth-layout','focus-web'])
+    assert.ok(quality.cases.includes(worker),worker);
   const unknown=select(['Directory.Build.props']);
   assert.ok(unknown.uncertain && unknown.cases.includes('seek') && unknown.cases.includes('remote-base'));
 });

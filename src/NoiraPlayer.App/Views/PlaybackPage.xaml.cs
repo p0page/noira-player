@@ -60,6 +60,20 @@ namespace NoiraPlayer.App.Views
         private EmbyApiClient? _embyClient;
         private EmbySession? _session;
         private PlaybackLaunchRequest? _launchRequest;
+
+        private static bool IsQualityRun(PlaybackLaunchRequest request)
+        {
+#if DEBUG
+            return request is DebugQualityLaunchRequest;
+#else
+            return false;
+#endif
+        }
+
+#if DEBUG
+        private DebugQualityCapture CreateQualityCapture(DebugQualityLaunchRequest request) =>
+            new(request, _backend, _orchestrator, GetCurrentPositionTicks, IsPlaybackSeekable, new DebugQualityOutput());
+#endif
         private string _currentItemName = "";
         private long _durationTicks;
         private long _fallbackDurationTicks;
@@ -448,7 +462,7 @@ namespace NoiraPlayer.App.Views
                 : _currentItemName;
             StreamUrlBox.Text = "";
             StreamUrlBox.IsEnabled = false;
-            if (!_launchRequest.IsQualityRun && !_launchRequest.HasDirectStreamUrl)
+            if (!IsQualityRun(_launchRequest))
             {
                 _playback.PrepareItem(_launchRequest);
                 PrepareOpening(_launchRequest);
@@ -1755,12 +1769,13 @@ namespace NoiraPlayer.App.Views
 
         private async Task StartLaunchRequestPlaybackAsync(PlaybackLaunchRequest request)
         {
-            if (request.HasDirectStreamUrl)
+#if DEBUG
+            if (request is DebugQualityLaunchRequest { HasDirectStreamUrl: true } direct)
             {
-                await StartDirectStreamQualityRunPlaybackAsync(request);
+                await StartDirectStreamQualityRunPlaybackAsync(direct);
                 return;
             }
-
+#endif
             try { await StartItemPlaybackAsync(request); }
             finally
             {
@@ -1801,18 +1816,18 @@ namespace NoiraPlayer.App.Views
         private async Task StartItemPlaybackAsync(PlaybackLaunchRequest request)
         {
 #if DEBUG
-            var qualityStartup = CreateQualityRunStartup(request);
+            var qualityRequest = request as DebugQualityLaunchRequest;
+            var capture = qualityRequest == null ? null : CreateQualityCapture(qualityRequest);
 #endif
             _lastPlaybackFailureMessage = "";
             await PlaybackDiagnosticsLog.WriteLineAsync(
                 "Item playback begin item=" + request.ItemId +
                 " requestedSource=" + request.MediaSourceId +
                 " startTicks=" + request.StartPositionTicks +
-                " runtimeTicks=" + request.RuntimeTicks +
-                " forceSdr=" + request.ForceSdrOutput);
+                " runtimeTicks=" + request.RuntimeTicks);
             // Capability probes are synchronous OS calls. Keep diagnostics off the
             // interactive input path, especially while a picker is already visible.
-            if (request.IsQualityRun) await LogXboxVideoCapabilitiesAsync();
+            if (IsQualityRun(request)) await LogXboxVideoCapabilitiesAsync();
             await PlaybackDiagnosticsLog.WriteLineAsync("Ensure Emby client begin");
             await EnsureEmbyClientAsync();
             await PlaybackDiagnosticsLog.WriteLineAsync("Ensure Emby client end session=" + (_session != null) + " client=" + (_embyClient != null));
@@ -1842,10 +1857,9 @@ namespace NoiraPlayer.App.Views
             if (HarnessSession.Controls && !HarnessSession.Replaying)
                 await VerifyOpeningPickerAsync();
             var playbackInfoStartedAtUtc = DateTimeOffset.UtcNow;
-            AddQualityRunStartupStage(
-                qualityStartup,
+            capture?.AddQualityRunStartupStage(
                 "app.prepare",
-                request.QualityCommandReceivedAtUtc,
+                qualityRequest!.QualityCommandReceivedAtUtc,
                 playbackInfoStartedAtUtc);
 #endif
             await PlaybackDiagnosticsLog.WriteLineAsync("PlaybackInfo begin item=" + playbackInfoItemId);
@@ -1857,7 +1871,7 @@ namespace NoiraPlayer.App.Views
                 {
                     await PlaybackDiagnosticsLog.WriteLineAsync(
                         "PlaybackInfo request factory begin item=" + playbackInfoItemId).ConfigureAwait(false);
-                    if (!request.IsQualityRun && request.PlaybackInfo is { } handoff &&
+                    if (!IsQualityRun(request) && request.PlaybackInfo is { } handoff &&
                         await handoff.ResolveAsync(playbackInfoSession, playbackInfoItemId, request.Preview,
                             request.MediaSourceId).WaitAsync(cancellation).ConfigureAwait(false) is { } reused)
                         return reused;
@@ -1865,7 +1879,7 @@ namespace NoiraPlayer.App.Views
                     var playbackInfoSources = await playbackInfoClient.GetPlaybackInfoAsync(
                         playbackInfoSession,
                         playbackInfoItemId,
-                        request.IsQualityRun ? request.MediaSourceId : string.Empty, cancellation).ConfigureAwait(false);
+                        IsQualityRun(request) ? request.MediaSourceId : string.Empty, cancellation).ConfigureAwait(false);
                     await PlaybackDiagnosticsLog.WriteLineAsync(
                         "PlaybackInfo request factory end count=" + playbackInfoSources.Count).ConfigureAwait(false);
                     return playbackInfoSources;
@@ -1874,8 +1888,7 @@ namespace NoiraPlayer.App.Views
             cancellation.ThrowIfCancellationRequested();
 #if DEBUG
             var playbackInfoCompletedAtUtc = DateTimeOffset.UtcNow;
-            AddQualityRunStartupStage(
-                qualityStartup,
+            capture?.AddQualityRunStartupStage(
                 "emby.playback-info",
                 playbackInfoStartedAtUtc,
                 playbackInfoCompletedAtUtc);
@@ -1899,7 +1912,7 @@ namespace NoiraPlayer.App.Views
             }
 
 #if DEBUG
-            if (request.ForceSdrOutput)
+            if (qualityRequest?.ForceSdrOutput == true)
             {
                 await PlaybackDiagnosticsLog.WriteLineAsync("Force SDR output for diagnostics");
                 sources = ApplyForcedSdrOutputForDiagnostics(sources);
@@ -1908,8 +1921,7 @@ namespace NoiraPlayer.App.Views
 
 #if DEBUG
             var nativeSurfaceStartedAtUtc = DateTimeOffset.UtcNow;
-            AddQualityRunStartupStage(
-                qualityStartup,
+            capture?.AddQualityRunStartupStage(
                 "app.source-selection",
                 playbackInfoCompletedAtUtc,
                 nativeSurfaceStartedAtUtc);
@@ -1918,8 +1930,7 @@ namespace NoiraPlayer.App.Views
             await EnsureNativeSurfaceReadyAsync();
 #if DEBUG
             var nativeSurfaceCompletedAtUtc = DateTimeOffset.UtcNow;
-            AddQualityRunStartupStage(
-                qualityStartup,
+            capture?.AddQualityRunStartupStage(
                 "app.native-surface",
                 nativeSurfaceStartedAtUtc,
                 nativeSurfaceCompletedAtUtc);
@@ -1933,8 +1944,7 @@ namespace NoiraPlayer.App.Views
 
 #if DEBUG
             var nativeOpenStartedAtUtc = DateTimeOffset.UtcNow;
-            AddQualityRunStartupStage(
-                qualityStartup,
+            capture?.AddQualityRunStartupStage(
                 "app.open-dispatch",
                 nativeSurfaceCompletedAtUtc,
                 nativeOpenStartedAtUtc);
@@ -1956,7 +1966,7 @@ namespace NoiraPlayer.App.Views
             {
                 await _orchestrator.StartAsync(
                     request.ItemId, sources, request.StartPositionTicks, request.MediaSourceId,
-                    request.AudioStreamIndex, request.IsQualityRun ? request.SubtitleStreamIndex ?? -1 : request.SubtitleStreamIndex,
+                    request.AudioStreamIndex, request.SubtitleStreamIndex,
                     request.SubtitleLanguage);
             }
             cancellation.ThrowIfCancellationRequested();
@@ -1964,12 +1974,11 @@ namespace NoiraPlayer.App.Views
             RefreshTimelineDuration();
 #if DEBUG
             var playbackStartedAtUtc = DateTimeOffset.UtcNow;
-            AddQualityRunStartupStage(
-                qualityStartup,
+            capture?.AddQualityRunStartupStage(
                 "native.open",
                 nativeOpenStartedAtUtc,
                 playbackStartedAtUtc);
-            CompleteQualityRunStartup(qualityStartup, playbackStartedAtUtc);
+            capture?.CompleteQualityRunStartup(playbackStartedAtUtc);
 #endif
             PlaybackDiagnosticsLog.WriteLine(
                 "Orchestrator start completed state=" + _orchestrator.State +
@@ -1983,7 +1992,7 @@ namespace NoiraPlayer.App.Views
                 UpdateStatus(_orchestrator.State, _lastPlaybackFailureMessage);
                 ShowOverlay();
 #if DEBUG
-                ScheduleQualityRunCapture(request, qualityStartup);
+                capture?.ScheduleQualityRunCapture(_lastPlaybackFailureMessage);
                 if (HarnessSession.Active) MarkHarnessOpenFailure();
 #endif
                 return;
@@ -2000,7 +2009,7 @@ namespace NoiraPlayer.App.Views
                 ObserveOpen(PlaybackEvents.Current?.NextOpen() ?? 0, opened);
             if (_suspended) await PauseForSuspensionAsync();
 #if DEBUG
-            ScheduleQualityRunCapture(request, qualityStartup);
+            capture?.ScheduleQualityRunCapture(_lastPlaybackFailureMessage);
             if (HarnessSession.Active) _ = ObserveHarnessPlaybackAsync();
 #endif
             UpdateStatus(_orchestrator.State);
@@ -2013,11 +2022,10 @@ namespace NoiraPlayer.App.Views
             }
         }
 
-        private async Task StartDirectStreamQualityRunPlaybackAsync(PlaybackLaunchRequest request)
-        {
 #if DEBUG
-            var qualityStartup = CreateQualityRunStartup(request);
-#endif
+        private async Task StartDirectStreamQualityRunPlaybackAsync(DebugQualityLaunchRequest request)
+        {
+            var capture = CreateQualityCapture(request);
             _lastPlaybackFailureMessage = "";
             await PlaybackDiagnosticsLog.WriteLineAsync(
                 "Direct stream quality-run begin runId=" + request.QualityRunId +
@@ -2037,32 +2045,23 @@ namespace NoiraPlayer.App.Views
             ShowOverlay();
             await Task.Yield();
 
-#if DEBUG
             var nativeSurfaceStartedAtUtc = DateTimeOffset.UtcNow;
-            AddQualityRunStartupStage(
-                qualityStartup,
+            capture.AddQualityRunStartupStage(
                 "app.prepare",
                 request.QualityCommandReceivedAtUtc,
                 nativeSurfaceStartedAtUtc);
-#endif
             await EnsureNativeSurfaceReadyAsync();
-#if DEBUG
             var nativeSurfaceCompletedAtUtc = DateTimeOffset.UtcNow;
-            AddQualityRunStartupStage(
-                qualityStartup,
+            capture.AddQualityRunStartupStage(
                 "app.native-surface",
                 nativeSurfaceStartedAtUtc,
                 nativeSurfaceCompletedAtUtc);
-#endif
             var source = CreateDirectStreamQualityRunSource(request);
-#if DEBUG
             var nativeOpenStartedAtUtc = DateTimeOffset.UtcNow;
-            AddQualityRunStartupStage(
-                qualityStartup,
+            capture.AddQualityRunStartupStage(
                 "app.open-dispatch",
                 nativeSurfaceCompletedAtUtc,
                 nativeOpenStartedAtUtc);
-#endif
             if (_leaving) return;
             _playback.BeginOpen();
             await _orchestrator.StartAsync(
@@ -2071,15 +2070,12 @@ namespace NoiraPlayer.App.Views
                 request.StartPositionTicks,
                 source.Id);
             RefreshTimelineDuration();
-#if DEBUG
             var playbackStartedAtUtc = DateTimeOffset.UtcNow;
-            AddQualityRunStartupStage(
-                qualityStartup,
+            capture.AddQualityRunStartupStage(
                 "native.open",
                 nativeOpenStartedAtUtc,
                 playbackStartedAtUtc);
-            CompleteQualityRunStartup(qualityStartup, playbackStartedAtUtc);
-#endif
+            capture.CompleteQualityRunStartup(playbackStartedAtUtc);
             await PlaybackDiagnosticsLog.WriteLineAsync(
                 "Direct stream quality-run start completed state=" + _orchestrator.State +
                 " currentSource=" + (_orchestrator.CurrentMediaSource == null ? "" : _orchestrator.CurrentMediaSource.Id));
@@ -2089,10 +2085,8 @@ namespace NoiraPlayer.App.Views
                 _hasPlaybackContext = false;
                 UpdateStatus(_orchestrator.State, _lastPlaybackFailureMessage);
                 ShowOverlay();
-#if DEBUG
-                ScheduleQualityRunCapture(request, qualityStartup);
+                capture.ScheduleQualityRunCapture(_lastPlaybackFailureMessage);
                 if (HarnessSession.Active) MarkHarnessOpenFailure();
-#endif
                 return;
             }
 
@@ -2105,9 +2099,7 @@ namespace NoiraPlayer.App.Views
             if (!_suspended) _progressTimer.Start();
             _playback.QueuePlaybackStart();
             if (_suspended) await PauseForSuspensionAsync();
-#if DEBUG
-            ScheduleQualityRunCapture(request, qualityStartup);
-#endif
+            capture.ScheduleQualityRunCapture(_lastPlaybackFailureMessage);
             UpdateStatus(_orchestrator.State);
             UpdateProgressSlider();
             UpdateControlStates();
@@ -2118,411 +2110,9 @@ namespace NoiraPlayer.App.Views
             }
         }
 
-#if DEBUG
-        private static PlaybackQualityStartup CreateQualityRunStartup(PlaybackLaunchRequest request)
-        {
-            return new PlaybackQualityStartup
-            {
-                CommandReceivedAt = request.QualityCommandReceivedAtUtc.ToString("O")
-            };
-        }
-
-        private static void AddQualityRunStartupStage(
-            PlaybackQualityStartup startup,
-            string name,
-            DateTimeOffset startedAtUtc,
-            DateTimeOffset completedAtUtc)
-        {
-            startup.Stages.Add(new PlaybackQualityStartupStage
-            {
-                Name = name,
-                StartedAt = startedAtUtc.ToString("O"),
-                CompletedAt = completedAtUtc.ToString("O"),
-                DurationMs = Math.Max(0, (completedAtUtc - startedAtUtc).TotalMilliseconds)
-            });
-        }
-
-        private static void CompleteQualityRunStartup(
-            PlaybackQualityStartup startup,
-            DateTimeOffset playbackStartedAtUtc)
-        {
-            startup.PlaybackStartedAt = playbackStartedAtUtc.ToString("O");
-            if (DateTimeOffset.TryParse(startup.CommandReceivedAt, out var commandReceivedAtUtc))
-            {
-                startup.StartupDurationMs =
-                    Math.Max(0, (playbackStartedAtUtc - commandReceivedAtUtc).TotalMilliseconds);
-            }
-        }
-
-        private void ScheduleQualityRunCapture(
-            PlaybackLaunchRequest request,
-            PlaybackQualityStartup startup)
-        {
-            if (!request.IsQualityRun)
-            {
-                return;
-            }
-
-            var descriptor = _orchestrator.CurrentDescriptor;
-            if (descriptor == null)
-            {
-                var message = string.IsNullOrWhiteSpace(_lastPlaybackFailureMessage)
-                    ? "Quality-run playback did not create a playback descriptor; state=" + _orchestrator.State + "."
-                    : _lastPlaybackFailureMessage;
-                _ = WriteQualityRunErrorReportAsync(new InvalidOperationException(message));
-                return;
-            }
-
-            _ = CaptureQualityRunAsync(request, descriptor, startup);
-        }
-
-        private async Task CaptureQualityRunAsync(
-            PlaybackLaunchRequest request,
-            PlaybackDescriptor descriptor,
-            PlaybackQualityStartup startup)
-        {
-            try
-            {
-                await PlaybackDiagnosticsLog.WriteLineAsync(
-                    "QualityRun capture scheduled runId=" + request.QualityRunId +
-                    " durationSeconds=" + request.QualityRunDurationSeconds +
-                    " startupStages=" + startup.Stages.Count);
-
-                var referenceCase = PlaybackQualityCaptureReferenceCaseFactory.Create(
-                    request.QualityRunId,
-                    descriptor,
-                    request.QualityExpected,
-                    request.QualityScenario,
-                    seekTargetPositionTicks: request.QualitySeekTargetPositionTicks,
-                    uri: request.QualitySourceLocator);
-                var lifecycle = CreateQualityRunLifecycle(
-                    request.StartPositionTicks,
-                    GetCurrentPositionTicks(),
-                    _orchestrator.State.ToString());
-                var position = CreateQualityRunPosition(
-                    request.StartPositionTicks,
-                    request.QualitySeekTargetPositionTicks);
-                var sampleObservationClock = Stopwatch.StartNew();
-                var interaction = await RunQualityRunScenarioAsync(
-                    request,
-                    descriptor,
-                    lifecycle,
-                    position,
-                    sampleObservationClock);
-                var capturedDescriptor = _orchestrator.CurrentDescriptor ?? descriptor;
-                var evidence = CaptureQualityRunEvidence(_backend, capturedDescriptor);
-                EnrichQualityRunTimelineEvidence(position, evidence.MetricsProvider);
-                await StopQualityRunPlaybackAsync(lifecycle);
-
-                var environment = new PlaybackQualityEnvironment
-                {
-                    CollectorVersion = "app-hosted-quality-run-v0.1",
-                    PlayerCoreVersion = "NoiraPlayer.Core",
-                    SourceRevision = request.QualitySourceRevision,
-                    BuildConfiguration = "Debug"
-                };
-                var execution = CreateAppHostedExecutionEvidence(
-                    referenceCase,
-                    request.QualityCommandReceivedAtUtc,
-                    PlaybackQualityExecutionStatus.Completed,
-                    sourceOpened: true,
-                    request.QualityRunDurationSeconds * 1000.0,
-                    sampleObservationClock.Elapsed.TotalMilliseconds,
-                    evidence.MetricsProvider);
-
-                var result = PlaybackQualityRuntimeEvidenceCollector.ComposeRunResult(
-                    referenceCase,
-                    capturedDescriptor,
-                    evidence.Diagnostics,
-                    evidence.MetricsProvider,
-                    startup,
-                    environment,
-                    lifecycle,
-                    position,
-                    execution,
-                    interaction);
-                if (result.Report.Execution.SourceOpened)
-                {
-                    result.Report.Execution.OpenedSourceHash =
-                        PlaybackQualitySourceFingerprint.ComputeOpenedMediaSignature(result.Report);
-                    result.Report.Execution.OpenedSourceHashKind =
-                        PlaybackQualitySourceFingerprint.OpenedMediaSignatureKind;
-                }
-                var relativePath = await WriteQualityRunReportAsync(request.QualityRunId, result);
-                await WriteQualityRunCommandResultAsync("captured", relativePath);
-                await PlaybackDiagnosticsLog.WriteLineAsync(
-                    "QualityRun capture wrote " + relativePath);
-            }
-            catch (Exception ex)
-            {
-                await PlaybackDiagnosticsLog.WriteLineAsync(
-                    "QualityRun capture exception " + ex.GetType().FullName + " " + ex.Message);
-                await WriteQualityRunCommandResultAsync(
-                    "capture-exception",
-                    ex.GetType().FullName + " " + ex.Message);
-            }
-        }
-
-        private static PlaybackQualityLifecycle CreateQualityRunLifecycle(
-            long startPositionTicks,
-            long capturedPositionTicks,
-            string state)
-        {
-            var lifecycle = new PlaybackQualityLifecycle();
-            lifecycle.Events.Add(new PlaybackQualityLifecycleEvent
-            {
-                Operation = "load",
-                Status = "success",
-                State = state,
-                PositionTicks = startPositionTicks,
-                Message = "app-hosted quality-run opened playback"
-            });
-            lifecycle.Events.Add(new PlaybackQualityLifecycleEvent
-            {
-                Operation = "play",
-                Status = "success",
-                State = state,
-                PositionTicks = capturedPositionTicks,
-                Message = "app-hosted quality-run captured playback sample"
-            });
-
-            return lifecycle;
-        }
-
-        private static PlaybackQualityPosition CreateQualityRunPosition(
-            long requestedStartPositionTicks,
-            long? seekTargetPositionTicks)
-        {
-            return new PlaybackQualityPosition
-            {
-                RequestedStartPositionTicks = Math.Max(0, requestedStartPositionTicks),
-                SeekTargetPositionTicks = seekTargetPositionTicks
-            };
-        }
-
-        private async Task<PlaybackQualityInteractionEvidence?> RunQualityRunScenarioAsync(
-            PlaybackLaunchRequest request,
-            PlaybackDescriptor descriptor,
-            PlaybackQualityLifecycle lifecycle,
-            PlaybackQualityPosition position,
-            Stopwatch sampleObservationClock)
-        {
-            var duration = TimeSpan.FromSeconds(request.QualityRunDurationSeconds);
-            var firstDelay = GetQualityRunProbeDelay(duration, 0.20);
-            var shortDelay = GetQualityRunProbeDelay(duration, 0.05);
-            PlaybackQualityInteractionEvidence? interaction = null;
-
-            switch (request.QualityScenario)
-            {
-                case PlaybackQualityExecutionScenario.PauseResume:
-                    await Task.Delay(firstDelay);
-                    sampleObservationClock.Stop();
-                    await _orchestrator.PauseAsync();
-                    var positionBeforePauseTicks = GetCurrentPositionTicks();
-                    var hasPauseBeforeMetrics = TryReadQualityRunMetrics(
-                        out var pauseBeforeMetrics);
-                    pauseBeforeMetrics.VideoPositionTicks = positionBeforePauseTicks;
-                    var pauseDuration = request.QualityPauseSeconds > 0
-                        ? TimeSpan.FromSeconds(request.QualityPauseSeconds)
-                        : shortDelay;
-                    var actualPauseClock = Stopwatch.StartNew();
-                    await Task.Delay(pauseDuration);
-                    actualPauseClock.Stop();
-                    var positionDuringPauseTicks = GetCurrentPositionTicks();
-                    var positionBeforeResumeTicks = positionDuringPauseTicks;
-                    var resumeRecoveryClock = Stopwatch.StartNew();
-                    await _orchestrator.ResumeAsync();
-                    sampleObservationClock.Start();
-                    var pauseResumeTimeoutAt = DateTimeOffset.UtcNow.AddSeconds(5);
-                    var positionAfterResumeTicks = GetCurrentPositionTicks();
-                    var pauseAfterMetrics = pauseBeforeMetrics;
-                    var hasPauseAfterMetrics = false;
-                    var pauseResumeRecovered = false;
-                    while (DateTimeOffset.UtcNow < pauseResumeTimeoutAt)
-                    {
-                        await Task.Delay(TimeSpan.FromMilliseconds(100));
-                        positionAfterResumeTicks = GetCurrentPositionTicks();
-                        hasPauseAfterMetrics = TryReadQualityRunMetrics(
-                            out pauseAfterMetrics);
-                        pauseAfterMetrics.VideoPositionTicks = positionAfterResumeTicks;
-                        pauseResumeRecovered = hasPauseBeforeMetrics &&
-                            hasPauseAfterMetrics &&
-                            PlaybackQualityInteractionEvidencePolicy.IsPauseResumeRecovered(
-                                positionBeforePauseTicks,
-                                positionDuringPauseTicks,
-                                positionBeforeResumeTicks,
-                                positionAfterResumeTicks,
-                                pauseBeforeMetrics.RenderedVideoFrames,
-                                pauseAfterMetrics.RenderedVideoFrames);
-                        if (pauseResumeRecovered)
-                        {
-                            break;
-                        }
-                    }
-                    resumeRecoveryClock.Stop();
-                    if (hasPauseBeforeMetrics && hasPauseAfterMetrics)
-                    {
-                        interaction = PlaybackQualityInteractionCapture.CreatePauseResume(
-                            requestedPauseDurationMs: pauseDuration.TotalMilliseconds,
-                            actualPauseDurationMs: actualPauseClock.Elapsed.TotalMilliseconds,
-                            recoveryDurationMs: resumeRecoveryClock.Elapsed.TotalMilliseconds,
-                            positionBeforeTicks: positionBeforePauseTicks,
-                            positionAfterTicks: positionAfterResumeTicks,
-                            decodedVideoFramesBefore: pauseBeforeMetrics.DecodedVideoFrames,
-                            decodedVideoFramesAfter: pauseAfterMetrics.DecodedVideoFrames,
-                            renderedVideoFramesBefore: pauseBeforeMetrics.RenderedVideoFrames,
-                            renderedVideoFramesAfter: pauseAfterMetrics.RenderedVideoFrames,
-                            playbackFailed: !pauseResumeRecovered);
-                    }
-                    AddQualityRunLifecycleEvent(
-                        lifecycle,
-                        "pause",
-                        pauseResumeRecovered ? "success" : "failed",
-                        "app-hosted pause-resume paused position=" +
-                        positionBeforePauseTicks + "->" + positionDuringPauseTicks +
-                        " requestedPauseSeconds=" + request.QualityPauseSeconds);
-                    AddQualityRunLifecycleEvent(
-                        lifecycle,
-                        "resume",
-                        pauseResumeRecovered ? "success" : "failed",
-                        "app-hosted pause-resume resumed position=" +
-                        positionBeforeResumeTicks + "->" + positionAfterResumeTicks +
-                        " renderedVideoFrames=" + pauseBeforeMetrics.RenderedVideoFrames +
-                        "->" + pauseAfterMetrics.RenderedVideoFrames);
-                    break;
-
-                case PlaybackQualityExecutionScenario.Timeline:
-                    await Task.Delay(firstDelay);
-                    await RunQualityRunSeekProbeAsync(request, position, lifecycle);
-                    break;
-
-                case PlaybackQualityExecutionScenario.AudioSwitch:
-                    await Task.Delay(firstDelay);
-                    interaction = await RunQualityRunAudioSwitchScenarioAsync(descriptor, lifecycle);
-                    break;
-
-                case PlaybackQualityExecutionScenario.SubtitleSwitch:
-                    await Task.Delay(firstDelay);
-                    interaction = await RunQualityRunSubtitleSwitchScenarioAsync(
-                        descriptor,
-                        lifecycle,
-                        sampleObservationClock);
-                    break;
-
-                case PlaybackQualityExecutionScenario.Playback:
-                    break;
-
-                default:
-                    throw new InvalidOperationException(
-                        "Unknown playback quality scenario: " + request.QualityScenario);
-            }
-
-            if (sampleObservationClock.Elapsed < duration)
-            {
-                await Task.Delay(duration - sampleObservationClock.Elapsed);
-            }
-            sampleObservationClock.Stop();
-
-            return interaction;
-        }
-
-        private async Task<PlaybackQualityInteractionEvidence?> RunQualityRunAudioSwitchScenarioAsync(
-            PlaybackDescriptor descriptor,
-            PlaybackQualityLifecycle lifecycle)
-        {
-            var positionBeforeTicks = GetCurrentPositionTicks();
-            var hasBeforeMetrics = TryReadQualityRunMetrics(out var beforeMetrics);
-            beforeMetrics.VideoPositionTicks = positionBeforeTicks;
-            var selectedBefore = beforeMetrics.SelectedAudioStreamIndex >= 0
-                ? beforeMetrics.SelectedAudioStreamIndex
-                : descriptor.AudioStreamIndex.GetValueOrDefault(-1);
-            var target = descriptor.MediaSource.AudioStreams.FirstOrDefault(
-                stream => stream.Index != selectedBefore);
-            if (target == null)
-            {
-                AddQualityRunLifecycleEvent(
-                    lifecycle,
-                    "audio-switch",
-                    "failed",
-                    "app-hosted audio-switch scenario has no alternative audio stream");
-                return null;
-            }
-
-            var submittedAudioFramesBefore = beforeMetrics.SubmittedAudioFrames;
-            var stopwatch = Stopwatch.StartNew();
-            await _orchestrator.SwitchAudioStreamAsync(target.Index);
-            var operationDurationMs = stopwatch.Elapsed.TotalMilliseconds;
-            var timeoutAt = DateTimeOffset.UtcNow.AddSeconds(8);
-            var selected = _orchestrator.CurrentDescriptor?.AudioStreamIndex ?? -1;
-            var positionAfterTicks = GetCurrentPositionTicks();
-            var submittedAudioFramesAfter = submittedAudioFramesBefore;
-            var recovered = false;
-            var hasAfterMetrics = false;
-            var afterMetrics = new PlaybackQualityMetricsSnapshot();
-            while (DateTimeOffset.UtcNow < timeoutAt)
-            {
-                await Task.Delay(TimeSpan.FromMilliseconds(100));
-                selected = _orchestrator.CurrentDescriptor?.AudioStreamIndex ?? -1;
-                positionAfterTicks = GetCurrentPositionTicks();
-                hasAfterMetrics = TryReadQualityRunMetrics(out afterMetrics);
-                submittedAudioFramesAfter = afterMetrics.SubmittedAudioFrames;
-                recovered = PlaybackQualityInteractionEvidencePolicy.IsAudioSwitchRecovered(
-                    target.Index,
-                    selected,
-                    positionBeforeTicks,
-                    positionAfterTicks,
-                    submittedAudioFramesBefore,
-                    submittedAudioFramesAfter);
-                if (recovered)
-                {
-                    break;
-                }
-            }
-            var recoveryDurationMs = stopwatch.Elapsed.TotalMilliseconds;
-            afterMetrics.VideoPositionTicks = positionAfterTicks;
-            AddQualityRunLifecycleEvent(
-                lifecycle,
-                "audio-switch",
-                recovered ? "success" : "failed",
-                "app-hosted audio-switch target=" + target.Index +
-                " selected=" + selected +
-                " position=" + positionBeforeTicks + "->" + positionAfterTicks +
-                " submittedAudioFrames=" + submittedAudioFramesBefore +
-                "->" + submittedAudioFramesAfter);
-
-            return hasBeforeMetrics && hasAfterMetrics
-                ? CreateQualityRunInteractionEvidence(
-                    "audio-switch",
-                    operationDurationMs,
-                    recoveryDurationMs,
-                    null,
-                    beforeMetrics,
-                    afterMetrics,
-                    lifecycle)
-                : null;
-        }
-
-        private bool TryReadQualityRunInteractionMetrics(
-            out ulong renderedVideoFrames,
-            out ulong submittedAudioFrames)
-        {
-            renderedVideoFrames = 0;
-            submittedAudioFrames = 0;
-            if (!(_backend is IPlaybackQualityMetricsProvider provider) ||
-                !provider.TryGetQualityMetrics(out var metrics) ||
-                metrics == null)
-            {
-                return false;
-            }
-
-            renderedVideoFrames = metrics.RenderedVideoFrames;
-            submittedAudioFrames = metrics.SubmittedAudioFrames;
-            return true;
-        }
-
         private void MarkHarnessOpenFailure()
         {
-            if (TryReadQualityRunMetrics(out var m))
+            if (DebugQualityCapture.TryReadMetrics(_backend, out var m))
                 HarnessSession.Mark($"stream {m.ObservedVideoCodec} {m.ObservedVideoWidth}x{m.ObservedVideoHeight} range={m.ObservedHdrKind} dv={m.ObservedIsDolbyVision} profile={m.ObservedDolbyVisionProfile} compatibility={m.ObservedDolbyVisionCompatibilityId} hdr10base={m.ObservedHasHdr10BaseLayer}");
             // Preserve the reason without forwarding a native error that may contain a private URL.
             if (_lastPlaybackFailureMessage.Contains("Dolby Vision Profile 5 requires a compatible system video extension.", StringComparison.Ordinal))
@@ -2649,7 +2239,7 @@ namespace NoiraPlayer.App.Views
             for (var i = 0; i < 3; ++i)
             {
                 await Task.Delay(450);
-                if (TryReadQualityRunMetrics(out var m))
+                if (DebugQualityCapture.TryReadMetrics(_backend, out var m))
                     HarnessSession.Mark($"source-clock {m.ObservedVideoWidth} {m.VideoPositionTicks} {m.AudioClockTicks} {m.RenderedVideoFrames}");
             }
         }
@@ -2660,20 +2250,20 @@ namespace NoiraPlayer.App.Views
             var descriptor = _orchestrator.CurrentDescriptor;
             if (descriptor == null || descriptor.ItemId != HarnessSession.Item || descriptor.MediaSource.Id != HarnessSession.Source)
                 throw new InvalidOperationException("Invalid comparison source");
-            if (!IsPlaybackSeekable() || !TryReadQualityRunMetrics(out var initial) || initial.RenderedVideoFrames < 10)
+            if (!IsPlaybackSeekable() || !DebugQualityCapture.TryReadMetrics(_backend, out var initial) || initial.RenderedVideoFrames < 10)
                 throw new InvalidOperationException("Seek comparison needs active playback");
             HarnessSession.Mark(FormattableString.Invariant($"seek-source codec={initial.ObservedVideoCodec} width={initial.ObservedVideoWidth} height={initial.ObservedVideoHeight} rate={initial.ObservedVideoFrameRate:F3} range={initial.ObservedHdrKind} profile={initial.ObservedDolbyVisionProfile} transfer={initial.ObservedColorTransfer}"));
             foreach (var target in HarnessSession.SeekTargets)
             {
-                if (!TryReadQualityRunMetrics(out var before) || !ReferenceEquals(Frame?.Content, this))
+                if (!DebugQualityCapture.TryReadMetrics(_backend, out var before) || !ReferenceEquals(Frame?.Content, this))
                     throw new InvalidOperationException();
                 HarnessSession.Mark($"seek-probe request={target} from={before.VideoPositionTicks}");
                 await ConfirmSeekAsync(target);
-                if (!await WaitForQualityRunSeekPresentationAsync(target, TimeSpan.FromSeconds(8)) ||
-                    !TryReadQualityRunMetrics(out var landed))
+                if (!await DebugQualityCapture.WaitForQualityRunSeekPresentationAsync(_backend, target, TimeSpan.FromSeconds(8)) ||
+                    !DebugQualityCapture.TryReadMetrics(_backend, out var landed))
                     throw new InvalidOperationException();
                 await Task.Delay(1000);
-                if (!TryReadQualityRunMetrics(out var m) || m.FirstPresentedPositionTicks != landed.FirstPresentedPositionTicks ||
+                if (!DebugQualityCapture.TryReadMetrics(_backend, out var m) || m.FirstPresentedPositionTicks != landed.FirstPresentedPositionTicks ||
                     m.VideoPositionTicks <= landed.VideoPositionTicks || m.AudioClockTicks <= landed.AudioClockTicks ||
                     m.RenderedVideoFrames <= landed.RenderedVideoFrames || _orchestrator.State != CorePlaybackState.Playing)
                     throw new InvalidOperationException();
@@ -2697,7 +2287,7 @@ namespace NoiraPlayer.App.Views
                     for (int i = 0; i < 6; i++)
                     {
                         await Task.Delay(500);
-                        if (TryReadQualityRunMetrics(out var replay))
+                        if (DebugQualityCapture.TryReadMetrics(_backend, out var replay))
                         {
                             HarnessSession.Mark($"replay-clock {replay.VideoPositionTicks} {replay.AudioClockTicks} {replay.RenderedVideoFrames}");
                         }
@@ -2717,7 +2307,7 @@ namespace NoiraPlayer.App.Views
                         HarnessSession.Mark("playback-failed " + _orchestrator.State);
                         return;
                     }
-                    if (TryReadQualityRunMetrics(out var metrics))
+                    if (DebugQualityCapture.TryReadMetrics(_backend, out var metrics))
                     {
                         HarnessSession.Mark($"metrics {metrics.RenderedVideoFrames} {metrics.SubmittedAudioFrames} {metrics.AudioClockTicks}");
                         if (i % 10 == 3 && _backend is IPlaybackBackendDiagnostics diagnostics)
@@ -2785,892 +2375,6 @@ namespace NoiraPlayer.App.Views
                 if (Frame != null && ReferenceEquals(Frame.Content, this) && Frame.CanGoBack) Frame.GoBack();
             }
             catch (Exception ex) { HarnessSession.Mark("observe-failed " + ex.GetType().Name); }
-        }
-
-        private async Task<PlaybackQualityInteractionEvidence?> RunQualityRunSubtitleSwitchScenarioAsync(
-            PlaybackDescriptor descriptor,
-            PlaybackQualityLifecycle lifecycle,
-            Stopwatch sampleObservationClock)
-        {
-            var target = descriptor.MediaSource.SubtitleStreams.FirstOrDefault(
-                stream => stream.Index != descriptor.SubtitleStreamIndex);
-            if (target == null)
-            {
-                AddQualityRunLifecycleEvent(
-                    lifecycle,
-                    "subtitle-switch",
-                    "failed",
-                    "app-hosted subtitle-switch scenario has no selectable subtitle stream");
-                return null;
-            }
-
-            var baselineCueCount = ReadQualityRunSubtitleCueCount();
-            var baselineDecodedCueCount = ReadQualityRunSubtitleDecodedCueCount();
-            sampleObservationClock.Stop();
-            await _orchestrator.PauseAsync();
-            AddQualityRunLifecycleEvent(
-                lifecycle,
-                "pause",
-                "success",
-                "app-hosted subtitle-switch scenario paused playback");
-            var positionBeforeTicks = GetCurrentPositionTicks();
-            var hasBeforeMetrics = TryReadQualityRunMetrics(out var beforeMetrics);
-            beforeMetrics.VideoPositionTicks = positionBeforeTicks;
-            var stopwatch = Stopwatch.StartNew();
-            await _orchestrator.SwitchSubtitleStreamAsync(target.Index);
-            var operationDurationMs = stopwatch.Elapsed.TotalMilliseconds;
-            await _orchestrator.ResumeAsync();
-            sampleObservationClock.Start();
-            AddQualityRunLifecycleEvent(
-                lifecycle,
-                "resume",
-                "success",
-                "app-hosted subtitle-switch scenario resumed playback");
-
-            var timeoutAt = DateTimeOffset.UtcNow.AddSeconds(8);
-            var selectedIndex = -1;
-            var decodedCueCount = baselineDecodedCueCount;
-            var cueCount = baselineCueCount;
-            var positionAfterTicks = positionBeforeTicks;
-            var renderedVideoFramesAfter = beforeMetrics.RenderedVideoFrames;
-            var playbackRecovered = false;
-            double? recoveryDurationMs = null;
-            double? cueRenderDurationMs = null;
-            var hasAfterMetrics = false;
-            var afterMetrics = new PlaybackQualityMetricsSnapshot();
-            while (DateTimeOffset.UtcNow < timeoutAt)
-            {
-                await Task.Delay(TimeSpan.FromMilliseconds(100));
-                var hasSubtitleState = TryReadQualityRunSubtitleState(
-                        out selectedIndex,
-                        out decodedCueCount,
-                        out cueCount);
-                hasAfterMetrics = TryReadQualityRunMetrics(out afterMetrics);
-                positionAfterTicks = GetCurrentPositionTicks();
-                renderedVideoFramesAfter = afterMetrics.RenderedVideoFrames;
-                if (!playbackRecovered &&
-                    selectedIndex == target.Index &&
-                    positionAfterTicks > positionBeforeTicks &&
-                    renderedVideoFramesAfter > beforeMetrics.RenderedVideoFrames)
-                {
-                    playbackRecovered = true;
-                    recoveryDurationMs = stopwatch.Elapsed.TotalMilliseconds;
-                }
-                if (!cueRenderDurationMs.HasValue &&
-                    hasSubtitleState &&
-                    selectedIndex == target.Index &&
-                    cueCount > baselineCueCount)
-                {
-                    cueRenderDurationMs = stopwatch.Elapsed.TotalMilliseconds;
-                }
-                if (playbackRecovered && cueRenderDurationMs.HasValue)
-                {
-                    break;
-                }
-            }
-
-            var succeeded = playbackRecovered && cueRenderDurationMs.HasValue;
-            afterMetrics.VideoPositionTicks = positionAfterTicks;
-            AddQualityRunLifecycleEvent(
-                lifecycle,
-                "subtitle-switch",
-                succeeded ? "success" : "failed",
-                "app-hosted subtitle-switch target=" + target.Index +
-                " selected=" + selectedIndex +
-                " position=" + positionBeforeTicks + "->" + positionAfterTicks +
-                " renderedVideoFrames=" + beforeMetrics.RenderedVideoFrames + "->" + renderedVideoFramesAfter +
-                " decodedCueCount=" + baselineDecodedCueCount + "->" + decodedCueCount +
-                " cueRenderCount=" + baselineCueCount + "->" + cueCount);
-
-            return hasBeforeMetrics && hasAfterMetrics
-                ? CreateQualityRunInteractionEvidence(
-                    "subtitle-switch",
-                    operationDurationMs,
-                    recoveryDurationMs ?? stopwatch.Elapsed.TotalMilliseconds,
-                    cueRenderDurationMs,
-                    beforeMetrics,
-                    afterMetrics,
-                    lifecycle)
-                : null;
-        }
-
-        private static PlaybackQualityInteractionEvidence? CreateQualityRunInteractionEvidence(
-            string scenario,
-            double operationDurationMs,
-            double recoveryDurationMs,
-            double? cueRenderDurationMs,
-            PlaybackQualityMetricsSnapshot before,
-            PlaybackQualityMetricsSnapshot after,
-            PlaybackQualityLifecycle lifecycle)
-        {
-            try
-            {
-                return PlaybackQualityInteractionCapture.Create(
-                    scenario,
-                    operationDurationMs,
-                    recoveryDurationMs,
-                    cueRenderDurationMs,
-                    before,
-                    after);
-            }
-            catch (InvalidOperationException ex)
-            {
-                lifecycle.Events.Add(new PlaybackQualityLifecycleEvent
-                {
-                    Operation = scenario,
-                    Status = "failed",
-                    Message = "app-hosted interaction evidence rejected: " + ex.Message
-                });
-                return null;
-            }
-        }
-
-        private ulong ReadQualityRunSubtitleCueCount()
-        {
-            return TryReadQualityRunSubtitleState(out _, out _, out var cueCount)
-                ? cueCount
-                : 0;
-        }
-
-        private ulong ReadQualityRunSubtitleDecodedCueCount()
-        {
-            return TryReadQualityRunSubtitleState(out _, out var decodedCueCount, out _)
-                ? decodedCueCount
-                : 0;
-        }
-
-        private bool TryReadQualityRunSubtitleState(
-            out int selectedSubtitleStreamIndex,
-            out ulong subtitleDecodedCueCount,
-            out ulong subtitleCueRenderCount)
-        {
-            selectedSubtitleStreamIndex = -1;
-            subtitleDecodedCueCount = 0;
-            subtitleCueRenderCount = 0;
-            if (!(_backend is IPlaybackQualityMetricsProvider provider) ||
-                !provider.TryGetQualityMetrics(out var metrics) ||
-                metrics == null)
-            {
-                return false;
-            }
-
-            selectedSubtitleStreamIndex = metrics.SelectedSubtitleStreamIndex;
-            subtitleDecodedCueCount = metrics.SubtitleDecodedCueCount;
-            subtitleCueRenderCount = metrics.SubtitleCueRenderCount;
-            return true;
-        }
-
-        private async Task RunQualityRunSeekProbeAsync(
-            PlaybackLaunchRequest request,
-            PlaybackQualityPosition position,
-            PlaybackQualityLifecycle lifecycle)
-        {
-            var shortDelay = GetQualityRunProbeDelay(TimeSpan.FromSeconds(1), 0.10);
-            if (IsPlaybackSeekable())
-            {
-                var seekTargetTicks = request.QualitySeekTargetPositionTicks ??
-                    throw new InvalidOperationException(
-                        "Timeline quality-run requires an explicit seek target.");
-                position.SeekTargetPositionTicks = seekTargetTicks;
-                var seekStartedAt = Stopwatch.StartNew();
-                await _orchestrator.SeekAsync(seekTargetTicks);
-                position.SeekOperationDurationMs = seekStartedAt.Elapsed.TotalMilliseconds;
-                if (await WaitForQualityRunSeekPresentationAsync(seekTargetTicks, shortDelay))
-                {
-                    position.SeekRecoveryDurationMs = seekStartedAt.Elapsed.TotalMilliseconds;
-                }
-                var actualPositionTicks = GetCurrentPositionTicks();
-                position.ActualPositionTicks = actualPositionTicks;
-                position.SeekPositionErrorMs =
-                    Math.Abs(actualPositionTicks - seekTargetTicks) / 10000.0;
-                AddQualityRunLifecycleEvent(
-                    lifecycle,
-                    "seek",
-                    "success",
-                    "app-hosted quality-run seek completed after runtime evidence capture");
-            }
-            else
-            {
-                position.ActualPositionTicks = GetCurrentPositionTicks();
-                AddQualityRunLifecycleEvent(
-                    lifecycle,
-                    "seek",
-                    "skipped",
-                    "app-hosted quality-run skipped seek because playback was not seekable");
-            }
-        }
-
-        private async Task<bool> WaitForQualityRunSeekPresentationAsync(
-            long seekTargetTicks,
-            TimeSpan timeout)
-        {
-            var deadline = DateTimeOffset.UtcNow + timeout;
-            do
-            {
-                if (_backend is IPlaybackQualityMetricsProvider provider &&
-                    provider.TryGetQualityMetrics(out var metrics) &&
-                    metrics?.FirstPresentedPositionTicks is long firstPresentedPositionTicks &&
-                    Math.Abs(firstPresentedPositionTicks - seekTargetTicks) <= TimeSpan.FromSeconds(2).Ticks)
-                {
-                    return true;
-                }
-
-                await Task.Delay(TimeSpan.FromMilliseconds(25));
-            }
-            while (DateTimeOffset.UtcNow < deadline);
-
-            return false;
-        }
-
-        private async Task StopQualityRunPlaybackAsync(PlaybackQualityLifecycle lifecycle)
-        {
-            await _orchestrator.StopAsync();
-            AddQualityRunLifecycleEvent(
-                lifecycle,
-                "stop",
-                "success",
-                "app-hosted quality-run stopped playback");
-        }
-
-        private static void EnrichQualityRunTimelineEvidence(
-            PlaybackQualityPosition position,
-            IPlaybackQualityMetricsProvider? metricsProvider)
-        {
-            if (!position.SeekTargetPositionTicks.HasValue ||
-                metricsProvider == null ||
-                !metricsProvider.TryGetQualityMetrics(out var metrics) ||
-                metrics == null)
-            {
-                return;
-            }
-
-            position.SeekDemuxTargetTicks = metrics.SeekDemuxTargetTicks;
-            position.FirstPresentedPositionTicks = metrics.FirstPresentedPositionTicks;
-            if (metrics.SeekRecoveryDurationMs.HasValue)
-            {
-                position.SeekRecoveryDurationMs = metrics.SeekRecoveryDurationMs;
-            }
-            position.SeekLockWaitDurationMs = metrics.SeekLockWaitDurationMs;
-            position.SeekExecutionDurationMs = metrics.SeekExecutionDurationMs;
-            position.SeekQuiesceDurationMs = metrics.SeekQuiesceDurationMs;
-            position.SeekReplayPreparationDurationMs = metrics.SeekReplayPreparationDurationMs;
-            position.SeekStateResetDurationMs = metrics.SeekStateResetDurationMs;
-            position.SeekMediaRepositionDurationMs = metrics.SeekMediaRepositionDurationMs;
-            position.SeekDependentDecoderFlushDurationMs = metrics.SeekDependentDecoderFlushDurationMs;
-            position.SeekPrerollRenderDurationMs = metrics.SeekPrerollRenderDurationMs;
-            position.SeekWorkerRestartDurationMs = metrics.SeekWorkerRestartDurationMs;
-            position.SeekPacketCacheEnabled = metrics.SeekPacketCacheEnabled;
-            position.SeekPacketCacheHit = metrics.SeekPacketCacheHit;
-            position.SeekPacketCachePacketCount = metrics.SeekPacketCachePacketCount;
-            position.SeekPacketCacheBytes = metrics.SeekPacketCacheBytes;
-            position.SeekPacketCacheWindowDurationTicks = metrics.SeekPacketCacheWindowDurationTicks;
-            position.SeekFallbackReason = string.IsNullOrWhiteSpace(metrics.SeekFallbackReason)
-                ? "none"
-                : metrics.SeekFallbackReason;
-            if (metrics.FirstPresentedPositionTicks.HasValue)
-            {
-                position.ActualPositionTicks = metrics.FirstPresentedPositionTicks;
-                position.SeekPositionErrorMs = Math.Abs(
-                    metrics.FirstPresentedPositionTicks.Value - position.SeekTargetPositionTicks.Value) / 10000.0;
-            }
-
-            position.PostSeekPositionTicks = metrics.VideoPositionTicks;
-            position.PostSeekAdvanced =
-                metrics.FirstPresentedPositionTicks.HasValue &&
-                metrics.VideoPositionTicks > metrics.FirstPresentedPositionTicks.Value;
-        }
-
-        private static TimeSpan GetQualityRunProbeDelay(TimeSpan duration, double ratio)
-        {
-            var milliseconds = Math.Max(250, Math.Min(1500, duration.TotalMilliseconds * ratio));
-            return TimeSpan.FromMilliseconds(milliseconds);
-        }
-
-        private void AddQualityRunLifecycleEvent(
-            PlaybackQualityLifecycle lifecycle,
-            string operation,
-            string status,
-            string message)
-        {
-            lifecycle.Events.Add(new PlaybackQualityLifecycleEvent
-            {
-                Operation = operation,
-                Status = status,
-                State = _orchestrator.State.ToString(),
-                PositionTicks = GetCurrentPositionTicks(),
-                Message = message
-            });
-        }
-
-        private static QualityRunEvidence CaptureQualityRunEvidence(
-            IPlaybackBackend backend,
-            PlaybackDescriptor descriptor)
-        {
-            var diagnostics = backend as IPlaybackBackendDiagnostics;
-            var capturedDiagnostics = diagnostics == null
-                ? null
-                : new CapturedPlaybackBackendDiagnostics(
-                    diagnostics.Capabilities,
-                    CreateQualityRunDisplayStatus(diagnostics.DisplayStatus, descriptor));
-            var metricsProvider = backend as IPlaybackQualityMetricsProvider;
-            var capturedMetricsProvider = metricsProvider == null
-                ? null
-                : CapturedPlaybackQualityMetricsProvider.Capture(metricsProvider);
-
-            return new QualityRunEvidence(capturedDiagnostics, capturedMetricsProvider);
-        }
-
-        private static PlaybackDisplayStatus CreateQualityRunDisplayStatus(
-            PlaybackDisplayStatus status,
-            PlaybackDescriptor descriptor)
-        {
-            var refreshRateHz = status.RefreshRateHz;
-            if (refreshRateHz <= 0.0)
-            {
-                refreshRateHz = PlaybackRefreshRatePolicy.SelectSoftwareOnlyRefreshRateSnapshot(
-                    descriptor.MediaSource.VideoFrameRate);
-            }
-
-            if (refreshRateHz <= 0.0)
-            {
-                return status;
-            }
-
-            var message = status.Message ?? "";
-            if (status.RefreshRateHz <= 0.0)
-            {
-                message = string.IsNullOrWhiteSpace(message)
-                    ? "Display refresh rate uses software-only cadence estimate."
-                    : message + " Display refresh rate uses software-only cadence estimate.";
-            }
-
-            return new PlaybackDisplayStatus(
-                status.HdrStatus,
-                status.IsHdrDisplayAvailable,
-                status.IsHdrOutputActive,
-                message,
-                status.SwapChainFormat,
-                status.SwapChainColorSpace,
-                status.IsTenBitSwapChain,
-                status.IsVideoProcessorColorSpaceValidated,
-                status.VideoProcessorInputColorSpace,
-                status.VideoProcessorOutputColorSpace,
-                status.VideoProcessorConversionStatus,
-                refreshRateHz);
-        }
-
-        private sealed class QualityRunEvidence
-        {
-            public QualityRunEvidence(
-                IPlaybackBackendDiagnostics? diagnostics,
-                IPlaybackQualityMetricsProvider? metricsProvider)
-            {
-                Diagnostics = diagnostics;
-                MetricsProvider = metricsProvider;
-            }
-
-            public IPlaybackBackendDiagnostics? Diagnostics { get; }
-
-            public IPlaybackQualityMetricsProvider? MetricsProvider { get; }
-        }
-
-        private sealed class CapturedPlaybackBackendDiagnostics : IPlaybackBackendDiagnostics
-        {
-            public CapturedPlaybackBackendDiagnostics(
-                PlaybackBackendCapabilities capabilities,
-                PlaybackDisplayStatus displayStatus)
-            {
-                Capabilities = capabilities;
-                DisplayStatus = displayStatus;
-            }
-
-            public PlaybackBackendCapabilities Capabilities { get; }
-
-            public PlaybackDisplayStatus DisplayStatus { get; }
-        }
-
-        private sealed class CapturedPlaybackQualityMetricsProvider :
-            IPlaybackQualityMetricsProvider,
-            IPlaybackQualityMetricsProviderIdentity
-        {
-            private readonly bool _hasMetrics;
-            private readonly PlaybackQualityMetricsSnapshot _metrics;
-
-            private CapturedPlaybackQualityMetricsProvider(
-                string providerId,
-                bool hasMetrics,
-                PlaybackQualityMetricsSnapshot metrics)
-            {
-                PlaybackQualityMetricsProviderId = providerId;
-                _hasMetrics = hasMetrics;
-                _metrics = metrics;
-            }
-
-            public string PlaybackQualityMetricsProviderId { get; }
-
-            public static CapturedPlaybackQualityMetricsProvider Capture(
-                IPlaybackQualityMetricsProvider provider)
-            {
-                var providerId = "captured";
-                if (provider is IPlaybackQualityMetricsProviderIdentity identity &&
-                    !string.IsNullOrWhiteSpace(identity.PlaybackQualityMetricsProviderId))
-                {
-                    providerId = identity.PlaybackQualityMetricsProviderId;
-                }
-
-                var hasMetrics = provider.TryGetQualityMetrics(out var metrics);
-                if (metrics == null)
-                {
-                    metrics = new PlaybackQualityMetricsSnapshot();
-                }
-
-                return new CapturedPlaybackQualityMetricsProvider(
-                    providerId,
-                    hasMetrics,
-                    Clone(metrics));
-            }
-
-            public bool TryGetQualityMetrics(out PlaybackQualityMetricsSnapshot metrics)
-            {
-                metrics = Clone(_metrics);
-                return _hasMetrics;
-            }
-
-            private static PlaybackQualityMetricsSnapshot Clone(PlaybackQualityMetricsSnapshot source)
-            {
-                return new PlaybackQualityMetricsSnapshot
-                {
-                    ObservedVideoSourceAvailable = source.ObservedVideoSourceAvailable,
-                    ObservedVideoCodec = source.ObservedVideoCodec,
-                    ObservedVideoWidth = source.ObservedVideoWidth,
-                    ObservedVideoHeight = source.ObservedVideoHeight,
-                    ObservedVideoFrameRate = source.ObservedVideoFrameRate,
-                    ObservedVideoRange = source.ObservedVideoRange,
-                    ObservedColorPrimaries = source.ObservedColorPrimaries,
-                    ObservedColorTransfer = source.ObservedColorTransfer,
-                    ObservedColorSpace = source.ObservedColorSpace,
-                    ObservedHdrKind = source.ObservedHdrKind,
-                    ObservedIsDolbyVision = source.ObservedIsDolbyVision,
-                    ObservedDolbyVisionProfile = source.ObservedDolbyVisionProfile,
-                    ObservedDolbyVisionCompatibilityId = source.ObservedDolbyVisionCompatibilityId,
-                    ObservedHasHdr10BaseLayer = source.ObservedHasHdr10BaseLayer,
-                    ObservedHasHlgBaseLayer = source.ObservedHasHlgBaseLayer,
-                    RenderPasses = source.RenderPasses,
-                    DecodedVideoFrames = source.DecodedVideoFrames,
-                    HardwareDecodedVideoFrames = source.HardwareDecodedVideoFrames,
-                    SoftwareDecodedVideoFrames = source.SoftwareDecodedVideoFrames,
-                    RenderedVideoFrames = source.RenderedVideoFrames,
-                    SubmittedAudioFrames = source.SubmittedAudioFrames,
-                    SelectedAudioStreamIndex = source.SelectedAudioStreamIndex,
-                    SubtitleDecodedCueCount = source.SubtitleDecodedCueCount,
-                    SubtitleCueRenderCount = source.SubtitleCueRenderCount,
-                    SelectedSubtitleStreamIndex = source.SelectedSubtitleStreamIndex,
-                    DroppedVideoFrames = source.DroppedVideoFrames,
-                    SeekPrerollDroppedFrames = source.SeekPrerollDroppedFrames,
-                    VideoAheadWaitCount = source.VideoAheadWaitCount,
-                    AudioAheadWaitCount = source.AudioAheadWaitCount,
-                    VideoClockWaitCount = source.VideoClockWaitCount,
-                    VideoStarvedPasses = source.VideoStarvedPasses,
-                    AudioStarvedPasses = source.AudioStarvedPasses,
-                    QueuedAudioBuffers = source.QueuedAudioBuffers,
-                    AudioClockTicks = source.AudioClockTicks,
-                    VideoPositionTicks = source.VideoPositionTicks,
-                    AppliedAudioDelayTicks = source.AppliedAudioDelayTicks,
-                    NativeGraphOpenDurationMs = source.NativeGraphOpenDurationMs,
-                    FfmpegOpenInputDurationMs = source.FfmpegOpenInputDurationMs,
-                    FfmpegStreamInfoDurationMs = source.FfmpegStreamInfoDurationMs,
-                    FfmpegOpenInputBytesRead = source.FfmpegOpenInputBytesRead,
-                    FfmpegStreamInfoBytesRead = source.FfmpegStreamInfoBytesRead,
-                    NativeStartupSeekBytesRead = source.NativeStartupSeekBytesRead,
-                    NativeFirstFrameTransportBytesRead = source.NativeFirstFrameTransportBytesRead,
-                    StartupTransportProvider = source.StartupTransportProvider,
-                    StartupTransportCallEvidenceAvailable = source.StartupTransportCallEvidenceAvailable,
-                    FfmpegOpenInputTransportCalls = new PlaybackQualityTransportCallSnapshot
-                    {
-                        Provider = source.FfmpegOpenInputTransportCalls.Provider,
-                        EvidenceAvailable = source.FfmpegOpenInputTransportCalls.EvidenceAvailable,
-                        ReadCalls = source.FfmpegOpenInputTransportCalls.ReadCalls,
-                        SeekCalls = source.FfmpegOpenInputTransportCalls.SeekCalls,
-                        ReadWaitMs = source.FfmpegOpenInputTransportCalls.ReadWaitMs,
-                        SeekWaitMs = source.FfmpegOpenInputTransportCalls.SeekWaitMs,
-                        SeekDistanceBytes = source.FfmpegOpenInputTransportCalls.SeekDistanceBytes
-                    },
-                    FfmpegStreamInfoTransportCalls = new PlaybackQualityTransportCallSnapshot
-                    {
-                        Provider = source.FfmpegStreamInfoTransportCalls.Provider,
-                        EvidenceAvailable = source.FfmpegStreamInfoTransportCalls.EvidenceAvailable,
-                        ReadCalls = source.FfmpegStreamInfoTransportCalls.ReadCalls,
-                        SeekCalls = source.FfmpegStreamInfoTransportCalls.SeekCalls,
-                        ReadWaitMs = source.FfmpegStreamInfoTransportCalls.ReadWaitMs,
-                        SeekWaitMs = source.FfmpegStreamInfoTransportCalls.SeekWaitMs,
-                        SeekDistanceBytes = source.FfmpegStreamInfoTransportCalls.SeekDistanceBytes
-                    },
-                    NativeStartupSeekTransportCalls = new PlaybackQualityTransportCallSnapshot
-                    {
-                        Provider = source.NativeStartupSeekTransportCalls.Provider,
-                        EvidenceAvailable = source.NativeStartupSeekTransportCalls.EvidenceAvailable,
-                        ReadCalls = source.NativeStartupSeekTransportCalls.ReadCalls,
-                        SeekCalls = source.NativeStartupSeekTransportCalls.SeekCalls,
-                        ReadWaitMs = source.NativeStartupSeekTransportCalls.ReadWaitMs,
-                        SeekWaitMs = source.NativeStartupSeekTransportCalls.SeekWaitMs,
-                        SeekDistanceBytes = source.NativeStartupSeekTransportCalls.SeekDistanceBytes
-                    },
-                    NativeFirstFrameTransportCalls = new PlaybackQualityTransportCallSnapshot
-                    {
-                        Provider = source.NativeFirstFrameTransportCalls.Provider,
-                        EvidenceAvailable = source.NativeFirstFrameTransportCalls.EvidenceAvailable,
-                        ReadCalls = source.NativeFirstFrameTransportCalls.ReadCalls,
-                        SeekCalls = source.NativeFirstFrameTransportCalls.SeekCalls,
-                        ReadWaitMs = source.NativeFirstFrameTransportCalls.ReadWaitMs,
-                        SeekWaitMs = source.NativeFirstFrameTransportCalls.SeekWaitMs,
-                        SeekDistanceBytes = source.NativeFirstFrameTransportCalls.SeekDistanceBytes
-                    },
-                    NativeStartupSeekDurationMs = source.NativeStartupSeekDurationMs,
-                    NativeFirstFrameDurationMs = source.NativeFirstFrameDurationMs,
-                    NativeFirstFrameDemuxReadDurationMs = source.NativeFirstFrameDemuxReadDurationMs,
-                    NativeFirstFramePresentDurationMs = source.NativeFirstFramePresentDurationMs,
-                    NativeFirstFrameDemuxPacketCount = source.NativeFirstFrameDemuxPacketCount,
-                    NativeFirstFrameDemuxBytes = source.NativeFirstFrameDemuxBytes,
-                    PlaybackDemuxReadDurationMs = source.PlaybackDemuxReadDurationMs,
-                    PlaybackDemuxPacketCount = source.PlaybackDemuxPacketCount,
-                    PlaybackDemuxBytes = source.PlaybackDemuxBytes,
-                    PlaybackTransportCalls = new PlaybackQualityTransportCallSnapshot
-                    {
-                        Provider = source.PlaybackTransportCalls.Provider,
-                        EvidenceAvailable = source.PlaybackTransportCalls.EvidenceAvailable,
-                        ReadCalls = source.PlaybackTransportCalls.ReadCalls,
-                        SeekCalls = source.PlaybackTransportCalls.SeekCalls,
-                        ReadWaitMs = source.PlaybackTransportCalls.ReadWaitMs,
-                        SeekWaitMs = source.PlaybackTransportCalls.SeekWaitMs,
-                        SeekDistanceBytes = source.PlaybackTransportCalls.SeekDistanceBytes
-                    },
-                    ReadErrorCount = source.ReadErrorCount,
-                    ReadRetryCount = source.ReadRetryCount,
-                    ReadRecoveryCount = source.ReadRecoveryCount,
-                    MaxConsecutiveReadErrors = source.MaxConsecutiveReadErrors,
-                    LastReadErrorCode = source.LastReadErrorCode,
-                    FatalReadErrorCode = source.FatalReadErrorCode,
-                    LastReadRecoveryDurationMs = source.LastReadRecoveryDurationMs,
-                    ContainerStartTimeTicks = source.ContainerStartTimeTicks,
-                    VideoStreamStartTimeTicks = source.VideoStreamStartTimeTicks,
-                    SeekDemuxTargetTicks = source.SeekDemuxTargetTicks,
-                    FirstPresentedPositionTicks = source.FirstPresentedPositionTicks,
-                    SeekRecoveryDurationMs = source.SeekRecoveryDurationMs,
-                    SeekLockWaitDurationMs = source.SeekLockWaitDurationMs,
-                    SeekExecutionDurationMs = source.SeekExecutionDurationMs,
-                    SeekQuiesceDurationMs = source.SeekQuiesceDurationMs,
-                    SeekReplayPreparationDurationMs = source.SeekReplayPreparationDurationMs,
-                    SeekStateResetDurationMs = source.SeekStateResetDurationMs,
-                    SeekMediaRepositionDurationMs = source.SeekMediaRepositionDurationMs,
-                    SeekDependentDecoderFlushDurationMs = source.SeekDependentDecoderFlushDurationMs,
-                    SeekPrerollRenderDurationMs = source.SeekPrerollRenderDurationMs,
-                    SeekWorkerRestartDurationMs = source.SeekWorkerRestartDurationMs,
-                    SeekPacketCacheEnabled = source.SeekPacketCacheEnabled,
-                    SeekPacketCacheHit = source.SeekPacketCacheHit,
-                    SeekPacketCachePacketCount = source.SeekPacketCachePacketCount,
-                    SeekPacketCacheBytes = source.SeekPacketCacheBytes,
-                    SeekPacketCacheWindowDurationTicks = source.SeekPacketCacheWindowDurationTicks,
-                    SeekFallbackReason = source.SeekFallbackReason,
-                    RenderIntervalMsP05 = source.RenderIntervalMsP05,
-                    RenderIntervalMsP50 = source.RenderIntervalMsP50,
-                    RenderIntervalMsP95 = source.RenderIntervalMsP95,
-                    RenderIntervalMsP99 = source.RenderIntervalMsP99,
-                    MinFrameGapMs = source.MinFrameGapMs,
-                    MaxFrameGapMs = source.MaxFrameGapMs,
-                    RenderIntervalSampleCount = source.RenderIntervalSampleCount,
-                    RenderIntervalOverExpected2MsCount = source.RenderIntervalOverExpected2MsCount,
-                    RenderIntervalOverExpected4MsCount = source.RenderIntervalOverExpected4MsCount,
-                    RenderIntervalUnderExpected2MsCount = source.RenderIntervalUnderExpected2MsCount,
-                    RenderIntervalUnderExpected4MsCount = source.RenderIntervalUnderExpected4MsCount,
-                    RenderIntervalAfterAudioAheadWaitSampleCount = source.RenderIntervalAfterAudioAheadWaitSampleCount,
-                    RenderIntervalAfterAudioAheadWaitMsP95 = source.RenderIntervalAfterAudioAheadWaitMsP95,
-                    RenderIntervalAfterAudioAheadWaitMsP99 = source.RenderIntervalAfterAudioAheadWaitMsP99,
-                    RenderIntervalAfterAudioAheadWaitMsMax = source.RenderIntervalAfterAudioAheadWaitMsMax,
-                    AudioAheadWaitEndToPresentSampleCount = source.AudioAheadWaitEndToPresentSampleCount,
-                    AudioAheadWaitEndToPresentMsP50 = source.AudioAheadWaitEndToPresentMsP50,
-                    AudioAheadWaitEndToPresentMsP95 = source.AudioAheadWaitEndToPresentMsP95,
-                    AudioAheadWaitEndToPresentMsP99 = source.AudioAheadWaitEndToPresentMsP99,
-                    AudioAheadWaitEndToPresentMsMax = source.AudioAheadWaitEndToPresentMsMax,
-                    RenderIntervalAfterNonAudioWaitSampleCount = source.RenderIntervalAfterNonAudioWaitSampleCount,
-                    RenderIntervalAfterNonAudioWaitMsP95 = source.RenderIntervalAfterNonAudioWaitMsP95,
-                    RenderIntervalAfterNonAudioWaitMsP99 = source.RenderIntervalAfterNonAudioWaitMsP99,
-                    RenderIntervalAfterNonAudioWaitMsMax = source.RenderIntervalAfterNonAudioWaitMsMax,
-                    PresentDurationMsP50 = source.PresentDurationMsP50,
-                    PresentDurationMsP95 = source.PresentDurationMsP95,
-                    PresentDurationMsP99 = source.PresentDurationMsP99,
-                    PresentDurationMsMax = source.PresentDurationMsMax,
-                    VideoDecodeDurationMsP50 = source.VideoDecodeDurationMsP50,
-                    VideoDecodeDurationMsP95 = source.VideoDecodeDurationMsP95,
-                    VideoDecodeDurationMsP99 = source.VideoDecodeDurationMsP99,
-                    VideoDecodeDurationMsMax = source.VideoDecodeDurationMsMax,
-                    VideoDecodeDeviceMode = source.VideoDecodeDeviceMode,
-                    VideoDecodeSynchronizationMode = source.VideoDecodeSynchronizationMode,
-                    VideoDecodeWorkerActive = source.VideoDecodeWorkerActive,
-                    VideoDecodeQueueCapacity = source.VideoDecodeQueueCapacity,
-                    VideoDecodeQueueMaxDepth = source.VideoDecodeQueueMaxDepth,
-                    VideoDecodeQueueProducerWaitCount = source.VideoDecodeQueueProducerWaitCount,
-                    VideoDecodePacketReadDurationMsP50 = source.VideoDecodePacketReadDurationMsP50,
-                    VideoDecodePacketReadDurationMsP95 = source.VideoDecodePacketReadDurationMsP95,
-                    VideoDecodeSendPacketDurationMsP50 = source.VideoDecodeSendPacketDurationMsP50,
-                    VideoDecodeSendPacketDurationMsP95 = source.VideoDecodeSendPacketDurationMsP95,
-                    VideoDecodeReceiveFrameDurationMsP50 = source.VideoDecodeReceiveFrameDurationMsP50,
-                    VideoDecodeReceiveFrameDurationMsP95 = source.VideoDecodeReceiveFrameDurationMsP95,
-                    VideoDecodeFrameMaterializeDurationMsP50 = source.VideoDecodeFrameMaterializeDurationMsP50,
-                    VideoDecodeFrameMaterializeDurationMsP95 = source.VideoDecodeFrameMaterializeDurationMsP95,
-                    VideoRenderDurationMsP50 = source.VideoRenderDurationMsP50,
-                    VideoRenderDurationMsP95 = source.VideoRenderDurationMsP95,
-                    VideoRenderDurationMsP99 = source.VideoRenderDurationMsP99,
-                    VideoRenderDurationMsMax = source.VideoRenderDurationMsMax,
-                    VideoRenderDirectCopyFrameCount = source.VideoRenderDirectCopyFrameCount,
-                    VideoRenderVideoProcessorFrameCount = source.VideoRenderVideoProcessorFrameCount,
-                    VideoRenderBgraFrameCount = source.VideoRenderBgraFrameCount,
-                    VideoRenderPostProcessFrameCount = source.VideoRenderPostProcessFrameCount,
-                    VideoProcessorSetupCpuSampleCount = source.VideoProcessorSetupCpuSampleCount,
-                    VideoProcessorSetupCpuDurationMsP50 = source.VideoProcessorSetupCpuDurationMsP50,
-                    VideoProcessorSetupCpuDurationMsP95 = source.VideoProcessorSetupCpuDurationMsP95,
-                    VideoProcessorSetupCpuDurationMsP99 = source.VideoProcessorSetupCpuDurationMsP99,
-                    VideoProcessorSetupCpuDurationMsMax = source.VideoProcessorSetupCpuDurationMsMax,
-                    VideoProcessorViewTargetCpuSampleCount = source.VideoProcessorViewTargetCpuSampleCount,
-                    VideoProcessorViewTargetCpuDurationMsP50 = source.VideoProcessorViewTargetCpuDurationMsP50,
-                    VideoProcessorViewTargetCpuDurationMsP95 = source.VideoProcessorViewTargetCpuDurationMsP95,
-                    VideoProcessorViewTargetCpuDurationMsP99 = source.VideoProcessorViewTargetCpuDurationMsP99,
-                    VideoProcessorViewTargetCpuDurationMsMax = source.VideoProcessorViewTargetCpuDurationMsMax,
-                    VideoProcessorClearCpuSampleCount = source.VideoProcessorClearCpuSampleCount,
-                    VideoProcessorClearCpuDurationMsP50 = source.VideoProcessorClearCpuDurationMsP50,
-                    VideoProcessorClearCpuDurationMsP95 = source.VideoProcessorClearCpuDurationMsP95,
-                    VideoProcessorClearCpuDurationMsP99 = source.VideoProcessorClearCpuDurationMsP99,
-                    VideoProcessorClearCpuDurationMsMax = source.VideoProcessorClearCpuDurationMsMax,
-                    VideoProcessorBltCpuSampleCount = source.VideoProcessorBltCpuSampleCount,
-                    VideoProcessorBltCpuDurationMsP50 = source.VideoProcessorBltCpuDurationMsP50,
-                    VideoProcessorBltCpuDurationMsP95 = source.VideoProcessorBltCpuDurationMsP95,
-                    VideoProcessorBltCpuDurationMsP99 = source.VideoProcessorBltCpuDurationMsP99,
-                    VideoProcessorBltCpuDurationMsMax = source.VideoProcessorBltCpuDurationMsMax,
-                    VideoProcessorPostProcessCpuSampleCount = source.VideoProcessorPostProcessCpuSampleCount,
-                    VideoProcessorPostProcessCpuDurationMsP50 = source.VideoProcessorPostProcessCpuDurationMsP50,
-                    VideoProcessorPostProcessCpuDurationMsP95 = source.VideoProcessorPostProcessCpuDurationMsP95,
-                    VideoProcessorPostProcessCpuDurationMsP99 = source.VideoProcessorPostProcessCpuDurationMsP99,
-                    VideoProcessorPostProcessCpuDurationMsMax = source.VideoProcessorPostProcessCpuDurationMsMax,
-                    AudioAheadWaitDurationMsP50 = source.AudioAheadWaitDurationMsP50,
-                    AudioAheadWaitDurationMsP95 = source.AudioAheadWaitDurationMsP95,
-                    AudioAheadWaitDurationMsP99 = source.AudioAheadWaitDurationMsP99,
-                    AudioAheadWaitDurationMsMax = source.AudioAheadWaitDurationMsMax,
-                    AudioAheadWaitTargetMsP50 = source.AudioAheadWaitTargetMsP50,
-                    AudioAheadWaitTargetMsP95 = source.AudioAheadWaitTargetMsP95,
-                    AudioAheadWaitTargetMsP99 = source.AudioAheadWaitTargetMsP99,
-                    AudioAheadWaitTargetMsMax = source.AudioAheadWaitTargetMsMax,
-                    AudioAheadWaitOversleepMsP50 = source.AudioAheadWaitOversleepMsP50,
-                    AudioAheadWaitOversleepMsP95 = source.AudioAheadWaitOversleepMsP95,
-                    AudioAheadWaitOversleepMsP99 = source.AudioAheadWaitOversleepMsP99,
-                    AudioAheadWaitOversleepMsMax = source.AudioAheadWaitOversleepMsMax,
-                    AudioAheadWaitFinalDeltaAbsMsP50 = source.AudioAheadWaitFinalDeltaAbsMsP50,
-                    AudioAheadWaitFinalDeltaAbsMsP95 = source.AudioAheadWaitFinalDeltaAbsMsP95,
-                    AudioAheadWaitFinalDeltaAbsMsP99 = source.AudioAheadWaitFinalDeltaAbsMsP99,
-                    AudioAheadWaitFinalDeltaAbsMsMax = source.AudioAheadWaitFinalDeltaAbsMsMax,
-                    AudioAheadWaitEpisodeCount = source.AudioAheadWaitEpisodeCount,
-                    AudioAheadWaitPassesPerEpisodeP50 = source.AudioAheadWaitPassesPerEpisodeP50,
-                    AudioAheadWaitPassesPerEpisodeP95 = source.AudioAheadWaitPassesPerEpisodeP95,
-                    AudioAheadWaitPassesPerEpisodeP99 = source.AudioAheadWaitPassesPerEpisodeP99,
-                    AudioAheadWaitPassesPerEpisodeMax = source.AudioAheadWaitPassesPerEpisodeMax,
-                    AudioAheadWaitPassDurationMsP50 = source.AudioAheadWaitPassDurationMsP50,
-                    AudioAheadWaitPassDurationMsP95 = source.AudioAheadWaitPassDurationMsP95,
-                    AudioAheadWaitPassDurationMsP99 = source.AudioAheadWaitPassDurationMsP99,
-                    AudioAheadWaitPassDurationMsMax = source.AudioAheadWaitPassDurationMsMax,
-                    AudioAheadWaitPassTargetMsP50 = source.AudioAheadWaitPassTargetMsP50,
-                    AudioAheadWaitPassTargetMsP95 = source.AudioAheadWaitPassTargetMsP95,
-                    AudioAheadWaitPassTargetMsP99 = source.AudioAheadWaitPassTargetMsP99,
-                    AudioAheadWaitPassTargetMsMax = source.AudioAheadWaitPassTargetMsMax,
-                    AudioAheadWaitPassOversleepMsP50 = source.AudioAheadWaitPassOversleepMsP50,
-                    AudioAheadWaitPassOversleepMsP95 = source.AudioAheadWaitPassOversleepMsP95,
-                    AudioAheadWaitPassOversleepMsP99 = source.AudioAheadWaitPassOversleepMsP99,
-                    AudioAheadWaitPassOversleepMsMax = source.AudioAheadWaitPassOversleepMsMax,
-                    FramePacingSourceFrameRate = source.FramePacingSourceFrameRate,
-                    LateFrameDropToleranceMs = source.LateFrameDropToleranceMs,
-                    AudioVideoDriftMsP50 = source.AudioVideoDriftMsP50,
-                    AudioVideoDriftMsP95 = source.AudioVideoDriftMsP95,
-                    AudioVideoDriftMsP99 = source.AudioVideoDriftMsP99,
-                    AudioVideoDriftMsMax = source.AudioVideoDriftMsMax,
-                    LastInteractionScenario = source.LastInteractionScenario,
-                    LastInteractionSequence = source.LastInteractionSequence,
-                    LastInteractionLockWaitDurationMs = source.LastInteractionLockWaitDurationMs,
-                    LastInteractionExecutionDurationMs = source.LastInteractionExecutionDurationMs,
-                    LastInteractionQuiesceDurationMs = source.LastInteractionQuiesceDurationMs,
-                    LastInteractionSeekDurationMs = source.LastInteractionSeekDurationMs,
-                    LastInteractionDecoderOpenDurationMs = source.LastInteractionDecoderOpenDurationMs,
-                    LastInteractionRendererOpenDurationMs = source.LastInteractionRendererOpenDurationMs,
-                    LastInteractionPacketCacheHit = source.LastInteractionPacketCacheHit,
-                    LastInteractionPacketCacheEnabled = source.LastInteractionPacketCacheEnabled,
-                    LastInteractionPacketCachePacketCount = source.LastInteractionPacketCachePacketCount,
-                    LastInteractionPacketCacheBytes = source.LastInteractionPacketCacheBytes,
-                    LastInteractionPacketCacheWindowDurationTicks = source.LastInteractionPacketCacheWindowDurationTicks
-                };
-            }
-        }
-
-        private static async Task<string> WriteQualityRunReportAsync(
-            string runId,
-            PlaybackQualityRunResult result)
-        {
-            var reportRelativePath = PlaybackQualityCapturedReportPath.GetReportRelativePath(runId);
-            var qualityRunFolder = await ApplicationData.Current.LocalFolder.CreateFolderAsync(
-                "quality-run",
-                CreationCollisionOption.OpenIfExists);
-            var capturedFolder = await qualityRunFolder.CreateFolderAsync(
-                "captured",
-                CreationCollisionOption.OpenIfExists);
-            var folder = await EnsureQualityRunFolderPathAsync(capturedFolder, reportRelativePath);
-            var fileName = GetQualityRunFileName(reportRelativePath);
-            var file = await folder.CreateFileAsync(
-                fileName,
-                CreationCollisionOption.ReplaceExisting);
-
-            await FileIO.WriteTextAsync(file, PlaybackQualityReportSerializer.Serialize(result));
-            return "quality-run/captured/" + reportRelativePath;
-        }
-
-        private async Task WriteQualityRunErrorReportAsync(Exception exception)
-        {
-            var request = _launchRequest;
-            if (request == null || !request.IsQualityRun)
-            {
-                return;
-            }
-
-            try
-            {
-                var referenceCase = PlaybackQualityCaptureReferenceCaseFactory.Create(
-                    request.QualityRunId,
-                    request.ItemId,
-                    request.MediaSourceId,
-                    request.StartPositionTicks,
-                    request.ForceSdrOutput,
-                    request.QualityExpected,
-                    request.QualityScenario,
-                    seekTargetPositionTicks: request.QualitySeekTargetPositionTicks,
-                    uri: request.QualitySourceLocator);
-                var result = PlaybackQualityRuntimeEvidenceCollector.ComposeErrorRunResult(
-                    referenceCase,
-                    new PlaybackQualityError
-                    {
-                        Code = "app-hosted-quality-run.playback-command-failed",
-                        Message = exception.Message ?? "",
-                        Operation = "quality-run-open",
-                        ExceptionType = exception.GetType().FullName ?? exception.GetType().Name,
-                        FailureClass = "needs human confirmation",
-                        FailureArea = "error-handling",
-                        IsTerminal = true,
-                        IsRetriable = false
-                    },
-                    new PlaybackQualityEnvironment
-                    {
-                        CollectorVersion = "app-hosted-quality-run-v0.1",
-                        PlayerCoreVersion = "NoiraPlayer.Core",
-                        SourceRevision = request.QualitySourceRevision,
-                        BuildConfiguration = "Debug"
-                    },
-                    CreateAppHostedExecutionEvidence(
-                        referenceCase,
-                        request.QualityCommandReceivedAtUtc,
-                        PlaybackQualityExecutionStatus.Failed,
-                        _orchestrator.CurrentDescriptor != null,
-                        request.QualityRunDurationSeconds * 1000.0,
-                        observedSampleWallClockDurationMs: 0,
-                        metricsProvider: null));
-                var relativePath = await WriteQualityRunReportAsync(request.QualityRunId, result);
-                await WriteQualityRunCommandResultAsync("capture-error", relativePath);
-            }
-            catch (Exception writeException)
-            {
-                await PlaybackDiagnosticsLog.WriteLineAsync(
-                    "QualityRun error report exception " +
-                    writeException.GetType().FullName +
-                    " " +
-                    writeException.Message);
-            }
-        }
-
-        private static PlaybackQualityExecutionEvidence CreateAppHostedExecutionEvidence(
-            PlaybackQualityReferenceCase referenceCase,
-            DateTimeOffset startedAt,
-            string status,
-            bool sourceOpened,
-            double requestedSampleDurationMs,
-            double observedSampleWallClockDurationMs,
-            IPlaybackQualityMetricsProvider? metricsProvider)
-        {
-            var decodedVideoFrames = 0UL;
-            var renderedVideoFrames = 0UL;
-            if (metricsProvider != null &&
-                metricsProvider.TryGetQualityMetrics(out var metrics) &&
-                metrics != null)
-            {
-                decodedVideoFrames = metrics.DecodedVideoFrames;
-                renderedVideoFrames = metrics.RenderedVideoFrames;
-            }
-
-            var decoderOpened = decodedVideoFrames > 0;
-            var playbackSampleObserved = decoderOpened && renderedVideoFrames > 0;
-            var locatorHash = PlaybackQualitySourceFingerprint.Compute(referenceCase.Uri);
-            var sourceOpenAttempted =
-                status == PlaybackQualityExecutionStatus.Completed || sourceOpened;
-
-            return new PlaybackQualityExecutionEvidence
-            {
-                AttemptId = Guid.NewGuid().ToString("N"),
-                Runner = "app-hosted",
-                Scenario = referenceCase.ExecutionRequirement.Scenario,
-                EvidenceLevel = PlaybackQualityEvidenceLevel.AppHosted,
-                Status = status,
-                SourceLocatorHash = locatorHash,
-                OpenedSourceHash = "",
-                StartedAtUtc = startedAt.ToString("O"),
-                DurationMs = Math.Max(0, (DateTimeOffset.UtcNow - startedAt).TotalMilliseconds),
-                RequestedSampleDurationMs = requestedSampleDurationMs,
-                ObservedSampleWallClockDurationMs = observedSampleWallClockDurationMs,
-                SourceOpenAttempted = sourceOpenAttempted,
-                SourceOpened = sourceOpened,
-                NativeGraphOpened = sourceOpened,
-                DemuxStarted = sourceOpened,
-                DecoderOpened = decoderOpened,
-                PlaybackSampleObserved = playbackSampleObserved
-            };
-        }
-
-        private static async Task<StorageFolder> EnsureQualityRunFolderPathAsync(
-            StorageFolder root,
-            string relativePath)
-        {
-            var folder = root;
-            var segments = relativePath.Split('/');
-            for (var index = 0; index < segments.Length - 1; index++)
-            {
-                folder = await folder.CreateFolderAsync(
-                    segments[index],
-                    CreationCollisionOption.OpenIfExists);
-            }
-
-            return folder;
-        }
-
-        private static string GetQualityRunFileName(string relativePath)
-        {
-            var segments = relativePath.Split('/');
-            return segments[segments.Length - 1];
-        }
-
-        private static async Task WriteQualityRunCommandResultAsync(
-            string status,
-            string detail)
-        {
-            try
-            {
-                var file = await ApplicationData.Current.LocalFolder.CreateFileAsync(
-                    "dev-command-result.txt",
-                    CreationCollisionOption.ReplaceExisting);
-                await FileIO.WriteTextAsync(file, status + Environment.NewLine + (detail ?? ""));
-            }
-            catch
-            {
-            }
         }
 
         #endif
@@ -3857,7 +2561,8 @@ namespace NoiraPlayer.App.Views
                 await PlaybackDiagnosticsLog.WriteLineAsync("Playback command exception " + ex.GetType().FullName);
 #if DEBUG
                 HarnessSession.Mark("command-failed " + ex.GetType().Name + " " + ex.HResult.ToString("X8"));
-                await WriteQualityRunErrorReportAsync(ex);
+                if (_launchRequest is DebugQualityLaunchRequest quality)
+                    await CreateQualityCapture(quality).WriteQualityRunErrorReportAsync(ex);
 #endif
                 if (_leaving) return;
                 _hasPlaybackContext = _orchestrator.CurrentDescriptor != null;
@@ -3893,15 +2598,14 @@ namespace NoiraPlayer.App.Views
                 return request.ItemId;
             }
 
-            if (!string.IsNullOrWhiteSpace(request.QualityRunId))
-            {
-                return request.QualityRunId;
-            }
-
+#if DEBUG
+            if (request is DebugQualityLaunchRequest quality) return quality.QualityRunId;
+#endif
             return AppLanguage.Text("直连播放", "Direct Stream");
         }
 
-        private static string GetDirectStreamQualityRunItemId(PlaybackLaunchRequest request)
+#if DEBUG
+        private static string GetDirectStreamQualityRunItemId(DebugQualityLaunchRequest request)
         {
             if (!string.IsNullOrWhiteSpace(request.ItemId))
             {
@@ -3916,7 +2620,7 @@ namespace NoiraPlayer.App.Views
             return DemoItemId;
         }
 
-        private static EmbyMediaSource CreateDirectStreamQualityRunSource(PlaybackLaunchRequest request)
+        private static EmbyMediaSource CreateDirectStreamQualityRunSource(DebugQualityLaunchRequest request)
         {
             var expected = request.QualityExpected;
             var frameRate = expected != null && expected.FrameRate > 0
@@ -4011,6 +2715,7 @@ namespace NoiraPlayer.App.Views
             return HdrPlaybackKind.Sdr;
         }
 
+#endif
         private EmbyMediaSource CreateManualSource()
         {
             var source = new EmbyMediaSource

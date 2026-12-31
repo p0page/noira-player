@@ -117,7 +117,7 @@ public sealed class PlaybackQualityReportAnalyzerTests
 
         var analysis = PlaybackQualityReportAnalyzer.Analyze(report);
 
-        Assert.Equal(7, PlaybackQualityReportAnalyzer.CurrentAnalyzerVersion);
+        Assert.Equal(8, PlaybackQualityReportAnalyzer.CurrentAnalyzerVersion);
         Assert.Equal(PlaybackQualityReportAnalyzer.CurrentAnalyzerVersion, analysis.AnalyzerVersion);
     }
 
@@ -378,7 +378,7 @@ public sealed class PlaybackQualityReportAnalyzerTests
             hint.FailureArea == "frame-pacing" &&
             hint.CodeTargets.Contains("src/NoiraPlayer.Native/Media/FramePacing.h") &&
             hint.CodeTargets.Contains("src/NoiraPlayer.Native/Media/PlaybackGraph.cpp") &&
-            hint.CodeTargets.Contains("src/NoiraPlayer.Core/PlaybackQuality/PlaybackRefreshRatePolicy.cs") &&
+            hint.CodeTargets.Contains("src/NoiraPlayer.Quality/PlaybackQuality/PlaybackRefreshRatePolicy.cs") &&
             hint.Signals.Contains("timing.maxFrameGapMs"));
     }
 
@@ -567,7 +567,7 @@ public sealed class PlaybackQualityReportAnalyzerTests
             hint.FailureArea == "frame-pacing");
         Assert.Contains(analysis.InvestigationHints, hint =>
             hint.FailureArea == "evidence-collection" &&
-            hint.CodeTargets.Contains("src/NoiraPlayer.Core/PlaybackQuality/PlaybackQualityReportMapper.cs") &&
+            hint.CodeTargets.Contains("src/NoiraPlayer.Quality/PlaybackQuality/PlaybackQualityReportMapper.cs") &&
             hint.Signals.Contains("colorPipeline.dxgiInput"));
     }
 
@@ -752,7 +752,8 @@ public sealed class PlaybackQualityReportAnalyzerTests
             Timing = new PlaybackQualityTiming
             {
                 RenderedVideoFrames = 96,
-                DroppedVideoFrames = 24
+                DroppedVideoFrames = 24,
+                SeekPrerollDroppedFrames = 0
             },
             Source = new PlaybackQualitySource
             {
@@ -1904,6 +1905,7 @@ public sealed class PlaybackQualityReportAnalyzerTests
         var frameDurationMs = 1000.0 / 23.976;
         report.Timing.RenderedVideoFrames = 240;
         report.Timing.DroppedVideoFrames = 6;
+        report.Timing.SeekPrerollDroppedFrames = 0;
         report.Timing.ExpectedFrameDurationMs = frameDurationMs;
         report.Timing.RenderIntervalMsP95 = frameDurationMs * 1.5;
         report.Timing.RenderIntervalMsP99 = frameDurationMs * 2.5;
@@ -1917,7 +1919,7 @@ public sealed class PlaybackQualityReportAnalyzerTests
         Assert.Equal(1.5, analysis.FramePacing.RenderIntervalP95FrameRatio, precision: 3);
         Assert.Equal(2.5, analysis.FramePacing.RenderIntervalP99FrameRatio, precision: 3);
         Assert.Equal(4.0, analysis.FramePacing.MaxFrameGapFrameRatio, precision: 3);
-        Assert.Equal(2.439, analysis.FramePacing.DroppedVideoFramePercent, precision: 3);
+        Assert.Equal(2.439, analysis.FramePacing.DroppedVideoFramePercent!.Value, precision: 3);
         Assert.Equal(frameDurationMs * 2.5, analysis.FramePacing.LateFrameDropToleranceMs, precision: 3);
         Assert.Equal(2.5, analysis.FramePacing.LateFrameDropToleranceFrameRatio, precision: 3);
         Assert.Contains("timing.framePacingSourceFrameRate", analysis.EvidenceSignals);
@@ -2366,7 +2368,7 @@ public sealed class PlaybackQualityReportAnalyzerTests
         Assert.Contains(analysis.InvestigationHints, hint =>
             hint.FailureArea == "frame-pacing" &&
             hint.SuggestedAction.Contains("Collect a longer rendered-frame sample") &&
-            hint.CodeTargets.Contains("src/NoiraPlayer.Core/PlaybackQuality/PlaybackQualityReportComposer.cs") &&
+            hint.CodeTargets.Contains("src/NoiraPlayer.Quality/PlaybackQuality/PlaybackQualityReportComposer.cs") &&
             hint.CodeTargets.Contains("src/NoiraPlayer.Native/NativePlaybackQualityMetrics.cpp") &&
             hint.CodeTargets.Contains("src/NoiraPlayer.Native/Media/PlaybackGraph.cpp") &&
             hint.Signals.Contains("timing.renderedVideoFrames") &&

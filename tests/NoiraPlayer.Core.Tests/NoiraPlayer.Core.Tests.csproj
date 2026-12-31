@@ -11,12 +11,15 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Remove="RouteProbe/**/*.cs" />
+    <Compile Include="../../src/NoiraPlayer.App/Navigation/DebugQualityLaunchRequest.cs" Link="Navigation/DebugQualityLaunchRequest.cs" />
+    <Compile Include="../../src/NoiraPlayer.App/Playback/DebugQualityCapture.cs" Link="Playback/DebugQualityCapture.cs" />
     <Compile Include="..\..\src\NoiraPlayer.App\Services\PlaybackEvents.cs" Link="Services\PlaybackEvents.cs" />
     <Compile Include="RouteProbe/Platform.cs" Link="Storage/RouteProbePlatform.cs" />
     <Compile Include="..\..\src\NoiraPlayer.App\Navigation\PlaybackLaunchRequest.cs" Link="Navigation\PlaybackLaunchRequest.cs" />
     <Compile Include="..\..\src\NoiraPlayer.App\Playback\PlaybackReportQueue.cs" Link="Playback\PlaybackReportQueue.cs" />
     <Compile Include="..\..\src\NoiraPlayer.App\Playback\PlaybackSessionCoordinator.cs" Link="Playback\PlaybackSessionCoordinator.cs" />
     <ProjectReference Include="..\..\src\NoiraPlayer.Core\NoiraPlayer.Core.csproj" />
+    <ProjectReference Include="..\..\src\NoiraPlayer.Quality\NoiraPlayer.Quality.csproj" />
     <Compile Include="..\..\src\NoiraPlayer.App\Web\WebHostInputMessageSerializer.cs" Link="Input\WebHostInputMessageSerializer.cs" />
     <Compile Include="..\..\src\NoiraPlayer.App\Web\WebInputSession.cs" Link="Input\WebInputSession.cs" />
     <Compile Include="..\..\src\NoiraPlayer.App\Web\WebHostControlMessage.cs" Link="Input\WebHostControlMessage.cs" />

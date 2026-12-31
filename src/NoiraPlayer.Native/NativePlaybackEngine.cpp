@@ -165,6 +165,14 @@ namespace winrt::NoiraPlayer::Native::implementation
         return m_graph ? m_graph->CurrentPositionTicks() : m_positionTicks;
     }
 
+    bool NativePlaybackEngine::TryGetSelectedSubtitle(int32_t& streamIndex) const
+    {
+        streamIndex = -1;
+        if (!m_graph) return false;
+        streamIndex = m_graph->SelectedSubtitleStreamIndex().value_or(-1);
+        return true;
+    }
+
     int64_t NativePlaybackEngine::DurationTicks() const
     {
         return m_graph ? m_graph->DurationTicks() : 0;

@@ -4,6 +4,17 @@
 
 在仓库根目录打开 PowerShell。整体验收只看[统一 Harness](../../tools/harness/README.md) 的本轮结果。本文后续的 CLI、旧报告比较和 App 专项采集只用于定位，不是另一条验收或自动更新基线的路径。
 
+## 工程依赖
+
+正式播放只在 `NoiraPlayer.Core` 中保留轻量指标接口和快照。字幕状态由后端直接确认。未知时保留请求，确认关闭时清除选轨。开启或关闭采样不影响选轨。
+
+[NoiraPlayer.Quality](../../src/NoiraPlayer.Quality/NoiraPlayer.Quality.csproj) 引用 Core，提供报告分析、场景、比较和开发命令。CLI、Headless、Runner 和测试引用该项目。应用仅在 Debug 引用它。[调试采集](../../src/NoiraPlayer.App/Playback/DebugQualityCapture.cs) 在播放停止前冻结样本，[存储适配器](../../src/NoiraPlayer.App/Playback/DebugQualityOutput.cs) 负责将报告写入应用目录。调试命令和指标对比测试可单独执行。
+
+```sh
+dotnet test tests/NoiraPlayer.Core.Tests -c Debug --filter FullyQualifiedName~PlaybackQuality
+dotnet test tests/NoiraPlayer.Core.Tests -c Release
+```
+
 ## 日常回归
 
 ```powershell

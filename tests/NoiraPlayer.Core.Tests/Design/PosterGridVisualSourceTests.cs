@@ -65,7 +65,8 @@ public sealed class PosterGridVisualSourceTests
     [Fact]
     public void Development_Routes_Do_Not_Include_Deterministic_Movies_Route()
     {
-        var navigationSource = ReadCoreSource("Diagnostics", "DevelopmentNavigationCommand.cs");
+        var navigationSource = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src", "NoiraPlayer.Quality",
+            "Diagnostics", "DevelopmentNavigationCommand.cs"));
         var mainPageSource = ReadAppSource("MainPage.xaml.cs");
 
         Assert.DoesNotContain("movies-fixture", navigationSource);

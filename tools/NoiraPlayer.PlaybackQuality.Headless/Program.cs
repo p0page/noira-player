@@ -277,6 +277,9 @@ internal static class NativeHeadlessHarness
                 PreSeekDroppedVideoFrames = helper.Seek.Attempted
                     ? helper.Seek.PreSeekDroppedVideoFrames
                     : null,
+                PreSeekPrerollDroppedFrames = helper.Seek.Attempted
+                    ? helper.Seek.PreSeekPrerollDroppedFrames
+                    : null,
                 SeekPositionErrorMs = helper.Seek.Attempted && helper.Seek.ActualPositionTicks.HasValue
                     ? Math.Abs(helper.Seek.ActualPositionTicks.Value - helper.Seek.TargetPositionTicks) / 10000.0
                     : null,
@@ -1872,6 +1875,7 @@ internal static class NativeHeadlessHarness
             !TryGetAttempted(values, "seekResetRuntimeMetrics", out var resetRuntimeMetrics, out error) ||
             !TryGetRequiredUInt64(values, "preSeekRenderedVideoFrames", out var preSeekRenderedVideoFrames, out error) ||
             !TryGetRequiredUInt64(values, "preSeekDroppedVideoFrames", out var preSeekDroppedVideoFrames, out error) ||
+            !TryGetRequiredUInt64(values, "preSeekPrerollDroppedFrames", out var preSeekPrerollDroppedFrames, out error) ||
             !TryGetRequiredNonNegativeDouble(values, "seekOperationDurationMs", out var operationDurationMs, out error) ||
             !TryGetRequiredNonNegativeDouble(values, "seekRecoveryDurationMs", out var recoveryDurationMs, out error) ||
             !TryGetRequiredNonNegativeDouble(values, "seekLockWaitDurationMs", out var lockWaitDurationMs, out error) ||
@@ -1926,6 +1930,7 @@ internal static class NativeHeadlessHarness
         outcome.ResetRuntimeMetrics = resetRuntimeMetrics;
         outcome.PreSeekRenderedVideoFrames = preSeekRenderedVideoFrames;
         outcome.PreSeekDroppedVideoFrames = preSeekDroppedVideoFrames;
+        outcome.PreSeekPrerollDroppedFrames = preSeekPrerollDroppedFrames;
         outcome.OperationDurationMs = operationDurationMs;
         outcome.RecoveryDurationMs = recoveryDurationMs;
         outcome.LockWaitDurationMs = lockWaitDurationMs;
@@ -3304,6 +3309,7 @@ internal sealed class NativeHeadlessSeekOutcome
     public ulong PreSeekRenderedVideoFrames { get; set; }
 
     public ulong PreSeekDroppedVideoFrames { get; set; }
+    public ulong PreSeekPrerollDroppedFrames { get; set; }
 
     public double OperationDurationMs { get; set; }
 

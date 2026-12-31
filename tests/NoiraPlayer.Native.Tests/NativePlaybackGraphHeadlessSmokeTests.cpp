@@ -176,6 +176,7 @@ namespace
         bool ResetRuntimeMetrics{false};
         uint64_t PreSeekRenderedVideoFrames{0};
         uint64_t PreSeekDroppedVideoFrames{0};
+        uint64_t PreSeekPrerollDroppedFrames{0};
         double OperationDurationMs{0.0};
         double RecoveryDurationMs{0.0};
         PlaybackGraphSeekTiming Timing;
@@ -658,13 +659,13 @@ int wmain(int argc, wchar_t** argv)
                 // The graph lock can be held across a read. Keep that blind interval
                 // explicit, and emit one line atomically alongside read-ahead traces.
                 auto ms = [](auto elapsed) { return std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count(); };
-                std::fprintf(stderr, "labSample %lld %llu %llu %lld %lld %u %llu %llu %llu %llu %g %lld %llu %.3f\n",
+                // Keep the existing raw columns and append preroll from this same snapshot.
+                std::fprintf(stderr, "labSample %lld %llu %llu %lld %lld %u %llu %llu %llu %llu %g %lld %llu %.3f %llu\n",
                     ms(now - sampleStartedAt), metrics.RenderedVideoFrames, metrics.DroppedVideoFrames,
                     metrics.VideoPositionTicks, metrics.AudioClockTicks, static_cast<unsigned>(metrics.QueuedAudioBuffers),
                     metrics.VideoStarvedPasses, metrics.AudioStarvedPasses, metrics.ReadRetryCount,
                     metrics.ReadRecoveryCount, metrics.MaxFrameGapMs, ms(now - before),
-                    metrics.PlaybackDemuxBytes, metrics.PlaybackTransportCalls.ReadWaitMs);
-                // Keep the existing labSample columns and raw clocks unchanged.
+                    metrics.PlaybackDemuxBytes, metrics.PlaybackTransportCalls.ReadWaitMs, metrics.SeekPrerollDroppedFrames);
                 if (options.AudioDelayMs)
                     std::fprintf(stderr, "labDelay %lld %lld\n", ms(now - sampleStartedAt), metrics.AppliedAudioDelayTicks);
                 auto const& p = metrics.Presentation;
@@ -857,6 +858,12 @@ int wmain(int argc, wchar_t** argv)
                 auto const tail = graph.QualityMetricsSnapshot();
                 std::fprintf(stderr, "switchTail %lld %lld %lld\n", tail.AppliedAudioDelayTicks,
                     tail.AudioClockTicks, tail.VideoPositionTicks);
+                if (tail.SeekPrerollDroppedFrames > tail.DroppedVideoFrames)
+                {
+                    graph.Stop();
+                    std::cerr << "Invalid switch drop counters" << std::endl;
+                    return 2;
+                }
                 std::cout << "firstAudioDeltaTicks=" << first.AudioClockTicks - before.AudioClockTicks
                     << " dropped=" << tail.DroppedVideoFrames - tail.SeekPrerollDroppedFrames << " ";
             }
@@ -1040,6 +1047,7 @@ int wmain(int argc, wchar_t** argv)
             seek.ResetRuntimeMetrics = true;
             seek.PreSeekRenderedVideoFrames = playbackSnapshot.RenderedVideoFrames;
             seek.PreSeekDroppedVideoFrames = playbackSnapshot.DroppedVideoFrames;
+            seek.PreSeekPrerollDroppedFrames = playbackSnapshot.SeekPrerollDroppedFrames;
             auto const seekStartedAt = std::chrono::steady_clock::now();
             try
             {
@@ -1264,6 +1272,7 @@ int wmain(int argc, wchar_t** argv)
             << " seekResetRuntimeMetrics=" << (seek.ResetRuntimeMetrics ? 1 : 0)
             << " preSeekRenderedVideoFrames=" << seek.PreSeekRenderedVideoFrames
             << " preSeekDroppedVideoFrames=" << seek.PreSeekDroppedVideoFrames
+            << " preSeekPrerollDroppedFrames=" << seek.PreSeekPrerollDroppedFrames
             << " nativeGraphOpenDurationMs=" << playbackSnapshot.NativeGraphOpenDurationMs
             << " ffmpegOpenInputDurationMs=" << playbackSnapshot.FfmpegOpenInputDurationMs
             << " ffmpegStreamInfoDurationMs=" << playbackSnapshot.FfmpegStreamInfoDurationMs

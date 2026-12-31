@@ -222,6 +222,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
         public bool? SeekResetRuntimeMetrics { get; set; }
         public ulong? PreSeekRenderedVideoFrames { get; set; }
         public ulong? PreSeekDroppedVideoFrames { get; set; }
+        public ulong? PreSeekPrerollDroppedFrames { get; set; }
         public double? SeekPositionErrorMs { get; set; }
         public double? SeekOperationDurationMs { get; set; }
         public double? SeekRecoveryDurationMs { get; set; }
@@ -310,8 +311,12 @@ namespace NoiraPlayer.Core.PlaybackQuality
         public ulong HardwareDecodedVideoFrames { get; set; }
         public ulong SoftwareDecodedVideoFrames { get; set; }
         public ulong RenderedVideoFrames { get; set; }
-        public ulong DroppedVideoFrames { get; set; }
-        public ulong SeekPrerollDroppedFrames { get; set; }
+        // A single native snapshot since open or the last counter reset. Do not
+        // trust a previously exported derived value or default absent inputs to zero.
+        public ulong? DroppedVideoFrames { get; set; }
+        public ulong? SeekPrerollDroppedFrames { get; set; }
+        public ulong? NonPrerollDroppedFrames =>
+            PlaybackQualitySampleWindowPolicy.NonPrerollDrops(DroppedVideoFrames, SeekPrerollDroppedFrames);
         public ulong VideoAheadWaitCount { get; set; }
         public ulong AudioAheadWaitCount { get; set; }
         public ulong VideoClockWaitCount { get; set; }

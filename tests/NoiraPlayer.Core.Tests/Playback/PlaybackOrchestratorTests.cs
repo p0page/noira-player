@@ -130,7 +130,7 @@ public sealed class PlaybackOrchestratorTests
         var states = new List<PlaybackState>();
         player.StateChanged += (_, e) => states.Add(e.State);
         var source = Source("cut", Stream(12, EmbyStreamKind.Subtitle));
-        backend.DuringMetrics = () => backend.RaiseStateChanged(terminal);
+        backend.DuringSelection = () => backend.RaiseStateChanged(terminal);
         await player.StartAsync("item", [source], 0, "cut", subtitleStreamIndex: 12);
 
         Assert.Equal(terminal, player.State);
@@ -139,7 +139,7 @@ public sealed class PlaybackOrchestratorTests
         Assert.Equal(terminal, states[^1]);
         Assert.DoesNotContain(PlaybackState.Playing, states);
 
-        backend.DuringMetrics = null;
+        backend.DuringSelection = null;
         await player.StartAsync("item", [source], 321, "cut", subtitleStreamIndex: 12);
         Assert.Equal(PlaybackState.Playing, player.State);
         Assert.Equal(321, player.CurrentDescriptor!.StartPositionTicks);
@@ -1433,7 +1433,44 @@ public sealed class PlaybackOrchestratorTests
         return Assert.IsType<long>(property.GetValue(orchestrator));
     }
 
-    private sealed class RecordingPlaybackBackend : IPlaybackBackend, IPlaybackQualityMetricsProvider
+    [Theory]
+    [InlineData(true, 12, 12)]
+    [InlineData(true, 7, 7)]
+    [InlineData(true, null, null)]
+    [InlineData(false, null, 12)]
+    public async Task Subtitle_state_is_independent_of_diagnostics(bool known, int? actual, int? expected)
+    {
+        foreach (var backend in new RecordingPlaybackBackend[] {
+            new RecordingPlaybackBackend(), new DiagnosticBackend(), new DiagnosticBackend { Available = true } })
+        {
+            backend.Known = known;
+            backend.Selected = actual;
+            var player = new PlaybackOrchestrator(backend);
+            var source = Source("cut", Stream(12, EmbyStreamKind.Subtitle), Stream(7, EmbyStreamKind.Subtitle));
+            await player.StartAsync("item", [source], 0, "cut", subtitleStreamIndex: 12);
+            var descriptor = player.CurrentDescriptor!;
+            var menu = PlaybackTrackMenu.Streams(PlaybackTransportFocusTarget.Subtitles, descriptor, "Off", s => s.DisplayTitle);
+            Assert.Equal(expected, descriptor.SubtitleStreamIndex);
+            Assert.Equal(expected, menu.Items[menu.SelectedIndex].StreamIndex);
+            Assert.Equal(expected, player.CreateProgressRequest(PlaybackProgressEvent.TimeUpdate).SubtitleStreamIndex);
+            Assert.Equal(expected, player.CreateSessionRequest().SubtitleStreamIndex);
+            if (backend is DiagnosticBackend diagnostic) Assert.Equal(0, diagnostic.Samples);
+        }
+    }
+
+    private sealed class DiagnosticBackend : RecordingPlaybackBackend, IPlaybackQualityMetricsProvider
+    {
+        public bool Available { get; init; }
+        public int Samples { get; private set; }
+        public bool TryGetQualityMetrics(out PlaybackQualityMetricsSnapshot metrics)
+        {
+            Samples++;
+            metrics = new PlaybackQualityMetricsSnapshot { SelectedSubtitleStreamIndex = -1 };
+            return Available;
+        }
+    }
+
+    private class RecordingPlaybackBackend : IPlaybackBackend, ISubtitleSelectionProvider
     {
         public PlaybackDescriptor? LastDescriptor { get; private set; }
         public long CurrentPositionTicks { get; set; }
@@ -1442,12 +1479,14 @@ public sealed class PlaybackOrchestratorTests
         public bool FailNextStart { get; set; }
         public PlaybackState? StateToRaiseDuringStart { get; set; }
 
-        public Action? DuringMetrics { get; set; }
-        public bool TryGetQualityMetrics(out PlaybackQualityMetricsSnapshot metrics)
+        public Action? DuringSelection { get; set; }
+        public bool Known { get; set; }
+        public int? Selected { get; set; }
+        public bool TryGetSelectedSubtitle(out int? index)
         {
-            DuringMetrics?.Invoke();
-            metrics = new PlaybackQualityMetricsSnapshot();
-            return DuringMetrics != null;
+            DuringSelection?.Invoke();
+            index = Selected;
+            return Known;
         }
 
         public event EventHandler<PlaybackStateChangedEventArgs>? StateChanged;

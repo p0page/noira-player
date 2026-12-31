@@ -1,5 +1,6 @@
 // Compare two isolated native helpers against the same Emby static stream.
 // This runner writes only numeric evidence, never the authenticated upstream.
+import {playbackDrops} from '../drop-counts.mjs';
 import {spawn} from 'node:child_process';
 import {readFileSync,appendFileSync,writeFileSync,createReadStream} from 'node:fs';
 import {createHash} from 'node:crypto';
@@ -82,7 +83,7 @@ export function evaluate(row,target,depth) {
   if(!(p.postSeekPlaybackPositionTicks-target>1e7 && p.audioClockTicks-target>1e7 && p.videoPositionTicks-target>1e7 && p.submittedAudioFrames>0 &&
       p.renderedVideoFrames>0 && Math.abs(p.audioClockTicks-p.videoPositionTicks)<2e6)) issues.push('progress');
   if(p.fatalReadErrorCode!==0 || !Number.isFinite(p.maxFrameGapMs) || p.maxFrameGapMs>160 ||
-     p.maxFrameGapMs<=0 || p.droppedVideoFrames!==p.seekPrerollDroppedFrames) issues.push('continuity');
+     p.maxFrameGapMs<=0 || playbackDrops(p)!==0) issues.push('continuity');
   if(!(p.seekPrerollDroppedFrames>0 && p.seekPrerollDroppedFrames<=depth+2) ||
      (row.variant==='reference' && Math.abs(p.seekPrerollDroppedFrames-depth)>2)) issues.push('depth');
   if(reader==='windows' && profile.events.some(e=>e.disconnect) &&
@@ -160,7 +161,7 @@ function check(file) {
     const problems=new Set([...row.issues,...evaluate(row,header.target,header.depth)]);
     if(problems.size) console.error(row.round,row.reader,row.name,row.variant,[...problems].join(','),
       'gapMs',row.playback.maxFrameGapMs,'extraDrops',
-      row.playback.droppedVideoFrames-row.playback.seekPrerollDroppedFrames);
+      playbackDrops(row.playback));
   }
   console.table(summarize(header,rows));
 }

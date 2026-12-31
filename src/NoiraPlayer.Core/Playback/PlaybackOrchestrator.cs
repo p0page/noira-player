@@ -308,10 +308,13 @@ namespace NoiraPlayer.Core.Playback
             else
                 await streamSwitchingBackend.SwitchSubtitleStreamAsync(subtitleStreamIndex).ConfigureAwait(false);
 
+            if (!IsCurrent(generation)) return false;
+            var actual = ResolveSubtitle(subtitleStreamIndex);
             lock (_stateGate)
             {
                 if (generation != _generation || !ReferenceEquals(current, CurrentDescriptor)) return false;
-                UpdateCurrentDescriptor(current, current.AudioStreamIndex, subtitleStreamIndex, text);
+                UpdateCurrentDescriptor(current, current.AudioStreamIndex, actual,
+                    actual == subtitleStreamIndex ? text : null);
                 if (!codePage.HasValue) _subtitlesDisabled = !subtitleStreamIndex.HasValue;
                 return true;
             }
@@ -380,10 +383,10 @@ namespace NoiraPlayer.Core.Playback
                 await _backend.StartAsync(descriptor).ConfigureAwait(false);
                 if (!IsCurrent(generation)) return;
 
-                // The backend can fail even during this last synchronous read.
-                if (subtitleStreamIndex.HasValue && _backend is PlaybackQuality.IPlaybackQualityMetricsProvider provider &&
-                    provider.TryGetQualityMetrics(out var metrics) && metrics.SelectedSubtitleStreamIndex < 0)
-                    descriptor = new PlaybackDescriptor(itemId, source, availableSources, startPositionTicks, audioStreamIndex);
+                var actual = ResolveSubtitle(subtitleStreamIndex);
+                if (actual != subtitleStreamIndex)
+                    descriptor = new PlaybackDescriptor(itemId, source, availableSources,
+                        startPositionTicks, audioStreamIndex, actual);
             }
             catch
             {
@@ -398,6 +401,12 @@ namespace NoiraPlayer.Core.Playback
                 if (language != null) _subtitleLanguage = language;
             });
         }
+
+        // Read outside the state lock. A terminal notification during the read
+        // invalidates the generation before either caller commits its descriptor.
+        private int? ResolveSubtitle(int? requested) =>
+            _backend is ISubtitleSelectionProvider selection &&
+            selection.TryGetSelectedSubtitle(out var selected) ? selected : requested;
 
         private void UpdateCurrentDescriptor(PlaybackDescriptor current, int? audioStreamIndex, int? subtitleStreamIndex, string? text)
         {

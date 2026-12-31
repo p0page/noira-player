@@ -9,38 +9,37 @@ public sealed class NativeAotJsonSourceTests
     [Fact]
     public void Core_Json_Serialization_Uses_Source_Generated_Metadata()
     {
-        var coreSource = ReadCoreSources();
-        var embyApiClientSource = ReadCoreSource("Emby", "EmbyApiClient.cs");
-        var playbackQualitySerializerSource = ReadCoreSource("PlaybackQuality", "PlaybackQualityReportSerializer.cs");
+        var coreSource = ReadSources("NoiraPlayer.Core");
+        var qualitySource = ReadSources("NoiraPlayer.Quality");
+        var embyApiClientSource = ReadSource("NoiraPlayer.Core", "Emby", "EmbyApiClient.cs");
+        var playbackQualitySerializerSource = ReadSource("NoiraPlayer.Quality", "PlaybackQuality", "PlaybackQualityReportSerializer.cs");
 
-        Assert.DoesNotContain("JsonSerializer.Deserialize<", coreSource);
-        Assert.DoesNotContain("JsonSerializer.Serialize(new {", coreSource);
-        Assert.DoesNotContain("JsonSerializer.Serialize(body, _writeJsonOptions)", coreSource);
-        Assert.DoesNotContain("new JsonStringEnumConverter()", coreSource);
+        foreach (var source in new[] { coreSource, qualitySource })
+        {
+            Assert.DoesNotContain("JsonSerializer.Deserialize<", source);
+            Assert.DoesNotContain("JsonSerializer.Serialize(new {", source);
+            Assert.DoesNotContain("JsonSerializer.Serialize(body, _writeJsonOptions)", source);
+            Assert.DoesNotContain("new JsonStringEnumConverter()", source);
+        }
 
         Assert.Contains("EmbyApiJsonContext", embyApiClientSource);
-        Assert.Contains("DevelopmentDiagnosticsJsonContext", coreSource);
+        Assert.Contains("DevelopmentDiagnosticsJsonContext", qualitySource);
+        Assert.DoesNotContain("DevelopmentDiagnosticsJsonContext", coreSource);
+        Assert.DoesNotContain("PlaybackQualityJsonContext", coreSource);
         Assert.Contains("PlaybackQualityJsonContext", playbackQualitySerializerSource);
         Assert.Contains("JsonSerializerContext", coreSource);
         Assert.Contains("JsonSerializable", coreSource);
     }
 
-    private static string ReadCoreSources()
+    private static string ReadSources(string project)
     {
-        var root = Path.Combine(FindRepositoryRoot(), "src", "NoiraPlayer.Core");
+        var root = Path.Combine(FindRepositoryRoot(), "src", project);
         var sources = Directory.GetFiles(root, "*.cs", SearchOption.AllDirectories);
         return string.Join(Environment.NewLine, Array.ConvertAll(sources, File.ReadAllText));
     }
 
-    private static string ReadCoreSource(params string[] segments)
-    {
-        var parts = new string[segments.Length + 3];
-        parts[0] = FindRepositoryRoot();
-        parts[1] = "src";
-        parts[2] = "NoiraPlayer.Core";
-        Array.Copy(segments, 0, parts, 3, segments.Length);
-        return File.ReadAllText(Path.Combine(parts));
-    }
+    private static string ReadSource(string project, string folder, string file) =>
+        File.ReadAllText(Path.Combine(FindRepositoryRoot(), "src", project, folder, file));
 
     private static string FindRepositoryRoot()
     {

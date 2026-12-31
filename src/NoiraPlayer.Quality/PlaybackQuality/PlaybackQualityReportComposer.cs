@@ -51,7 +51,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
 
     public sealed class PlaybackQualityRunResult
     {
-        public const string CurrentEvaluationVersion = "playback-quality-v0.21";
+        public const string CurrentEvaluationVersion = "playback-quality-v0.22";
 
         public PlaybackQualityRunResult(
             PlaybackQualityReport report,
@@ -261,6 +261,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 SeekResetRuntimeMetrics = source.SeekResetRuntimeMetrics,
                 PreSeekRenderedVideoFrames = source.PreSeekRenderedVideoFrames,
                 PreSeekDroppedVideoFrames = source.PreSeekDroppedVideoFrames,
+                PreSeekPrerollDroppedFrames = source.PreSeekPrerollDroppedFrames,
                 SeekPositionErrorMs = source.SeekPositionErrorMs,
                 SeekOperationDurationMs = source.SeekOperationDurationMs,
                 SeekRecoveryDurationMs = source.SeekRecoveryDurationMs,

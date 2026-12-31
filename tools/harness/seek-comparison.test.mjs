@@ -1,3 +1,4 @@
+import {sumSeekDrops,continuityMeasurement} from './drop-counts.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync,readFileSync,readdirSync,rmSync} from 'node:fs';
@@ -71,6 +72,17 @@ test('the seek comparison rejects a single clip or unsafe paths before probing m
   assert.throws(()=>buildPlans('',[{}]),/distinct/);
   assert.throws(()=>buildPlans('',[{hash:'A'.repeat(64),label:'../escape'},{}]),/Invalid clip/);
   assert.throws(()=>buildPlans('',[{hash:'../movie',label:'valid'},{}]),/Invalid clip/);
+});
+
+test('subtract preroll per seek, rejecting bad rows before other windows can mask them',()=>{
+  const rows=[{drops:'96',skipped:'96'},{drops:'100',skipped:'96'},{drops:3,skipped:0}];
+  assert.equal(sumSeekDrops(rows),7);
+  for(const bad of [{drops:95,skipped:96},{drops:1},{skipped:1},{drops:'',skipped:'0'},
+      {drops:2,skipped:-1},{drops:'1.5',skipped:'0'},{drops:4,preroll:96}])
+    assert.throws(()=>sumSeekDrops([...rows,bad]),/Invalid seek drop counters/);
+  const fields={maxFrameGapMs:'45',droppedVideoFrames:'100',seekPrerollDroppedFrames:'96'};
+  assert.deepEqual(continuityMeasurement(fields),{gap:45,drops:4});
+  assert.throws(()=>continuityMeasurement({...fields,seekPrerollDroppedFrames:null}));
 });
 
 test('seek report counts complete pairs and drops both sides of a contaminated pair',()=>{

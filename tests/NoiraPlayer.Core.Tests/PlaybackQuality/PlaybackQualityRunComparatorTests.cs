@@ -314,6 +314,7 @@ public sealed class PlaybackQualityRunComparatorTests
             Check("MaxFrameGapMs", "fail", "frame-pacing", "timing.maxFrameGapMs", "105.000", "180.000"));
         baseline.Timing.RenderedVideoFrames = 240;
         baseline.Timing.DroppedVideoFrames = 6;
+        baseline.Timing.SeekPrerollDroppedFrames = 0;
         baseline.Timing.ExpectedFrameDurationMs = frameDurationMs;
         baseline.Timing.MaxFrameGapMs = frameDurationMs * 4.0;
 
@@ -322,6 +323,7 @@ public sealed class PlaybackQualityRunComparatorTests
             Check("MaxFrameGapMs", "fail", "frame-pacing", "timing.maxFrameGapMs", "105.000", "120.000"));
         candidate.Timing.RenderedVideoFrames = 240;
         candidate.Timing.DroppedVideoFrames = 2;
+        candidate.Timing.SeekPrerollDroppedFrames = 0;
         candidate.Timing.ExpectedFrameDurationMs = frameDurationMs;
         candidate.Timing.MaxFrameGapMs = frameDurationMs * 2.5;
 
@@ -1408,6 +1410,8 @@ public sealed class PlaybackQualityRunComparatorTests
         baseline.Timing.RenderIntervalMsP99 = 24.04;
         baseline.Timing.MaxFrameGapMs = 25.30;
         baseline.Timing.RenderedVideoFrames = 1691;
+        baseline.Timing.DroppedVideoFrames = 96;
+        baseline.Timing.SeekPrerollDroppedFrames = 96;
 
         var candidate = CreateReport(
             "candidate",
@@ -1418,6 +1422,8 @@ public sealed class PlaybackQualityRunComparatorTests
         candidate.Timing.RenderIntervalMsP99 = 20.46;
         candidate.Timing.MaxFrameGapMs = 28.88;
         candidate.Timing.RenderedVideoFrames = 1797;
+        candidate.Timing.DroppedVideoFrames = 0;
+        candidate.Timing.SeekPrerollDroppedFrames = 0;
 
         var comparison = PlaybackQualityRunComparator.Compare(baseline, candidate);
 
@@ -1469,6 +1475,8 @@ public sealed class PlaybackQualityRunComparatorTests
         candidate.Timing.RenderIntervalMsP99 = 21.37;
         candidate.Timing.MaxFrameGapMs = 1024.95;
         candidate.Timing.RenderedVideoFrames = 1797;
+        candidate.Timing.DroppedVideoFrames = 0;
+        candidate.Timing.SeekPrerollDroppedFrames = 0;
 
         var comparison = PlaybackQualityRunComparator.Compare(baseline, candidate);
 
@@ -1476,6 +1484,39 @@ public sealed class PlaybackQualityRunComparatorTests
         Assert.Contains(comparison.Regressions, delta =>
             delta.Signal == "framePacing.maxFrameGapFrameRatio" ||
             delta.Signal == "framePacing.maxFrameGapExpectedErrorMs");
+    }
+
+    [Fact]
+    public void Comparison_Does_Not_Penalize_Preroll_Or_Rescore_Legacy_Drop_Checks()
+    {
+        var baseline = CreateReport("baseline",
+            Check("MaxFrameGapMs", "pass", "frame-pacing", "timing.maxFrameGapMs", "105", "80"),
+            Check("DroppedVideoFrames", "fail", "frame-pacing", "timing.droppedVideoFrames", "4", "100"));
+        var candidate = CreateReport("candidate",
+            Check("MaxFrameGapMs", "pass", "frame-pacing", "timing.maxFrameGapMs", "105", "80"),
+            Check("DroppedVideoFrames", "pass", "frame-pacing", "timing.droppedVideoFrames", "4", "4"));
+        foreach (var report in new[] { baseline, candidate })
+        {
+            report.Timing.RenderedVideoFrames = 240;
+            report.Timing.ExpectedFrameDurationMs = 40;
+            report.Timing.MaxFrameGapMs = 80;
+        }
+        baseline.Timing.DroppedVideoFrames = 100;
+        baseline.Timing.SeekPrerollDroppedFrames = 96;
+        candidate.Timing.DroppedVideoFrames = 4;
+        candidate.Timing.SeekPrerollDroppedFrames = 0;
+        var unchanged = PlaybackQualityRunComparator.Compare(baseline, candidate);
+        Assert.Empty(unchanged.Improvements);
+        Assert.Empty(unchanged.Regressions);
+        Assert.Contains("framePacing.droppedVideoFramePercent", unchanged.Coverage.MatchedSignals);
+
+        candidate.Timing.SeekPrerollDroppedFrames = 4;
+        var improved = PlaybackQualityRunComparator.Compare(baseline, candidate);
+        Assert.Contains(improved.Improvements, d => d.Signal == "framePacing.droppedVideoFramePercent");
+        candidate.Timing.SeekPrerollDroppedFrames = 5;
+        var invalid = PlaybackQualityRunComparator.Compare(baseline, candidate);
+        Assert.DoesNotContain("framePacing.droppedVideoFramePercent", invalid.Coverage.MatchedSignals);
+        Assert.Empty(invalid.Improvements);
     }
 
     private static PlaybackQualityReport CreateReport(

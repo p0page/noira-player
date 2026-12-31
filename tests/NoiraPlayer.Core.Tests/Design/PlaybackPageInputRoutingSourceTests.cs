@@ -59,7 +59,7 @@ public sealed class PlaybackPageInputRoutingSourceTests
             "src",
             "NoiraPlayer.App",
             "Navigation",
-            "PlaybackLaunchRequest.cs"));
+            "DebugQualityLaunchRequest.cs"));
 
         Assert.Contains("TryRunDevelopmentPlaybackCommandAsync", mainPageSource, StringComparison.Ordinal);
         Assert.Contains("command.Route != \"quality-run\"", mainPageSource, StringComparison.Ordinal);
@@ -68,8 +68,8 @@ public sealed class PlaybackPageInputRoutingSourceTests
             mainPageSource,
             StringComparison.Ordinal);
         Assert.Contains("await file.DeleteAsync(StorageDeleteOption.PermanentDelete);", mainPageSource, StringComparison.Ordinal);
-        Assert.Contains("PlaybackLaunchRequest.FromDevelopmentQualityRun", mainPageSource, StringComparison.Ordinal);
-        Assert.Contains("FromDevelopmentQualityRun", launchRequestSource, StringComparison.Ordinal);
+        Assert.Contains("new DebugQualityLaunchRequest", mainPageSource, StringComparison.Ordinal);
+        Assert.Contains("DebugQualityLaunchRequest(DevelopmentNavigationCommand", launchRequestSource, StringComparison.Ordinal);
         Assert.DoesNotContain("typeof(HomePage)", mainPageSource, StringComparison.Ordinal);
         Assert.DoesNotContain("typeof(LoginPage)", mainPageSource, StringComparison.Ordinal);
     }
