@@ -58,7 +58,7 @@ public sealed class PlaybackQualityDecoderEagainEvidenceContractTests
             "PlaybackQualityReportComposer.cs");
 
         Assert.Contains(
-            "CurrentEvaluationVersion = \"playback-quality-v0.23\"",
+            "CurrentEvaluationVersion = \"playback-quality-v0.24\"",
             composer,
             StringComparison.Ordinal);
     }

@@ -55,6 +55,7 @@ namespace winrt::NoiraPlayer::Native::implementation
         double VideoFrameRate{0.0};
         bool EnableSwitchPacketCache{true};
         bool EnableSeekPacketCache{true};
+        FfmpegSeekReplayCacheLimits SeekCacheLimits{};
         winrt::hstring ExternalSubtitleText;
         std::shared_ptr<std::atomic_bool> OpenCancelled;
     };

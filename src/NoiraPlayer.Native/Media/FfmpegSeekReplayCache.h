@@ -71,6 +71,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             int64_t targetPositionTicks,
             int64_t currentPositionTicks) const;
         FfmpegSeekReplaySnapshot Snapshot() const noexcept;
+        FfmpegSeekReplayCacheLimits const& Limits() const noexcept { return m_limits; }
         void Clear() noexcept;
 
     private:

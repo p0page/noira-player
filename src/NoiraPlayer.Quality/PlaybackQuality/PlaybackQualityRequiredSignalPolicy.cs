@@ -695,6 +695,14 @@ namespace NoiraPlayer.Core.PlaybackQuality
                     return report.Position.SeekPrerollRenderDurationMs.HasValue;
                 case "position.seekWorkerRestartDurationMs":
                     return report.Position.SeekWorkerRestartDurationMs.HasValue;
+                case "position.preSeekPositionTicks":
+                    return report.Position.PreSeekPositionTicks.HasValue;
+                case "position.seekPacketCacheMaxBytes":
+                    return report.Position.SeekPacketCacheMaxBytes.HasValue;
+                case "position.seekPacketCacheMaxPackets":
+                    return report.Position.SeekPacketCacheMaxPackets.HasValue;
+                case "position.seekPacketCacheMaxDurationTicks":
+                    return report.Position.SeekPacketCacheMaxDurationTicks.HasValue;
                 case "position.seekPacketCacheEnabled":
                     return report.Position.SeekPacketCacheEnabled.HasValue;
                 case "position.seekPacketCacheHit":

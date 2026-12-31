@@ -1642,6 +1642,97 @@ public sealed class PlaybackQualityRunComparatorTests
         Assert.Empty(invalid.Improvements);
     }
 
+    private static PlaybackQualityReport CacheTrial(string id, bool enabled, double recovery)
+    {
+        var report = CreateReport(id,
+            Check("SeekRecoveryDurationMs", "pass", "timeline", "position.seekRecoveryDurationMs", "1000", recovery.ToString()));
+        report.Environment.SourceRevision = "revision";
+        report.Environment.PlayerCoreVersion = "core";
+        report.Environment.CollectorVersion = "collector";
+        report.Execution.Scenario = PlaybackQualityExecutionScenario.Timeline;
+        report.Expected = new PlaybackQualityExpected { MaxSeekRecoveryDurationMs = 1000 };
+        report.Position = new PlaybackQualityPosition
+        {
+            RequestedStartPositionTicks = 0,
+            PreSeekPositionTicks = 50_000_000,
+            SeekTargetPositionTicks = 20_000_000,
+            SeekRecoveryDurationMs = recovery,
+            SeekPacketCacheEnabled = enabled,
+            SeekPacketCacheHit = false,
+            SeekPacketCacheMaxBytes = 48 * 1024 * 1024,
+            SeekPacketCacheMaxPackets = 32768,
+            SeekPacketCacheMaxDurationTicks = 120_000_000,
+            SeekFallbackReason = enabled ? "target-outside-window" : "disabled"
+        };
+        return report;
+    }
+
+    [Fact]
+    public void Compare_Separates_The_Applied_Cache_Configuration_From_Build_And_Hit_Status()
+    {
+        var a = CacheTrial("a", false, 400);
+        var b = CacheTrial("b", true, 200);
+        var pair = PlaybackQualityRunComparator.Compare(a, b);
+        Assert.Equal("same-build", pair.Environment.Status);
+        Assert.Equal("off", pair.Environment.BaselineSeekCacheConfiguration);
+        Assert.Equal("bytes=50331648,packets=32768,ticks=120000000", pair.Environment.CandidateSeekCacheConfiguration);
+        Assert.Equal("backward", pair.Environment.SeekDirection);
+        Assert.True(pair.Environment.IsSeekCacheExperiment);
+        Assert.Single(pair.Improvements, d => d.Signal == "position.seekRecoveryDurationMs");
+        Assert.Equal("collect-comparable-evidence", pair.Decision);
+        Assert.NotEqual("accept-candidate", PlaybackQualityComparisonSuiteAggregator.Summarize(new[] { pair }).Action);
+        Assert.Contains("\"isSeekCacheExperiment\": true", PlaybackQualityReportSerializer.Serialize(pair));
+
+        a.Position.SeekPacketCacheEnabled = true;
+        a.Position.SeekPacketCacheHit = true;
+        a.Position.SeekFallbackReason = "none";
+        var repeat = PlaybackQualityRunComparator.Compare(a, b);
+        Assert.False(repeat.Environment.IsSeekCacheExperiment);
+        Assert.Equal("weak", repeat.Confidence.Level);
+
+        a.Position.SeekPacketCacheMaxBytes /= 2;
+        Assert.True(PlaybackQualityRunComparator.Compare(a, b).Environment.IsSeekCacheExperiment);
+        b.Position.SeekPacketCacheMaxBytes /= 2;
+        b.Position.SeekPacketCacheMaxDurationTicks /= 2;
+        Assert.True(PlaybackQualityRunComparator.Compare(a, b).Environment.IsSeekCacheExperiment);
+    }
+
+    [Theory]
+    [InlineData("revision")]
+    [InlineData("attempt")]
+    [InlineData("missing-budget")]
+    [InlineData("missing-identity")]
+    [InlineData("missing-expected")]
+    [InlineData("invalid-position")]
+    [InlineData("threshold")]
+    [InlineData("direction")]
+    [InlineData("target")]
+    [InlineData("recovery")]
+    [InlineData("window")]
+    public void Compare_Rejects_Confounded_Or_Incomplete_Cache_Experiments(string change)
+    {
+        var a = CacheTrial("a", false, 400);
+        var b = CacheTrial("b", true, 200);
+        switch (change)
+        {
+            case "revision": b.Environment.SourceRevision = "other"; break;
+            case "attempt": b.Execution.AttemptId = a.Execution.AttemptId; break;
+            case "missing-identity": a.Environment.BuildConfiguration = ""; break;
+            case "missing-expected": a.Expected = b.Expected = null; break;
+            case "invalid-position": a.Position.SeekTargetPositionTicks = b.Position.SeekTargetPositionTicks = -1; break;
+            case "missing-budget": b.Position.SeekPacketCacheMaxBytes = null; break;
+            case "threshold": b.Expected!.MaxSeekRecoveryDurationMs = 500; break;
+            case "direction": b.Position.PreSeekPositionTicks = 10_000_000; break;
+            case "target": b.Position.SeekTargetPositionTicks = 15_000_000; break;
+            case "recovery": b.Position.SeekRecoveryDurationMs = null; break;
+            case "window": b.Execution.RequestedSampleDurationMs++; break;
+        }
+        var pair = PlaybackQualityRunComparator.Compare(a, b);
+        Assert.False(pair.Environment.IsSeekCacheExperiment);
+        Assert.Equal("insufficient-evidence", pair.Result);
+        Assert.Empty(pair.Improvements);
+    }
+
     private static PlaybackQualityReport CreateReport(
         string runId,
         params PlaybackQualityCheck[] checks)

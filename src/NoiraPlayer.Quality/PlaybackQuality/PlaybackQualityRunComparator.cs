@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text.Json;
 
 namespace NoiraPlayer.Core.PlaybackQuality
 {
@@ -82,6 +83,10 @@ namespace NoiraPlayer.Core.PlaybackQuality
     public sealed class PlaybackQualityComparisonEnvironment
     {
         public string Status { get; set; } = "missing-evidence";
+        public string BaselineSeekCacheConfiguration { get; set; } = "";
+        public string CandidateSeekCacheConfiguration { get; set; } = "";
+        public string SeekDirection { get; set; } = "";
+        public bool IsSeekCacheExperiment { get; set; }
         public string BaselineCollectorVersion { get; set; } = "";
         public string CandidateCollectorVersion { get; set; } = "";
         public string BaselinePlayerCoreVersion { get; set; } = "";
@@ -169,6 +174,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
             comparison.Coverage.BaselineCheckCount = baseline.Checks.Count;
             comparison.Coverage.CandidateCheckCount = candidate.Checks.Count;
             comparison.Comparability = AssessComparability(baseline, candidate);
+            AssessSeekCacheConfiguration(comparison, baseline, candidate);
             if (comparison.Comparability.Status == "incompatible")
             {
                 comparison.Result = "insufficient-evidence";
@@ -586,6 +592,93 @@ namespace NoiraPlayer.Core.PlaybackQuality
             return assessment;
         }
 
+        // Configuration identity describes the applied inputs, not the observed hit or byte count.
+        private static string SeekCacheKey(PlaybackQualityPosition p)
+        {
+            if (p.SeekPacketCacheEnabled == false)
+                return "off";
+
+            if (p.SeekPacketCacheEnabled != true || p.SeekPacketCacheMaxBytes is not > 0 ||
+                p.SeekPacketCacheMaxPackets is not > 0 || p.SeekPacketCacheMaxDurationTicks is not > 0)
+                return "";
+
+            return FormattableString.Invariant(
+                $"bytes={p.SeekPacketCacheMaxBytes},packets={p.SeekPacketCacheMaxPackets},ticks={p.SeekPacketCacheMaxDurationTicks}");
+        }
+
+        // "same-build" also covers older, partial captures. An experiment needs all identity fields.
+        private static bool HasExperimentIdentity(PlaybackQualityEnvironment environment) =>
+            !string.IsNullOrWhiteSpace(environment.SourceRevision) &&
+            environment.SourceRevision != "unknown-source-revision" &&
+            !string.IsNullOrWhiteSpace(environment.PlayerCoreVersion) &&
+            !string.IsNullOrWhiteSpace(environment.BuildConfiguration) &&
+            !string.IsNullOrWhiteSpace(environment.CollectorVersion);
+
+        private static void AssessSeekCacheConfiguration(
+            PlaybackQualityRunComparison comparison, PlaybackQualityReport baseline, PlaybackQualityReport candidate)
+        {
+            if (baseline.Execution?.Scenario != PlaybackQualityExecutionScenario.Timeline ||
+                candidate.Execution?.Scenario != PlaybackQualityExecutionScenario.Timeline)
+                return;
+
+            var a = baseline.Position;
+            var b = candidate.Position;
+            var inputs = comparison.Comparability;
+            var env = comparison.Environment;
+            env.BaselineSeekCacheConfiguration = SeekCacheKey(a);
+            env.CandidateSeekCacheConfiguration = SeekCacheKey(b);
+            if (a.RequestedStartPositionTicks != b.RequestedStartPositionTicks)
+                AddIncompatibility(inputs, "position.requestedStartPositionTicks");
+            if (a.SeekTargetPositionTicks != b.SeekTargetPositionTicks)
+                AddIncompatibility(inputs, "position.seekTargetPositionTicks");
+
+            // Older captures can still be read. Never infer the budget from a cache hit.
+            if (a.PreSeekPositionTicks.HasValue && b.PreSeekPositionTicks.HasValue &&
+                a.SeekTargetPositionTicks is long target && target == b.SeekTargetPositionTicks)
+            {
+                var direction = target.CompareTo(a.PreSeekPositionTicks.Value);
+                if (direction != target.CompareTo(b.PreSeekPositionTicks.Value))
+                    AddIncompatibility(inputs, "position.preSeekPositionTicks");
+                else
+                    env.SeekDirection = direction < 0 ? "backward" : direction > 0 ? "forward" : "stationary";
+            }
+
+            if (env.BaselineSeekCacheConfiguration == env.CandidateSeekCacheConfiguration &&
+                a.SeekPacketCacheEnabled == b.SeekPacketCacheEnabled)
+                return;
+
+            // A cache experiment varies one configuration on a fixed build. Changing
+            // both build and configuration cannot isolate either effect.
+            if (env.Status != "same-build" || !HasExperimentIdentity(baseline.Environment) ||
+                !HasExperimentIdentity(candidate.Environment) ||
+                string.IsNullOrEmpty(env.BaselineSeekCacheConfiguration) ||
+                string.IsNullOrEmpty(env.CandidateSeekCacheConfiguration))
+                AddIncompatibility(inputs, "environment.seekCacheConfiguration");
+
+            if (baseline.Execution.AttemptId == candidate.Execution.AttemptId)
+                AddIncompatibility(inputs, "execution.attemptId");
+            if (a.RequestedStartPositionTicks is not >= 0 || a.SeekTargetPositionTicks is not >= 0 ||
+                a.PreSeekPositionTicks is not >= 0 || b.PreSeekPositionTicks is not >= 0 ||
+                env.SeekDirection is "" or "stationary")
+                AddIncompatibility(inputs, "position.preSeekPositionTicks");
+            if (baseline.Execution.Status != PlaybackQualityExecutionStatus.Completed ||
+                candidate.Execution.Status != PlaybackQualityExecutionStatus.Completed)
+                AddIncompatibility(inputs, "execution.status");
+            if (a.SeekRecoveryDurationMs is not > 0 || b.SeekRecoveryDurationMs is not > 0)
+                AddIncompatibility(inputs, "position.seekRecoveryDurationMs");
+            if (a.SeekPacketCacheHit is null || b.SeekPacketCacheHit is null ||
+                (a.SeekPacketCacheHit == true && (a.SeekPacketCacheEnabled != true || env.SeekDirection != "backward")) ||
+                (b.SeekPacketCacheHit == true && (b.SeekPacketCacheEnabled != true || env.SeekDirection != "backward")))
+                AddIncompatibility(inputs, "position.seekPacketCacheHit");
+            if (baseline.Expected is null || candidate.Expected is null ||
+                SeekLimitMs(baseline) != SeekLimitMs(candidate) ||
+                JsonSerializer.Serialize(baseline.Expected, PlaybackQualityJsonContext.Default.PlaybackQualityExpected) !=
+                JsonSerializer.Serialize(candidate.Expected, PlaybackQualityJsonContext.Default.PlaybackQualityExpected))
+                AddIncompatibility(inputs, "expected");
+
+            env.IsSeekCacheExperiment = inputs.Status == "comparable";
+        }
+
         private static bool IsTransportWaitDominant(PlaybackQualityReport report)
         {
             if (!string.Equals(
@@ -870,7 +963,9 @@ namespace NoiraPlayer.Core.PlaybackQuality
             if (comparison.Environment.Status == "same-build")
             {
                 comparison.Confidence.Level = "weak";
-                AddUnique(comparison.Confidence.Reasons, "candidate build identity matches baseline");
+                AddUnique(comparison.Confidence.Reasons, comparison.Environment.IsSeekCacheExperiment
+                    ? "cache experiment only, not evidence for build promotion"
+                    : "candidate build identity matches baseline");
                 CopyValues(comparison.Environment.Signals, comparison.Confidence.Signals);
                 return;
             }
@@ -1304,6 +1399,14 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 comparison.Decision = "collect-comparable-evidence";
                 comparison.SuggestedNextAction =
                     "Compare both runs under the same seek position error limit before deciding on playback Core changes.";
+                return;
+            }
+
+            if (comparison.Environment.IsSeekCacheExperiment && comparison.Result != "insufficient-evidence")
+            {
+                comparison.Decision = "collect-comparable-evidence";
+                comparison.SuggestedNextAction =
+                    "Compare repeated seek recovery measurements within this cache experiment. Validate the chosen configuration separately.";
                 return;
             }
 

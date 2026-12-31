@@ -235,6 +235,10 @@ namespace NoiraPlayer.Core.PlaybackQuality
         public double? SeekDependentDecoderFlushDurationMs { get; set; }
         public double? SeekPrerollRenderDurationMs { get; set; }
         public double? SeekWorkerRestartDurationMs { get; set; }
+        public long? PreSeekPositionTicks { get; set; }
+        public ulong? SeekPacketCacheMaxBytes { get; set; }
+        public ulong? SeekPacketCacheMaxPackets { get; set; }
+        public long? SeekPacketCacheMaxDurationTicks { get; set; }
         public bool? SeekPacketCacheEnabled { get; set; }
         public bool? SeekPacketCacheHit { get; set; }
         public ulong? SeekPacketCachePacketCount { get; set; }

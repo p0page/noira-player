@@ -1134,8 +1134,10 @@ namespace winrt::NoiraPlayer::Native::implementation
         }
     }
 
-    void FfmpegMediaSource::ConfigureSeekReplayCache(bool enabled, int32_t videoStreamIndex)
+    void FfmpegMediaSource::ConfigureSeekReplayCache(
+        bool enabled, FfmpegSeekReplayCacheLimits limits, int32_t videoStreamIndex)
     {
+        m_seekReplayCache = FfmpegSeekReplayCache(limits);
         m_seekReplayCacheEnabled = enabled;
         m_seekReplayVideoStreamIndex = videoStreamIndex;
         RefreshSeekReplayCacheConfiguration();
@@ -1158,7 +1160,8 @@ namespace winrt::NoiraPlayer::Native::implementation
                 io->error = 0;
                 io->eof_reached = 0;
             }
-            return { m_seekReplayCacheEnabled, false, 0, 0, 0, "read-interrupted" };
+            return { m_seekReplayCacheEnabled, false, 0, 0, 0, "read-interrupted",
+                currentPositionTicks, m_seekReplayCache.Limits() };
         }
         auto replay = m_seekReplayCache.TryBuildReplay(
             targetPositionTicks,
@@ -1170,7 +1173,9 @@ namespace winrt::NoiraPlayer::Native::implementation
             replay.PacketCount,
             replay.Bytes,
             replay.WindowDurationTicks,
-            replay.FallbackReason
+            replay.FallbackReason,
+            currentPositionTicks,
+            m_seekReplayCache.Limits()
         };
         if (!replay.Hit)
         {

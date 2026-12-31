@@ -2987,6 +2987,14 @@ namespace NoiraPlayer.Core.PlaybackQuality
 
             AddSeekStageEvidenceSignals(analysis, report.Position);
 
+            if (report.Position.PreSeekPositionTicks.HasValue)
+                AddUnique(analysis.EvidenceSignals, "position.preSeekPositionTicks");
+            if (report.Position.SeekPacketCacheMaxBytes.HasValue)
+                AddUnique(analysis.EvidenceSignals, "position.seekPacketCacheMaxBytes");
+            if (report.Position.SeekPacketCacheMaxPackets.HasValue)
+                AddUnique(analysis.EvidenceSignals, "position.seekPacketCacheMaxPackets");
+            if (report.Position.SeekPacketCacheMaxDurationTicks.HasValue)
+                AddUnique(analysis.EvidenceSignals, "position.seekPacketCacheMaxDurationTicks");
             if (report.Position.SeekPacketCacheEnabled.HasValue)
             {
                 AddUnique(analysis.EvidenceSignals, "position.seekPacketCacheEnabled");

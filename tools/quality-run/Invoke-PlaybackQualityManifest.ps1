@@ -10,17 +10,20 @@ param(
     [string[]]$CaseId = @(),
     [string[]]$Category = @('stable', 'challenge'),
     [string]$SourceRevision = '',
-    [switch]$EnableSeekPacketCache,
+    [switch]$EnableSeekPacketCache = $true,
+    [switch]$DisableSeekPacketCache,
+    [ValidateRange(1, 2147483647)][int]$SeekCacheMiB,
+    [ValidateRange(1, 2147483647)][int]$SeekCacheSeconds,
     [int]$DurationSeconds = 10,
     [int]$AttemptTimeoutSeconds = 60
 )
 
 $ErrorActionPreference = 'Stop'
 $global:LASTEXITCODE = 0
-
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $modulePath = Join-Path $PSScriptRoot 'NativeHeadlessHarness.psm1'
 Import-Module $modulePath -Force
+$EnableSeekPacketCache = Resolve-SeekPacketCacheEnabled $PSBoundParameters
 
 $resolvedSourceRevision = $SourceRevision.Trim()
 if ([string]::IsNullOrWhiteSpace($resolvedSourceRevision)) {
@@ -257,7 +260,7 @@ foreach ($case in $selectedCases) {
         -Scenario $scenario `
         -TimeoutSeconds $AttemptTimeoutSeconds `
         -ForceSdrOutput ([bool]$case.forceSdrOutput) `
-        -EnableSeekPacketCache ([bool]$EnableSeekPacketCache)
+        -EnableSeekPacketCache ([bool]$EnableSeekPacketCache) -SeekCacheMiB $SeekCacheMiB -SeekCacheSeconds $SeekCacheSeconds
     $reportPresent = Test-Path -LiteralPath $reportPath
     $reportAttemptId = Get-PlaybackQualityReportAttemptId $reportPath
     $reportAttemptMatched = $reportPresent -and
@@ -302,11 +305,13 @@ $unsupportedReportCount = @($attempts | Where-Object reportResult -eq 'unsupport
 $unknownReportCount = @($attempts | Where-Object reportResult -eq 'unknown').Count
 $summary = [ordered]@{
     schemaVersion = 1
-    runnerVersion = 'native-manifest-runner-v0.5'
+    runnerVersion = 'native-manifest-runner-v0.6'
     durationSeconds = $DurationSeconds
     attemptTimeoutSeconds = $AttemptTimeoutSeconds
     sourceRevision = $resolvedSourceRevision
     seekPacketCacheEnabled = [bool]$EnableSeekPacketCache
+    requestedSeekCacheMiB = if ($SeekCacheMiB) { $SeekCacheMiB } else { $null }
+    requestedSeekCacheSeconds = if ($SeekCacheSeconds) { $SeekCacheSeconds } else { $null }
     selectedCaseCount = $selectedCases.Count
     attemptedCaseCount = @($attempts | Where-Object { $_.status -ne 'unresolved-source' }).Count
     completedAttemptCount = @($attempts | Where-Object { $_.status -eq 'completed' }).Count

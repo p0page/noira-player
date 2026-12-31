@@ -298,6 +298,10 @@ internal static class NativeHeadlessHarness
                 SeekDependentDecoderFlushDurationMs = helper.Seek.Attempted ? helper.Seek.DependentDecoderFlushDurationMs : null,
                 SeekPrerollRenderDurationMs = helper.Seek.Attempted ? helper.Seek.PrerollRenderDurationMs : null,
                 SeekWorkerRestartDurationMs = helper.Seek.Attempted ? helper.Seek.WorkerRestartDurationMs : null,
+                PreSeekPositionTicks = helper.Seek.Attempted ? helper.Seek.PreSeekPositionTicks : null,
+                SeekPacketCacheMaxBytes = helper.Seek.Attempted ? helper.Seek.SeekPacketCacheMaxBytes : null,
+                SeekPacketCacheMaxPackets = helper.Seek.Attempted ? helper.Seek.SeekPacketCacheMaxPackets : null,
+                SeekPacketCacheMaxDurationTicks = helper.Seek.Attempted ? helper.Seek.SeekPacketCacheMaxDurationTicks : null,
                 SeekPacketCacheEnabled = helper.Seek.Attempted
                     ? helper.Seek.PacketCacheEnabled
                     : null,
@@ -616,7 +620,9 @@ internal static class NativeHeadlessHarness
                         : "") +
                 (options.EnableSeekPacketCache
                     ? " --enable-seek-packet-cache"
-                    : ""),
+                    : " --disable-seek-packet-cache") +
+                (options.SeekCacheMiB is int cacheMiB ? " --seek-cache-mib " + cacheMiB : "") +
+                (options.SeekCacheSeconds is int cacheSeconds ? " --seek-cache-seconds " + cacheSeconds : ""),
             WorkingDirectory = Path.GetDirectoryName(options.NativeHelperExe) ?? "",
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -726,6 +732,16 @@ internal static class NativeHeadlessHarness
         {
             return NativeHeadlessHelperResult.Failed(
                 "Native helper seek target did not equal the explicit timeline seek target.");
+        }
+
+        if (interactions.Seek.Attempted &&
+            (interactions.Seek.PacketCacheEnabled != options.EnableSeekPacketCache ||
+             (options.SeekCacheMiB is int mib && interactions.Seek.SeekPacketCacheMaxBytes != (ulong)mib * 1024 * 1024) ||
+             (options.SeekCacheSeconds is int seconds &&
+                 interactions.Seek.SeekPacketCacheMaxDurationTicks != seconds * TimeSpan.TicksPerSecond)))
+        {
+            return NativeHeadlessHelperResult.Failed(
+                "Native helper seekPacketCacheEnabled or cache limits differ from the requested configuration.");
         }
 
         return NativeHeadlessHelperResult.Succeeded(
@@ -1887,6 +1903,10 @@ internal static class NativeHeadlessHarness
             !TryGetRequiredNonNegativeDouble(values, "seekDependentDecoderFlushDurationMs", out var dependentDecoderFlushDurationMs, out error) ||
             !TryGetRequiredNonNegativeDouble(values, "seekPrerollRenderDurationMs", out var prerollRenderDurationMs, out error) ||
             !TryGetRequiredNonNegativeDouble(values, "seekWorkerRestartDurationMs", out var workerRestartDurationMs, out error) ||
+            !TryGetRequiredNonNegativeInt64(values, "preSeekPositionTicks", out var preSeekPositionTicks, out error) ||
+            !TryGetRequiredUInt64(values, "seekPacketCacheMaxBytes", out var seekPacketCacheMaxBytes, out error) ||
+            !TryGetRequiredUInt64(values, "seekPacketCacheMaxPackets", out var seekPacketCacheMaxPackets, out error) ||
+            !TryGetRequiredNonNegativeInt64(values, "seekPacketCacheMaxDurationTicks", out var seekPacketCacheMaxDurationTicks, out error) ||
             !TryGetAttempted(values, "seekPacketCacheEnabled", out var packetCacheEnabled, out error) ||
             !TryGetAttempted(values, "seekPacketCacheHit", out var packetCacheHit, out error) ||
             !TryGetRequiredUInt64(values, "seekPacketCachePacketCount", out var packetCachePacketCount, out error) ||
@@ -1906,6 +1926,21 @@ internal static class NativeHeadlessHarness
         if (status == "completed" && !postSeekAdvanced)
         {
             error = "Native helper field 'postSeekAdvanced' must be 1 when seekStatus is completed.";
+            return false;
+        }
+
+        if (seekPacketCacheMaxBytes == 0 || seekPacketCacheMaxPackets == 0 ||
+            seekPacketCacheMaxDurationTicks == 0 || packetCacheBytes > seekPacketCacheMaxBytes ||
+            packetCachePacketCount > seekPacketCacheMaxPackets ||
+            packetCacheWindowDurationTicks > seekPacketCacheMaxDurationTicks)
+        {
+            error = "Native helper returned invalid seek cache limits or exceeded its configured budget.";
+            return false;
+        }
+
+        if (packetCacheHit && targetPosition > preSeekPositionTicks)
+        {
+            error = "Native helper preSeekPositionTicks cannot precede a cache hit target.";
             return false;
         }
 
@@ -1942,6 +1977,10 @@ internal static class NativeHeadlessHarness
         outcome.DependentDecoderFlushDurationMs = dependentDecoderFlushDurationMs;
         outcome.PrerollRenderDurationMs = prerollRenderDurationMs;
         outcome.WorkerRestartDurationMs = workerRestartDurationMs;
+        outcome.PreSeekPositionTicks = preSeekPositionTicks;
+        outcome.SeekPacketCacheMaxBytes = seekPacketCacheMaxBytes;
+        outcome.SeekPacketCacheMaxPackets = seekPacketCacheMaxPackets;
+        outcome.SeekPacketCacheMaxDurationTicks = seekPacketCacheMaxDurationTicks;
         outcome.PacketCacheEnabled = packetCacheEnabled;
         outcome.PacketCacheHit = packetCacheHit;
         outcome.PacketCachePacketCount = packetCachePacketCount;
@@ -2710,7 +2749,9 @@ internal sealed class NativeHeadlessHarnessOptions
     public bool ForceSdrOutput { get; private set; }
     public int PauseSeconds { get; private set; }
     public string Scenario { get; private set; } = "playback";
-    public bool EnableSeekPacketCache { get; private set; }
+    public bool EnableSeekPacketCache { get; private set; } = true;
+    public int? SeekCacheMiB { get; private set; }
+    public int? SeekCacheSeconds { get; private set; }
     public int TimeoutSeconds { get; private set; } = 60;
 
     public static bool TryParse(
@@ -2719,6 +2760,7 @@ internal sealed class NativeHeadlessHarnessOptions
         out string error)
     {
         options = new NativeHeadlessHarnessOptions();
+        bool? cacheSwitch = null;
         error = "";
 
         for (var index = 0; index < args.Length; index++)
@@ -2736,9 +2778,16 @@ internal sealed class NativeHeadlessHarnessOptions
                 continue;
             }
 
-            if (name == "--enable-seek-packet-cache")
+            if (name is "--enable-seek-packet-cache" or "--disable-seek-packet-cache")
             {
-                options.EnableSeekPacketCache = true;
+                bool enabled = name == "--enable-seek-packet-cache";
+                if (cacheSwitch.HasValue && cacheSwitch.Value != enabled)
+                {
+                    error = "Conflicting seek cache switches.";
+                    return false;
+                }
+                cacheSwitch = enabled;
+                options.EnableSeekPacketCache = enabled;
                 continue;
             }
 
@@ -2783,6 +2832,18 @@ internal sealed class NativeHeadlessHarnessOptions
                         error = "--reference-case-base64 must contain a UTF-8 JSON playback reference case.";
                         return false;
                     }
+                    break;
+                case "--seek-cache-mib":
+                case "--seek-cache-seconds":
+                    if (!int.TryParse(value, out var budget) || budget <= 0)
+                    {
+                        error = name + " must be a positive integer.";
+                        return false;
+                    }
+                    if (name == "--seek-cache-mib")
+                        options.SeekCacheMiB = budget;
+                    else
+                        options.SeekCacheSeconds = budget;
                     break;
                 case "--duration-seconds":
                     if (!int.TryParse(value, out var durationSeconds) || durationSeconds <= 0)
@@ -2922,6 +2983,12 @@ internal sealed class NativeHeadlessHarnessOptions
             options.SeekTargetPositionTicks.HasValue)
         {
             error = "--scenario timeline requires --seek-target-position-ticks, and seek-target-position-ticks requires the timeline scenario.";
+            return false;
+        }
+
+        if (!options.EnableSeekPacketCache && (options.SeekCacheMiB.HasValue || options.SeekCacheSeconds.HasValue))
+        {
+            error = "Cannot set a budget for a disabled seek cache.";
             return false;
         }
 
@@ -3290,6 +3357,11 @@ internal sealed class NativeHeadlessSubtitleOffOutcome
 
 internal sealed class NativeHeadlessSeekOutcome
 {
+    public long PreSeekPositionTicks { get; set; }
+    public ulong SeekPacketCacheMaxBytes { get; set; }
+    public ulong SeekPacketCacheMaxPackets { get; set; }
+    public long SeekPacketCacheMaxDurationTicks { get; set; }
+
     public bool Attempted { get; set; }
 
     public string Status { get; set; } = "";

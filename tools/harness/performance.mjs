@@ -13,9 +13,8 @@ const repeats=3;
 const playback={environment:'remote-emby',revision:'detail-v2',repeats,limits:{
   ...continuityLimits,resumeToSampleMs:limit(8000,500,1500),
   seekCommandMs:limit(2000,200,500),seekRecoveryMs:limit(2000,200,500)}};
-// Earlier matrices used raw counters for some workloads. Never promote or
-// compare their aggregates as if they excluded preroll.
-const native={environment:'native-headless',revision:'matrix-v2',repeats,limits:{
+// v2 excluded preroll. v3 also runs native helpers with the player's seek cache defaults.
+const native={environment:'native-headless',revision:'matrix-v3',repeats,limits:{
   normalOpen:limit(2499,250,700),normalElapsed:limit(5499,300,1000),
   retryOpen:limit(5999,500,1500),retryElapsed:limit(8999,500,1500),seekRecovery:limit(5999,500,1500),
   burstGap:continuityLimits.gap,burstDrops:continuityLimits.drops,

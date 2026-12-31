@@ -224,14 +224,15 @@ exit 0
     $env:NOIRAPLAYER_COMPARISON_TEST_REVISION = 'baseline-test-revision'
     $env:NOIRAPLAYER_COMPARISON_TEST_MAX_FRAME_GAP = '180'
     powershell -NoProfile -ExecutionPolicy Bypass -File $baselineScriptPath `
-        -PublicManifestPath $manifestPath -NoPrivateManifest -SkipNativeHeadless `
+        -PublicManifestPath $manifestPath -NoPrivateManifest -SkipNativeHeadless -DisableSeekPacketCache `
         -NativeHelperExe $fakeHelper -ManifestRunnerHarnessScriptPath $fakeHarness `
         -DurationSeconds 1 -AttemptTimeoutSeconds 5 `
         -OutputRoot $baselineRoot -SourceRevision 'baseline-test-revision'
     if ($LASTEXITCODE -ne 0) { throw 'Failed to build strict-valid native baseline fixture.' }
 
     $baselineSummary = Get-Content -Raw -LiteralPath (Join-Path $baselineRoot 'baseline-summary.local.json') | ConvertFrom-Json
-    if ($baselineSummary.coreExecution.durationSeconds -ne 1 -or
+    if ($baselineSummary.coreExecution.seekPacketCacheEnabled -ne $false -or
+        $baselineSummary.coreExecution.durationSeconds -ne 1 -or
         $baselineSummary.coreExecution.attemptTimeoutSeconds -ne 5) {
         throw 'Baseline summary must preserve the native execution observation window and timeout.'
     }
@@ -240,7 +241,7 @@ exit 0
     $env:NOIRAPLAYER_COMPARISON_TEST_REVISION = 'candidate-test-revision'
     $env:NOIRAPLAYER_COMPARISON_TEST_MAX_FRAME_GAP = '120'
     powershell -NoProfile -ExecutionPolicy Bypass -File $baselineScriptPath `
-        -PublicManifestPath $manifestPath -NoPrivateManifest -SkipNativeHeadless `
+        -PublicManifestPath $manifestPath -NoPrivateManifest -SkipNativeHeadless -DisableSeekPacketCache `
         -NativeHelperExe $fakeHelper -ManifestRunnerHarnessScriptPath $fakeHarness `
         -DurationSeconds 2 -AttemptTimeoutSeconds 5 `
         -OutputRoot $candidateRoot -SourceRevision 'candidate-test-revision'

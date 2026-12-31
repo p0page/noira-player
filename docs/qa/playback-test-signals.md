@@ -10,7 +10,7 @@ report 356 项，model 13 项，expected 46 项，diagnostics 47 项。同一行
 
 一次打开或一次重置计数的跳转开始一个新窗口。原始丢弃总数包含主动跳过的预滚帧。连续性只用同一快照的总数减去预滚数，缺失或倒挂时保留异常状态。时间线场景另存跳转前的 `position.preSeekDroppedVideoFrames` 与 `position.preSeekPrerollDroppedFrames`，计算媒体推进时各窗口分别扣除预滚。暂停恢复沿用同一窗口，不能把两次快照相加。跳转质量还要检查首次呈现等待、实际落点、最大呈现间隔与音视频推进。
 
-Xbox 读取器报告的 `drops`、CSV 的 `extra_drops`、跳转对照的 `extraDrops` 和正式应用分段摘要的 `drops` 已扣除预滚，后续比较直接使用。原生性能基线从 `matrix-v2` 开始统一这个口径，旧版混合口径的基线单独保留。
+Xbox 读取器报告的 `drops`、CSV 的 `extra_drops`、跳转对照的 `extraDrops` 和正式应用分段摘要的 `drops` 已扣除预滚，后续比较直接使用。原生性能基线从 `matrix-v2` 开始统一这个口径，旧版混合口径的基线单独保留。`matrix-v3` 采用与播放器一致的跳转缓存默认值，不与 v2 直接比较。参见[跳转缓存的对照实验](playback-tuning-experiments.md)。
 
 <!-- inventory report -->
 
@@ -48,6 +48,7 @@ Xbox 读取器报告的 `drops`、CSV 的 `extra_drops`、跳转对照的 `extra
 | `lifecycle` | `error` `skip` | 失败和跳过事件 | 保留事件次序与首次失败。补用户重试和自动恢复的来源 |
 | `lifecycle` | `audio-switch` `subtitle-switch` `subtitle-off` | 选轨与关字幕事件 | 保留目标轨与动作。确认新内容出现和旧内容清除 |
 | `lifecycle` | `load` `play` `pause` `resume` `seek` `stop` `endOfStream` | 会话及播放状态转移 | 保留自然完成、主动停止与暂停的差异。补每次动作的分段边界，检查停止后还原显示模式 |
+| `position` | `preSeekPositionTicks` `seekPacketCacheMaxBytes` `seekPacketCacheMaxPackets` `seekPacketCacheMaxDurationTicks` | 跳转前位置和原生实际预算 | 用跳转前位置判断方向。预算与实际回放的字节数、包数和时间跨度分开记录 |
 | `position` | `seekDemuxTargetTicks` `seekPacketCacheEnabled` `seekPacketCacheHit` `seekPacketCachePacketCount` `seekPacketCacheBytes` `seekPacketCacheWindowDurationTicks` `seekFallbackReason` | 解复用目标、缓存和回退 | 保留命中与真实重定位。缓存命中时目标哨兵值不能解释成负误差 |
 | `position` | `seekOperationDurationMs` `seekRecoveryDurationMs` | 调用返回与新一代首帧成功提交 | 保留两条耗时。补首个直接显示和连续恢复。没有首帧则恢复未知 |
 | `position` | `seekLockWaitDurationMs` `seekExecutionDurationMs` `seekQuiesceDurationMs` `seekReplayPreparationDurationMs` `seekStateResetDurationMs` `seekMediaRepositionDurationMs` `seekDependentDecoderFlushDurationMs` `seekPrerollRenderDurationMs` `seekWorkerRestartDurationMs` | 定位各阶段的墙钟开销 | 保留锁、静默、回放、重置、定位、解码清理、预卷、重启的分解。定位前后的丢帧计数另存 |

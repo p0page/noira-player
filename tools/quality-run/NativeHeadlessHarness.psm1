@@ -1,3 +1,19 @@
+function Resolve-SeekPacketCacheEnabled {
+    param([System.Collections.IDictionary]$Options)
+
+    $enabled = -not $Options.ContainsKey('EnableSeekPacketCache') -or $Options['EnableSeekPacketCache']
+    if ($Options['DisableSeekPacketCache']) {
+        if ($Options['EnableSeekPacketCache']) {
+            throw 'Conflicting seek cache switches.'
+        }
+        $enabled = $false
+    }
+    if (-not $enabled -and ($Options['SeekCacheMiB'] -or $Options['SeekCacheSeconds'])) {
+        throw 'Cannot set a budget for a disabled seek cache.'
+    }
+    return $enabled
+}
+
 function Get-PlaybackQualitySourceFingerprint {
     param([AllowEmptyString()][string]$Locator)
 
@@ -58,7 +74,9 @@ function Invoke-NativeHeadlessHarnessCase {
         [string]$Scenario = 'playback',
         [int]$TimeoutSeconds = 60,
         [bool]$ForceSdrOutput = $false,
-        [bool]$EnableSeekPacketCache = $false
+        [bool]$EnableSeekPacketCache = $true,
+        [int]$SeekCacheMiB,
+        [int]$SeekCacheSeconds
     )
 
     if (!(Test-PlaybackQualitySource $StreamUrl)) { throw 'An anonymous direct media source is required.' }
@@ -87,7 +105,11 @@ function Invoke-NativeHeadlessHarnessCase {
     }
     if ($EnableSeekPacketCache) {
         $harnessArguments += '--enable-seek-packet-cache'
+    } else {
+        $harnessArguments += '--disable-seek-packet-cache'
     }
+    if ($SeekCacheMiB) { $harnessArguments += @('--seek-cache-mib', [string]$SeekCacheMiB) }
+    if ($SeekCacheSeconds) { $harnessArguments += @('--seek-cache-seconds', [string]$SeekCacheSeconds) }
     if ($PauseSeconds -gt 0) {
         $harnessArguments += @('--pause-seconds', ([string]$PauseSeconds))
     }
@@ -129,6 +151,7 @@ function Write-PlaybackQualitySourceResolutionError {
 }
 
 Export-ModuleMember -Function `
+    Resolve-SeekPacketCacheEnabled, `
     Get-PlaybackQualitySourceFingerprint, `
     Get-PlaybackQualityReportPath, `
     Invoke-NativeHeadlessHarnessCase, `

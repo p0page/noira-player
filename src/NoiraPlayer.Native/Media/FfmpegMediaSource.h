@@ -130,6 +130,8 @@ namespace winrt::NoiraPlayer::Native::implementation
         uint64_t Bytes{0};
         int64_t WindowDurationTicks{0};
         std::string FallbackReason;
+        int64_t PreviousPositionTicks{};
+        FfmpegSeekReplayCacheLimits Limits{};
     };
 
     class FfmpegMediaSource
@@ -168,7 +170,8 @@ namespace winrt::NoiraPlayer::Native::implementation
         void RegisterStream(int32_t streamIndex);
         void UnregisterStream(int32_t streamIndex) noexcept;
         void ConfigureSwitchPacketCache(std::vector<int32_t> const& streamIndexes);
-        void ConfigureSeekReplayCache(bool enabled, int32_t videoStreamIndex);
+        void ConfigureSeekReplayCache(
+            bool enabled, FfmpegSeekReplayCacheLimits limits, int32_t videoStreamIndex);
         FfmpegSeekReplayAttemptSnapshot TryPrepareSeekReplay(
             int64_t targetPositionTicks,
             int64_t currentPositionTicks);

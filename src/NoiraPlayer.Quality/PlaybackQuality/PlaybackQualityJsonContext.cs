@@ -6,6 +6,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
         PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
         PreferredObjectCreationHandling = JsonObjectCreationHandling.Populate,
         WriteIndented = true)]
+    [JsonSerializable(typeof(PlaybackQualityExpected))]
     [JsonSerializable(typeof(PlaybackQualityReport))]
     [JsonSerializable(typeof(PlaybackQualityModelAnalysis))]
     [JsonSerializable(typeof(PlaybackQualityRunResult))]

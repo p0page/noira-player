@@ -187,6 +187,7 @@ namespace winrt::NoiraPlayer::Native::implementation
             AppendNativePlaybackDiagnostic(L"PlaybackGraph.Open SubtitleRenderer.Open end");
             m_mediaSource.ConfigureSeekReplayCache(
                 request.EnableSeekPacketCache,
+                request.SeekCacheLimits,
                 m_lastVideoSourceSnapshot
                     ? m_lastVideoSourceSnapshot->StreamIndex
                     : -1);
