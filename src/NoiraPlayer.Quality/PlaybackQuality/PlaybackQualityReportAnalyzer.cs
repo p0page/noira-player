@@ -1,4 +1,5 @@
 ﻿using System.Collections.Generic;
+using System.Linq;
 
 using System;
 using System.Text.Json.Serialization;
@@ -341,7 +342,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
 
     public static class PlaybackQualityReportAnalyzer
     {
-        public const int CurrentAnalyzerVersion = 8;
+        public const int CurrentAnalyzerVersion = 9;
 
         public static PlaybackQualityModelAnalysis Analyze(PlaybackQualityReport report)
         {
@@ -405,25 +406,39 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 AddUnique(analysis.Limitations, limitation);
             }
 
-            AddBehaviorSummary(analysis, report);
+            var primary = PlaybackQualityFailureClassification.PrimaryFailure(analysis.FailedChecks);
+            if (primary != null && report.Result == "fail")
+            {
+                if (primary.FailureArea != analysis.PrimaryFailureArea ||
+                    string.IsNullOrWhiteSpace(analysis.SuggestedNextAction))
+                {
+                    analysis.SuggestedNextAction = PlaybackQualityFailureClassification.SuggestedNextAction(primary);
+                }
+
+                analysis.PrimaryFailureArea = primary.FailureArea;
+            }
+
+            var failures = analysis.FailedChecks.ToLookup(check => check.FailureArea, StringComparer.Ordinal);
+            AddBehaviorSummary(analysis, report, primary);
             analysis.Sample = AssessSample(report);
-            analysis.Startup = AssessStartup(report);
+            analysis.Startup = AssessStartup(report, failures["startup"]);
             analysis.Lifecycle = AssessLifecycle(report);
             analysis.Interaction = AssessInteraction(analysis, report);
             analysis.Environment = AssessEnvironment(report);
-            analysis.Source = AssessSource(report);
+            analysis.Source = AssessSource(report, failures["unsupported-source"]);
             analysis.Tracks = AssessTracks(report);
             analysis.Error = AssessError(analysis, report);
             analysis.Skip = AssessSkip(analysis, report);
+            analysis.PrimaryFailureClass = primary?.FailureClass ??
+                analysis.FailureClasses.FirstOrDefault() ?? "none";
             analysis.RuntimeMetrics = AssessRuntimeMetrics(report);
-            analysis.ColorPipeline = AssessColorPipeline(report);
-            analysis.Buffering = AssessBuffering(report, analysis.Sample, signalPresence);
-            analysis.AvSync = AssessAvSync(report);
+            analysis.ColorPipeline = AssessColorPipeline(report, failures["color-pipeline"]);
+            analysis.Buffering = AssessBuffering(report, failures["buffering"], analysis.Sample, signalPresence);
+            analysis.AvSync = AssessAvSync(report, failures["av-sync"]);
             analysis.Cadence = AssessCadence(report);
             AddDerivedEvidence(analysis, report);
             RemoveAbsentCapturedReportSignals(analysis, signalPresence);
             AddMissingEvidence(analysis, report, signalPresence);
-            analysis.PrimaryFailureClass = GetPrimaryFailureClass(analysis);
             analysis.OptimizationGate = AssessOptimizationGate(analysis);
             analysis.FramePacing = ClassifyFramePacing(analysis, report, signalPresence);
             AddInvestigationHints(analysis);
@@ -439,21 +454,10 @@ namespace NoiraPlayer.Core.PlaybackQuality
             return analysis;
         }
 
-        private static string GetPrimaryFailureClass(
-            PlaybackQualityModelAnalysis analysis)
-        {
-            if (analysis.FailureClasses.Count > 0 &&
-                !string.IsNullOrWhiteSpace(analysis.FailureClasses[0]))
-            {
-                return analysis.FailureClasses[0];
-            }
-
-            return "none";
-        }
-
         private static void AddBehaviorSummary(
             PlaybackQualityModelAnalysis analysis,
-            PlaybackQualityReport report)
+            PlaybackQualityReport report,
+            PlaybackQualityCheck? check)
         {
             if (report.Result == "skip" ||
                 !string.IsNullOrWhiteSpace(report.Skip.Code) ||
@@ -475,9 +479,8 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 return;
             }
 
-            if (analysis.FailedChecks.Count > 0)
+            if (check != null)
             {
-                var check = analysis.FailedChecks[0];
                 var subject = string.IsNullOrWhiteSpace(check.Signal)
                     ? check.Name
                     : check.Signal;
@@ -848,7 +851,8 @@ namespace NoiraPlayer.Core.PlaybackQuality
         }
 
         private static PlaybackQualityStartupAssessment AssessStartup(
-            PlaybackQualityReport report)
+            PlaybackQualityReport report,
+            IEnumerable<PlaybackQualityCheck> failures)
         {
             var startup = new PlaybackQualityStartupAssessment
             {
@@ -947,11 +951,9 @@ namespace NoiraPlayer.Core.PlaybackQuality
                     attribution.MeasuredTransportComponentCount;
             }
 
-            foreach (var check in report.Checks)
+            foreach (var check in failures)
             {
-                if (check.Status == "fail" &&
-                    check.FailureArea == "startup" &&
-                    !string.IsNullOrWhiteSpace(check.Signal))
+                if (!string.IsNullOrWhiteSpace(check.Signal))
                 {
                     AddUnique(startup.FailedSignals, check.Signal);
                     AddUnique(startup.Signals, check.Signal);
@@ -1249,6 +1251,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
 
         private static PlaybackQualityBufferingAssessment AssessBuffering(
             PlaybackQualityReport report,
+            IEnumerable<PlaybackQualityCheck> failures,
             PlaybackQualitySampleAssessment sample,
             PlaybackQualitySignalPresence signalPresence)
         {
@@ -1321,11 +1324,9 @@ namespace NoiraPlayer.Core.PlaybackQuality
 
             ApplyThroughputAttribution(report, sample, buffering);
 
-            foreach (var check in report.Checks)
+            foreach (var check in failures)
             {
-                if (check.Status == "fail" &&
-                    check.FailureArea == "buffering" &&
-                    !string.IsNullOrWhiteSpace(check.Signal))
+                if (!string.IsNullOrWhiteSpace(check.Signal))
                 {
                     AddUnique(buffering.FailedSignals, check.Signal);
                     AddUnique(buffering.Signals, check.Signal);
@@ -1404,7 +1405,8 @@ namespace NoiraPlayer.Core.PlaybackQuality
         }
 
         private static PlaybackQualityAvSyncAssessment AssessAvSync(
-            PlaybackQualityReport report)
+            PlaybackQualityReport report,
+            IEnumerable<PlaybackQualityCheck> failures)
         {
             var sync = new PlaybackQualityAvSyncAssessment
             {
@@ -1417,7 +1419,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 AudioVideoDriftMsMax = report.Sync.AudioVideoDriftMsMax
             };
 
-            if (HasKnownVideoOnlyTrackLayout(report))
+            if (PlaybackQualityFacts.IsVideoOnly(report))
             {
                 sync.Status = "not-applicable";
                 sync.Reason = "No audio track was discovered; A/V sync cannot be evaluated.";
@@ -1454,11 +1456,9 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 AddUnique(sync.Signals, "sync.audioVideoDriftMsMax");
             }
 
-            foreach (var check in report.Checks)
+            foreach (var check in failures)
             {
-                if (check.Status == "fail" &&
-                    check.FailureArea == "av-sync" &&
-                    !string.IsNullOrWhiteSpace(check.Signal))
+                if (!string.IsNullOrWhiteSpace(check.Signal))
                 {
                     AddUnique(sync.FailedSignals, check.Signal);
                     AddUnique(sync.Signals, check.Signal);
@@ -1484,13 +1484,6 @@ namespace NoiraPlayer.Core.PlaybackQuality
             return sync;
         }
 
-        private static bool HasKnownVideoOnlyTrackLayout(PlaybackQualityReport report)
-        {
-            var videoTrackCount = CountOrListCount(report.Tracks.VideoTrackCount, report.Tracks.Video);
-            var audioTrackCount = CountOrListCount(report.Tracks.AudioTrackCount, report.Tracks.Audio);
-            return videoTrackCount > 0 && audioTrackCount == 0;
-        }
-
         private static string ClassifyAvSyncDriftDirection(long clockDeltaTicks)
         {
             if (clockDeltaTicks > 0)
@@ -1507,7 +1500,8 @@ namespace NoiraPlayer.Core.PlaybackQuality
         }
 
         private static PlaybackQualityColorPipelineAssessment AssessColorPipeline(
-            PlaybackQualityReport report)
+            PlaybackQualityReport report,
+            IEnumerable<PlaybackQualityCheck> failures)
         {
             var color = new PlaybackQualityColorPipelineAssessment
             {
@@ -1524,11 +1518,9 @@ namespace NoiraPlayer.Core.PlaybackQuality
             };
 
             AddColorPipelineSignals(color);
-            foreach (var check in report.Checks)
+            foreach (var check in failures)
             {
-                if (check.Status == "fail" &&
-                    check.FailureArea == "color-pipeline" &&
-                    !string.IsNullOrWhiteSpace(check.Signal))
+                if (!string.IsNullOrWhiteSpace(check.Signal))
                 {
                     AddUnique(color.MismatchedSignals, check.Signal);
                     AddUnique(color.Signals, check.Signal);
@@ -1607,7 +1599,9 @@ namespace NoiraPlayer.Core.PlaybackQuality
             }
         }
 
-        private static PlaybackQualitySourceAssessment AssessSource(PlaybackQualityReport report)
+        private static PlaybackQualitySourceAssessment AssessSource(
+            PlaybackQualityReport report,
+            IEnumerable<PlaybackQualityCheck> failures)
         {
             var source = new PlaybackQualitySourceAssessment
             {
@@ -1651,11 +1645,9 @@ namespace NoiraPlayer.Core.PlaybackQuality
             }
 
             AddSourceSignals(source);
-            foreach (var check in report.Checks)
+            foreach (var check in failures)
             {
-                if (check.Status == "fail" &&
-                    check.FailureArea == "unsupported-source" &&
-                    !string.IsNullOrWhiteSpace(check.Signal))
+                if (!string.IsNullOrWhiteSpace(check.Signal))
                 {
                     AddUnique(source.MismatchedSignals, check.Signal);
                     AddUnique(source.Signals, check.Signal);
@@ -1935,31 +1927,16 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 }
             }
 
-            var priorityAreas = new[]
+            foreach (var area in PlaybackQualityFailureClassification.FailurePriority)
             {
-                "unsupported-source",
-                "error-handling",
-                "color-pipeline",
-                "startup",
-                "buffering",
-                "timeline",
-                "tracks",
-                "subtitles",
-                "playback-lifecycle",
-                "av-sync",
-                "frame-pacing",
-                "unknown"
-            };
-
-            foreach (var area in priorityAreas)
-            {
-                var hint = FindHint(analysis, area);
-                if (hint == null)
+                // Missing evidence is a blocker above, never a failure on a passing report.
+                if (area == "evidence-collection")
                 {
                     continue;
                 }
 
-                if (HasTriageStep(analysis, area))
+                var hint = FindHint(analysis, area);
+                if (hint == null)
                 {
                     continue;
                 }
@@ -1981,21 +1958,6 @@ namespace NoiraPlayer.Core.PlaybackQuality
             }
 
             return null;
-        }
-
-        private static bool HasTriageStep(
-            PlaybackQualityModelAnalysis analysis,
-            string area)
-        {
-            foreach (var step in analysis.TriageSteps)
-            {
-                if (step.FailureArea == area)
-                {
-                    return true;
-                }
-            }
-
-            return false;
         }
 
         private static void AddTriageStep(
@@ -2030,8 +1992,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
             PlaybackQualityReport report,
             PlaybackQualitySignalPresence signalPresence)
         {
-            var classification = new PlaybackQualityFramePacingClassification();
-            AddFramePacingSeverity(classification, report, signalPresence);
+            var classification = PlaybackQualityFacts.FramePacing(report, signalPresence.Signals);
             if (!analysis.FailureAreas.Contains("frame-pacing"))
             {
                 return classification;
@@ -2124,45 +2085,6 @@ namespace NoiraPlayer.Core.PlaybackQuality
             classification.Pattern = "unknown";
             AddUnique(classification.Reasons, "Frame pacing failed without a recognized timing signal.");
             return classification;
-        }
-
-        private static void AddFramePacingSeverity(
-            PlaybackQualityFramePacingClassification classification,
-            PlaybackQualityReport report,
-            PlaybackQualitySignalPresence signalPresence)
-        {
-            classification.ExpectedFrameDurationMs = report.Timing.ExpectedFrameDurationMs;
-            classification.LateFrameDropToleranceMs = report.Timing.LateFrameDropToleranceMs;
-            if (report.Timing.ExpectedFrameDurationMs > 0)
-            {
-                classification.RenderIntervalP95FrameRatio =
-                    report.Timing.RenderIntervalMsP95 / report.Timing.ExpectedFrameDurationMs;
-                classification.RenderIntervalP99FrameRatio =
-                    report.Timing.RenderIntervalMsP99 / report.Timing.ExpectedFrameDurationMs;
-                classification.MaxFrameGapFrameRatio =
-                    report.Timing.MaxFrameGapMs / report.Timing.ExpectedFrameDurationMs;
-                classification.LateFrameDropToleranceFrameRatio =
-                    report.Timing.LateFrameDropToleranceMs / report.Timing.ExpectedFrameDurationMs;
-            }
-
-            var timing = report.Timing;
-            if (!timing.DroppedVideoFrames.HasValue || !timing.SeekPrerollDroppedFrames.HasValue ||
-                (signalPresence.HasCapturedSignals &&
-                    (!signalPresence.Has("timing.droppedVideoFrames") ||
-                     !signalPresence.Has("timing.seekPrerollDroppedFrames"))))
-                return;
-
-            if (timing.NonPrerollDroppedFrames is not ulong drops)
-            {
-                classification.DropCounterStatus = "inconsistent";
-                return;
-            }
-
-            classification.DropCounterStatus = "valid";
-            var observedFrames = (double)timing.RenderedVideoFrames + drops;
-            if (observedFrames > 0 &&
-                (!signalPresence.HasCapturedSignals || signalPresence.Has("timing.renderedVideoFrames")))
-                classification.DroppedVideoFramePercent = drops * 100.0 / observedFrames;
         }
 
         private static bool HasFailedSignal(
@@ -2269,7 +2191,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
 
             gate.Status = "ready";
             gate.CanOptimizePlaybackCore = true;
-            var targetArea = GetHighestPriorityFailureArea(analysis);
+            var targetArea = analysis.PrimaryFailureArea;
             if (!string.IsNullOrWhiteSpace(targetArea))
             {
                 AddUnique(gate.TargetFailureAreas, targetArea);
@@ -2299,36 +2221,6 @@ namespace NoiraPlayer.Core.PlaybackQuality
             }
 
             return null;
-        }
-
-        private static string GetHighestPriorityFailureArea(
-            PlaybackQualityModelAnalysis analysis)
-        {
-            var priorityAreas = new[]
-            {
-                "unsupported-source",
-                "error-handling",
-                "color-pipeline",
-                "startup",
-                "buffering",
-                "timeline",
-                "tracks",
-                "subtitles",
-                "playback-lifecycle",
-                "av-sync",
-                "frame-pacing",
-                "unknown"
-            };
-
-            foreach (var area in priorityAreas)
-            {
-                if (analysis.FailureAreas.Contains(area))
-                {
-                    return area;
-                }
-            }
-
-            return "";
         }
 
         private static void AddMissingEvidence(
@@ -2430,50 +2322,24 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 analysis.MissingEvidence.Add("startup.startupDurationMs");
             }
 
-            if (IsExpectedUnsupportedSource(report.Expected))
+            if (PlaybackQualityFacts.IsExpectedUnsupportedSource(report.Expected))
             {
                 return;
             }
 
             if (report.Expected != null &&
                 report.Expected.MaxSeekPositionErrorMs.HasValue &&
-                !report.Position.SeekPositionErrorMs.HasValue &&
-                (!report.Position.SeekTargetPositionTicks.HasValue ||
-                    !report.Position.ActualPositionTicks.HasValue))
+                !PlaybackQualityFacts.SeekErrorMs(report.Position).HasValue)
             {
                 analysis.MissingEvidence.Add("position.seekPositionErrorMs");
             }
 
-            if (report.Position.SeekTargetPositionTicks.HasValue &&
-                report.Execution != null &&
-                PlaybackQualityEvidenceLevel.MeetsMinimum(
-                    report.Execution.EvidenceLevel,
-                    PlaybackQualityEvidenceLevel.NativePlayback))
+            if (PlaybackQualityFacts.RequiresSeekEvidence(report))
             {
-                AddMissingTimelineEvidence(analysis, report.Source.DurationTicks > 0, "source.durationTicks");
-                AddMissingTimelineEvidence(analysis, report.Source.ContainerStartTimeTicks.HasValue, "source.containerStartTimeTicks");
-                AddMissingTimelineEvidence(analysis, report.Source.VideoStreamStartTimeTicks.HasValue, "source.videoStreamStartTimeTicks");
-                AddMissingTimelineEvidence(analysis, report.Position.SeekDemuxTargetTicks.HasValue, "position.seekDemuxTargetTicks");
-                AddMissingTimelineEvidence(analysis, report.Position.FirstPresentedPositionTicks.HasValue, "position.firstPresentedPositionTicks");
-                AddMissingTimelineEvidence(analysis, report.Position.PostSeekPositionTicks.HasValue, "position.postSeekPositionTicks");
-                AddMissingTimelineEvidence(analysis, report.Position.PostSeekAdvanced.HasValue, "position.postSeekAdvanced");
-                AddMissingTimelineEvidence(analysis, report.Position.SeekOperationDurationMs.HasValue, "position.seekOperationDurationMs");
-                AddMissingTimelineEvidence(analysis, report.Position.SeekRecoveryDurationMs.HasValue, "position.seekRecoveryDurationMs");
-                AddMissingTimelineEvidence(analysis, report.Position.SeekLockWaitDurationMs.HasValue, "position.seekLockWaitDurationMs");
-                AddMissingTimelineEvidence(analysis, report.Position.SeekExecutionDurationMs.HasValue, "position.seekExecutionDurationMs");
-                AddMissingTimelineEvidence(analysis, report.Position.SeekQuiesceDurationMs.HasValue, "position.seekQuiesceDurationMs");
-                AddMissingTimelineEvidence(analysis, report.Position.SeekReplayPreparationDurationMs.HasValue, "position.seekReplayPreparationDurationMs");
-                AddMissingTimelineEvidence(analysis, report.Position.SeekStateResetDurationMs.HasValue, "position.seekStateResetDurationMs");
-                AddMissingTimelineEvidence(analysis, report.Position.SeekMediaRepositionDurationMs.HasValue, "position.seekMediaRepositionDurationMs");
-                AddMissingTimelineEvidence(analysis, report.Position.SeekDependentDecoderFlushDurationMs.HasValue, "position.seekDependentDecoderFlushDurationMs");
-                AddMissingTimelineEvidence(analysis, report.Position.SeekPrerollRenderDurationMs.HasValue, "position.seekPrerollRenderDurationMs");
-                AddMissingTimelineEvidence(analysis, report.Position.SeekWorkerRestartDurationMs.HasValue, "position.seekWorkerRestartDurationMs");
-                AddMissingTimelineEvidence(analysis, report.Position.SeekPacketCacheEnabled.HasValue, "position.seekPacketCacheEnabled");
-                AddMissingTimelineEvidence(analysis, report.Position.SeekPacketCacheHit.HasValue, "position.seekPacketCacheHit");
-                AddMissingTimelineEvidence(analysis, report.Position.SeekPacketCachePacketCount.HasValue, "position.seekPacketCachePacketCount");
-                AddMissingTimelineEvidence(analysis, report.Position.SeekPacketCacheBytes.HasValue, "position.seekPacketCacheBytes");
-                AddMissingTimelineEvidence(analysis, report.Position.SeekPacketCacheWindowDurationTicks.HasValue, "position.seekPacketCacheWindowDurationTicks");
-                AddMissingTimelineEvidence(analysis, !string.IsNullOrWhiteSpace(report.Position.SeekFallbackReason), "position.seekFallbackReason");
+                foreach (var signal in PlaybackQualityFacts.MissingSeekEvidence(report))
+                {
+                    AddUnique(analysis.MissingEvidence, signal);
+                }
             }
 
             if (report.Expected != null &&
@@ -2515,7 +2381,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 }
             }
 
-            var avSyncApplies = !HasKnownVideoOnlyTrackLayout(report);
+            var avSyncApplies = !PlaybackQualityFacts.IsVideoOnly(report);
             if (avSyncApplies &&
                 report.Expected != null &&
                 report.Expected.MaxAudioVideoDriftMsP95.HasValue &&
@@ -2602,16 +2468,6 @@ namespace NoiraPlayer.Core.PlaybackQuality
             {
                 analysis.MissingEvidence.Add("display.refreshRateHz");
             }
-        }
-
-        private static bool IsExpectedUnsupportedSource(PlaybackQualityExpected? expected)
-        {
-            return expected != null &&
-                ((expected.IsDirectPlayable.HasValue && !expected.IsDirectPlayable.Value) ||
-                string.Equals(
-                    expected.HdrKind,
-                    "DolbyVisionUnsupported",
-                    System.StringComparison.Ordinal));
         }
 
         private static bool HasTenBitSwapChainEvidence(
@@ -2932,6 +2788,18 @@ namespace NoiraPlayer.Core.PlaybackQuality
                             "sync.audioVideoDriftMsMax",
                             "buffers.queuedAudioBuffers"
                         });
+                case "decoder-recovery":
+                    return NewHint(
+                        area,
+                        "Inspect decoder EAGAIN retries, recoveries, and exhausted attempts.",
+                        PlaybackQualityCodeTargetCatalog.GetForFailureArea(area),
+                        new[]
+                        {
+                            "timing.videoDecoderSendPacketEagainCount",
+                            "timing.videoDecoderDoubleEagainRetryCount",
+                            "timing.videoDecoderDoubleEagainRecoveryCount",
+                            "timing.videoDecoderDoubleEagainExhaustedCount"
+                        });
                 case "frame-pacing":
                     if (analysis.FramePacing.Pattern == "sample-insufficient")
                     {
@@ -3102,9 +2970,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 AddUnique(analysis.EvidenceSignals, "position.postSeekAdvanced");
             }
 
-            if (report.Position.SeekPositionErrorMs.HasValue ||
-                (report.Position.SeekTargetPositionTicks.HasValue &&
-                    report.Position.ActualPositionTicks.HasValue))
+            if (PlaybackQualityFacts.SeekErrorMs(report.Position).HasValue)
             {
                 AddUnique(analysis.EvidenceSignals, "position.seekPositionErrorMs");
             }
@@ -3603,17 +3469,6 @@ namespace NoiraPlayer.Core.PlaybackQuality
             };
         }
 
-        private static void AddMissingTimelineEvidence(
-            PlaybackQualityModelAnalysis analysis,
-            bool present,
-            string signal)
-        {
-            if (!present)
-            {
-                AddUnique(analysis.MissingEvidence, signal);
-            }
-        }
-
         private static void AddSeekStageEvidenceSignals(
             PlaybackQualityModelAnalysis analysis,
             PlaybackQualityPosition position)
@@ -3668,34 +3523,12 @@ namespace NoiraPlayer.Core.PlaybackQuality
         {
             public PlaybackQualitySignalPresence(IEnumerable<string>? signals)
             {
-                HasCapturedSignals = signals != null;
-                if (signals == null)
-                {
-                    return;
-                }
-
-                foreach (var signal in signals)
-                {
-                    AddUnique(Signals, signal);
-                }
+                Signals = signals?.ToHashSet(StringComparer.Ordinal);
             }
 
-            public bool HasCapturedSignals { get; }
-
-            private List<string> Signals { get; } = new List<string>();
-
-            public bool Has(string signal)
-            {
-                foreach (var existing in Signals)
-                {
-                    if (string.Equals(existing, signal, System.StringComparison.Ordinal))
-                    {
-                        return true;
-                    }
-                }
-
-                return false;
-            }
+            public HashSet<string>? Signals { get; }
+            public bool HasCapturedSignals => Signals != null;
+            public bool Has(string signal) => Signals?.Contains(signal) == true;
         }
     }
 }

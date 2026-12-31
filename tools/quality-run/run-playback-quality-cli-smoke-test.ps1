@@ -738,8 +738,8 @@ try {
         throw 'Expected analyze-report-set output schemaVersion 1.'
     }
 
-    if ($analysisSet.evaluationVersion -ne 'playback-quality-v0.22') {
-        throw 'Expected analyze-report-set output evaluationVersion playback-quality-v0.22.'
+    if ($analysisSet.evaluationVersion -ne 'playback-quality-v0.23') {
+        throw 'Expected analyze-report-set output evaluationVersion playback-quality-v0.23.'
     }
 
     if ($analysisSet.action -ne 'fix-report-analysis') {
@@ -1053,8 +1053,8 @@ try {
         throw 'Expected playback quality CLI plan-runs output schemaVersion 1.'
     }
 
-    if ($runPlan.evaluationVersion -ne 'playback-quality-v0.22') {
-        throw 'Expected playback quality CLI plan-runs output evaluationVersion playback-quality-v0.22.'
+    if ($runPlan.evaluationVersion -ne 'playback-quality-v0.23') {
+        throw 'Expected playback quality CLI plan-runs output evaluationVersion playback-quality-v0.23.'
     }
 
     if ($runPlan.caseCount -ne 3) {
@@ -1104,7 +1104,7 @@ try {
 
     $materializedBaselineSummary = Get-Content -Raw -LiteralPath $materializedBaselineSummaryPath | ConvertFrom-Json
     if ($materializedBaselineSummary.schemaVersion -ne 1 -or
-        $materializedBaselineSummary.evaluationVersion -ne 'playback-quality-v0.22' -or
+        $materializedBaselineSummary.evaluationVersion -ne 'playback-quality-v0.23' -or
         $materializedBaselineSummary.caseCount -ne 3 -or
         $materializedBaselineSummary.reportsDirectory -ne $materializedBaselineDir) {
         throw 'Expected materialize-baseline-report-set summary to describe generated reports.'
@@ -3785,8 +3785,8 @@ try {
         throw 'Expected playback quality CLI evaluate-candidate output schemaVersion 1.'
     }
 
-    if ($candidateEvaluation.evaluationVersion -ne 'playback-quality-v0.22') {
-        throw 'Expected playback quality CLI evaluate-candidate output evaluationVersion playback-quality-v0.22.'
+    if ($candidateEvaluation.evaluationVersion -ne 'playback-quality-v0.23') {
+        throw 'Expected playback quality CLI evaluate-candidate output evaluationVersion playback-quality-v0.23.'
     }
 
     if ($candidateEvaluation.action -ne 'accept-candidate') {
@@ -4882,7 +4882,7 @@ try {
     ]
   },
   "modelAnalysis": {
-    "analyzerVersion": 8,
+    "analyzerVersion": 9,
     "runId": "item-1/source-1",
     "result": "fail",
     "suggestedNextAction": "Collect a longer playback sample before optimizing playback Core.",
@@ -5111,7 +5111,7 @@ try {
     ]
   },
   "modelAnalysis": {
-    "analyzerVersion": 8,
+    "analyzerVersion": 9,
     "runId": "item-1/source-1",
     "result": "fail",
     "suggestedNextAction": "Collect comparable source metadata before optimizing playback Core.",

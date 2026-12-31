@@ -1,4 +1,8 @@
-﻿namespace NoiraPlayer.Core.PlaybackQuality
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace NoiraPlayer.Core.PlaybackQuality
 {
     public static class PlaybackQualityFailureClassification
     {
@@ -26,6 +30,98 @@
             FlakyOrNondeterministic,
             NeedsHumanConfirmation
         };
+
+        internal static readonly IReadOnlyList<string> FailurePriority = new[]
+        {
+            "evidence-collection",
+            "unsupported-source",
+            "error-handling",
+            "color-pipeline",
+            "startup",
+            "buffering",
+            "timeline",
+            "tracks",
+            "subtitles",
+            "playback-lifecycle",
+            "av-sync",
+            "decoder-recovery",
+            "frame-pacing",
+            "unknown",
+        };
+
+        // Keep the area and class on the same check. Within an area a blocker
+        // takes precedence over a potentially actionable player-core failure.
+        internal static PlaybackQualityCheck? PrimaryFailure(IEnumerable<PlaybackQualityCheck> checks)
+        {
+            return checks
+                .Where(c => c.Status == "fail" && !string.IsNullOrWhiteSpace(c.FailureArea))
+                .OrderBy(c => FailureRank(c.FailureArea))
+                .ThenBy(c => c.FailureClass == PlayerCoreBug)
+                .ThenBy(c => c.FailureArea, StringComparer.Ordinal)
+                .ThenBy(c => c.Signal, StringComparer.Ordinal)
+                .ThenBy(c => c.Name, StringComparer.Ordinal)
+                .ThenBy(c => c.FailureClass, StringComparer.Ordinal)
+                .ThenBy(c => c.Expected, StringComparer.Ordinal)
+                .ThenBy(c => c.Actual, StringComparer.Ordinal)
+                .FirstOrDefault();
+        }
+
+        private static int FailureRank(string area)
+        {
+            for (var i = 0; i < FailurePriority.Count; i++)
+            {
+                if (FailurePriority[i] == area)
+                    return i;
+            }
+            return FailurePriority.Count;
+        }
+
+        internal static string SuggestedNextAction(PlaybackQualityCheck check)
+        {
+            if (check.Name is "SampleWindowCoverage" or "SamplePlaybackRate")
+            {
+                return check.FailureArea switch
+                {
+                    "buffering" when check.FailureClass == EnvironmentIssue =>
+                        "Verify source/network throughput before changing Core playback policy.",
+                    "buffering" =>
+                        "Inspect demux processing and packet delivery before changing frame pacing.",
+                    "frame-pacing" =>
+                        "Inspect decode, render, clock, and scheduling throughput.",
+                    _ =>
+                        "Collect playback transport timing before attributing incomplete media progress."
+                };
+            }
+
+            return check.FailureArea switch
+            {
+                "unsupported-source" => "Inspect container, codec, Dolby Vision profile, and media source selection.",
+                "color-pipeline" => "Inspect HDR display switch and DXGI color-space mapping.",
+                "startup" when check.FailureClass == EnvironmentIssue =>
+                    "Verify startup transport latency before changing Core open or demux policy.",
+                "startup" => "Inspect Emby request, source open, demux initialization, and first-frame readiness.",
+                "timeline" when check.Name == "LifecycleOperation" =>
+                    "Inspect seek/resume timeline state and playback position reporting.",
+                "timeline" => "Inspect seek/resume timeline state, demux seek completion, and playback position reporting.",
+                "buffering" => "Inspect demux/network stalls before changing render pacing.",
+                "av-sync" => "Inspect audio renderer clock and queued buffer depth.",
+                "evidence-collection" when check.Name == "DropCounterEvidence" =>
+                    "Capture both drop counters in the same sampling window.",
+                "evidence-collection" when check.Name == "SampleWallClockCoverage" =>
+                    "Capture the full requested observation window before evaluating media progress.",
+                "evidence-collection" => "Check the missing or inconsistent measurements in the report.",
+                "frame-pacing" => "Inspect frame pacing wait/drop thresholds around PlaybackFramePacing.",
+                "tracks" when check.Name == "InteractionRecoveryDurationMs" =>
+                    "Inspect audio decoder replacement, renderer continuity, and post-switch recovery timing.",
+                "tracks" => "Inspect audio track selection and decoder/renderer switch continuity.",
+                "subtitles" when check.Name == "InteractionRecoveryDurationMs" =>
+                    "Inspect subtitle switch operation and post-switch video recovery timing.",
+                "subtitles" => "Inspect subtitle stream switching, cue decode timing, and overlay presentation.",
+                "playback-lifecycle" => "Inspect playback lifecycle state transitions and post-operation progress.",
+                "decoder-recovery" => "Inspect decoder EAGAIN retry and recovery counters.",
+                _ => "Inspect raw metrics and failure reasons."
+            };
+        }
 
         public static bool IsKnown(string failureClass)
         {
@@ -60,7 +156,7 @@
                 return check.FailureClass;
             }
 
-            if (IsMissingEvidence(check))
+            if (string.IsNullOrWhiteSpace(check.Actual))
             {
                 return InsufficientInstrumentation;
             }
@@ -77,14 +173,6 @@
             }
 
             return PlayerCoreBug;
-        }
-
-        private static bool IsMissingEvidence(PlaybackQualityCheck check)
-        {
-            return string.IsNullOrWhiteSpace(check.Actual) ||
-                check.Message.IndexOf(
-                    " is missing ",
-                    System.StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         private static bool IsUnsupportedByCurrentMvp(PlaybackQualityCheck check)

@@ -55,7 +55,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
             AddNullableSourceSignal(requiredSignals, expected.HasHdr10BaseLayer, "source.hasHdr10BaseLayer");
             AddNullableSourceSignal(requiredSignals, expected.HasHlgBaseLayer, "source.hasHlgBaseLayer");
 
-            if (IsExpectedUnsupportedSource(expected))
+            if (PlaybackQualityFacts.IsExpectedUnsupportedSource(expected))
             {
                 return requiredSignals;
             }
@@ -290,41 +290,33 @@ namespace NoiraPlayer.Core.PlaybackQuality
 
             if (!string.IsNullOrWhiteSpace(expected.HdrOutput))
             {
-                if (!IsExpectedUnsupportedSource(expected))
-                {
-                    AddUnique(requiredSignals, "colorPipeline.expectationProfile");
-                    AddUnique(requiredSignals, "colorPipeline.actualHdrOutput");
-                }
+                AddUnique(requiredSignals, "colorPipeline.expectationProfile");
+                AddUnique(requiredSignals, "colorPipeline.actualHdrOutput");
             }
 
-            if (!IsExpectedUnsupportedSource(expected) &&
-                PlaybackQualityColorExpectationPolicy.RequiresSurfaceEvidence(expected))
+            if (PlaybackQualityColorExpectationPolicy.RequiresSurfaceEvidence(expected))
             {
                 AddUnique(requiredSignals, "display.hdrStatus");
                 AddUnique(requiredSignals, "colorPipeline.swapChainFormat");
                 AddUnique(requiredSignals, "colorPipeline.swapChainColorSpace");
             }
 
-            if (!IsExpectedUnsupportedSource(expected) &&
-                PlaybackQualityColorExpectationPolicy.RequiresTenBitSwapChain(expected))
+            if (PlaybackQualityColorExpectationPolicy.RequiresTenBitSwapChain(expected))
             {
                 AddUnique(requiredSignals, "colorPipeline.isTenBitSwapChain");
             }
 
-            if (!IsExpectedUnsupportedSource(expected) &&
-                !string.IsNullOrWhiteSpace(expected.DxgiInput))
+            if (!string.IsNullOrWhiteSpace(expected.DxgiInput))
             {
                 AddUnique(requiredSignals, "colorPipeline.dxgiInput");
             }
 
-            if (!IsExpectedUnsupportedSource(expected) &&
-                !string.IsNullOrWhiteSpace(expected.DxgiOutput))
+            if (!string.IsNullOrWhiteSpace(expected.DxgiOutput))
             {
                 AddUnique(requiredSignals, "colorPipeline.dxgiOutput");
             }
 
-            if (!IsExpectedUnsupportedSource(expected) &&
-                expected.RequireValidatedConversion)
+            if (expected.RequireValidatedConversion)
             {
                 AddUnique(requiredSignals, "colorPipeline.conversionStatus");
             }
@@ -341,16 +333,6 @@ namespace NoiraPlayer.Core.PlaybackQuality
             }
 
             return requiredSignals;
-        }
-
-        private static bool IsExpectedUnsupportedSource(PlaybackQualityExpected expected)
-        {
-            return expected != null &&
-                ((expected.IsDirectPlayable.HasValue && !expected.IsDirectPlayable.Value) ||
-                string.Equals(
-                    expected.HdrKind,
-                    "DolbyVisionUnsupported",
-                    StringComparison.Ordinal));
         }
 
         public static bool RequiresNativePlaybackEvidence(string signal)
@@ -690,9 +672,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 case "position.postSeekAdvanced":
                     return report.Position.PostSeekAdvanced.HasValue;
                 case "position.seekPositionErrorMs":
-                    return report.Position.SeekPositionErrorMs.HasValue ||
-                        (report.Position.SeekTargetPositionTicks.HasValue &&
-                            report.Position.ActualPositionTicks.HasValue);
+                    return PlaybackQualityFacts.SeekErrorMs(report.Position).HasValue;
                 case "position.seekOperationDurationMs":
                     return report.Position.SeekOperationDurationMs.HasValue;
                 case "position.seekRecoveryDurationMs":

@@ -156,6 +156,7 @@ public sealed class PlaybackQualityEvaluatorTests
         PlaybackQualityEvaluator.Evaluate(report);
 
         Assert.Equal(PlaybackQualityReportResult.Fail, report.Result);
+        Assert.Equal("frame-pacing", report.Analysis.PrimaryFailureArea);
         Assert.Contains(report.Checks, check =>
             check.Name == "SamplePlaybackRate" &&
             check.Status == "fail" &&
@@ -164,6 +165,30 @@ public sealed class PlaybackQualityEvaluatorTests
             check.FailureClass == PlaybackQualityFailureClassification.PlayerCoreBug &&
             check.Expected == "6000.000" &&
             check.Actual == "5000.000");
+    }
+
+    [Fact]
+    public void Evaluate_Attributes_Short_Wall_Clock_To_Missing_Evidence_And_Clears_It_On_Reevaluation()
+    {
+        var report = CreateSampleWindowReport(renderedVideoFrames: 300);
+        report.Execution!.ObservedSampleWallClockDurationMs = 4000;
+
+        PlaybackQualityEvaluator.Evaluate(report);
+
+        Assert.Equal("evidence-collection", report.Analysis.PrimaryFailureArea);
+        var failed = Assert.Single(report.Checks, check => check.Status == "fail");
+        Assert.Equal("SampleWallClockCoverage", failed.Name);
+        Assert.Equal(failed.Message, Assert.Single(report.FailureReasons));
+        Assert.Equal(failed.Signal, Assert.Single(report.Analysis.RelevantSignals));
+
+        report.Execution.ObservedSampleWallClockDurationMs = 5000;
+        PlaybackQualityEvaluator.Evaluate(report);
+
+        Assert.Equal("pass", report.Result);
+        Assert.Equal("none", report.Analysis.PrimaryFailureArea);
+        Assert.Empty(report.FailureReasons);
+        Assert.Empty(report.Analysis.RelevantSignals);
+        Assert.DoesNotContain(report.Checks, check => check.Status == "fail");
     }
 
     [Fact]
@@ -1237,6 +1262,7 @@ public sealed class PlaybackQualityEvaluatorTests
         PlaybackQualityEvaluator.Evaluate(report);
 
         Assert.Equal("fail", report.Result);
+        Assert.Equal("timeline", report.Analysis.PrimaryFailureArea);
         Assert.Contains(report.Checks, check =>
             check.Signal == "position.seekDemuxTargetTicks" &&
             check.FailureClass == PlaybackQualityFailureClassification.InsufficientInstrumentation);
@@ -1696,6 +1722,43 @@ public sealed class PlaybackQualityEvaluatorTests
             check.Signal == "lifecycle." + operation &&
             check.Status == "fail" &&
             check.FailureArea == failureArea);
+    }
+
+    [Theory]
+    [InlineData(long.MinValue, 0L)]
+    [InlineData(long.MinValue, long.MaxValue)]
+    public void Evaluate_Uses_The_Full_Seek_Distance_For_Extreme_Timestamps(long actual, long target)
+    {
+        var report = new PlaybackQualityReport
+        {
+            Expected = new PlaybackQualityExpected { MaxSeekPositionErrorMs = 250, RequireValidatedConversion = false },
+            Position = new PlaybackQualityPosition { ActualPositionTicks = actual, SeekTargetPositionTicks = target }
+        };
+
+        PlaybackQualityEvaluator.Evaluate(report);
+
+        Assert.True(report.Position.SeekPositionErrorMs > 9e14);
+        Assert.Contains(report.Checks, check => check.Name == "SeekPositionErrorMs" && check.Status == "fail");
+    }
+
+    [Fact]
+    public void Evaluate_Does_Not_Use_Diagnostic_Wording_To_Classify_A_Lifecycle_Failure()
+    {
+        const string message = "Unsupported subtitle codec is missing after StartupDurationMs.";
+        var report = new PlaybackQualityReport();
+        report.Lifecycle.Events.Add(new PlaybackQualityLifecycleEvent
+        {
+            Operation = "subtitle-switch",
+            Status = "failed",
+            Message = message
+        });
+
+        PlaybackQualityEvaluator.Evaluate(report);
+
+        Assert.Equal("subtitles", report.Analysis.PrimaryFailureArea);
+        Assert.Equal(message, Assert.Single(report.FailureReasons));
+        Assert.Equal(PlaybackQualityFailureClassification.PlayerCoreBug, Assert.Single(report.Checks).FailureClass);
+        Assert.Equal("lifecycle.subtitle-switch", Assert.Single(report.Analysis.RelevantSignals));
     }
 
     [Fact]

@@ -117,7 +117,7 @@ public sealed class PlaybackQualityReportAnalyzerTests
 
         var analysis = PlaybackQualityReportAnalyzer.Analyze(report);
 
-        Assert.Equal(8, PlaybackQualityReportAnalyzer.CurrentAnalyzerVersion);
+        Assert.Equal(9, PlaybackQualityReportAnalyzer.CurrentAnalyzerVersion);
         Assert.Equal(PlaybackQualityReportAnalyzer.CurrentAnalyzerVersion, analysis.AnalyzerVersion);
     }
 
@@ -2751,6 +2751,69 @@ public sealed class PlaybackQualityReportAnalyzerTests
         }
 
         Assert.All(emittedSignals, signal => Assert.Contains(signal, knownSignals));
+    }
+
+    [Theory]
+    [InlineData("color-pipeline")]
+    [InlineData("frame-pacing")]
+    public void Analyze_Keeps_Primary_Area_Class_And_Gate_Consistent_Regardless_Of_Check_Order(string area)
+    {
+        var report = CreateOptimizationReadyFailure();
+        report.Analysis.PrimaryFailureArea = "unknown";
+        report.Analysis.SuggestedNextAction = "Stale action";
+        report.Checks.Add(new PlaybackQualityCheck
+        {
+            Name = "DisplayCapability",
+            Status = "fail",
+            FailureArea = area,
+            Signal = "display.hdrStatus",
+            Expected = "On",
+            Actual = "Off",
+            FailureClass = PlaybackQualityFailureClassification.EnvironmentIssue
+        });
+
+        for (var i = 0; i < 2; i++)
+        {
+            var analysis = PlaybackQualityReportAnalyzer.Analyze(report);
+            Assert.Equal(area, analysis.PrimaryFailureArea);
+            Assert.Equal("display.hdrStatus expected On.", analysis.ExpectedBehavior);
+            Assert.Equal("display.hdrStatus actual Off.", analysis.ActualBehavior);
+            Assert.NotEqual("Stale action", analysis.SuggestedNextAction);
+            Assert.Equal(PlaybackQualityFailureClassification.EnvironmentIssue, analysis.PrimaryFailureClass);
+            Assert.Equal("blocked", analysis.OptimizationGate.Status);
+            Assert.False(analysis.OptimizationGate.CanOptimizePlaybackCore);
+            report.Checks.Reverse();
+        }
+    }
+
+    [Fact]
+    public void Analyze_Does_Not_Add_A_Failure_Step_For_Missing_Context_On_A_Passing_Report()
+    {
+        var analysis = PlaybackQualityReportAnalyzer.Analyze(new PlaybackQualityReport { Result = "pass" });
+
+        Assert.NotEmpty(analysis.MissingEvidence);
+        Assert.Empty(analysis.TriageSteps);
+    }
+
+    [Fact]
+    public void Analyze_Identifies_Decoder_Recovery_Before_Frame_Pacing()
+    {
+        var report = CreateOptimizationReadyFailure();
+        report.Checks.Add(new PlaybackQualityCheck
+        {
+            Name = "VideoDecoderDoubleEagainExhaustedCount",
+            Status = "fail",
+            FailureArea = "decoder-recovery",
+            Signal = "timing.videoDecoderDoubleEagainExhaustedCount",
+            Expected = "0",
+            Actual = "1"
+        });
+
+        var analysis = PlaybackQualityReportAnalyzer.Analyze(report);
+
+        Assert.Equal("decoder-recovery", analysis.PrimaryFailureArea);
+        Assert.Equal("decoder-recovery", analysis.TriageSteps[0].FailureArea);
+        Assert.Contains("timing.videoDecoderDoubleEagainExhaustedCount", analysis.TriageSteps[0].Signals);
     }
 
     private static PlaybackQualityReport CreateOptimizationReadyFailure()
