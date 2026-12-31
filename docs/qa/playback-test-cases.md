@@ -95,6 +95,7 @@
 | `local/long-pause-network-recovery` | 长暂停后恢复 | 保留实际暂停时长。恢复重新建段，防止旧队列借帧 |
 | `local/demux-read-error-recovery-after-pause` | 暂停后解复用遇错恢复 | 保留触发位置与恢复计数。补尾段复发或假 EOF |
 | `local/windows-demux-read-error-recovery-after-pause` | Windows 读入的错误、重试、恢复与无终止码 | 保留真实提供方及重试上限 10，不用其他后端代跑 |
+| `local/backward-seek` | 在本地短片后跳，核对原生预算、方向、命中和恢复 | 默认及缩小预算时命中，关闭时真实重定位。检查落点与跳转后推进，独立保存三次采集 |
 | `local/native-headless-nonzero-start-timeline` | 非零起点定位，误差和首帧上限 100 与 2000 ms | 保留时间原点。补新一代首个音视频时间和前半秒 |
 | `local/native-headless-resume-seek-timeline` | 续播再定位，误差和首帧上限 100 与 2000 ms | 分开首次续播、发起定位与定位后推进，防止沿用前一段 |
 | `local/native-headless-missing-file-error` | 打开媒体源前的结构化缺文件错误 | 只有预期阶段、代码和真实尝试同时成立才算负例成功。无显示期望 |
