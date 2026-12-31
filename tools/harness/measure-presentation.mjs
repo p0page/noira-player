@@ -1,5 +1,6 @@
 // Opt-in local measurement. No network, account, package registration,
 // desktop mode change or automated playback of user library media.
+import {nonPrerollDrops,playbackDrops} from './drop-counts.mjs';
 import {spawnSync} from 'node:child_process';
 import {createHash,randomUUID} from 'node:crypto';
 import {createReadStream,mkdirSync,statSync,writeFileSync} from 'node:fs';
@@ -65,8 +66,10 @@ function measure(helper,file,mode,seconds,sweep){
   const samples=[],queue=[];
   for(const line of stderr.split(/\r?\n/)){
     if(line.startsWith('labSample ')){
-      const [ms,frames,drops,video,audio,buffers]=line.split(' ').slice(1).map(Number);
-      samples.push({ms,frames,drops,rawLeadMs:(audio-video)/10000,buffers});
+      const values=line.split(' ').slice(1).map(Number);
+      const [ms,frames,total,video,audio,buffers]=values;
+      const preroll=values[14];
+      samples.push({ms,frames,total,preroll,drops:nonPrerollDrops(total,preroll),rawLeadMs:(audio-video)/10000,buffers});
     }else if(line.startsWith('labQueue ')){
       const [requested,applied,submitted,matched,window,hz,wait]=line.split(' ').slice(1).map(Number);
       queue.push({requested,applied,submitted,matched,window,refreshHz:hz||null,returnToDisplayMs:window?wait:null});
@@ -77,6 +80,7 @@ function measure(helper,file,mode,seconds,sweep){
   const evidence=displayEvidence(steady,{surface:m.presentationSurface==='desktop-composition'?'desktop':'offscreen',
     rate:+m.sourceFrameRate,modeHz:+m.presentationModeHz});
   const issues=[];
+  if(playbackDrops(m)===null || samples.some(s=>s.drops===null)) issues.push('invalid-drop-counters');
   if(m.playbackFailed!=='0'||!+m.hardwareDecodedVideoFrames||+m.softwareDecodedVideoFrames) issues.push('playback');
   if(m.presentationSurface!=='desktop-composition'||m.sourceHdrKind!==(expected?'Hdr10':'Sdr')||
       +m.presentationPq!==Number(expected)) issues.push('color-path');
@@ -86,7 +90,8 @@ function measure(helper,file,mode,seconds,sweep){
   if(sweep&&(queue.length!==3||queue.some((q,i)=>q.requested!==[1,3,1][i]||q.applied!==q.requested||
       q.window<8||!q.refreshHz))) issues.push('incomplete-queue-control');
   return {mode,issues,sourceFps:+m.sourceFrameRate,width:+m.sourceWidth,height:+m.sourceHeight,
-    softwareCadenceHz:+m.displayRefreshRateHz,frames:+m.renderedVideoFrames,drops:+m.droppedVideoFrames,
+    softwareCadenceHz:+m.displayRefreshRateHz,frames:+m.renderedVideoFrames,drops:playbackDrops(m),
+    droppedVideoFrames:+m.droppedVideoFrames,seekPrerollDroppedFrames:+m.seekPrerollDroppedFrames,
     audioStarved:+m.audioStarvedPasses,videoStarved:+m.videoStarvedPasses,renderP99Ms:+m.renderIntervalMsP99,
     presentation:p??null,displayEvidence:evidence,samples,...(sweep?{queue}:{})};
 }

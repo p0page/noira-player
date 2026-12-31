@@ -12,14 +12,18 @@
     [string]$SourceRevision = '',
     [string]$NativeHelperExe = '',
     [string]$ManifestRunnerHarnessScriptPath = '',
-    [switch]$EnableSeekPacketCache,
+    [switch]$EnableSeekPacketCache = $true,
+    [switch]$DisableSeekPacketCache,
+    [ValidateRange(1, 2147483647)][int]$SeekCacheMiB,
+    [ValidateRange(1, 2147483647)][int]$SeekCacheSeconds,
     [int]$DurationSeconds = 10,
     [int]$AttemptTimeoutSeconds = 60
 )
 
 $ErrorActionPreference = 'Stop'
 $global:LASTEXITCODE = 0
-
+Import-Module (Join-Path $PSScriptRoot 'NativeHeadlessHarness.psm1') -Force
+$EnableSeekPacketCache = Resolve-SeekPacketCacheEnabled $PSBoundParameters
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $cliProject = Join-Path $repoRoot 'tools\NoiraPlayer.PlaybackQuality.Cli\NoiraPlayer.PlaybackQuality.Cli.csproj'
 $mergeScript = Join-Path $repoRoot 'tools\quality-run\Merge-ReferenceManifests.ps1'
@@ -273,9 +277,9 @@ if (-not [string]::IsNullOrWhiteSpace($ManifestRunnerHarnessScriptPath)) {
         (Resolve-RepoPath $ManifestRunnerHarnessScriptPath)
     )
 }
-if ($EnableSeekPacketCache) {
-    $manifestRunnerArguments += '-EnableSeekPacketCache'
-}
+if (-not $EnableSeekPacketCache) { $manifestRunnerArguments += '-DisableSeekPacketCache' }
+if ($SeekCacheMiB) { $manifestRunnerArguments += @('-SeekCacheMiB', [string]$SeekCacheMiB) }
+if ($SeekCacheSeconds) { $manifestRunnerArguments += @('-SeekCacheSeconds', [string]$SeekCacheSeconds) }
 
 Write-Host ('running=powershell ' + ($manifestRunnerArguments -join ' '))
 & powershell @manifestRunnerArguments
@@ -285,7 +289,7 @@ if (-not (Test-Path -LiteralPath $manifestRunSummaryPath)) {
 }
 $manifestRunSummary = Read-JsonFile $manifestRunSummaryPath
 $manifestRunnerVersion = ([string]$manifestRunSummary.runnerVersion).Trim()
-if ($manifestRunnerVersion -ne 'native-manifest-runner-v0.5') {
+if ($manifestRunnerVersion -ne 'native-manifest-runner-v0.6') {
     throw ('Unsupported native manifest runner summary version: ' + $manifestRunnerVersion)
 }
 if ([int]$manifestRunSummary.durationSeconds -ne $DurationSeconds -or
@@ -454,6 +458,8 @@ $summary = [pscustomobject][ordered]@{
         durationSeconds = [int]$manifestRunSummary.durationSeconds
         attemptTimeoutSeconds = [int]$manifestRunSummary.attemptTimeoutSeconds
         seekPacketCacheEnabled = [bool]$manifestRunSummary.seekPacketCacheEnabled
+        requestedSeekCacheMiB = $manifestRunSummary.requestedSeekCacheMiB
+        requestedSeekCacheSeconds = $manifestRunSummary.requestedSeekCacheSeconds
         summaryPath = $manifestRunSummaryPath
         selectedCaseCount = [int]$manifestRunSummary.selectedCaseCount
         attemptedCaseCount = [int]$manifestRunSummary.attemptedCaseCount

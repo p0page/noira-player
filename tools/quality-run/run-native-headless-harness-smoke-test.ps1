@@ -722,7 +722,8 @@ function Invoke-NativeHeadlessHelperCase {
         [AllowNull()][object]$SeekTargetPositionTicks = $null,
         [ValidateSet('playback', 'timeline', 'audio-switch', 'subtitle-switch', 'end-of-stream')]
         [string]$Scenario = 'playback',
-        [switch]$ExpectError
+        [switch]$ExpectError,
+        [string[]]$CacheArguments = @()
     )
 
     $arguments = @(
@@ -733,6 +734,7 @@ function Invoke-NativeHeadlessHelperCase {
         '--scenario', $Scenario,
         '--reports-dir', $ReportsDir,
         '--native-helper-exe', $NativeHelperExe)
+    $arguments += $CacheArguments
     if ($null -ne $SeekTargetPositionTicks) {
         $arguments += @('--seek-target-position-ticks', ([string][long]$SeekTargetPositionTicks))
     }
@@ -825,8 +827,10 @@ return File.Exists(exitCodePath) && int.TryParse(File.ReadAllText(exitCodePath),
         throw 'Failed to build native-headless parser fixture helper.'
     }
 
+    $appHost = 'NativeHeadlessParserFixture'
+    if ([Environment]::OSVersion.Platform -eq 'Win32NT') { $appHost += '.exe' }
     return [pscustomobject]@{
-        ExePath = Join-Path $outputDirectory 'NativeHeadlessParserFixture.exe'
+        ExePath = Join-Path $outputDirectory $appHost
         OutputPath = Join-Path $outputDirectory 'fixture-output.txt'
         ErrorPath = Join-Path $outputDirectory 'fixture-error.txt'
         ExitCodePath = Join-Path $outputDirectory 'fixture-exit-code.txt'
@@ -1151,6 +1155,10 @@ function New-NativeHeadlessParserFixtureOutput {
         seekDependentDecoderFlushDurationMs = '0'
         seekPrerollRenderDurationMs = '0'
         seekWorkerRestartDurationMs = '0'
+        preSeekPositionTicks = '15000000'
+        seekPacketCacheMaxBytes = '50331648'
+        seekPacketCacheMaxPackets = '32768'
+        seekPacketCacheMaxDurationTicks = '120000000'
         seekPacketCacheEnabled = '0'
         seekPacketCacheHit = '0'
         seekPacketCachePacketCount = '0'
@@ -1161,6 +1169,7 @@ function New-NativeHeadlessParserFixtureOutput {
         seekResetRuntimeMetrics = '1'
         preSeekRenderedVideoFrames = '45'
         preSeekDroppedVideoFrames = '0'
+        preSeekPrerollDroppedFrames = '0'
         selectedAudioStreamIndex = '1'
         selectedSubtitleStreamIndex = '-1'
         endOfStreamAttempted = '0'
@@ -1193,7 +1202,8 @@ function Invoke-NativeHeadlessParserFixtureCase {
         [string]$StreamUrl = '',
         [string]$Scenario = 'playback',
         [AllowNull()][object]$SeekTargetPositionTicks = $null,
-        [int]$PauseSeconds = 0
+        [int]$PauseSeconds = 0,
+        [string[]]$CacheArguments = @()
     )
 
     Set-Content -LiteralPath $FixtureHelper.OutputPath -Value $HelperOutput -Encoding UTF8
@@ -1202,7 +1212,7 @@ function Invoke-NativeHeadlessParserFixtureCase {
     $reportsDirectory = Join-Path $Root 'reports'
     $caseId = 'local/native-headless-parser-' + $Name
     $fixtureStreamUrl = if ([string]::IsNullOrWhiteSpace($StreamUrl)) {
-        ([System.Uri](Join-Path $Root 'fixture.mp4')).AbsoluteUri
+        [System.Uri]::new((Join-Path $Root 'fixture.mp4'), [System.UriKind]::Absolute).AbsoluteUri
     } else {
         $StreamUrl
     }
@@ -1214,6 +1224,7 @@ function Invoke-NativeHeadlessParserFixtureCase {
         '--scenario', $Scenario,
         '--reports-dir', $reportsDirectory,
         '--native-helper-exe', $FixtureHelper.ExePath)
+    $arguments += $CacheArguments
     if ($null -ne $SeekTargetPositionTicks) {
         $arguments += @('--seek-target-position-ticks', ([string][long]$SeekTargetPositionTicks))
     }
@@ -1621,6 +1632,10 @@ function Assert-NativeHeadlessParserContracts {
         seekActualPositionTicks = '10000000'
         seekDemuxTargetTicks = '-1'
         postSeekPlaybackPositionTicks = '20000000'
+        preSeekDroppedVideoFrames = '4'
+        preSeekPrerollDroppedFrames = '4'
+        droppedVideoFrames = '96'
+        seekPrerollDroppedFrames = '96'
         seekOperationDurationMs = '4800.5'
         seekRecoveryDurationMs = '5100.25'
         seekPacketCacheEnabled = '1'
@@ -1639,8 +1654,17 @@ function Assert-NativeHeadlessParserContracts {
         -Scenario timeline `
         -SeekTargetPositionTicks 10000000
     if ($seek.ExitCode -ne 0 -or
+        $seek.Report.report.position.preSeekDroppedVideoFrames -ne 4 -or
+        $seek.Report.report.position.preSeekPrerollDroppedFrames -ne 4 -or
+        $seek.Report.report.timing.droppedVideoFrames -ne 96 -or
+        $seek.Report.report.timing.seekPrerollDroppedFrames -ne 96 -or
+        $seek.Report.report.timing.nonPrerollDroppedFrames -ne 0 -or
         $seek.Report.report.position.seekOperationDurationMs -ne 4800.5 -or
         $seek.Report.report.position.seekRecoveryDurationMs -ne 5100.25 -or
+        $seek.Report.report.position.preSeekPositionTicks -ne 15000000 -or
+        $seek.Report.report.position.seekPacketCacheMaxBytes -ne 50331648 -or
+        $seek.Report.report.position.seekPacketCacheMaxPackets -ne 32768 -or
+        $seek.Report.report.position.seekPacketCacheMaxDurationTicks -ne 120000000 -or
         -not $seek.Report.report.position.seekPacketCacheEnabled -or
         -not $seek.Report.report.position.seekPacketCacheHit -or
         $seek.Report.report.position.seekPacketCachePacketCount -ne 128 -or
@@ -1648,6 +1672,28 @@ function Assert-NativeHeadlessParserContracts {
         $seek.Report.report.position.seekPacketCacheWindowDurationTicks -ne 80000000 -or
         $seek.Report.report.position.seekFallbackReason -ne 'none') {
         $failures.Add('Completed seek did not preserve structured latency and packet-cache evidence.')
+    }
+
+    $probe = @{
+        FixtureHelper = $fixtureHelper; HeadlessDll = $headlessDll; Root = $Root
+        Scenario = 'timeline'; SeekTargetPositionTicks = 10000000
+    }
+    $off = New-NativeHeadlessParserFixtureOutput -Overrides @{
+        seekAttempted = '1'; seekStatus = 'completed'; seekActualPositionTicks = '10000000'
+        postSeekPlaybackPositionTicks = '20000000'
+        seekOperationDurationMs = '200'; seekRecoveryDurationMs = '250'
+    }
+    $disabled = Invoke-NativeHeadlessParserFixtureCase @probe -Name 'seek-cache-off' -HelperOutput $off -CacheArguments @('--disable-seek-packet-cache')
+    $reducedOutput = $seekOutput.Replace('seekPacketCacheMaxBytes=50331648', 'seekPacketCacheMaxBytes=25165824').Replace('seekPacketCacheMaxDurationTicks=120000000', 'seekPacketCacheMaxDurationTicks=60000000').Replace('seekPacketCacheWindowDurationTicks=80000000', 'seekPacketCacheWindowDurationTicks=50000000')
+    $reduced = Invoke-NativeHeadlessParserFixtureCase @probe -Name 'seek-cache-reduced' -HelperOutput $reducedOutput -CacheArguments @('--seek-cache-mib','24','--seek-cache-seconds','6')
+    $mismatch = Invoke-NativeHeadlessParserFixtureCase @probe -Name 'seek-cache-mismatch' -HelperOutput $off
+    $budget = Invoke-NativeHeadlessParserFixtureCase @probe -Name 'seek-cache-budget' -HelperOutput $seekOutput -CacheArguments @('--seek-cache-mib','24')
+    if ($disabled.ExitCode -ne 0 -or $disabled.Report.report.position.seekPacketCacheEnabled -ne $false -or
+        $reduced.ExitCode -ne 0 -or $reduced.Report.report.position.seekPacketCacheMaxBytes -ne 24MB -or
+        $reduced.Report.report.position.seekPacketCacheMaxDurationTicks -ne 60000000 -or
+        $mismatch.ExitCode -ne 1 -or $mismatch.Report.report.error.message -notmatch 'seekPacketCacheEnabled' -or
+        $budget.ExitCode -ne 1 -or $budget.Report.report.error.message -notmatch 'cache limits') {
+        $failures.Add('Seek cache switches or budget mismatches were not enforced.')
     }
 
     $pausedSubtitleOutput = New-NativeHeadlessParserFixtureOutput -Overrides @{
@@ -1832,6 +1878,11 @@ function Assert-NativeHeadlessParserContracts {
             } -Omit @('seekRecoveryDurationMs')
         },
         [pscustomobject]@{
+            Name = 'forward-seek-cannot-hit'
+            ExpectedField = 'preSeekPositionTicks'
+            Output = $seekOutput.Replace('preSeekPositionTicks=15000000', 'preSeekPositionTicks=5000000')
+        },
+        [pscustomobject]@{
             Name = 'completed-seek-without-cache-enabled'
             ExpectedField = 'seekPacketCacheEnabled'
             Output = New-NativeHeadlessParserFixtureOutput -Overrides @{
@@ -1877,6 +1928,11 @@ function Assert-NativeHeadlessParserContracts {
             Name = 'missing-dropped-video-frames'
             ExpectedField = 'droppedVideoFrames'
             Output = New-NativeHeadlessParserFixtureOutput -Omit @('droppedVideoFrames')
+        },
+        [pscustomobject]@{
+            Name = 'missing-seek-preroll-dropped-frames'
+            ExpectedField = 'seekPrerollDroppedFrames'
+            Output = New-NativeHeadlessParserFixtureOutput -Omit @('seekPrerollDroppedFrames')
         },
         [pscustomobject]@{
             Name = 'missing-ffmpeg-open-input-bytes'
@@ -2089,6 +2145,8 @@ function Assert-NativeHeadlessParserContracts {
     )
 
     foreach ($field in @(
+        'preSeekDroppedVideoFrames',
+        'preSeekPrerollDroppedFrames',
         'seekLockWaitDurationMs',
         'seekExecutionDurationMs',
         'seekQuiesceDurationMs',
@@ -2633,6 +2691,32 @@ Assert-NativePlaybackAvSample -SampleUrl $nativeAvSampleUrl
 Assert-NativeNetworkReconnectRecovery -NativeHelperExe $nativeHelperExe -SampleUrl $nativeAvSampleUrl
 Assert-NativeLongPauseNetworkRecovery -NativeHelperExe $nativeHelperExe -SampleUrl $nativeAvSampleUrl
 Assert-NativeDemuxReadRecovery -NativeHelperExe $nativeHelperExe -SampleUrl $nativeAvSampleUrl
+# Functional probes use a separate directory. Do not mix them into the reference or perf corpus.
+# The generated SDR clip has a keyframe every frame and no audio/secondary stream dependencies.
+foreach ($mode in 'default', 'off', 'reduced') {
+    $cacheArgs = @(switch ($mode) {
+        'off' { '--disable-seek-packet-cache' }
+        'reduced' { '--seek-cache-mib', '24', '--seek-cache-seconds', '6' }
+    })
+    $probe = Invoke-NativeHeadlessHelperCase -CaseId 'local/backward-seek' `
+        -StreamUrl $nativeSampleUrl -NativeHelperExe $nativeHelperExe `
+        -ReportsDir (Join-Path $smokeRoot "seek-cache-$mode") `
+        -Scenario timeline -DurationSeconds 4 -SeekTargetPositionTicks 5000000 -CacheArguments $cacheArgs
+    $position = $probe.report.position
+    $enabled = $mode -ne 'off'
+    $expectedBytes = if ($mode -eq 'reduced') { 24MB } else { 48MB }
+    $expectedTicks = if ($mode -eq 'reduced') { 60000000 } else { 120000000 }
+    if ($position.preSeekPositionTicks -le $position.seekTargetPositionTicks -or
+        $position.seekPacketCacheEnabled -ne $enabled -or $position.seekPacketCacheHit -ne $enabled -or
+        $position.seekPacketCacheMaxBytes -ne $expectedBytes -or $position.seekPacketCacheMaxDurationTicks -ne $expectedTicks -or
+        $position.seekPacketCacheMaxPackets -ne 32768 -or
+        ($enabled -and ($position.seekDemuxTargetTicks -ne -1 -or $position.seekFallbackReason -ne 'none')) -or
+        (-not $enabled -and $position.seekDemuxTargetTicks -lt 0) -or
+        $position.seekRecoveryDurationMs -le 0 -or $null -eq $position.seekPositionErrorMs -or
+        $position.seekPositionErrorMs -gt 100 -or $position.postSeekAdvanced -ne $true) {
+        throw "Backward seek did not follow the expected cache path ($mode) and recover at the target."
+    }
+}
 $nativeNonZeroTimelineReport = Invoke-NativeHeadlessHelperCase `
     -CaseId $nativeNonZeroTimelineCaseId `
     -StreamUrl $nativeNonZeroTimelineSampleUrl `
@@ -2644,6 +2728,10 @@ $nativeNonZeroTimelineReport = Invoke-NativeHeadlessHelperCase `
 $timelinePauseCount = @($nativeNonZeroTimelineReport.report.lifecycle.events |
     Where-Object operation -eq 'pause').Count
 if ($timelinePauseCount -ne 0 -or
+    $nativeNonZeroTimelineReport.report.position.seekPacketCacheEnabled -ne $true -or
+    $nativeNonZeroTimelineReport.report.position.seekPacketCacheHit -ne $false -or
+    $null -eq $nativeNonZeroTimelineReport.report.position.preSeekPositionTicks -or
+    $nativeNonZeroTimelineReport.report.position.preSeekPositionTicks -ge 30000000 -or
     $nativeNonZeroTimelineReport.report.source.containerStartTimeTicks -lt 10000000 -or
     $nativeNonZeroTimelineReport.report.source.videoStreamStartTimeTicks -le $nativeNonZeroTimelineReport.report.source.containerStartTimeTicks -or
     [Math]::Abs($nativeNonZeroTimelineReport.report.source.durationTicks - 60000000) -gt 10000 -or
@@ -3046,10 +3134,17 @@ foreach ($matrixItem in $nativeMatrixReports) {
         throw "Expected $($matrixItem.CaseId) to include DXGI color mapping evidence."
     }
 
-    if ($matrixItem.Report.report.timing.droppedVideoFrames -lt 0 -or
-        $matrixItem.Report.report.timing.videoAheadWaitCount -lt 0 -or
-        $matrixItem.Report.report.timing.audioAheadWaitCount -lt 0 -or
-        $matrixItem.Report.report.timing.videoClockWaitCount -lt 0 -or
+    $timing = $matrixItem.Report.report.timing
+    if ($null -eq $timing.droppedVideoFrames -or $null -eq $timing.seekPrerollDroppedFrames -or
+        $null -eq $timing.nonPrerollDroppedFrames -or $timing.seekPrerollDroppedFrames -lt 0 -or
+        $timing.seekPrerollDroppedFrames -gt $timing.droppedVideoFrames -or
+        $timing.nonPrerollDroppedFrames -ne ($timing.droppedVideoFrames - $timing.seekPrerollDroppedFrames)) {
+        throw "Missing or inconsistent drop counters in $($matrixItem.CaseId)."
+    }
+
+    if ($timing.videoAheadWaitCount -lt 0 -or
+        $timing.audioAheadWaitCount -lt 0 -or
+        $timing.videoClockWaitCount -lt 0 -or
         $matrixItem.Report.report.buffers.videoStarvedPasses -lt 0 -or
         $matrixItem.Report.report.buffers.audioStarvedPasses -lt 0) {
         throw "Expected $($matrixItem.CaseId) to include non-negative dropped/wait/starvation counters."

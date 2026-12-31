@@ -12,7 +12,7 @@ import { reviewSources } from './ffmpeg-sources.mjs';
 import { runStoreEngine } from './store-engine.mjs';
 import { verifyStorePages } from './store-pages.mjs';
 import { verifyListing } from './store-listing.mjs';
-import { command, runFocusLogic, runWeb, runCore, runPlayback, runFixtures } from './suites.mjs';
+import { testWorkers, windowsNativeRequired, command, runFocusLogic, runWeb, runCore, runPlayback, runFixtures } from './suites.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
 const dir=join(root,'artifacts','harness');
@@ -78,7 +78,7 @@ if(perf){
 async function runChecks() {
   mkdirSync(folder,{recursive:true});
   function sourceId(){
-    const roots=native ? ['src/NoiraPlayer.Native','src/NoiraPlayer.Core','tests/NoiraPlayer.Native.Tests',
+    const roots=native ? ['src/NoiraPlayer.Native','src/NoiraPlayer.Core','src/NoiraPlayer.Quality','tests/NoiraPlayer.Native.Tests',
       'tools/quality-run','tools/NoiraPlayer.PlaybackQuality.*','tools/harness'] : ['src','tests','tools'];
     const files=paths('ls-files','-co','--exclude-standard','--',...roots,'contracts','tools/contracts','Directory.Build.props')
       .filter(file=>!file.endsWith('.md'));
@@ -125,6 +125,7 @@ async function runChecks() {
   });
   if(store || plan.cases.includes('native-matrix')) {
     record('media-transport',()=>{
+      if(process.platform!=='win32') return windowsNativeRequired;
       const output=command(root,'pwsh.exe',['-NoProfile','-File','tools/quality-run/run-http-media-input-test.ps1']);
       if(!output.includes('AudioOutputTests passed.') || !output.includes('stall-permanent passed') ||
          !output.includes('seek-index passed') || !output.includes('seek-index-stall passed') ||
@@ -202,7 +203,7 @@ async function runChecks() {
   record('detector-tests',()=>{
     const specs=readdirSync(join(root,'tools/harness'),{recursive:true})
       .filter(f=>f.endsWith('.test.mjs')).map(f=>f.replaceAll('\\','/')).sort();
-    command(root,process.execPath,['--test','tools/contracts/guard.test.mjs',...specs.map(f=>'tools/harness/'+f)]);
+    command(root,process.execPath,['--test','--test-concurrency='+testWorkers,'tools/contracts/guard.test.mjs',...specs.map(f=>'tools/harness/'+f)]);
     specs.push('../contracts/guard.test.mjs');
     return {status:'pass',specs};
   });
@@ -213,6 +214,7 @@ async function runChecks() {
     record('emby-lab',()=>result);
   }
   if(plan.cases.includes('native-matrix')) record('native-matrix',()=>{
+    if(process.platform!=='win32') return windowsNativeRequired;
     const revision=source+'-'+run;
     const result=runNative(root,revision);
     return {...result,revision,environment:'native-headless',validated:result.status==='pass'};

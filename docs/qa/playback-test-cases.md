@@ -95,6 +95,7 @@
 | `local/long-pause-network-recovery` | 长暂停后恢复 | 保留实际暂停时长。恢复重新建段，防止旧队列借帧 |
 | `local/demux-read-error-recovery-after-pause` | 暂停后解复用遇错恢复 | 保留触发位置与恢复计数。补尾段复发或假 EOF |
 | `local/windows-demux-read-error-recovery-after-pause` | Windows 读入的错误、重试、恢复与无终止码 | 保留真实提供方及重试上限 10，不用其他后端代跑 |
+| `local/backward-seek` | 在本地短片后跳，核对原生预算、方向、命中和恢复 | 默认及缩小预算时命中，关闭时真实重定位。检查落点与跳转后推进，独立保存三次采集 |
 | `local/native-headless-nonzero-start-timeline` | 非零起点定位，误差和首帧上限 100 与 2000 ms | 保留时间原点。补新一代首个音视频时间和前半秒 |
 | `local/native-headless-resume-seek-timeline` | 续播再定位，误差和首帧上限 100 与 2000 ms | 分开首次续播、发起定位与定位后推进，防止沿用前一段 |
 | `local/native-headless-missing-file-error` | 打开媒体源前的结构化缺文件错误 | 只有预期阶段、代码和真实尝试同时成立才算负例成功。无显示期望 |
@@ -169,7 +170,7 @@
 | `MediaTimelineTests` | 媒体原点及归一化 | 保留跨起点检查，防止把负起点当用户补偿 |
 | `NativePlaybackGraphHeadlessSmokeTests` | 原生图与采样帮助程序 | 保留离屏和桌面合成两种来源，逐条区分可见性 |
 | `PlaybackGraphHdrOutputDecisionTests` | HDR 输出决策 | 保留实际能力和回退，配合实机验证重试期间的模式 |
-| `PlaybackQualityMetricsTests` | 直方图、计数和快照 | 保留原分位统计。补新旧分母与重置顺序 |
+| `PlaybackQualityMetricsTests` | 直方图、计数和快照 | 保留原分位统计。连续跳转时丢弃总数和预滚数同步清零 |
 | `PresentationTimingTests` | 提交编号、显示时刻和引擎时间 | 补真实逐帧节奏、冲突、迟到反馈、丢样及代际重置 |
 | `RenderLoopWaiterTests` | 渲染循环等待 | 保留唤醒和解除等待。另测实机 CPU 与长尾 |
 | `SeekPresentationTrackerTests` | 定位后的首次呈现 | 保留目标与世代。补首半秒丢帧和回稳 |

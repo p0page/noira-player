@@ -707,6 +707,7 @@ public sealed class EmbyPlaybackInfoTests
     [Theory]
     [InlineData("http://emby.local/video")]
     [InlineData("https://someone@emby.local/video")]
+    [InlineData("//cdn.example/video")]
     [InlineData("file:///video")]
     public async Task Rejects_Unsafe_Media_Addresses(string address)
     {

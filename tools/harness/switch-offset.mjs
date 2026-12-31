@@ -1,5 +1,6 @@
 // Exercise the production switch and demux paths after the full offset
 // ramp. Reusing shifted video PTS as the new audio clock skips content.
+import {playbackDrops} from './drop-counts.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {join} from 'node:path';
@@ -49,7 +50,7 @@ for(const scenario of ['audio-switch','subtitle-switch','paused-audio-switch']){
       const prefix=audio?'audioSwitch':'subtitleSwitch1';
       assert.equal(fields[prefix+'Status'],'completed',id);
       assert.equal(+fields[prefix+'PacketCacheHit'],Number(cached),id);
-      const drops=+fields.droppedVideoFrames-Number(fields.seekPrerollDroppedFrames);
+      const drops=playbackDrops(fields);
       assert.equal(drops,0,id+' drops');
       const recoveryMs=+fields[prefix+'RecoveryDurationMs'];
       assert.ok(recoveryMs>0&&recoveryMs<=2000,id+' recovery');

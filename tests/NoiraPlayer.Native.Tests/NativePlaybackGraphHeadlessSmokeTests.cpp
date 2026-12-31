@@ -26,6 +26,7 @@
 using namespace std::chrono_literals;
 using winrt::NoiraPlayer::Native::implementation::DxDeviceResources;
 using winrt::NoiraPlayer::Native::implementation::HdrDisplayRefreshRatePolicy;
+using winrt::NoiraPlayer::Native::implementation::FfmpegSeekReplayCacheLimits;
 using winrt::NoiraPlayer::Native::implementation::PlaybackGraph;
 using winrt::NoiraPlayer::Native::implementation::PlaybackGraphOpenRequest;
 using winrt::NoiraPlayer::Native::implementation::PlaybackGraphSeekTiming;
@@ -101,7 +102,10 @@ namespace
         std::wstring PresentationWindowMode;
         bool MeasureQueue{};
         bool EnableSwitchPacketCache{true};
-        bool EnableSeekPacketCache{false};
+        std::optional<bool> EnableSeekPacketCache;
+        FfmpegSeekReplayCacheLimits SeekCacheLimits{};
+        bool HasCacheBudget{};
+        bool InvalidCacheOptions{};
     };
 
     struct AudioSwitchOutcome
@@ -176,8 +180,11 @@ namespace
         bool ResetRuntimeMetrics{false};
         uint64_t PreSeekRenderedVideoFrames{0};
         uint64_t PreSeekDroppedVideoFrames{0};
+        uint64_t PreSeekPrerollDroppedFrames{0};
         double OperationDurationMs{0.0};
         double RecoveryDurationMs{0.0};
+        int64_t PreviousPositionTicks{};
+        FfmpegSeekReplayCacheLimits CacheLimits{};
         PlaybackGraphSeekTiming Timing;
         bool PacketCacheEnabled{false};
         bool PacketCacheHit{false};
@@ -261,9 +268,35 @@ namespace
             {
                 options.EnableSwitchPacketCache = false;
             }
-            else if (std::wcscmp(argv[index], L"--enable-seek-packet-cache") == 0)
+            else if (std::wcscmp(argv[index], L"--enable-seek-packet-cache") == 0 ||
+                std::wcscmp(argv[index], L"--disable-seek-packet-cache") == 0)
             {
-                options.EnableSeekPacketCache = true;
+                bool const enabled = std::wcscmp(argv[index], L"--enable-seek-packet-cache") == 0;
+                if (options.EnableSeekPacketCache && *options.EnableSeekPacketCache != enabled)
+                    options.InvalidCacheOptions = true;
+                options.EnableSeekPacketCache = enabled;
+            }
+            else if (std::wcscmp(argv[index], L"--seek-cache-mib") == 0 ||
+                std::wcscmp(argv[index], L"--seek-cache-seconds") == 0)
+            {
+                bool const bytes = std::wcscmp(argv[index], L"--seek-cache-mib") == 0;
+                options.HasCacheBudget = true;
+                if (++index == argc)
+                {
+                    options.InvalidCacheOptions = true;
+                    break;
+                }
+                wchar_t* end{};
+                auto const value = std::wcstol(argv[index], &end, 10);
+                constexpr FfmpegSeekReplayCacheLimits defaults{};
+                if (*end != 0 || value <= 0 ||
+                    (bytes ? static_cast<uint64_t>(value) > defaults.MaxBytes / (1024 * 1024)
+                           : value > defaults.MaxDurationTicks / 10'000'000))
+                    options.InvalidCacheOptions = true;
+                else if (bytes)
+                    options.SeekCacheLimits.MaxBytes = static_cast<uint64_t>(value) * 1024 * 1024;
+                else
+                    options.SeekCacheLimits.MaxDurationTicks = value * 10'000'000LL;
             }
         }
 
@@ -326,6 +359,12 @@ namespace
 int wmain(int argc, wchar_t** argv)
 {
     auto options = ParseOptions(argc, argv);
+    if (options.InvalidCacheOptions ||
+        (options.HasCacheBudget && !options.EnableSeekPacketCache.value_or(true)))
+    {
+        std::wcerr << L"Invalid seek cache options. Use positive budgets within the native defaults." << std::endl;
+        return 2;
+    }
     if ((options.Scenario == L"timeline") != options.SeekTargetPositionTicks.has_value())
     {
         std::wcerr << L"timeline scenario requires an explicit seek target" << std::endl;
@@ -417,7 +456,8 @@ int wmain(int argc, wchar_t** argv)
         request.DirectStreamUrl = options.StreamUrl;
         request.StartPositionTicks = options.StartPositionTicks;
         request.EnableSwitchPacketCache = options.EnableSwitchPacketCache;
-        request.EnableSeekPacketCache = options.EnableSeekPacketCache;
+        request.EnableSeekPacketCache = options.EnableSeekPacketCache.value_or(request.EnableSeekPacketCache);
+        request.SeekCacheLimits = options.SeekCacheLimits;
 
     try
     {
@@ -658,13 +698,13 @@ int wmain(int argc, wchar_t** argv)
                 // The graph lock can be held across a read. Keep that blind interval
                 // explicit, and emit one line atomically alongside read-ahead traces.
                 auto ms = [](auto elapsed) { return std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count(); };
-                std::fprintf(stderr, "labSample %lld %llu %llu %lld %lld %u %llu %llu %llu %llu %g %lld %llu %.3f\n",
+                // Keep the existing raw columns and append preroll from this same snapshot.
+                std::fprintf(stderr, "labSample %lld %llu %llu %lld %lld %u %llu %llu %llu %llu %g %lld %llu %.3f %llu\n",
                     ms(now - sampleStartedAt), metrics.RenderedVideoFrames, metrics.DroppedVideoFrames,
                     metrics.VideoPositionTicks, metrics.AudioClockTicks, static_cast<unsigned>(metrics.QueuedAudioBuffers),
                     metrics.VideoStarvedPasses, metrics.AudioStarvedPasses, metrics.ReadRetryCount,
                     metrics.ReadRecoveryCount, metrics.MaxFrameGapMs, ms(now - before),
-                    metrics.PlaybackDemuxBytes, metrics.PlaybackTransportCalls.ReadWaitMs);
-                // Keep the existing labSample columns and raw clocks unchanged.
+                    metrics.PlaybackDemuxBytes, metrics.PlaybackTransportCalls.ReadWaitMs, metrics.SeekPrerollDroppedFrames);
                 if (options.AudioDelayMs)
                     std::fprintf(stderr, "labDelay %lld %lld\n", ms(now - sampleStartedAt), metrics.AppliedAudioDelayTicks);
                 auto const& p = metrics.Presentation;
@@ -857,6 +897,12 @@ int wmain(int argc, wchar_t** argv)
                 auto const tail = graph.QualityMetricsSnapshot();
                 std::fprintf(stderr, "switchTail %lld %lld %lld\n", tail.AppliedAudioDelayTicks,
                     tail.AudioClockTicks, tail.VideoPositionTicks);
+                if (tail.SeekPrerollDroppedFrames > tail.DroppedVideoFrames)
+                {
+                    graph.Stop();
+                    std::cerr << "Invalid switch drop counters" << std::endl;
+                    return 2;
+                }
                 std::cout << "firstAudioDeltaTicks=" << first.AudioClockTicks - before.AudioClockTicks
                     << " dropped=" << tail.DroppedVideoFrames - tail.SeekPrerollDroppedFrames << " ";
             }
@@ -1040,6 +1086,7 @@ int wmain(int argc, wchar_t** argv)
             seek.ResetRuntimeMetrics = true;
             seek.PreSeekRenderedVideoFrames = playbackSnapshot.RenderedVideoFrames;
             seek.PreSeekDroppedVideoFrames = playbackSnapshot.DroppedVideoFrames;
+            seek.PreSeekPrerollDroppedFrames = playbackSnapshot.SeekPrerollDroppedFrames;
             auto const seekStartedAt = std::chrono::steady_clock::now();
             try
             {
@@ -1082,6 +1129,8 @@ int wmain(int argc, wchar_t** argv)
 
             auto seekReplay = graph.LastSeekReplaySnapshot();
             seek.Timing = graph.LastSeekTimingSnapshot();
+            seek.PreviousPositionTicks = seekReplay.PreviousPositionTicks;
+            seek.CacheLimits = seekReplay.Limits;
             seek.PacketCacheEnabled = seekReplay.Enabled;
             seek.PacketCacheHit = seekReplay.Hit;
             seek.PacketCachePacketCount = seekReplay.PacketCount;
@@ -1252,6 +1301,10 @@ int wmain(int argc, wchar_t** argv)
             << " seekDependentDecoderFlushDurationMs=" << seek.Timing.DependentDecoderFlushDurationMs
             << " seekPrerollRenderDurationMs=" << seek.Timing.PrerollRenderDurationMs
             << " seekWorkerRestartDurationMs=" << seek.Timing.WorkerRestartDurationMs
+            << " preSeekPositionTicks=" << seek.PreviousPositionTicks
+            << " seekPacketCacheMaxBytes=" << seek.CacheLimits.MaxBytes
+            << " seekPacketCacheMaxPackets=" << seek.CacheLimits.MaxPackets
+            << " seekPacketCacheMaxDurationTicks=" << seek.CacheLimits.MaxDurationTicks
             << " seekPacketCacheEnabled=" << (seek.PacketCacheEnabled ? 1 : 0)
             << " seekPacketCacheHit=" << (seek.PacketCacheHit ? 1 : 0)
             << " seekPacketCachePacketCount=" << seek.PacketCachePacketCount
@@ -1264,6 +1317,7 @@ int wmain(int argc, wchar_t** argv)
             << " seekResetRuntimeMetrics=" << (seek.ResetRuntimeMetrics ? 1 : 0)
             << " preSeekRenderedVideoFrames=" << seek.PreSeekRenderedVideoFrames
             << " preSeekDroppedVideoFrames=" << seek.PreSeekDroppedVideoFrames
+            << " preSeekPrerollDroppedFrames=" << seek.PreSeekPrerollDroppedFrames
             << " nativeGraphOpenDurationMs=" << playbackSnapshot.NativeGraphOpenDurationMs
             << " ffmpegOpenInputDurationMs=" << playbackSnapshot.FfmpegOpenInputDurationMs
             << " ffmpegStreamInfoDurationMs=" << playbackSnapshot.FfmpegStreamInfoDurationMs

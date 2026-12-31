@@ -20,7 +20,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
 
         private static readonly string[] StartupTargets =
         {
-            "src/NoiraPlayer.Core/PlaybackQuality/PlaybackQualityReportComposer.cs",
+            "src/NoiraPlayer.Quality/PlaybackQuality/PlaybackQualityReportComposer.cs",
             "src/NoiraPlayer.Native/NativePlaybackEngine.cpp",
             "src/NoiraPlayer.Native/Media/PlaybackGraph.cpp"
         };
@@ -28,7 +28,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
         private static readonly string[] ErrorHandlingTargets =
         {
             "src/NoiraPlayer.Core/Playback/PlaybackOrchestrator.cs",
-            "src/NoiraPlayer.Core/PlaybackQuality/PlaybackQualityRuntimeEvidenceCollector.cs",
+            "src/NoiraPlayer.Quality/PlaybackQuality/PlaybackQualityRuntimeEvidenceCollector.cs",
             "src/NoiraPlayer.Native/NativePlaybackEngine.cpp",
             "src/NoiraPlayer.Native/Media/PlaybackGraph.cpp",
             "src/NoiraPlayer.Native/Media/HttpMediaInput.cpp"
@@ -45,7 +45,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
         {
             "src/NoiraPlayer.Core/Playback/PlaybackOrchestrator.cs",
             "src/NoiraPlayer.Core/Playback/PlaybackSeekGesture.cs",
-            "src/NoiraPlayer.Core/PlaybackQuality/PlaybackQualityReportMapper.cs",
+            "src/NoiraPlayer.Quality/PlaybackQuality/PlaybackQualityReportMapper.cs",
             "src/NoiraPlayer.Native/NativePlaybackEngine.cpp",
             "src/NoiraPlayer.Native/Media/PlaybackGraph.cpp"
         };
@@ -62,7 +62,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
             "src/NoiraPlayer.Native/Media/FramePacing.h",
             "src/NoiraPlayer.Native/Media/PlaybackGraph.cpp",
             "src/NoiraPlayer.Native/HdrDisplayController.cpp",
-            "src/NoiraPlayer.Core/PlaybackQuality/PlaybackRefreshRatePolicy.cs"
+            "src/NoiraPlayer.Quality/PlaybackQuality/PlaybackRefreshRatePolicy.cs"
         };
 
         private static readonly string[] DecoderRecoveryTargets =
@@ -70,7 +70,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
             "src/NoiraPlayer.Native/Media/DecoderEagainRecovery.h",
             "src/NoiraPlayer.Native/Media/VideoDecoder.cpp",
             "src/NoiraPlayer.Native/Media/PlaybackGraph.cpp",
-            "src/NoiraPlayer.Core/PlaybackQuality/PlaybackQualityEvaluator.cs"
+            "src/NoiraPlayer.Quality/PlaybackQuality/PlaybackQualityEvaluator.cs"
         };
 
         private static readonly string[] TrackTargets =
@@ -96,15 +96,15 @@ namespace NoiraPlayer.Core.PlaybackQuality
 
         private static readonly string[] EvidenceCollectionTargets =
         {
-            "src/NoiraPlayer.Core/PlaybackQuality/PlaybackQualityReportMapper.cs",
-            "src/NoiraPlayer.Core/PlaybackQuality/PlaybackQualityReportComposer.cs",
+            "src/NoiraPlayer.Quality/PlaybackQuality/PlaybackQualityReportMapper.cs",
+            "src/NoiraPlayer.Quality/PlaybackQuality/PlaybackQualityReportComposer.cs",
             "src/NoiraPlayer.Native/NativePlaybackQualityMetrics.cpp",
             "src/NoiraPlayer.Native/Media/PlaybackGraph.cpp"
         };
 
         private static readonly string[] UnknownTargets =
         {
-            "src/NoiraPlayer.Core/PlaybackQuality",
+            "src/NoiraPlayer.Quality/PlaybackQuality",
             "src/NoiraPlayer.Native"
         };
 

@@ -95,9 +95,9 @@
 | 问题 | 看哪个指标 | 注意事项 |
 | --- | --- | --- |
 | 播放是否持续跑偏 | 原始时钟、按已生效补偿逐点修正的时钟、覆盖和同向持续偏差 | 保留[持续告警](../../tools/harness/remote-evidence.mjs)和断流恢复时限。时钟连续不代表画面已显示 |
-| 调度提前了多少 | 选帧时音频位置减视频 PTS 的带符号中位数，同时保留原有绝对差 P95 | [原生统计](../../src/NoiraPlayer.Native/Media/PlaybackQualityMetrics.h)在提交前取绝对值，最多保留最近 512 个样本。[默认 40 ms](../../src/NoiraPlayer.Core/PlaybackQuality/PlaybackQualityExpectedFactory.cs)约束此项，不是电视口型误差上限 |
+| 调度提前了多少 | 选帧时音频位置减视频 PTS 的带符号中位数，同时保留原有绝对差 P95 | [原生统计](../../src/NoiraPlayer.Native/Media/PlaybackQualityMetrics.h)在提交前取绝对值，最多保留最近 512 个样本。[默认 40 ms](../../src/NoiraPlayer.Quality/PlaybackQuality/PlaybackQualityExpectedFactory.cs)约束此项，不是电视口型误差上限 |
 | 显示端估计是否变化 | 同帧 `outputLeadMs`、补偿残差、P95−P5、配对帧覆盖率、段内首尾变化 | 按设备、实际刷新率、输出模式、音频路径、播放阶段配对。保留方向。没有显示证据就标记未知，不用零填充 |
-| 运动是否均匀 | 刷新间隔序列、节奏异常数和有效窗口数，同时报告缺测与丢帧 | 23.976 fps 配 59.94 Hz 才使用这里的 3:2 判定。[支持 2.5 倍刷新率](../../src/NoiraPlayer.Core/PlaybackQuality/PlaybackRefreshRatePolicy.cs)只能说明模式兼容 |
+| 运动是否均匀 | 刷新间隔序列、节奏异常数和有效窗口数，同时报告缺测与丢帧 | 23.976 fps 配 59.94 Hz 才使用这里的 3:2 判定。[支持 2.5 倍刷新率](../../src/NoiraPlayer.Quality/PlaybackQuality/PlaybackRefreshRatePolicy.cs)只能说明模式兼容 |
 | 性能和恢复有无退化 | 稳态呈现间隔 P99、单次提交耗时、CPU、峰值内存，另看跳转后首半秒最长提交、非预滚丢帧与断供 | 定位、暂停恢复和网络重新缓冲分别分段。定位会清零计数，暂停恢复保留计数。整轮 P99 可能漏掉跳转后唯一一次长等待 |
 
 [Xbox 选帧对照](xbox-refresh-selection.md)按上表复算。控制实验用逐帧记录，普通 Release 的半秒日志只含滚动摘要，不能反推每帧停留几刷。引入新门槛前应在相同设备和输出路径下重复测量自然波动，保留原版对照。外部音画标记、电视和扬声器实测另列，不能把主观偏好的 100 ms 当作真值。

@@ -280,6 +280,9 @@ if ($referenceCase.uri -or $referenceCase.itemId -or $referenceCase.mediaSourceI
     throw 'Raw source metadata reached the helper.'
 }
 $seekPacketCacheEnabled = [Array]::IndexOf($Arguments, '--enable-seek-packet-cache') -ge 0
+if ((Get-Value '--seek-cache-mib') -ne '24' -or (Get-Value '--seek-cache-seconds') -ne '6') {
+    throw 'Cache budgets must reach the native harness.'
+}
 $referenceEvidence = if ($null -eq $referenceCase) {
     'reference=missing'
 } else {
@@ -361,7 +364,7 @@ exit 0
         -NativeHelperExe $fakeHelper `
         -HarnessScriptPath $fakeHarness `
         -RuntimeSourceMapPath $runtimeSourceMapPath `
-        -EnableSeekPacketCache `
+        -SeekCacheMiB 24 -SeekCacheSeconds 6 `
         -SourceRevision 'runner-test-revision' `
         -SummaryPath $summaryPath
     $runnerExitCode = $LASTEXITCODE
@@ -451,7 +454,7 @@ exit 0
     }
 
     $summary = Get-Content -LiteralPath $summaryPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($summary.runnerVersion -ne 'native-manifest-runner-v0.5' -or
+    if ($summary.runnerVersion -ne 'native-manifest-runner-v0.6' -or
         $summary.sourceRevision -ne 'runner-test-revision' -or
         $summary.selectedCaseCount -ne 11 -or
         $summary.attemptedCaseCount -ne 9 -or
@@ -464,6 +467,7 @@ exit 0
         $summary.unresolvedSourceCount -ne 2 -or
         $summary.unattributedReportCount -ne 1 -or
         $summary.missingReportCount -ne 1 -or
+        $summary.requestedSeekCacheMiB -ne 24 -or $summary.requestedSeekCacheSeconds -ne 6 -or
         $summary.seekPacketCacheEnabled -ne $true) {
         throw ('Manifest runner summary did not preserve selected/attempted/report/failure counts: ' +
             ($summary | ConvertTo-Json -Depth 8 -Compress))

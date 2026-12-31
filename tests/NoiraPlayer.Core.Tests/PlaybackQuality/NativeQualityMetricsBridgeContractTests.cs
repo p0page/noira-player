@@ -157,7 +157,6 @@ public sealed class NativeQualityMetricsBridgeContractTests
         var nativeEngine = File.ReadAllText(Path.Combine(root, "src", "NoiraPlayer.Native", "NativePlaybackEngine.cpp"));
         var coreSnapshot = File.ReadAllText(Path.Combine(root, "src", "NoiraPlayer.Core", "PlaybackQuality", "PlaybackQualityMetricsSnapshot.cs"));
         var appBridge = File.ReadAllText(Path.Combine(root, "src", "NoiraPlayer.App", "Playback", "WinRtNativePlaybackEngine.cs"));
-        var appCapture = File.ReadAllText(Path.Combine(root, "src", "NoiraPlayer.App", "Views", "PlaybackPage.xaml.cs"));
 
         foreach (var property in new[] { "ReadErrorCount", "ReadRetryCount", "ReadRecoveryCount" })
         {
@@ -166,7 +165,6 @@ public sealed class NativeQualityMetricsBridgeContractTests
             Assert.Contains("metrics." + property + "(snapshot." + property + ");", nativeEngine, StringComparison.Ordinal);
             Assert.Contains("public ulong " + property + " { get; set; }", coreSnapshot, StringComparison.Ordinal);
             Assert.Contains(property + " = nativeMetrics." + property, appBridge, StringComparison.Ordinal);
-            Assert.Contains(property + " = source." + property, appCapture, StringComparison.Ordinal);
         }
 
         Assert.Contains("UInt32 MaxConsecutiveReadErrors;", idl, StringComparison.Ordinal);
@@ -194,7 +192,6 @@ public sealed class NativeQualityMetricsBridgeContractTests
         {
             Assert.Contains("metrics." + property + "(snapshot." + property + ");", nativeEngine, StringComparison.Ordinal);
             Assert.Contains(property + " = nativeMetrics." + property, appBridge, StringComparison.Ordinal);
-            Assert.Contains(property + " = source." + property, appCapture, StringComparison.Ordinal);
         }
     }
 
@@ -209,7 +206,6 @@ public sealed class NativeQualityMetricsBridgeContractTests
         var nativeEngine = File.ReadAllText(Path.Combine(root, "src", "NoiraPlayer.Native", "NativePlaybackEngine.cpp"));
         var coreSnapshot = File.ReadAllText(Path.Combine(root, "src", "NoiraPlayer.Core", "PlaybackQuality", "PlaybackQualityMetricsSnapshot.cs"));
         var appBridge = File.ReadAllText(Path.Combine(root, "src", "NoiraPlayer.App", "Playback", "WinRtNativePlaybackEngine.cs"));
-        var appCapture = File.ReadAllText(Path.Combine(root, "src", "NoiraPlayer.App", "Views", "PlaybackPage.xaml.cs"));
         var helper = File.ReadAllText(Path.Combine(root, "tests", "NoiraPlayer.Native.Tests", "NativePlaybackGraphHeadlessSmokeTests.cpp"));
         var parser = File.ReadAllText(Path.Combine(root, "tools", "NoiraPlayer.PlaybackQuality.Headless", "Program.cs"));
 
@@ -225,7 +221,6 @@ public sealed class NativeQualityMetricsBridgeContractTests
             Assert.Contains(property, idl, StringComparison.Ordinal);
             Assert.Contains("metrics." + property + "(snapshot." + property + ");", nativeEngine, StringComparison.Ordinal);
             Assert.Contains(property + " = nativeMetrics." + property, appBridge, StringComparison.Ordinal);
-            Assert.Contains(property + " = source." + property, appCapture, StringComparison.Ordinal);
             Assert.Contains("public ", coreSnapshot, StringComparison.Ordinal);
             var key = char.ToLowerInvariant(property[0]) + property[1..];
             Assert.Contains("\" " + key + "=\"", helper, StringComparison.Ordinal);
@@ -256,10 +251,6 @@ public sealed class NativeQualityMetricsBridgeContractTests
         Assert.Contains("Provider = nativeMetrics.PlaybackTransportProvider", appBridge, StringComparison.Ordinal);
         Assert.Contains("EvidenceAvailable = nativeMetrics.PlaybackTransportCallEvidenceAvailable", appBridge, StringComparison.Ordinal);
         Assert.Contains("ReadWaitMs = nativeMetrics.PlaybackTransportReadWaitMs", appBridge, StringComparison.Ordinal);
-        Assert.Contains("PlaybackTransportCalls = new PlaybackQualityTransportCallSnapshot", appCapture, StringComparison.Ordinal);
-        Assert.Contains("Provider = source.PlaybackTransportCalls.Provider", appCapture, StringComparison.Ordinal);
-        Assert.Contains("EvidenceAvailable = source.PlaybackTransportCalls.EvidenceAvailable", appCapture, StringComparison.Ordinal);
-        Assert.Contains("ReadWaitMs = source.PlaybackTransportCalls.ReadWaitMs", appCapture, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -306,7 +297,6 @@ public sealed class NativeQualityMetricsBridgeContractTests
         var nativeEngine = File.ReadAllText(Path.Combine(root, "src", "NoiraPlayer.Native", "NativePlaybackEngine.cpp"));
         var coreSnapshot = File.ReadAllText(Path.Combine(root, "src", "NoiraPlayer.Core", "PlaybackQuality", "PlaybackQualityMetricsSnapshot.cs"));
         var appBridge = File.ReadAllText(Path.Combine(root, "src", "NoiraPlayer.App", "Playback", "WinRtNativePlaybackEngine.cs"));
-        var appCapture = File.ReadAllText(Path.Combine(root, "src", "NoiraPlayer.App", "Views", "PlaybackPage.xaml.cs"));
         var helper = File.ReadAllText(Path.Combine(root, "tests", "NoiraPlayer.Native.Tests", "NativePlaybackGraphHeadlessSmokeTests.cpp"));
         var parser = File.ReadAllText(Path.Combine(root, "tools", "NoiraPlayer.PlaybackQuality.Headless", "Program.cs"));
 
@@ -320,7 +310,6 @@ public sealed class NativeQualityMetricsBridgeContractTests
             Assert.Contains("metrics." + property + "(snapshot." + property + ");", nativeEngine, StringComparison.Ordinal);
             Assert.Contains("public ulong " + property + " { get; set; }", coreSnapshot, StringComparison.Ordinal);
             Assert.Contains(property + " = nativeMetrics." + property, appBridge, StringComparison.Ordinal);
-            Assert.Contains(property + " = source." + property, appCapture, StringComparison.Ordinal);
             Assert.Contains("\" " + key + "=\"", helper, StringComparison.Ordinal);
             Assert.Contains("TrySetRequiredUInt64(values, \"" + key + "\"", parser, StringComparison.Ordinal);
         }
@@ -335,7 +324,6 @@ public sealed class NativeQualityMetricsBridgeContractTests
             Assert.Contains("metrics." + property + "(snapshot." + property + ");", nativeEngine, StringComparison.Ordinal);
             Assert.Contains("public double " + property + " { get; set; }", coreSnapshot, StringComparison.Ordinal);
             Assert.Contains(property + " = nativeMetrics." + property, appBridge, StringComparison.Ordinal);
-            Assert.Contains(property + " = source." + property, appCapture, StringComparison.Ordinal);
             Assert.Contains("\" " + key + "=\"", helper, StringComparison.Ordinal);
             Assert.Contains("TrySetRequiredNonNegativeDouble(values, \"" + key + "\"", parser, StringComparison.Ordinal);
         }

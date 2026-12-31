@@ -50,6 +50,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\NoiraPlayer.Core\NoiraPlayer.Core.csproj" />
+    <ProjectReference Include="..\NoiraPlayer.Quality\NoiraPlayer.Quality.csproj" Condition="'$(Configuration)' == 'Debug'" />
     <ProjectReference Include="..\NoiraPlayer.Native\NoiraPlayer.Native.vcxproj" />
   </ItemGroup>
 

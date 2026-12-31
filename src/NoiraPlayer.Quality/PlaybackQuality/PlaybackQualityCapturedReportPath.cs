@@ -39,7 +39,9 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 if (string.IsNullOrWhiteSpace(segment) ||
                     string.Equals(segment, ".", StringComparison.Ordinal) ||
                     string.Equals(segment, "..", StringComparison.Ordinal) ||
-                    segment.IndexOfAny(invalidFileNameChars) >= 0)
+                    segment.IndexOfAny(invalidFileNameChars) >= 0 ||
+                    // Captures also have to be valid Windows file names when analyzed on Unix.
+                    segment.Any(c => c < ' ' || "<>:\"|?*".Contains(c)))
                 {
                     throw new ArgumentException(
                         "Playback quality runId contains an unsafe path segment.",

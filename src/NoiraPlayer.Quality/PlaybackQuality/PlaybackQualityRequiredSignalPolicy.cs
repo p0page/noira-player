@@ -55,7 +55,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
             AddNullableSourceSignal(requiredSignals, expected.HasHdr10BaseLayer, "source.hasHdr10BaseLayer");
             AddNullableSourceSignal(requiredSignals, expected.HasHlgBaseLayer, "source.hasHlgBaseLayer");
 
-            if (IsExpectedUnsupportedSource(expected))
+            if (PlaybackQualityFacts.IsExpectedUnsupportedSource(expected))
             {
                 return requiredSignals;
             }
@@ -234,6 +234,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
             if (expected.MaxDroppedFrames.HasValue)
             {
                 AddUnique(requiredSignals, "timing.droppedVideoFrames");
+                AddUnique(requiredSignals, "timing.seekPrerollDroppedFrames");
             }
 
             if (expected.MaxFrameGapMs.HasValue ||
@@ -289,41 +290,33 @@ namespace NoiraPlayer.Core.PlaybackQuality
 
             if (!string.IsNullOrWhiteSpace(expected.HdrOutput))
             {
-                if (!IsExpectedUnsupportedSource(expected))
-                {
-                    AddUnique(requiredSignals, "colorPipeline.expectationProfile");
-                    AddUnique(requiredSignals, "colorPipeline.actualHdrOutput");
-                }
+                AddUnique(requiredSignals, "colorPipeline.expectationProfile");
+                AddUnique(requiredSignals, "colorPipeline.actualHdrOutput");
             }
 
-            if (!IsExpectedUnsupportedSource(expected) &&
-                PlaybackQualityColorExpectationPolicy.RequiresSurfaceEvidence(expected))
+            if (PlaybackQualityColorExpectationPolicy.RequiresSurfaceEvidence(expected))
             {
                 AddUnique(requiredSignals, "display.hdrStatus");
                 AddUnique(requiredSignals, "colorPipeline.swapChainFormat");
                 AddUnique(requiredSignals, "colorPipeline.swapChainColorSpace");
             }
 
-            if (!IsExpectedUnsupportedSource(expected) &&
-                PlaybackQualityColorExpectationPolicy.RequiresTenBitSwapChain(expected))
+            if (PlaybackQualityColorExpectationPolicy.RequiresTenBitSwapChain(expected))
             {
                 AddUnique(requiredSignals, "colorPipeline.isTenBitSwapChain");
             }
 
-            if (!IsExpectedUnsupportedSource(expected) &&
-                !string.IsNullOrWhiteSpace(expected.DxgiInput))
+            if (!string.IsNullOrWhiteSpace(expected.DxgiInput))
             {
                 AddUnique(requiredSignals, "colorPipeline.dxgiInput");
             }
 
-            if (!IsExpectedUnsupportedSource(expected) &&
-                !string.IsNullOrWhiteSpace(expected.DxgiOutput))
+            if (!string.IsNullOrWhiteSpace(expected.DxgiOutput))
             {
                 AddUnique(requiredSignals, "colorPipeline.dxgiOutput");
             }
 
-            if (!IsExpectedUnsupportedSource(expected) &&
-                expected.RequireValidatedConversion)
+            if (expected.RequireValidatedConversion)
             {
                 AddUnique(requiredSignals, "colorPipeline.conversionStatus");
             }
@@ -340,16 +333,6 @@ namespace NoiraPlayer.Core.PlaybackQuality
             }
 
             return requiredSignals;
-        }
-
-        private static bool IsExpectedUnsupportedSource(PlaybackQualityExpected expected)
-        {
-            return expected != null &&
-                ((expected.IsDirectPlayable.HasValue && !expected.IsDirectPlayable.Value) ||
-                string.Equals(
-                    expected.HdrKind,
-                    "DolbyVisionUnsupported",
-                    StringComparison.Ordinal));
         }
 
         public static bool RequiresNativePlaybackEvidence(string signal)
@@ -689,9 +672,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 case "position.postSeekAdvanced":
                     return report.Position.PostSeekAdvanced.HasValue;
                 case "position.seekPositionErrorMs":
-                    return report.Position.SeekPositionErrorMs.HasValue ||
-                        (report.Position.SeekTargetPositionTicks.HasValue &&
-                            report.Position.ActualPositionTicks.HasValue);
+                    return PlaybackQualityFacts.SeekErrorMs(report.Position).HasValue;
                 case "position.seekOperationDurationMs":
                     return report.Position.SeekOperationDurationMs.HasValue;
                 case "position.seekRecoveryDurationMs":
@@ -714,6 +695,14 @@ namespace NoiraPlayer.Core.PlaybackQuality
                     return report.Position.SeekPrerollRenderDurationMs.HasValue;
                 case "position.seekWorkerRestartDurationMs":
                     return report.Position.SeekWorkerRestartDurationMs.HasValue;
+                case "position.preSeekPositionTicks":
+                    return report.Position.PreSeekPositionTicks.HasValue;
+                case "position.seekPacketCacheMaxBytes":
+                    return report.Position.SeekPacketCacheMaxBytes.HasValue;
+                case "position.seekPacketCacheMaxPackets":
+                    return report.Position.SeekPacketCacheMaxPackets.HasValue;
+                case "position.seekPacketCacheMaxDurationTicks":
+                    return report.Position.SeekPacketCacheMaxDurationTicks.HasValue;
                 case "position.seekPacketCacheEnabled":
                     return report.Position.SeekPacketCacheEnabled.HasValue;
                 case "position.seekPacketCacheHit":
@@ -783,12 +772,10 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 case "timing.renderedVideoFrames":
                     return report.Timing.RenderedVideoFrames > 0;
                 case "timing.droppedVideoFrames":
-                    if (presentSignals != null)
-                    {
-                        return true;
-                    }
-
-                    return HasTimingEvidence(report);
+                    return report.Timing.DroppedVideoFrames.HasValue;
+                case "timing.seekPrerollDroppedFrames":
+                case "timing.nonPrerollDroppedFrames":
+                    return report.Timing.NonPrerollDroppedFrames.HasValue;
                 case "timing.expectedFrameDurationMs":
                     return report.Timing.ExpectedFrameDurationMs > 0;
                 case "timing.maxFrameGapMs":
@@ -1024,46 +1011,6 @@ namespace NoiraPlayer.Core.PlaybackQuality
             string purpose)
         {
             return referenceCase.Purpose.Contains(purpose);
-        }
-
-        private static bool HasTimingEvidence(PlaybackQualityReport report)
-        {
-            return report.Timing.RenderPasses > 0 ||
-                report.Timing.DecodedVideoFrames > 0 ||
-                report.Timing.RenderedVideoFrames > 0 ||
-                report.Timing.DroppedVideoFrames > 0 ||
-                report.Timing.VideoAheadWaitCount > 0 ||
-                report.Timing.AudioAheadWaitCount > 0 ||
-                report.Timing.VideoClockWaitCount > 0 ||
-                report.Timing.AudioAheadWaitFinalDeltaAbsMsP50 > 0 ||
-                report.Timing.AudioAheadWaitFinalDeltaAbsMsP95 > 0 ||
-                report.Timing.AudioAheadWaitFinalDeltaAbsMsP99 > 0 ||
-                report.Timing.AudioAheadWaitFinalDeltaAbsMsMax > 0 ||
-                report.Timing.AudioAheadWaitPassDurationMsP50 > 0 ||
-                report.Timing.AudioAheadWaitPassDurationMsP95 > 0 ||
-                report.Timing.AudioAheadWaitPassDurationMsP99 > 0 ||
-                report.Timing.AudioAheadWaitPassDurationMsMax > 0 ||
-                report.Timing.AudioAheadWaitPassTargetMsP50 > 0 ||
-                report.Timing.AudioAheadWaitPassTargetMsP95 > 0 ||
-                report.Timing.AudioAheadWaitPassTargetMsP99 > 0 ||
-                report.Timing.AudioAheadWaitPassTargetMsMax > 0 ||
-                report.Timing.AudioAheadWaitPassOversleepMsP50 > 0 ||
-                report.Timing.AudioAheadWaitPassOversleepMsP95 > 0 ||
-                report.Timing.AudioAheadWaitPassOversleepMsP99 > 0 ||
-                report.Timing.AudioAheadWaitPassOversleepMsMax > 0 ||
-                report.Timing.RenderIntervalAfterAudioAheadWaitSampleCount > 0 ||
-                report.Timing.RenderIntervalAfterAudioAheadWaitMsP95 > 0 ||
-                report.Timing.RenderIntervalAfterAudioAheadWaitMsP99 > 0 ||
-                report.Timing.RenderIntervalAfterAudioAheadWaitMsMax > 0 ||
-                report.Timing.AudioAheadWaitEndToPresentSampleCount > 0 ||
-                report.Timing.AudioAheadWaitEndToPresentMsP50 > 0 ||
-                report.Timing.AudioAheadWaitEndToPresentMsP95 > 0 ||
-                report.Timing.AudioAheadWaitEndToPresentMsP99 > 0 ||
-                report.Timing.AudioAheadWaitEndToPresentMsMax > 0 ||
-                report.Timing.RenderIntervalAfterNonAudioWaitSampleCount > 0 ||
-                report.Timing.RenderIntervalAfterNonAudioWaitMsP95 > 0 ||
-                report.Timing.RenderIntervalAfterNonAudioWaitMsP99 > 0 ||
-                report.Timing.RenderIntervalAfterNonAudioWaitMsMax > 0;
         }
 
         private static bool HasTrackEvidence(PlaybackQualityReport report)

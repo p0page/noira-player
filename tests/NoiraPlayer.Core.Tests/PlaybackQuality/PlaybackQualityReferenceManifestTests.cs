@@ -1455,6 +1455,7 @@ public sealed class PlaybackQualityReferenceManifestTests
             hdrKind: "Sdr");
         report.Timing.RenderedVideoFrames = 96;
         report.Timing.DroppedVideoFrames = 24;
+        report.Timing.SeekPrerollDroppedFrames = 0;
 
         var validation = PlaybackQualityReferenceReportSetValidator.Validate(
             manifest,

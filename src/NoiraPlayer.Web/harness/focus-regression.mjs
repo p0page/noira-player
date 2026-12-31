@@ -387,8 +387,9 @@ async function blockedDomFocus() {
     }
     return {status:'pass',trace};
   } catch(error) {
-    await page.screenshot({path:join(dir,'host-handoff-failed.png')});
-    return {status:'fail',error:error.message,trace};
+    const errors=[error.message];
+    await captureFailure(page,'host-handoff-failed',errors);
+    return {status:'fail',error:errors.join('; '),trace};
   } finally { await page.close(); }
 }
 
@@ -419,6 +420,11 @@ function watchArtReturn(){
     window.returnArt={total:window.beforeArt.length,missing:missing.map(([key])=>key)};
   }
   requestAnimationFrame(frame);
+}
+// Keep the original assertion and trace even if screenshot capture also fails.
+async function captureFailure(page,id,errors){
+  try { await page.screenshot({path:join(dir,id+'.png')}); }
+  catch(error) { errors.push(error.message.slice(0,250)); }
 }
 async function exercise([id,steps,width=1920]){
   const page=await browser.newPage({viewport:{width,height:id==='viewport-tall'?1280:width*9/16}});
@@ -833,7 +839,7 @@ async function exercise([id,steps,width=1920]){
   } catch(e){errors.push(e.message.slice(0,250));}
   finally{
     append?.();
-    if(errors.length) await page.screenshot({path:join(dir,id+'.png')});
+    if(errors.length) await captureFailure(page,id,errors);
     await page.close();
   }
   if(id==='generated-rails') for(const action of ['ArrowDown','ArrowUp']){

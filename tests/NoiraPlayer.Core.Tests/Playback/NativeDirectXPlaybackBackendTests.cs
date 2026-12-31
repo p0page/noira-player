@@ -160,7 +160,36 @@ public sealed class NativeDirectXPlaybackBackendTests
         Assert.Equal(12.0, metrics.AudioVideoDriftMsP95);
     }
 
-    private sealed class RecordingNativePlaybackEngine :
+    [Theory]
+    [InlineData(true, null)]
+    [InlineData(true, 8)]
+    [InlineData(false, null)]
+    public void Subtitle_selection_comes_from_the_engine_even_when_metrics_disagree(bool known, int? selected)
+    {
+        var engine = new SelectionEngine
+        {
+            Known = known, Selected = selected,
+            Metrics = new PlaybackQualityMetricsSnapshot { SelectedSubtitleStreamIndex = 63 }
+        };
+        var backend = new NativeDirectXPlaybackBackend(engine);
+        Assert.Equal(known, backend.TryGetSelectedSubtitle(out var actual));
+        Assert.Equal(selected, actual);
+        Assert.False(new NativeDirectXPlaybackBackend(new RecordingNativePlaybackEngine())
+            .TryGetSelectedSubtitle(out _));
+    }
+
+    private sealed class SelectionEngine : RecordingNativePlaybackEngine, ISubtitleSelectionProvider
+    {
+        public bool Known { get; init; }
+        public int? Selected { get; init; }
+        public bool TryGetSelectedSubtitle(out int? streamIndex)
+        {
+            streamIndex = Selected;
+            return Known;
+        }
+    }
+
+    private class RecordingNativePlaybackEngine :
         INativePlaybackEngine,
         IPlaybackQualityMetricsProvider
     {

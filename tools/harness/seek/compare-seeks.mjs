@@ -1,3 +1,4 @@
+import {sumSeekDrops} from '../drop-counts.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {dirname,resolve} from 'node:path';
@@ -12,7 +13,7 @@ export function timing(rows) {
 }
 
 function metrics(rows) {
-  return {...timing(rows),extraDrops:rows.reduce((count,r)=>count+(r.drops-r.skipped),0),
+  return {...timing(rows),extraDrops:sumSeekDrops(rows),
     maxLandingErrorMs:Math.max(...rows.map(r=>Math.abs(r.first-r.target)/10000)),
     maxClockDeltaMs:Math.max(...rows.map(r=>Math.abs(r.audio-r.video)/10000))};
 }

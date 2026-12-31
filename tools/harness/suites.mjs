@@ -1,11 +1,16 @@
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
+import { availableParallelism } from 'node:os';
 import { readdirSync, readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { assessDiagnostic } from './evaluate.mjs';
 import { digest } from './identity.mjs';
 import { routeTestsPresent } from './routes.mjs';
 import { appCase, remoteSlots, localGroups, nativeMatrixSources } from './policy.mjs';
+
+// Leave room for the fixture servers and DOM timers on small CI machines.
+export const testWorkers = Math.max(1, Math.min(4, Math.floor(availableParallelism() / 2)));
+export const windowsNativeRequired = {status:'unverified',reason:'windows-native-toolchain-required'};
 
 export function command(root,bin,args,opts={}) {
   return execFileSync(bin,args,{cwd:root,encoding:'utf8',timeout:120000,stdio:'pipe',maxBuffer:8388608,...opts}).trim();
@@ -18,7 +23,7 @@ export function runFocusLogic(root,dir,record) {
   const policy=record('focus-policy',()=>{
     const report=join(dir,'vitest.json');
     // Bound concurrent DOM trees so large catalog fixtures cannot starve one another.
-    command(web,process.execPath,['node_modules/vitest/vitest.mjs','run','src/','--maxWorkers=4',
+    command(web,process.execPath,['node_modules/vitest/vitest.mjs','run','src/','--maxWorkers='+testWorkers,
       '--reporter=json','--outputFile='+report],{timeout:240000});
     const results=JSON.parse(readFileSync(report));
     if(!results.success || !results.numPassedTests || results.numPendingTests ||
@@ -114,10 +119,11 @@ export function runCore(root,dir,cases,record) {
   if(has('core-tools')) record('core-tools',()=>{
     const specs=readdirSync(join(root,'tools')).filter(f=>f.endsWith('.tests.ps1')).sort();
     specs.push('Test-NoiraStoreIdentity.ps1');
-    for(const file of specs) command(root,'pwsh.exe',['-NoProfile','-NonInteractive','-File','tools/'+file]);
+    for(const file of specs) command(root,'pwsh',['-NoProfile','-NonInteractive','-File','tools/'+file]);
     return {...offline,specs};
   });
   if(has('core-units')) record('core-units',()=>{
+    if(process.platform!=='win32') return windowsNativeRequired;
     const body=command(root,'pwsh.exe',['-NoProfile','-NonInteractive','-File',
       'tools/quality-run/run-playback-core-checks.ps1','-Mode','Units'],{timeout:900000});
     const {scope,mode,status,native,scripts,results}=JSON.parse(body);

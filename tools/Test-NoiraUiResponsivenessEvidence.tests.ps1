@@ -58,16 +58,11 @@ function Write-EvidenceFixture(
 }
 
 function Invoke-EvidenceCheck([object]$Fixture) {
-    $output = & powershell -NoProfile -ExecutionPolicy Bypass -File $scriptPath `
+    & $scriptPath `
         -WatchdogLogPath $Fixture.WatchdogPath `
         -QualityReportPath $Fixture.ReportPath `
         -MinimumHealthySeconds 120 `
-        -MinimumPostReportHealthySeconds 20 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        throw ($output | Out-String)
-    }
-
-    return $output
+        -MinimumPostReportHealthySeconds 20
 }
 
 try {

@@ -963,7 +963,7 @@ public sealed class NativePlaybackGraphDecouplingContractTests
         while (directory != null)
         {
             if (File.Exists(Path.Combine(directory.FullName, "src", "NoiraPlayer.Native", "Media", "PlaybackGraph.h")) &&
-                File.Exists(Path.Combine(directory.FullName, "src", "NoiraPlayer.Core", "PlaybackQuality", "PlaybackQualityReport.cs")))
+                File.Exists(Path.Combine(directory.FullName, "src", "NoiraPlayer.Quality", "PlaybackQuality", "PlaybackQualityReport.cs")))
             {
                 return directory.FullName;
             }

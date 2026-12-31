@@ -72,13 +72,13 @@ export function select(paths,{full=false,lab=false,qa=false,module,single}={}) {
   const base=['focus-logic','focus-native'];
   const files = paths.map(p=>p.replaceAll('\\','/').toLowerCase());
   const contracts = files.some(p => /^(?:tools\/)?contracts\/|\/generated\/.*(?:\.g\.cs|\.generated\.ts)$/.test(p));
-  const major = files.some(p=>p.startsWith('src/') && /noiraplayer\.native\/|decoder|renderer|playbackgraph|synchroniz|audioclock|playbackbackend/.test(p));
-  const unknown = !files.length || files.some(p=>! /^(docs\/|tests\/|tools\/harness\/|src\/noiraplayer\.(web|app|native|core)\/)/.test(p)
+  const major = files.some(p=>p.startsWith('src/') && /noiraplayer\.(native|quality)\/|decoder|renderer|playbackgraph|synchroniz|audioclock|playbackbackend/.test(p));
+  const unknown = !files.length || files.some(p=>! /^(docs\/|tests\/|tools\/harness\/|src\/noiraplayer\.(web|app|native|core|quality)\/)/.test(p)
     || /\.(props|targets|csproj|vcxproj)$/.test(p)
     || (/^src\/noiraplayer\.(core|app)\//.test(p) && !/playback|subtitle|audio|video|native|emby|mainpage|bridge/.test(p)));
   const deep = full || contracts || major || unknown || files.some(p=>p.startsWith('tools/quality-run/'));
   const playback = deep || files.some(p=>/playback|subtitle|audio|video|native|emby|mainpage|bridge|detailspage|app\.tsx|harness/.test(p));
-  const browser = full || contracts || unknown || files.some(p=>/noiraplayer\.(web|app)\/|focus|navigation|transport|overlay|input|gamepad|harness\/|\.xaml/.test(p));
+  const browser = full || contracts || unknown || files.some(p=>/noiraplayer\.(web|app|quality)\/|focus|navigation|transport|overlay|input|gamepad|harness\/|\.xaml/.test(p));
   const cases = new Set([...base,'detail-play-return','remote-base','remote-hdr']);
   for (const path of files) {
     if (/^(tests\/noiraplayer\.core\.tests|src\/noiraplayer\.(app|core))\//.test(path)) cases.add('core-dotnet');

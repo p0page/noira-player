@@ -145,6 +145,33 @@ test('stationary time excludes blind gaps and memory change uses disjoint median
   assert.equal(assess(e),'missing-memory');
 });
 
+test('continuity uses non-preroll drops and withholds verdicts for missing or inverted counters',()=>{
+  const e=fixture(schedule(config,labOptions([])).cases.at(-1));
+  e.playback.memory=e.playback.samples.map(({ms})=>({ms,privateBytes:100,workingSetBytes:80}));
+  const m=e.playback.metrics;
+  m.seekPrerollDroppedFrames=96;
+  for(const [total,extra] of [[96,0],[98,2],[100,4]]) {
+    m.droppedVideoFrames=total;
+    const row=summarize(e);
+    assert.equal(row.drops,extra);
+    assert.equal(row.continuous,extra<=2);
+  }
+  for(const total of [95,null,undefined,100.5,Number.MAX_SAFE_INTEGER+1]) {
+    m.droppedVideoFrames=total;
+    const row=summarize(e);
+    assert.equal(row.status,'unverified');
+    assert.equal(row.drops,null);
+    assert.equal(row.continuous,undefined);
+  }
+  m.droppedVideoFrames=100;
+  delete m.seekPrerollDroppedFrames;
+  assert.equal(assess(e),'missing-metrics');
+  m.seekPrerollDroppedFrames=0;
+  assert.equal(summarize(e).drops,100);
+  delete e.playback.samples[1].preroll;
+  assert.equal(assess(e),'missing-metrics');
+});
+
 test('invalid, ambiguous and overlapping schedules fail before playback',()=>{
   const profile={name:'link',mbps:60};
   const build=(...profiles)=>scenarios({durationSeconds:12,profiles});

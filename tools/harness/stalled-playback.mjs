@@ -1,4 +1,5 @@
 // Run against the isolated directory from run-native-headless-harness-smoke-test.ps1.
+import {continuityMeasurement} from './drop-counts.mjs';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
@@ -95,10 +96,8 @@ for (const scenario of ['jitter', 'stall-seek', 'stall-stop', 'recover', 'perman
     assert.equal(playbackFailed, permanent ? '1' : '0');
     assert.equal(endOfStreamObserved, permanent ? '0' : '1');
     if (scenario === 'jitter') {
-      const gap=+fields.maxFrameGapMs, drops=+fields.droppedVideoFrames;
-      console.log('measure '+JSON.stringify({gap,drops}));
+      console.log('measure '+JSON.stringify(continuityMeasurement(fields)));
       assert.equal(offsets.length, 1);
-      assert.ok(Number.isFinite(gap) && gap>0 && Number.isInteger(drops) && drops>=0);
       assert.ok(+renderedVideoFrames > 170 && +submittedAudioFrames > 0);
     } else if (!permanent) {
       assert.ok(+renderedVideoFrames > 100 && +submittedAudioFrames > 150 && +endOfStreamPositionTicks >= 55_000_000);

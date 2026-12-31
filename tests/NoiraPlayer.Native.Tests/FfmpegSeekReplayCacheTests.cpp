@@ -55,6 +55,45 @@ namespace
 
 int main()
 {
+    // Read-ahead may already contain the target. Forward seeks still need a real reposition.
+    {
+        auto cache = Cache();
+        Observe(cache, VideoStream, 0, 10, true);
+        Observe(cache, AudioStream, 0, 20);
+        Observe(cache, VideoStream, 2 * Second, 11);
+        Observe(cache, AudioStream, 2 * Second, 21);
+        auto forward = cache.TryBuildReplay(Second, 0);
+        assert(!forward.Hit && forward.FallbackReason == "stream-coverage-missing");
+        assert(cache.TryBuildReplay(Second, 2 * Second).Hit);
+    }
+
+    // Synthetic 50 Mbit/s payload, one keyframe per second. Test the two limits
+    // together: more history cannot recover packets evicted by the byte budget.
+    for (auto const mib : {24, 48})
+    {
+        for (auto const seconds : {6, 12})
+        {
+            FfmpegSeekReplayCacheLimits limits;
+            limits.MaxBytes = static_cast<uint64_t>(mib) * 1024 * 1024;
+            limits.MaxDurationTicks = seconds * Second;
+            auto cache = Cache(limits);
+            constexpr auto interval = Second / 10;
+            constexpr auto now = 119 * interval;
+            for (int i = 0; i < 120; ++i)
+            {
+                Observe(cache, VideoStream, i * interval, i, i % 10 == 0, 625000 - 32);
+                Observe(cache, AudioStream, i * interval, i);
+            }
+            auto const snapshot = cache.Snapshot();
+            assert(snapshot.Bytes <= limits.MaxBytes);
+            assert(snapshot.WindowDurationTicks <= limits.MaxDurationTicks);
+            assert(cache.TryBuildReplay(now - 3 * Second, now).Hit);
+            assert(cache.TryBuildReplay(now - 5 * Second, now).Hit == (mib == 48));
+            assert(cache.TryBuildReplay(now - 7 * Second, now).Hit == (mib == 48 && seconds == 12));
+            assert(!cache.TryBuildReplay(now - 9 * Second, now).Hit);
+        }
+    }
+
     {
         auto cache = Cache();
         Observe(cache, VideoStream, 0, 10, true);

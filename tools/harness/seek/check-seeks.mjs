@@ -1,3 +1,4 @@
+import {nonPrerollDrops} from '../drop-counts.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
@@ -32,7 +33,7 @@ export function checkSeeks(sample,lines){
     assert(+r.hw>0 && +r.sw===0 && +r.recovery>0 && +r.preroll>0 && +r.execution>0);
     assert(Math.abs(+r.first-target)<=1e6 && +r.video>target && +r.audio>target);
     assert(['True','False'].includes(r.hit));
-    assert(+r.drops>=+r.skipped && Number.isInteger(+r.skipped) && +r.hw>=+r.skipped);
+    assert(nonPrerollDrops(r.drops,r.skipped)!==null && +r.hw>=+r.skipped);
     const comparable=r.hit==='False' && Math.abs(+r.skipped-depth)<=2 && +r.errors===0 && +r.retries===0;
     return {key,depth,from:+probes[i].from,...r,comparable};
   });

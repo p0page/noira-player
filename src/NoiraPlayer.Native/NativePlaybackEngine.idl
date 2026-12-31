@@ -350,6 +350,8 @@
         void AttachSurface(Windows.UI.Xaml.Controls.SwapChainPanel panel);
         Int64 CurrentPositionTicks();
         Int64 DurationTicks();
+        // -1 means disabled. A missing graph has no known selection.
+        Boolean TryGetSelectedSubtitle(out Int32 streamIndex);
         NativePlaybackStatus DisplayStatus();
         NativePlaybackQualityMetrics QualityMetrics();
         Windows.Foundation.IAsyncAction OpenAsync(NativePlaybackOpenRequest request);

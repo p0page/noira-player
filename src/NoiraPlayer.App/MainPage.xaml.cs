@@ -953,7 +953,7 @@ namespace NoiraPlayer.App
                 await file.DeleteAsync(StorageDeleteOption.PermanentDelete);
                 Frame.Navigate(
                     typeof(PlaybackPage),
-                    PlaybackLaunchRequest.FromDevelopmentQualityRun(command, DateTimeOffset.UtcNow));
+                    new DebugQualityLaunchRequest(command, DateTimeOffset.UtcNow));
                 return true;
             }
             catch (Exception ex)

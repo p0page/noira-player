@@ -51,7 +51,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
 
     public sealed class PlaybackQualityRunResult
     {
-        public const string CurrentEvaluationVersion = "playback-quality-v0.21";
+        public const string CurrentEvaluationVersion = "playback-quality-v0.24";
 
         public PlaybackQualityRunResult(
             PlaybackQualityReport report,
@@ -261,6 +261,7 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 SeekResetRuntimeMetrics = source.SeekResetRuntimeMetrics,
                 PreSeekRenderedVideoFrames = source.PreSeekRenderedVideoFrames,
                 PreSeekDroppedVideoFrames = source.PreSeekDroppedVideoFrames,
+                PreSeekPrerollDroppedFrames = source.PreSeekPrerollDroppedFrames,
                 SeekPositionErrorMs = source.SeekPositionErrorMs,
                 SeekOperationDurationMs = source.SeekOperationDurationMs,
                 SeekRecoveryDurationMs = source.SeekRecoveryDurationMs,
@@ -273,6 +274,10 @@ namespace NoiraPlayer.Core.PlaybackQuality
                 SeekDependentDecoderFlushDurationMs = source.SeekDependentDecoderFlushDurationMs,
                 SeekPrerollRenderDurationMs = source.SeekPrerollRenderDurationMs,
                 SeekWorkerRestartDurationMs = source.SeekWorkerRestartDurationMs,
+                PreSeekPositionTicks = source.PreSeekPositionTicks,
+                SeekPacketCacheMaxBytes = source.SeekPacketCacheMaxBytes,
+                SeekPacketCacheMaxPackets = source.SeekPacketCacheMaxPackets,
+                SeekPacketCacheMaxDurationTicks = source.SeekPacketCacheMaxDurationTicks,
                 SeekPacketCacheEnabled = source.SeekPacketCacheEnabled,
                 SeekPacketCacheHit = source.SeekPacketCacheHit,
                 SeekPacketCachePacketCount = source.SeekPacketCachePacketCount,

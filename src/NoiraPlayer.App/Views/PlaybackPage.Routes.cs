@@ -30,7 +30,7 @@ public sealed partial class PlaybackPage
 #if DEBUG
         if (HarnessSession.Active) return;
 #endif
-        if (_session == null || _launchRequest == null || _launchRequest.IsQualityRun) return;
+        if (_session == null || _launchRequest == null || IsQualityRun(_launchRequest)) return;
         var directory = new Wire.BootstrapResult
         {
             Session = new Wire.SessionBootstrap

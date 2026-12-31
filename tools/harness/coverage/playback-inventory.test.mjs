@@ -53,7 +53,7 @@ test('public cases and every smoke, native unit and quality framework source hav
 });
 
 test('the metric audit includes each catalog signal, each expectation and every ordered event tuple',()=>{
-  const cs=type=>text('src/NoiraPlayer.Core/PlaybackQuality/PlaybackQuality'+type+'.cs');
+  const cs=type=>text('src/NoiraPlayer.Quality/PlaybackQuality/PlaybackQuality'+type+'.cs');
   const catalog=cs('SignalCatalog');
   const actual={report:[],model:[],expected:[]};
   for(const [,report,key] of catalog.matchAll(/new PlaybackQuality(Report)?SignalDescriptor\("([^"]+)"/g))

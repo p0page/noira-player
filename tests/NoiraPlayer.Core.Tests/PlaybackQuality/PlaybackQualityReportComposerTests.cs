@@ -202,7 +202,7 @@ public sealed class PlaybackQualityReportComposerTests
         var json = PlaybackQualityReportSerializer.Serialize(result);
 
         Assert.Contains("\"schemaVersion\": 1", json);
-        Assert.Contains("\"evaluationVersion\": \"playback-quality-v0.21\"", json);
+        Assert.Contains("\"evaluationVersion\": \"playback-quality-v0.24\"", json);
         Assert.Contains("\"report\"", json);
         Assert.Contains("\"modelAnalysis\"", json);
         Assert.Contains("\"caseMetadata\"", json);
@@ -291,7 +291,8 @@ public sealed class PlaybackQualityReportComposerTests
                 ActualPositionTicks = 301_000_000,
                 SeekResetRuntimeMetrics = true,
                 PreSeekRenderedVideoFrames = 45,
-                PreSeekDroppedVideoFrames = 1
+                PreSeekDroppedVideoFrames = 1,
+                PreSeekPrerollDroppedFrames = 1
             }
         });
 
@@ -301,6 +302,7 @@ public sealed class PlaybackQualityReportComposerTests
         Assert.True(result.Report.Position.SeekResetRuntimeMetrics);
         Assert.Equal((ulong)45, result.Report.Position.PreSeekRenderedVideoFrames);
         Assert.Equal((ulong)1, result.Report.Position.PreSeekDroppedVideoFrames);
+        Assert.Equal((ulong)1, result.Report.Position.PreSeekPrerollDroppedFrames);
         Assert.Equal(100, result.Report.Position.SeekPositionErrorMs);
         Assert.Contains(result.Report.Checks, check =>
             check.Name == "SeekPositionErrorMs" &&

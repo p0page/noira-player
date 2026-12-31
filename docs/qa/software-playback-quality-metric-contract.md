@@ -48,10 +48,14 @@
 ### 观察窗口与帧节奏
 
 - 比较 `execution.requestedSampleDurationMs`、单调时钟实测的 `observedSampleWallClockDurationMs` 和 `modelAnalysis.sample.observedSampleDurationMs`。`SampleWallClockCoverage` 不足先查采集，`SampleWindowCoverage` 不足说明媒体推进不够。
-- 媒体推进秒数按 `(renderedVideoFrames + droppedVideoFrames) / source.frameRate` 计算。边界容差取一帧与 100ms 的较大值。只有自然结束且已完成 EOF 时才按剩余片长缩短窗口。暂停与恢复轮询时间不抵扣观察窗口。
+- 同一个播放窗口内，`nonPrerollDroppedFrames = droppedVideoFrames - seekPrerollDroppedFrames`。保留两个原始计数。缺项或预滚数超过总数时，派生数和比例不可用。只把已确认呈现的帧计入该窗口推进量。Xbox 已汇总的额外丢帧直接使用，避免再减一次。
+- `MaxDroppedFrames` 约束非预滚丢帧。丢帧百分比的分母为呈现帧和非预滚丢帧之和，分母为零时不计算。另查落点、首帧等待、最长呈现间隔和播放推进，避免遗漏无丢帧的停顿。
+- 媒体推进秒数按 `(renderedVideoFrames + nonPrerollDroppedFrames) / source.frameRate` 计算。若时间线测试的跳转重置了计数，先用跳转前的 `preSeekDroppedVideoFrames` 和 `preSeekPrerollDroppedFrames` 单独求差，分别计算前后窗口的推进量，再相加。边界容差取一帧与 100ms 的较大值。只有自然结束且已完成 EOF 时才按剩余片长缩短窗口。暂停与恢复轮询时间不抵扣观察窗口。
 - 同时检查过快和过慢的呈现。仅在确认视频存在且音轨数为零时排除音频饥饿检查。无音频不能评价音画同步。
 
 ## 故障归因
+
+从评测规则 `playback-quality-v0.23` 和分析器版本 9 起，Evaluator 记录每个检查的状态、信号和失败类别。Analyzer 与它按同一优先级选择主因。主因的区域、类别、预期和实测来自同一个失败检查。同一区域同时有环境问题和播放器问题时，优先排查阻断优化的环境问题。其余失败保留在 `failedChecks`。诊断文案和检查排列顺序不参与判定。
 
 | 问题 | 先查什么 |
 | --- | --- |
@@ -64,8 +68,15 @@
 
 ## 候选比较
 
-- 规则版本变化后重建基线。分别核对 `evaluationVersion`、schema、指标及分析器版本。两轮保持相同场景、runner、证据等级、环境、采样时长和超时参数，记录各自构建身份。
+- 比较历史报告前，用同一版规则重新评测两侧，保留原始报告。若旧报告缺少必要的原始证据，重新采样。
+- Comparator 对一次跳转的 `position.seekPositionErrorMs` 只记录一次变化。若两侧的 `expected.maxSeekPositionErrorMs` 不同，阈值变化进入 `policyChanges`，实测误差仍可显示趋势。此时不把通过状态的变化计为执行改善，需在相同阈值下复核。即使其他用例因传输等待被隔离，也不能据此接受候选。
+- 例如落点误差同为 150 ms，把上限从 100 ms 调到 200 ms 只会让该项从失败变成通过。若误差降到 120 ms，可报告减少了 30 ms，但它仍超过原上限。
+- 评测规则 `playback-quality-v0.22` 和分析器版本 8 开始使用非预滚口径。重新构建原生采集程序并重建基线。分别核对 `evaluationVersion`、schema、指标及分析器版本。两轮保持相同场景、runner、证据等级、环境、采样时长和超时参数，记录各自构建身份。
 - `sourceLocatorHash` 关联测试意图。两侧已打开源时还需核对 `openedSourceHash` 及算法。不可比时返回 `insufficient-evidence`，不从快慢得出改进结论。
 - 远端样本交错重复运行。仅普通播放在任一侧传输读取等待达到请求窗口的 25% 时按 `environment.playbackTransportWait` 隔离。保留该用例结果。只有这一项阻断、其余可比用例有改善且没有回归或混合结果时，整体接受的风险仍为 `medium`。
 - P95/P99 改善且无丢帧时，只允许忽略不超过候选 `lateFrameDropToleranceMs` 的轻微最大间隔增量。单次离群值和明显并行播放干扰应保留并注明。
 - 从 `activeGate` 定位首个阻断项。自动保留只接受 `action=accept-candidate` 且 `risk=low`。阶段耗时、通过数或单个信号都不能替代最终判定。
+
+## 跳转缓存实验
+
+从 `playback-quality-v0.24` 起，时间线比较按实际跳转方向与缓存预算区分参数实验和构建比较。原生与 Headless 默认开启缓存，旧报告缺少回读值时须重新采集才能做参数归因。先以五种配置做分组对照，沿用现有质量判定。详见[跳转缓存的对照实验](playback-tuning-experiments.md)。
