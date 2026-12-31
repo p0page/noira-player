@@ -1157,7 +1157,12 @@ namespace NoiraPlayer.Core.Emby
 
         private static string ResolveDirectStreamUrl(EmbySession session, string directStreamUrl)
         {
-            if (Uri.TryCreate(directStreamUrl, UriKind.Absolute, out _))
+            // On Unix a leading slash is also an absolute file URI. Resolve
+            // server-root paths against the Emby origin on every platform.
+            if (directStreamUrl.StartsWith("//", StringComparison.Ordinal) || directStreamUrl.Contains('\\'))
+                throw new InvalidOperationException("Unsafe media address.");
+            if (!directStreamUrl.StartsWith("/", StringComparison.Ordinal) &&
+                Uri.TryCreate(directStreamUrl, UriKind.Absolute, out _))
             {
                 return directStreamUrl;
             }
