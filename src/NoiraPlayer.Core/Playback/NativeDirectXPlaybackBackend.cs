@@ -7,6 +7,7 @@ namespace NoiraPlayer.Core.Playback
     public sealed class NativeDirectXPlaybackBackend :
         IPlaybackBackend,
         IPlaybackBackendDiagnostics,
+        ISubtitleSelectionProvider,
         IPlaybackQualityMetricsProvider,
         IPlaybackQualityMetricsProviderIdentity,
         IExternalSubtitlePlayback,
@@ -42,6 +43,13 @@ namespace NoiraPlayer.Core.Playback
 
                 return "native-directx";
             }
+        }
+
+        public bool TryGetSelectedSubtitle(out int? streamIndex)
+        {
+            streamIndex = null;
+            return _engine is ISubtitleSelectionProvider selection &&
+                selection.TryGetSelectedSubtitle(out streamIndex);
         }
 
         public bool TryGetQualityMetrics(out PlaybackQualityMetricsSnapshot metrics)

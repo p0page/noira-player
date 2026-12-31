@@ -14,6 +14,7 @@ namespace NoiraPlayer.App.Playback
     public sealed class WinRtNativePlaybackEngine :
         INativePlaybackEngine,
         IExternalSubtitlePlayback,
+        ISubtitleSelectionProvider,
         IPlaybackQualityMetricsProvider,
         IPlaybackQualityMetricsProviderIdentity
     {
@@ -64,6 +65,14 @@ namespace NoiraPlayer.App.Playback
         }
 
         public string PlaybackQualityMetricsProviderId => "native-winrt";
+
+        public bool TryGetSelectedSubtitle(out int? streamIndex)
+        {
+            streamIndex = null;
+            if (!_engine.TryGetSelectedSubtitle(out var selected)) return false;
+            streamIndex = selected < 0 ? null : selected;
+            return true;
+        }
 
         public bool TryGetQualityMetrics(out PlaybackQualityMetricsSnapshot metrics)
         {
