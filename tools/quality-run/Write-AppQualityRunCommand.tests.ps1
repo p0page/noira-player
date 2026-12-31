@@ -71,7 +71,7 @@ try {
         }
         throw "Expected command refused for $Reason."
     }
-    $registration.InstallLocation = $debugLayout.Replace('\Debug\', '\Release\')
+    $registration.InstallLocation = Join-Path $repo 'src\NoiraPlayer.App\bin\Dv5\AppxLayouts\Release\x64\NativeAot'
     Assert-CommandRejected 'ordinary Debug layout'
     $registration.InstallLocation = $debugLayout
     $registration.IsDevelopmentMode = $false

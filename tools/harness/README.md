@@ -40,6 +40,24 @@
 4. 本地场景需要已初始化的实验服务和已授权的目标包回环。测试不更改回环豁免。所有本地场景共用固定回环代理，仅断流用例拦截目标片的媒体请求。本地账号经普通界面切换，恢复失败或 UI 自动化进程超时时停止后续应用操作。超时后应用可能保持打开，重跑前需核对账号和线路并关闭应用。在可控测试用户中运行需要新会话的验证。线路管理会补充配置中缺失的地址，切换后恢复原选择，绝不自动确认向未知目标转交令牌。
 5. 从空白应用单跑本地用例会留下 NoiraLab 账号。要改用远端 QA 时先在正常界面切换活动账号，驱动会拒绝覆盖未知会话。本机不需要运行独立测试包。需要测试实际设备时参阅 [Xbox 辅助取证](integration/XboxIntegration.md)。PC 键盘、UI Automation、模拟手柄和 Xbox 实际手柄是不同证据。没有设备时报告未验证。
 
+### Linux 离线验证
+
+在仓库根目录使用 .NET 10、Node 24、PowerShell 7（`pwsh`）和 Chromium。先安装依赖，再按需单独跑用例。浏览器模拟宿主不会访问真实账号。
+
+```bash
+node tools/harness/run.mjs --plan
+dotnet restore tests/NoiraPlayer.Core.Tests
+npm --prefix src/NoiraPlayer.Web ci
+export NOIRA_CHROMIUM="$(command -v chromium)"
+node tools/harness/run.mjs --case core-dotnet
+node tools/harness/run.mjs --case core-tools
+node tools/harness/run.mjs --case web-types
+node tools/harness/run.mjs --module focus
+node tools/harness/run.mjs --case routes-bridge
+```
+
+`core-dotnet` 使用 Release。改动 Debug 专项采集时另跑 `dotnet test tests/NoiraPlayer.Core.Tests -c Debug --no-restore`。`--module core` 包含依赖 Windows 原生工具链的 `core-units`，在 Linux 上该项标为未验证。原生矩阵、安装包和 Xbox 验收仍需在对应平台执行。
+
 ## 入口与证据
 
 先判断可能出错的步骤，再选择保留这些步骤的入口。详情页选源、续播传参必须经过详情页。定位播放器内部问题时可以复用现有开发 `quality-run` 直达能力或原生测试，单独注明环境。测试故障只作用于受控本地服务。主流程不会调用测试页面处理函数、伪造登录或修改进度。

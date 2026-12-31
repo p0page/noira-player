@@ -37,7 +37,7 @@ test('upstream inputs cannot cover another MSIX or stand in for submission',()=>
 });
 
 test('unpacked dependency check rejects omitted, substituted and undeclared files', () => {
-  const result=execFileSync('pwsh.exe',['-NoProfile','-NonInteractive','-Command',String.raw`
+  const result=execFileSync('pwsh',['-NoProfile','-NonInteractive','-Command',String.raw`
     $ErrorActionPreference = 'Stop'
     . ./tools/harness/StoreDependencies.ps1
     $fixture = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ('noira-deps-' + [guid]::NewGuid().ToString('N')))
